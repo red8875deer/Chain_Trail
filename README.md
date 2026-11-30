@@ -45,6 +45,12 @@ warns before opening them:
   macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/ChainTrail.app`.
 - Linux AppImage: `chmod +x ChainTrail_*.AppImage` first.
 
+Test builds of the latest `main` (not releases: their version reads `0.3.0+test.<commit>`)
+are on the [Test build](../../actions/workflows/test-build.yml) runs: open the newest run and
+download the installer for your system under *Artifacts* (signed-in GitHub users only).
+Releases are made only when the accuracy checks pass
+([ADR-0015](docs/decisions/0015-accuracy-standard.md)).
+
 **In your browser, on your own computer.** Needs Rust 1.88 or later and Node.js 22.
 Build once, then run from the repository folder:
 

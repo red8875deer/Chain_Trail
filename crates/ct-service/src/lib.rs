@@ -160,7 +160,7 @@ impl AppService {
     pub fn status(&self) -> StatusView {
         let labels = self.labels();
         StatusView {
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: app_version(),
             provider: self.provider.name().to_string(),
             account_sources: self
                 .accounts
@@ -409,7 +409,7 @@ impl AppService {
         let graph = ct_trace::graph::build(&report);
         let generated_at = now_secs();
         let data = TraceData {
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            app_version: app_version(),
             chain: Chain::Bitcoin,
             source: self.provider.name().to_string(),
             tip_height: self.provider.tip_height().await.ok(),
@@ -634,7 +634,7 @@ impl AppService {
         let graph = ct_trace::account::graph::build(&report);
         let generated_at = now_secs();
         let data = TraceData {
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            app_version: app_version(),
             chain,
             source: provider.name().to_string(),
             tip_height: provider.tip_height().await.ok(),
@@ -1010,6 +1010,17 @@ fn open_cache(path: &std::path::Path, warnings: &mut Vec<String>) -> Option<ct_s
 }
 
 /// The time now, in Unix seconds.
+/// This build's version, as traces record it and the app shows it: the package version, and
+/// for a build that is not a release `+<build id>` (`CT_BUILD_ID` when it was compiled, set by
+/// the test-build workflow to `test.<commit>`), so a report never names a release it was not
+/// made with.
+pub fn app_version() -> String {
+    match option_env!("CT_BUILD_ID") {
+        Some(id) if !id.is_empty() => format!("{}+{id}", env!("CARGO_PKG_VERSION")),
+        _ => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1348,7 +1359,7 @@ mod tests {
         assert_eq!(d.tip_height, Some(101));
         assert_eq!(d.source, "memory");
         assert!(!d.cached);
-        assert_eq!(d.app_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(d.app_version, app_version());
         assert_eq!(d.labels.digest, s.labels().digest());
         assert_eq!(d.labels.digest.len(), 64);
         let builtin = d
