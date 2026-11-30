@@ -426,6 +426,7 @@ dependencies = [
  "ct-service",
  "ct-store",
  "ct-trace",
+ "ct-verify",
  "getrandom 0.4.3",
  "serde",
  "serde_json",
@@ -532,6 +533,23 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "ct-verify"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "bech32",
+ "bs58",
+ "ct-core",
+ "ct-providers",
+ "ct-trace",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

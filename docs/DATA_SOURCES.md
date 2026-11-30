@@ -103,6 +103,28 @@ Observed:
 - **Not in the history:** TRC-10 assets (ignored), staking (freeze/unfreeze), voting
   rewards and other balance changes that are not transfers between addresses.
 
+### Verification sources (ADR-0015, checked 2026-11-30)
+
+The fact checker (`crates/ct-verify`) reads the chain itself, live and never through the
+local cache, with its own request and parsing code. For Bitcoin it asks **both**
+mempool.space and blockstream.info:
+
+| Need | Endpoint | How it is used |
+|---|---|---|
+| Raw transaction | `/tx/{txid}/hex` | Proof: its double SHA-256 (witness removed) must be the txid; inputs, outputs, scripts, addresses, fee and size are read from the bytes |
+| Merkle proof | `/tx/{txid}/merkle-proof` | Proof: must lead to the merkle root of the block header |
+| Block header | `/block/{hash}/header` | Proof: 80 bytes whose hash meets their own target (no easier than difficulty 1) |
+| Block at a height | `/block-height/{height}` | Both sources must name the same block |
+| Where a transaction is now | `/tx/{txid}/status` | Only to explain a failed proof |
+| Spend status | `/tx/{txid}/outspends` | Both must agree; a spend whose spending transaction was read is proved from its input |
+| Address counts | `/address/{address}` | Recorded counts may not exceed what both sources report now |
+| Tip | `/blocks/tip/height` | The trace's tip may not be above every source's |
+
+Observed: a 27-transaction trace verifies in about 25 seconds; the five golden recordings
+(148 transactions, 254 spends) in about 8 minutes. A source that serves bytes not hashing to
+the txid is not trusted for them (the other source is used); sources naming different
+blocks, or failing, leave the fact "not verified", never "wrong".
+
 ### Not supported (yet), and why
 
 - **BNB Smart Chain:** no free address-history source found. Etherscan v2 returns

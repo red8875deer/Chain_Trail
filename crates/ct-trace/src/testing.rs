@@ -280,6 +280,10 @@ pub struct Recording {
     pub outspends: std::collections::BTreeMap<String, Vec<OutputSpend>>,
     /// Keyed by address string.
     pub summaries: std::collections::BTreeMap<String, AddressSummary>,
+    /// The chain tip when the trace finished (recordings made before this was kept have
+    /// none): an output unspent in the recording may have been spent after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_height: Option<u64>,
 }
 
 /// Wraps a provider and records every successful answer.

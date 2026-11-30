@@ -24,6 +24,8 @@ pub struct TraceArgs {
     pub record: Option<std::path::PathBuf>,
     /// Trace as the chain stood at this block (later spends ignored).
     pub as_of: Option<u64>,
+    /// Then check every fact the trace read against the chain (ADR-0015).
+    pub verify: bool,
 }
 
 pub async fn btc_trace(
@@ -73,25 +75,52 @@ pub async fn btc_trace(
             let _ = e.flush();
         }
     };
-    let report = match &args.record {
-        Some(path) => {
-            let recorder = ct_trace::testing::Recorder::new(p);
-            let report =
-                ct_trace::trace_bitcoin(&recorder, labels, seed, config, &mut progress).await?;
-            let json = serde_json::to_string(&recorder.into_recording())?;
-            std::fs::write(path, json)?;
-            report
-        }
-        None => ct_trace::trace_bitcoin(p, labels, seed, config, &mut progress).await?,
+    let (report, recording) = if args.record.is_some() || args.verify {
+        let recorder = ct_trace::testing::Recorder::new(p);
+        let report =
+            ct_trace::trace_bitcoin(&recorder, labels, seed, config, &mut progress).await?;
+        (report, Some(recorder.into_recording()))
+    } else {
+        let report = ct_trace::trace_bitcoin(p, labels, seed, config, &mut progress).await?;
+        (report, None)
     };
     if show_progress {
         eprintln!();
     }
+    // The tip the trace ended at: an output unspent then may be spent by now.
+    let recording = match recording {
+        Some(mut rec) => {
+            rec.tip_height = match args.as_of {
+                Some(h) => Some(h),
+                None => p.tip_height().await.ok(),
+            };
+            Some(rec)
+        }
+        None => None,
+    };
+    if let (Some(path), Some(rec)) = (&args.record, &recording) {
+        std::fs::write(path, serde_json::to_string(rec)?)?;
+    }
+    let verification = match (&recording, args.verify) {
+        (Some(rec), true) => Some(crate::verify_cmd::verify(rec, rec.tip_height).await?),
+        _ => None,
+    };
 
     if json {
-        return Ok(serde_json::to_string_pretty(&report)? + "\n");
+        return Ok(match verification {
+            Some(v) => serde_json::to_string_pretty(&serde_json::json!({
+                "report": report,
+                "verification": v,
+            }))?,
+            None => serde_json::to_string_pretty(&report)?,
+        } + "\n");
     }
-    render(&report, p.name())
+    let mut text = render(&report, p.name())?;
+    if let Some(v) = &verification {
+        text.push('\n');
+        text.push_str(&crate::verify_cmd::render(v)?);
+    }
+    Ok(text)
 }
 
 /// Unfinished branches listed individually; the rest are summarised.

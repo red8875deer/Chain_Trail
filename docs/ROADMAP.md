@@ -138,6 +138,19 @@ Dates are not committed; quality is.
       `--as-of`): later transactions are ignored (address activity counts, contract checks and labels are
       those current when it runs, and the record says so)
 
+## Accuracy control (ADR-0015)
+- [x] Accuracy standard and release gate (ADR-0015); test builds on every push to main, version
+      `+test.<commit>` recorded in traces
+- [x] Bitcoin fact checker (`ct-verify`, `btc verify`, `btc trace --verify`): every transaction a trace
+      read proved (txid hash, prevouts, Merkle proof, header proof of work, block agreed by both
+      hosts); spends and address counts cross-checked; tampering tests on real data; the golden
+      recordings pass live
+- [ ] Ethereum and Tron cross-source verification (public RPC node, optional Etherscan key; Tronscan)
+- [ ] Verification in the app and in reports (button, result on screen, PDF/JSON)
+- [ ] Large set of short real traces checked against a reference implementation
+- [ ] More golden cases from court documents (about 30, all chains)
+- [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published
+
 ## Later
 - Watchlists and alerts when traced funds move
 - Self-hosted node presets for privacy
