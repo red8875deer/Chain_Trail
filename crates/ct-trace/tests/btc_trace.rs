@@ -2327,6 +2327,132 @@ async fn long_peel_chain_is_followed_past_the_hop_limit_and_budget() {
     assert!(r.leads.iter().any(|l| l.hops == 30));
 }
 
+/// A peel chain of 30 steps paying 0.1 BTC each out of 10 newly mined BTC at address 2. The
+/// change goes to a fresh address at every step, or back to address 2 every time (address
+/// reuse). Returns the transactions and the last step's id.
+fn peel_chain_from_mined_coins(reuse: bool) -> (Vec<ct_core::UtxoTx>, String) {
+    let mut all = vec![coinbase(&txid(1), 100, &addr(2), 10 * BTC)];
+    let mut value = 10 * BTC;
+    let mut prev = (txid(1), 0u32, addr(2));
+    for k in 0..30u32 {
+        let change = value - 10_000_000 - 1_237;
+        let id = txid(10 + k);
+        let to = if reuse { addr(2) } else { addr(200 + k as u8) };
+        all.push(tx(
+            &id,
+            101 + k as u64,
+            &[(&prev.0, prev.1, &prev.2, value)],
+            &[(&addr(100 + k as u8), 10_000_000), (&to, change)],
+        ));
+        prev = (id, 1, to);
+        value = change;
+    }
+    (all, prev.0)
+}
+
+#[tokio::test]
+async fn long_peel_chain_is_followed_back_past_the_hop_limit_and_budget() {
+    // Traced back from the last payment peeled off: one hop to the chain, then the chain is
+    // one flow, as forward. Its steps use neither hops nor the transaction budget, and the
+    // funds are found to be newly mined 31 transactions back.
+    let (all, last) = peel_chain_from_mined_coins(false);
+    let p = MemoryBitcoin::new(all);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: last.clone(),
+            vout: 0,
+        },
+        TraceConfig {
+            direction: Direction::Backward,
+            max_hops: 3,
+            max_txs: 5,
+            min_amount: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(r.stats.peel_steps >= 29, "{:?}", r.stats);
+    assert!(r.stats.chain_txs >= 25, "{:?}", r.stats);
+    assert!(!r.stats.budget_exhausted, "{:?}", r.stats);
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    let mined = &r.leads[0];
+    assert_eq!(mined.kind, LeadKind::Mined, "{:#?}", r.leads);
+    assert_eq!(mined.txid, Some(txid(1)));
+    assert_eq!(mined.hops, 30);
+    assert_eq!(mined.amount, r.seed_amount);
+    // The steps along the chain are drawn as peel-chain steps; the payment's is not.
+    assert!(r.flows.iter().any(|f| f.peel));
+    assert!(r.flows.iter().any(|f| !f.peel && f.txid == last));
+}
+
+#[tokio::test]
+async fn change_back_to_the_same_address_is_one_flow_backward() {
+    // A wallet that pays from one address and sends its change back to it: traced back from
+    // its last transaction as a whole, the 29 earlier payments are steps of one peel chain
+    // and do not use up the hops (they had: "hop limit reached" at the wallet's own address).
+    let (all, last) = peel_chain_from_mined_coins(true);
+    let p = MemoryBitcoin::new(all);
+    let r = run(
+        &p,
+        Seed::Tx { txid: last },
+        TraceConfig {
+            direction: Direction::Backward,
+            max_hops: 3,
+            max_txs: 5,
+            min_amount: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(
+        r.leads
+            .iter()
+            .all(|l| !matches!(l.kind, LeadKind::Unexplored { .. })),
+        "{:#?}",
+        r.leads
+    );
+    let mined = r.leads.iter().find(|l| l.kind == LeadKind::Mined).unwrap();
+    assert_eq!(mined.txid, Some(txid(1)));
+    assert_eq!(mined.amount, r.seed_amount);
+    assert!(!r.stats.budget_exhausted, "{:?}", r.stats);
+}
+
+#[tokio::test]
+async fn backward_through_a_peel_payment_counts_a_hop() {
+    // Only the change side of a peel step is the chain: going back from a payment peeled off
+    // to the chain is a hop like any other. With one hop, the trace stops at the chain.
+    let (all, last) = peel_chain_from_mined_coins(false);
+    let p = MemoryBitcoin::new(all);
+    let config = |max_hops| TraceConfig {
+        direction: Direction::Backward,
+        max_hops,
+        min_amount: Some(1),
+        ..Default::default()
+    };
+    let seed = || Seed::Output {
+        txid: last.clone(),
+        vout: 0,
+    };
+    let r = run(&p, seed(), config(1)).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    let nf = &r.leads[0];
+    assert!(
+        matches!(
+            &nf.kind,
+            LeadKind::Unexplored {
+                stop: StopReason::HopLimit
+            }
+        ),
+        "{nf:#?}"
+    );
+    assert_eq!((nf.txid.clone(), nf.vout), (Some(txid(38)), Some(1)));
+    // With a second hop, the whole chain back to the mined coins.
+    let r = run(&p, seed(), config(2)).await;
+    let mined = r.leads.iter().find(|l| l.kind == LeadKind::Mined).unwrap();
+    assert_eq!(mined.hops, 30);
+}
+
 /// The victim's coin reaches deposit address 9, swept with 59 coins of 1.5 BTC whose
 /// funding transactions are each paid from `funder(i)`; the sweep pays `outputs`.
 fn regather_graph(funder: impl Fn(u8) -> ct_core::Address, outputs: &[(u8, u64)]) -> MemoryBitcoin {

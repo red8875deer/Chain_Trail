@@ -8,7 +8,7 @@ use std::path::Path;
 
 use ct_core::{Address, Chain};
 use ct_trace::testing::{Recording, Replay};
-use ct_trace::{Direction, NoLabels, Seed, TraceConfig, trace_bitcoin};
+use ct_trace::{Direction, LeadKind, NoLabels, Seed, StopReason, TraceConfig, trace_bitcoin};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -103,6 +103,20 @@ async fn golden_cases() {
             "{}: conservation",
             case.case.id
         );
+        // The recording must hold everything the trace reads: a data error here means the
+        // engine now goes further than when the case was recorded (re-record it, or change
+        // the limits so it covers the same route).
+        for l in &report.leads {
+            if let LeadKind::Unexplored {
+                stop: StopReason::Error(e),
+            } = &l.kind
+            {
+                failures.push(format!(
+                    "{}: reads data the recording lacks ({e})",
+                    case.case.id
+                ));
+            }
+        }
         for e in &case.expect {
             if let Some(sfx) = &e.document_suffix {
                 assert!(
