@@ -157,7 +157,7 @@ fn trailing_zeros(mut v: u64) -> u32 {
         return 0;
     }
     let mut n = 0;
-    while v % 10 == 0 {
+    while v.is_multiple_of(10) {
         v /= 10;
         n += 1;
     }

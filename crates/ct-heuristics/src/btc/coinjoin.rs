@@ -295,7 +295,7 @@ pub fn change_pairs(tx: &UtxoTx, info: &CoinJoinInfo) -> Vec<ChangePair> {
 
 /// ChipMixer-style chip values: 0.001 BTC times a power of two, up to 8.192 BTC.
 pub fn is_chip_value(v: u64) -> bool {
-    v % 100_000 == 0 && (v / 100_000).is_power_of_two() && v / 100_000 <= 8_192
+    v.is_multiple_of(100_000) && (v / 100_000).is_power_of_two() && v / 100_000 <= 8_192
 }
 
 /// Whirlpool pool denominations (sats).
@@ -414,17 +414,17 @@ pub fn is_standard_denomination(v: u64) -> bool {
         return false;
     }
     let power_of = |mut x: u64, base: u64| {
-        while x % base == 0 {
+        while x.is_multiple_of(base) {
             x /= base;
         }
         x == 1
     };
     v.is_power_of_two()
         || power_of(v, 3)
-        || (v % 2 == 0 && power_of(v / 2, 3))
+        || (v.is_multiple_of(2) && power_of(v / 2, 3))
         || power_of(v, 10)
-        || (v % 2 == 0 && power_of(v / 2, 10))
-        || (v % 5 == 0 && power_of(v / 5, 10))
+        || (v.is_multiple_of(2) && power_of(v / 2, 10))
+        || (v.is_multiple_of(5) && power_of(v / 5, 10))
 }
 
 #[cfg(test)]

@@ -290,6 +290,8 @@ pub async fn trace_bitcoin(
             let source = Source {
                 txid: seed_tx.txid.clone(),
                 hop: 0,
+                depth: 0,
+                on_chain: false,
                 receivers,
                 path: vec![seed_tx.txid.clone()],
                 mixed_at: carried_mixing.clone(),
@@ -425,6 +427,12 @@ impl Receiver {
 struct Source {
     txid: String,
     hop: u32,
+    /// Hops that count toward `max_hops`: steps back through a peel-chain step whose traced
+    /// output is its change do not (a peel chain is one flow, however long; as forward).
+    depth: u32,
+    /// Reached back along a peel chain: this transaction is fetched outside the transaction
+    /// budget (up to `MAX_CHAIN_TXS`).
+    on_chain: bool,
     receivers: Vec<Receiver>,
     path: Vec<String>,
     /// First transaction (from the seed) where the traced funds were shared with outputs
@@ -2089,18 +2097,19 @@ impl<'a> Tracer<'a> {
         progress: &mut (dyn FnMut(Progress) + Send),
     ) {
         let mut pending: Queue<Source> = Queue::new(|s| s.amount());
-        // Fewest hops seen for each transaction, with that route.
-        let mut best: HashMap<String, (u32, Vec<String>)> = HashMap::new();
+        // Fewest hops seen for each transaction, with that route and its counted hops.
+        let mut best: HashMap<String, (u32, u32, Vec<String>)> = HashMap::new();
         let push = |pending: &mut Queue<Source>,
-                    best: &mut HashMap<String, (u32, Vec<String>)>,
+                    best: &mut HashMap<String, (u32, u32, Vec<String>)>,
                     mut s: Source| {
             match best.get(&s.txid) {
-                Some((h, p)) if *h <= s.hop => {
+                Some((h, d, p)) if *h <= s.hop => {
                     s.hop = *h;
+                    s.depth = *d;
                     s.path = p.clone();
                 }
                 _ => {
-                    best.insert(s.txid.clone(), (s.hop, s.path.clone()));
+                    best.insert(s.txid.clone(), (s.hop, s.depth, s.path.clone()));
                 }
             }
             match pending.get_mut(&s.txid) {
@@ -2120,6 +2129,7 @@ impl<'a> Tracer<'a> {
                     }
                     if s.hop < e.hop {
                         e.hop = s.hop;
+                        e.depth = s.depth;
                         e.path = s.path;
                     }
                     pending.requeue(&s.txid);
@@ -2162,17 +2172,25 @@ impl<'a> Tracer<'a> {
                     }
                     continue;
                 }
-                // Same limit as forward: funds are shown up to `max_hops` transactions away.
-                if src.hop >= self.config.max_hops {
+                // Same limit as forward: funds are shown up to `max_hops` transactions away
+                // (peel-chain steps along the change not counted).
+                if src.depth >= self.config.max_hops {
                     // Decided at the end: a shorter route to this transaction may still turn up.
                     deferred.push(src);
                     continue;
                 }
-                if !self.budget_left(&src.txid) {
+                let chain_step = src.on_chain
+                    && !self.txs.contains_key(&src.txid)
+                    && self.stats.chain_txs < MAX_CHAIN_TXS;
+                if !chain_step && !self.budget_left(&src.txid) {
                     self.unexplored_receivers(StopReason::Budget, &src);
                     continue;
                 }
                 let tx = match self.tx(&src.txid).await {
+                    Ok(t) if chain_step => {
+                        self.stats.chain_txs += 1;
+                        t
+                    }
                     Ok(t) => t,
                     Err(e) => {
                         self.unexplored_receivers(stop_reason(&e, ""), &src);
@@ -2318,6 +2336,8 @@ impl<'a> Tracer<'a> {
                                 Source {
                                     txid: prev_txid.clone(),
                                     hop: src.hop + 1,
+                                    depth: src.depth + 1,
+                                    on_chain: false,
                                     receivers: vec![Receiver {
                                         address: input.address.clone(),
                                         coin: Some(format!("{prev_txid}:{}", input.prev_vout)),
@@ -2512,6 +2532,17 @@ impl<'a> Tracer<'a> {
                     .or_else(|| (untraced_output || channel.is_some()).then(|| tx.txid.clone()));
                 self.mixed_in = mixed_at.clone();
                 let largest = (0..tx.inputs.len()).max_by_key(|&i| tx.inputs[i].value);
+                // A peel-chain step whose traced outputs are all its change: going back through
+                // it stays on the chain, so the step uses neither a hop nor the transaction
+                // budget (as forward: a peel chain is one flow, however long).
+                let change = detect_change(&tx);
+                let along_chain = is_peel_step(&tx, change.as_ref())
+                    && change
+                        .as_ref()
+                        .is_some_and(|c| src.receivers.iter().all(|r| r.vout() == Some(c.output)));
+                if along_chain {
+                    self.stats.peel_steps += 1;
+                }
                 let mut per_input = vec![0u64; tx.inputs.len()];
                 let note = channel
                     .map(|c| {
@@ -2550,7 +2581,7 @@ impl<'a> Tracer<'a> {
                             to_coin: r.coin.clone(),
                             amount: share,
                             role: FlowRole::Source,
-                            peel: false,
+                            peel: along_chain,
                             note: note.clone(),
                             mixed_in: self.mixed_in.clone(),
                         });
@@ -2613,6 +2644,8 @@ impl<'a> Tracer<'a> {
                         Source {
                             txid: prev_txid.clone(),
                             hop: src.hop + 1,
+                            depth: src.depth + u32::from(!along_chain),
+                            on_chain: along_chain,
                             receivers: vec![Receiver {
                                 address: input.address.clone(),
                                 coin: Some(format!("{prev_txid}:{}", input.prev_vout)),
@@ -2628,7 +2661,10 @@ impl<'a> Tracer<'a> {
             // followed by that route; the rest are "not followed".
             let mut again = false;
             for src in std::mem::take(&mut deferred) {
-                if best.get(&src.txid).is_some_and(|(h, _)| *h < src.hop) {
+                if best
+                    .get(&src.txid)
+                    .is_some_and(|(h, d, _)| *h < src.hop && *d < self.config.max_hops)
+                {
                     push(&mut pending, &mut best, src);
                     again = true;
                 } else {

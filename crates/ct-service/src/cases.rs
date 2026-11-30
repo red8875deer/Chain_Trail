@@ -956,7 +956,7 @@ impl CaseStore {
             format: EXPORT_FORMAT.into(),
             version: FORMAT_VERSION,
             exported_at: now(),
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            app_version: crate::app_version(),
             case,
             traces,
         })

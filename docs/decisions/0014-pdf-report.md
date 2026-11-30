@@ -27,13 +27,16 @@ browser download).
 ### What it says
 - **A trace:** what was traced (direction, chain, start, traced amount, allocation rule,
   every setting); the record (when, ChainTrail version, data source, cache, the chain tip,
-  the as-of block if any, the label data digest and every pack with its file and SHA3-256);
+  the as-of block if any, the label data digest);
   the accounting (leads + fees + small branches = the traced amount, or why not under
   Poison); a table of every lead, largest first, with amount, share, confidence and basis;
   then each lead in full: how it is known (on-chain fact, inferred by a named heuristic with
   its evidence, or a label with its source), what its amount rests on (on-chain or an
   allocation, with the rule-independent lower bound where known), and its path transaction
-  by transaction; the labels seen on the way; the notes.
+  by transaction; the labels seen on the way; the notes; last, every label pack with its
+  file and SHA3-256 (with the 65 built-in packs this table runs to about three pages, so it
+  follows the findings instead of coming before them: changed 2026-11-30 after a first real
+  report put its one lead on page 4).
 - **A case:** the case's facts and notes, a table of its saved traces, then every saved
   trace as above (each from a new page, as it was found, with its saving time and note); a
   trace that cannot be read is listed as such, never left out; then every note on addresses

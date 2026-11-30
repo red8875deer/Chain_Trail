@@ -77,7 +77,7 @@ confidence and the evidence.
   Tracing forward from a **whole transaction**, its outputs are where the funds went: each is
   checked like any other address (an output to a labelled exchange is an endpoint at hop 0).
 - **Hops** are counted the same way in both directions: a lead is at most `max-hops`
-  transactions away from the seed. Each coin keeps the shortest route by which the funds
+  transactions away from the seed, not counting steps along a peel chain (§3.4). Each coin keeps the shortest route by which the funds
   reached it, and its hop count and path always agree. Branches are followed largest
   first, so a coin can first arrive by a long route: one stopped at the hop limit is
   checked again at the end and followed if a shorter route reached it meanwhile.
@@ -279,7 +279,15 @@ about 45 steps), so **steps along its change do not count toward `max-hops`** (a
 `hops` is still the real number of transactions) and are fetched **outside the transaction
 budget**, up to `MAX_CHAIN_TXS` (250) per trace. The budget is left for the payments peeled
 off, which are where the funds are cashed out. The report counts these fetches
-(`chain_txs`). Only High-confidence peel steps (`is_peel_step`) qualify.
+(`chain_txs`). Only peel steps qualify (`is_peel_step`: at most two inputs, two outputs, the
+change found with at least Medium confidence and at least five times the payment).
+
+The same holds **backward**: going back through a peel step whose traced outputs are all its
+change stays on the chain (no hop, outside the budget). This matters for a wallet that pays
+from one address and sends its change back to it: traced back from its last payment, every
+earlier payment is such a step, and counting them had used up all the hops without leaving
+the wallet ("hop limit reached" at its own address). Going back from a payment peeled off is
+a hop like any other: the payment's receiver is not the chain.
 
 ## 4. Ethereum and Tron (account) heuristics
 

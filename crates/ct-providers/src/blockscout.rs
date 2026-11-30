@@ -224,13 +224,13 @@ impl Blockscout {
             };
             rows.push(row);
         }
-        if let Start::Block(b) = start {
-            if let Some(r) = rows.iter().find(|r| !dir.within(*b, r.key())) {
-                return Err(self.bad(format!(
-                    "{url}: row in block {} outside the requested start {b}",
-                    r.key()
-                )));
-            }
+        if let Start::Block(b) = start
+            && let Some(r) = rows.iter().find(|r| !dir.within(*b, r.key()))
+        {
+            return Err(self.bad(format!(
+                "{url}: row in block {} outside the requested start {b}",
+                r.key()
+            )));
         }
         if rows.windows(2).any(|w| !dir.within(w[0].key(), w[1].key())) {
             return Err(self.bad(format!("{url}: rows out of order")));

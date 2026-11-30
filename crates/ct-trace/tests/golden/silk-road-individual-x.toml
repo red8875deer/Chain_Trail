@@ -18,10 +18,11 @@ recording = "silk-road-individual-x.json"
 direction = "backward"
 txid = "3f036ff88bb851b57a1e28780dbce35a6457a8b57995c095b55b3b0cf48ba9fd"
 vout = 0
-# 4 hops back: seizure (2020) → self-transfer (2020) → self-transfer (2015) → the 2013
-# transfer from the two addresses in ¶15. Backward and forward count hops the same way:
-# leads are at most max_hops transactions away.
-max_hops = 4
+# 4 transactions back: seizure (2020) → self-transfer (2020) → the 2015 transfer that split
+# off 101 BTC and moved the rest on → the 2013 transfer from the two addresses in ¶15. The
+# 2015 transfer is a peel-chain step along its change, which counts no hop (backward as
+# forward), so 3 hops reach the 2013 transfer.
+max_hops = 3
 max_txs = 25
 
 [[expect]]

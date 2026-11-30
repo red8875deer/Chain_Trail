@@ -79,8 +79,9 @@ const BTC_EXAMPLES = [
       txid: "3f036ff88bb851b57a1e28780dbce35a6457a8b57995c095b55b3b0cf48ba9fd",
       vout: 0,
       direction: "backward" as const,
-      // As the golden case: seizure → two self-transfers → the 2013 transfer (4 hops).
-      maxHops: 4,
+      // As the golden case: seizure → self-transfer → the 2015 peel step (no hop) → the
+      // 2013 transfer (3 hops).
+      maxHops: 3,
       maxTxs: 25,
       run: true,
     },
