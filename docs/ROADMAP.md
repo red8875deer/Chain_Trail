@@ -74,6 +74,11 @@ Dates are not committed; quality is.
       transfer); repeated page cursors stop a history; file work off the async workers (the desktop label
       write froze the window); atomic writes unique per call and synced; CLI amounts read as the forms
       read them; built-in packs name their file
+- [x] First user test fixes (2026-11-30): backward traces count peel-chain steps along the change as no hop
+      and outside the budget, as forward (a wallet paying from one address with its change back to it had used
+      all 8 hops inside itself: "hop limit reached" at its own address); golden cases fail when a replay reads
+      data its recording lacks; the start of a trace no longer shows "Traced funds in 0"; PDF reports list the
+      label packs after the findings (the leads had started on page 4)
 - [x] Exports: report JSON, leads CSV, graph PNG
 - [x] Mock mode with recorded data; UI unit tests; browser checks with Playwright
 - [x] Release workflow for Windows / macOS / Linux installers (unsigned for now)

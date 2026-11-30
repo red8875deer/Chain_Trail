@@ -103,6 +103,12 @@ describe("a trace report", () => {
     expect(s).toContain("a".repeat(64));
     expect(s).toContain("b".repeat(64));
     expect(s).toContain("ofac-sdn.toml");
+    // The findings come before the full pack list (it runs to pages with the built-in packs):
+    // the record keeps the combined digest, every pack follows the leads and notes.
+    const headings = traceBlocks({ ...btc, data: record }).flatMap((b) => (b.kind === "heading" ? [b.text] : []));
+    expect(headings.indexOf("Label packs used")).toBe(headings.length - 1);
+    expect(headings.indexOf("Accounting")).toBeLessThan(headings.indexOf("Label packs used"));
+    expect(s.indexOf("a".repeat(64))).toBeLessThan(s.indexOf("Accounting"));
     // A trace from before the record says it has none, instead of inventing one.
     expect(text(traceBlocks(btc))).toContain("did not yet record");
   });

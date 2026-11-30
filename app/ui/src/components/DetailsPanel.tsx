@@ -538,7 +538,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
       <p className="small">
         {formatUtc(e.time)}
         {e.peel &&
-          ". Part of a peel chain: a large amount repeatedly splits off a smaller payment and moves the rest on to a new address."}
+          ". Part of a peel chain: a large amount repeatedly splits off a smaller payment and moves the rest on, to a new address or back to the same one."}
       </p>
       <p className="small">
         Transaction <Id value={e.txid} short href={txHref(t, e.txid)} />
@@ -983,19 +983,25 @@ function NodeDetails({
       )}
       <NodeTimes trace={t} node={node} />
       {lead && lead.path.length > 1 && <RouteTimeline trace={t} lead={lead} />}
+      {/* The start has no traced funds coming in (forward) or going out (backward): a zero
+          there would read as "this received nothing", so it is left out. */}
       <dl className="facts" hidden={node.equivIn === 0n && node.equivOut === 0n}>
-        <div className="fact">
-          <dt>Traced funds in</dt>
-          <dd>
-            <Amount units={node.amountIn} asset={nodeAsset} />
-          </dd>
-        </div>
-        <div className="fact">
-          <dt>Traced funds out</dt>
-          <dd>
-            <Amount units={node.amountOut} asset={nodeAsset} />
-          </dd>
-        </div>
+        {!(node.seed && node.equivIn === 0n) && (
+          <div className="fact">
+            <dt>Traced funds in</dt>
+            <dd>
+              <Amount units={node.amountIn} asset={nodeAsset} />
+            </dd>
+          </div>
+        )}
+        {!(node.seed && node.equivOut === 0n) && (
+          <div className="fact">
+            <dt>Traced funds out</dt>
+            <dd>
+              <Amount units={node.amountOut} asset={nodeAsset} />
+            </dd>
+          </div>
+        )}
       </dl>
     </section>
   );

@@ -173,34 +173,13 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
               },
             ]
           : []),
-        { label: "Label data", value: `${formatInt(d.labels.packs.length)} packs, ${formatInt(d.labels.labelled_addresses)} labelled addresses` },
+        {
+          label: "Label data",
+          value: `${formatInt(d.labels.packs.length)} packs, ${formatInt(d.labels.labelled_addresses)} labelled addresses${d.labels.packs.length > 0 ? ` (each pack is listed at the end${ctx.inCase ? " of this trace" : ""})` : ""}`,
+        },
         { label: "Label data SHA3-256", value: d.labels.digest, mono: true },
       ],
     });
-    if (d.labels.packs.length > 0) {
-      out.push({
-        kind: "text",
-        style: "small",
-        text: "Each pack's SHA3-256 is of its file (check it with: openssl dgst -sha3-256 <file>; built-in packs are in data/labels of the ChainTrail source). The label data digest is over every pack's id and digest.",
-      });
-      out.push({
-        kind: "table",
-        columns: [
-          { title: "Pack", width: 0.3 },
-          { title: "Labels", width: 0.09, right: true },
-          { title: "As of", width: 0.12 },
-          { title: "File", width: 0.17 },
-          { title: "SHA3-256", width: 0.32, mono: true },
-        ],
-        rows: d.labels.packs.map((p) => [
-          `${p.title} (${p.id}; ${p.origin})`,
-          formatInt(p.labels),
-          p.as_of ?? "",
-          p.file ?? "",
-          p.digest,
-        ]),
-      });
-    }
   }
 
   // Accounting: leads + fees + small branches = the traced amount.
@@ -328,6 +307,34 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
   if (traceNotes.length > 0) {
     out.push({ kind: "heading", level: 2, text: "Notes" });
     out.push(...traceNotes);
+  }
+
+  // Every label pack, last: the record above has their combined digest, and the findings
+  // come first (a full pack list runs to pages).
+  if (d && d.labels.packs.length > 0) {
+    out.push({ kind: "heading", level: 2, text: "Label packs used" });
+    out.push({
+      kind: "text",
+      style: "small",
+      text: "Each pack's SHA3-256 is of its file (check it with: openssl dgst -sha3-256 <file>; built-in packs are in data/labels of the ChainTrail source). The label data digest in the record is over every pack's id and digest.",
+    });
+    out.push({
+      kind: "table",
+      columns: [
+        { title: "Pack", width: 0.3 },
+        { title: "Labels", width: 0.09, right: true },
+        { title: "As of", width: 0.12 },
+        { title: "File", width: 0.17 },
+        { title: "SHA3-256", width: 0.32, mono: true },
+      ],
+      rows: d.labels.packs.map((p) => [
+        `${p.title} (${p.id}; ${p.origin})`,
+        formatInt(p.labels),
+        p.as_of ?? "",
+        p.file ?? "",
+        p.digest,
+      ]),
+    });
   }
   return out;
 }
