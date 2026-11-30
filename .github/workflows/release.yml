@@ -8,7 +8,9 @@ name: Release installers
 # each with part of the installers). The draft names the commit that was built, so
 # publishing it tags that commit and not whatever `main` is by then. Running the workflow
 # again for the same version fills that version's draft again (installers of the same name
-# are replaced), so a failed build can simply be re-run.
+# are replaced), so a failed build can simply be re-run. Once the version is published,
+# nothing is built: publishing creates the tag, and the tag push starts this workflow again
+# (for 0.3.0 that made a second, empty draft).
 on:
   workflow_dispatch:
   push:
@@ -23,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.draft.outputs.id }}
+      skip: ${{ steps.draft.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
       - name: Find or make the draft release of this version
@@ -36,6 +39,14 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$(jq -r .version app/src-tauri/tauri.conf.json)"
+          # Already published (the tag push that publishing makes, or a run for a version
+          # already out): nothing to build, and a new draft would only duplicate it.
+          if published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+              --jq 'select(.draft | not) | .html_url' 2>/dev/null) && [ -n "$published" ]; then
+            echo "::notice::$tag is already published ($published): nothing to build."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ids=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq "[.[] | select(.draft and .tag_name == \"$tag\") | .id] | sort | map(tostring) | join(\" \")")
           if [ -n "$ids" ]; then
@@ -67,6 +78,7 @@ jobs:
   build:
     name: installers (${{ matrix.os }})
     needs: draft
+    if: needs.draft.outputs.skip != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
