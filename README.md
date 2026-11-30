@@ -34,11 +34,19 @@ has a free data source. See [docs/decisions](docs/decisions) for the reasoning.
 
 ## Use it
 
-**Desktop app.** Installers for Windows, macOS and Linux are built by the
-[release workflow](.github/workflows/release.yml) and attached to the repository's
-releases. Early builds are not code-signed, so your system will warn before opening them.
+**Desktop app.** Download the installer for your system from the
+[releases page](../../releases) (built by the [release workflow](.github/workflows/release.yml)):
+`.msi` or `-setup.exe` for Windows, `.dmg` for macOS on Apple Silicon (no Intel build yet),
+`.deb`, `.rpm` or `.AppImage` for Linux. Early builds are not code-signed, so your system
+warns before opening them:
 
-**In your browser, on your own computer.** Build once, then run:
+- Windows: on "Windows protected your PC", choose *More info*, then *Run anyway*.
+- macOS: open the app once, then *System Settings → Privacy & Security → Open Anyway*. If
+  macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/ChainTrail.app`.
+- Linux AppImage: `chmod +x ChainTrail_*.AppImage` first.
+
+**In your browser, on your own computer.** Needs Rust 1.88 or later and Node.js 22.
+Build once, then run from the repository folder:
 
 ```sh
 (cd app/ui && npm ci && npm run build)
@@ -47,6 +55,17 @@ cargo run --release -p ct-cli -- serve
 ```
 
 Only your computer can connect, and the link contains a one-time access token.
+To look around without any network use, open `http://127.0.0.1:7878/?mock=1` instead:
+recorded traces, clearly marked as demo data.
+
+**A first test.** The home page lists documented court cases on each chain: *Run trace*
+replays one against live data (Colonial Pipeline on Bitcoin, Exchange 10 on Ethereum,
+al-Qassam donations on Tron; the first run takes up to a minute or two, repeats come from
+the cache). To trace your own transaction, paste its id in the search box: on Bitcoin
+use *Trace this output* (or trace the whole transaction), on Ethereum and Tron *Where it
+went* or *Where it came from* on the transfer you care about. Click a lead to see its path
+and why ChainTrail believes it; *Save to case…* keeps it with your notes, and the results
+export as PDF, CSV, JSON or PNG.
 
 **Command line.**
 
@@ -72,8 +91,8 @@ with `labels add`. Fetched data is cached in your user data folder
 
 ### Build the desktop app yourself
 
-Needs Rust, Node.js 22 and, on Linux, `libwebkit2gtk-4.1-dev` and friends
-(see `.github/workflows/ci.yml`).
+Needs Rust 1.90 or later (the desktop shell's Tauri libraries need it), Node.js 22 and,
+on Linux, `libwebkit2gtk-4.1-dev` and friends (see `.github/workflows/ci.yml`).
 
 ```sh
 (cd app/ui && npm ci)
