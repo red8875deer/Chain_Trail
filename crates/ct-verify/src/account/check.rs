@@ -9,6 +9,7 @@
 //! a fact no source can see stays not verified.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ct_core::{AccountTx, FeePayment, Transfer, TransferKind};
 use ct_trace::account::testing::AccountRecording;
@@ -326,6 +327,19 @@ pub async fn verify_account_recording(
     verified_at: u64,
     progress: &mut (dyn FnMut(Progress) + Send),
 ) -> Verification {
+    let never = AtomicBool::new(false);
+    verify_account_recording_stoppable(rec, sources, verified_at, progress, &never).await
+}
+
+/// [`verify_account_recording`] that ends early when `stop` is set: what was not checked
+/// by then is a gap, so the result does not pass.
+pub async fn verify_account_recording_stoppable(
+    rec: &AccountRecording,
+    sources: &[&dyn FactSource],
+    verified_at: u64,
+    progress: &mut (dyn FnMut(Progress) + Send),
+    stop: &AtomicBool,
+) -> Verification {
     let chain = rec.chain.unwrap_or(ct_core::Chain::Ethereum);
     let mut claims: BTreeMap<String, Claim<'_>> = BTreeMap::new();
     for t in rec.txs.values() {
@@ -399,7 +413,12 @@ pub async fn verify_account_recording(
         });
     };
 
+    let mut stopped = false;
     for (hash, claim) in &claims {
+        if stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
         let block = claim
             .transfers
             .first()
@@ -489,6 +508,10 @@ pub async fn verify_account_recording(
     }
 
     for (address, a) in &rec.accounts {
+        if stopped || stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
         let mut agree = 0;
         let mut contra = Vec::new();
         let mut unavailable = Vec::new();
@@ -536,5 +559,10 @@ pub async fn verify_account_recording(
         progress(Progress { done, total });
     }
     out.findings.sort_by_key(|f| f.severity);
+    if stopped {
+        out.gaps.push(format!(
+            "stopped by the user after {done} of {total} transactions and addresses"
+        ));
+    }
     out
 }

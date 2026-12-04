@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ct_core::{BlockRef, OutputSpend, ScriptType, UtxoTx};
 use ct_trace::testing::Recording;
@@ -563,6 +564,20 @@ pub async fn verify_recording(
     verified_at: u64,
     progress: &mut (dyn FnMut(Progress) + Send),
 ) -> Verification {
+    let never = AtomicBool::new(false);
+    verify_recording_stoppable(rec, trace_tip, sources, verified_at, progress, &never).await
+}
+
+/// [`verify_recording`] that ends early when `stop` is set: what was not checked by then is
+/// a gap, so the result does not pass.
+pub async fn verify_recording_stoppable(
+    rec: &Recording,
+    trace_tip: Option<u64>,
+    sources: &[&dyn ProofSource],
+    verified_at: u64,
+    progress: &mut (dyn FnMut(Progress) + Send),
+    stop: &AtomicBool,
+) -> Verification {
     let mut v = Verifier {
         sources,
         raw: HashMap::new(),
@@ -617,7 +632,12 @@ pub async fn verify_recording(
         }
     }
 
+    let mut stopped = false;
     for (txid, t) in &rec.txs {
+        if stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
         let o = if *txid != t.txid {
             Outcome::Wrong(format!(
                 "recorded under {txid} but its data is for {}",
@@ -632,6 +652,10 @@ pub async fn verify_recording(
     }
 
     for (txid, claimed) in &rec.outspends {
+        if stopped || stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
         let mut now: Vec<Vec<Spend>> = Vec::new();
         let mut failed = None;
         for s in sources {
@@ -670,6 +694,10 @@ pub async fn verify_recording(
     }
 
     for (address, s) in &rec.summaries {
+        if stopped || stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
         let mut now = Vec::new();
         let mut failed = None;
         for src in sources {
@@ -710,5 +738,10 @@ pub async fn verify_recording(
 
     out.findings = v.findings;
     out.findings.sort_by_key(|f| f.severity);
+    if stopped {
+        out.gaps.push(format!(
+            "stopped by the user after {done} of {total} transactions, spend lists and addresses"
+        ));
+    }
     out
 }

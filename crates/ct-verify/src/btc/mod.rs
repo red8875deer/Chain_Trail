@@ -6,5 +6,5 @@ pub mod raw;
 pub mod script;
 pub mod source;
 
-pub use check::{TIP_MARGIN_BLOCKS, verify_recording};
+pub use check::{TIP_MARGIN_BLOCKS, verify_recording, verify_recording_stoppable};
 pub use source::{EsploraProofs, ProofSource};
