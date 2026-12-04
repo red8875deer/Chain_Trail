@@ -229,6 +229,85 @@ async fn account_trace(
         .await
 }
 
+/// Check every fact a trace read against independent sources (ADR-0016): progress events
+/// and Stop as for a trace.
+#[tauri::command]
+async fn verify_trace(
+    app: tauri::AppHandle,
+    service: State<'_, AppService>,
+    runs: State<'_, TraceRuns>,
+    req: ct_service::views::VerifyRequest,
+    id: Option<String>,
+) -> Res<ct_service::views::VerificationView> {
+    let stop = match &id {
+        Some(id) => {
+            let mut r = runs.0.lock().unwrap();
+            match r.get_mut(id) {
+                Some(run) if run.early => {
+                    run.early = false;
+                    run.stop.clone()
+                }
+                _ => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    r.insert(
+                        id.clone(),
+                        Run {
+                            stop: stop.clone(),
+                            early: false,
+                            since: std::time::Instant::now(),
+                        },
+                    );
+                    stop
+                }
+            }
+        }
+        None => Arc::new(AtomicBool::new(false)),
+    };
+    let _registered = Registration {
+        runs: &runs,
+        id: id.clone(),
+        stop: stop.clone(),
+    };
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let progress_id = id.clone();
+    service
+        .verify_trace(
+            req,
+            &mut |p: ct_trace::Progress| {
+                if last.elapsed() >= std::time::Duration::from_millis(100) {
+                    last = std::time::Instant::now();
+                    let _ = app.emit(
+                        "trace_progress",
+                        TraceProgress {
+                            id: progress_id.clone(),
+                            txs_examined: p.txs_examined,
+                            pending: p.pending,
+                            leads: p.leads,
+                        },
+                    );
+                }
+            },
+            &stop,
+        )
+        .await
+}
+
+/// The settings, without the Etherscan key itself.
+#[tauri::command]
+fn settings_get(service: State<'_, AppService>, req: Empty) -> ct_service::views::SettingsView {
+    let _ = req;
+    service.settings_get()
+}
+
+/// Save (after Etherscan accepts it) or remove the Etherscan key.
+#[tauri::command]
+async fn settings_set_etherscan_key(
+    service: State<'_, AppService>,
+    req: ct_service::views::SetEtherscanKeyRequest,
+) -> Res<ct_service::views::SettingsView> {
+    service.settings_set_etherscan_key(req).await
+}
+
 /// Stop a running trace: it ends early with what it found.
 #[tauri::command]
 fn trace_stop(runs: State<'_, TraceRuns>, req: TraceIdRequest) {
@@ -487,6 +566,9 @@ fn main() {
             account_tx,
             account_address,
             account_trace,
+            verify_trace,
+            settings_get,
+            settings_set_etherscan_key,
             label_lookup,
             label_packs,
             label_add,

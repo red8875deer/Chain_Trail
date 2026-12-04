@@ -1728,3 +1728,61 @@ h1.mono {
 .saved-record {
   overflow-wrap: anywhere;
 }
+
+/* "Verify facts" (ADR-0016): the verdict's colour says pass, wrong, or not fully checked. */
+.verify-panel {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--amber);
+  background: var(--paper);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  overflow-wrap: anywhere;
+}
+.verify-panel h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+.verify-panel p {
+  margin: 0;
+}
+.verify-passed {
+  border-left-color: var(--ok);
+}
+.verify-wrong {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--paper));
+}
+.verify-tallies {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.verify-tallies div {
+  display: grid;
+}
+.verify-tallies dt {
+  font-weight: 600;
+}
+.verify-tallies dd {
+  margin: 0 0 2px;
+}
+.verify-findings {
+  margin: 4px 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+}
+.finding-kind {
+  font-weight: 600;
+}
+.finding-mismatch .finding-kind {
+  color: var(--danger);
+}
+.verify-progress {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}

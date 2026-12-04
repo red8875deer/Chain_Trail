@@ -3,6 +3,7 @@
 // Ethereum and Tron links carry the chain:
 // #/ethereum/tx/<hash>  #/tron/address/<addr>  #/trace?chain=ethereum&hash=…&to=…&token=…&rule=fifo
 // Case files: #/cases  #/case/<id>  #/case/<id>/trace/<trace id>
+// Settings: #/settings
 
 import { useEffect, useState } from "react";
 import type { AccountChain, AllocationRule, Direction } from "../api/types";
@@ -74,6 +75,7 @@ export type Route =
   | { page: "aaddress"; chain: AccountChain; address: string }
   | { page: "atrace"; chain: AccountChain; params: AccountTraceParams | null }
   | { page: "labels"; address?: string }
+  | { page: "settings" }
   | { page: "cases" }
   | { page: "case"; id: string }
   /** A trace saved in a case, shown as it was saved. */
@@ -137,6 +139,8 @@ export function parseRoute(hash: string): Route {
       return parts[1] ? { page: "tx", txid: parts[1] } : { page: "home" };
     case "labels":
       return { page: "labels", address: q.get("address") ?? undefined };
+    case "settings":
+      return { page: "settings" };
     case "trace": {
       const txid = q.get("txid");
       if (!txid) return { page: "trace", params: null };
@@ -174,6 +178,8 @@ export function href(route: Route): string {
       return `#/tx/${encodeURIComponent(route.txid)}`;
     case "labels":
       return route.address ? `#/labels?address=${encodeURIComponent(route.address)}` : "#/labels";
+    case "settings":
+      return "#/settings";
     case "cases":
       return "#/cases";
     case "case":

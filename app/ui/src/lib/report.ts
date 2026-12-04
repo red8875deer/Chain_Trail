@@ -7,13 +7,14 @@
 // fact, inferred, label) and of its amount (on-chain or an allocation), never more. The
 // investigator's own notes are set apart and marked as theirs.
 
-import type { Annotation, CaseFile, CaseTraceView } from "../api/types";
+import type { Annotation, CaseFile, CaseTraceView, Verification } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
 import { amountBasis, exactAmount, partialNotes, settingsText } from "./export";
 import { formatInt, formatShare, formatUnits, formatUtc } from "./format";
 import type { AnyTrace } from "./graph";
 import { CONFIDENCE_MEANING, CONFIDENCE_NAMES, categoryName, describeClaim, leadKindName } from "./meaning";
 import { type MLead, type Trace, RULE_HELP, RULE_NAMES, assetKey, certainPart, isAllocated, toTrace } from "./model";
+import { SEVERITY_NAMES, VERIFICATION_GUIDE, tallies, verdict, whenAndWhere } from "./verification";
 
 export type TextStyle = "normal" | "bold" | "small" | "warn";
 
@@ -102,6 +103,8 @@ export interface TraceContext {
   annotations?: Annotation[];
   /** In a whole-case report the case's notes come once, at the start and the end. */
   inCase?: boolean;
+  /** The result of "Verify facts" on this trace, if it was run (ADR-0016). */
+  verification?: Verification;
 }
 
 /** One trace: what was traced, what it was made with, the accounting, every lead and its
@@ -180,6 +183,32 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
         { label: "Label data SHA3-256", value: d.labels.digest, mono: true },
       ],
     });
+  }
+
+  // Verification of the facts: its verdict as on screen, or that it was not run.
+  out.push({ kind: "heading", level: 2, text: "Verification of the facts" });
+  const v = ctx.verification;
+  if (!v) {
+    out.push({
+      kind: "text",
+      text: "Not verified: the facts this trace read were not checked against independent sources before this report was made (\"Verify facts\" in ChainTrail does this).",
+    });
+  } else {
+    const d = verdict(v);
+    out.push({ kind: "text", text: `${d.title}. ${d.text}`, ...(d.kind === "passed" ? {} : { style: "warn" as const }) });
+    out.push({ kind: "fields", rows: tallies(v).map((x) => ({ label: x.label, value: x.text })) });
+    if (v.gaps.length > 0) out.push({ kind: "text", text: "Not checked yet:" }, { kind: "list", items: v.gaps });
+    if (v.findings.length > 0)
+      out.push({
+        kind: "table",
+        columns: [
+          { title: "Finding", width: 0.14 },
+          { title: "About", width: 0.3, mono: true },
+          { title: "Detail", width: 0.56 },
+        ],
+        rows: v.findings.map((f) => [SEVERITY_NAMES[f.severity], f.subject, f.detail]),
+      });
+    out.push({ kind: "text", style: "small", text: `${whenAndWhere(v)} ${VERIFICATION_GUIDE}` });
   }
 
   // Accounting: leads + fees + small branches = the traced amount.

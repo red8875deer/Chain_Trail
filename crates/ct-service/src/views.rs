@@ -229,6 +229,42 @@ pub struct TraceData {
     /// (address activity counts and contract checks are still today's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_height: Option<u64>,
+    /// The facts this trace read are kept under this id for "Verify facts" (ADR-0016), for
+    /// this run of the app; a trace saved in a case keeps them in the case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+}
+
+/// Check every fact a trace read against independent sources (ADR-0015/0016): a trace of
+/// this app run (`evidence`, from its record), or a trace saved in a case (`case` + `trace`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VerifyRequest {
+    #[serde(default)]
+    pub evidence: Option<String>,
+    #[serde(default)]
+    pub case: Option<String>,
+    #[serde(default)]
+    pub trace: Option<String>,
+}
+
+/// The outcome of a verification (as `ct_verify` gives it).
+pub type VerificationView = ct_verify::Verification;
+
+/// The settings as the app shows them: never the key itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct SettingsView {
+    pub etherscan_key_set: bool,
+    /// Its last four characters, to tell keys apart.
+    pub etherscan_key_end: Option<String>,
+    /// After a change: what Etherscan said when the key was tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etherscan_check: Option<String>,
+}
+
+/// Save (or, empty, remove) the Etherscan key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetEtherscanKeyRequest {
+    pub key: String,
 }
 
 /// The label data in use: one digest for all of it and each pack's own.

@@ -252,7 +252,7 @@ async fn main() -> Result<()> {
                 cache: cli.cache.clone(),
                 no_cache: cli.no_cache,
                 extra_labels: cli.labels.clone(),
-                cases: None,
+                ..Default::default()
             })?;
             let ui = ui.or_else(|| {
                 let d = std::path::PathBuf::from("app/ui/dist");

@@ -113,6 +113,32 @@ describe("a trace report", () => {
     expect(text(traceBlocks(btc))).toContain("did not yet record");
   });
 
+  it("says whether the facts were verified, and how", () => {
+    // Not run: the report says so, never implying a check.
+    expect(text(traceBlocks(btc))).toContain("Not verified: the facts this trace read were not checked");
+    const zero = { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 };
+    const s = text(
+      traceBlocks(btc, {
+        verification: {
+          chain: "bitcoin",
+          sources: ["mempool.space", "blockstream.info"],
+          verified_at: 1_796_000_000,
+          trace_tip: 926_101,
+          transactions: { ...zero, checked: 3, proved: 2, mismatched: 1 },
+          spends: zero,
+          addresses: zero,
+          findings: [{ severity: "mismatch", subject: "abc:0", detail: "output 0: 5 sats (chain: 6)" }],
+          gaps: ["activity counts"],
+        },
+      }),
+    );
+    expect(s).toContain("1 fact the trace used is wrong");
+    expect(s).toContain("Do not rely on this trace");
+    expect(s).toContain("Wrong | abc:0 | output 0: 5 sats (chain: 6)");
+    expect(s).toContain("activity counts");
+    expect(s).toContain("mempool.space, blockstream.info");
+  });
+
   it("marks the investigator's notes as their own, apart from the data", () => {
     const t = toTrace(btc);
     const lead = t.leads.find((l) => l.address)!;

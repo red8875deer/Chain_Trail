@@ -149,11 +149,18 @@ Dates are not committed; quality is.
       API (raw transaction hash-checked) and Tronscan; Ethereum against a public node; every transfer, fee,
       block and contract flag, and each read history complete in the transactions seen; tampering tests on
       real data; both Tron golden recordings agree live (SDNY: 1,170 transactions, 13 addresses, 0 wrong)
-- [ ] Ethereum full-history second source: Etherscan with the user's free key (the free public node keeps
-      receipts for about a week only, so older Ethereum facts are "not verified")
+- [x] Ethereum full-history second source: Etherscan with the user's free key (Settings page; tried before
+      it is kept; never shown, logged or exported), its proxy for the whole history plus internal transfers;
+      the free public node second (receipts for about a week only)
+- [ ] Etherscan checked live with a real key (`CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test
+      etherscan_verify -- --ignored`): its success answers are tested on the node's real answers in
+      Etherscan's documented format until then
 - [ ] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
       never saw)
-- [ ] Verification in the app and in reports (button, result on screen, PDF/JSON)
+- [x] Verification in the app (ADR-0016): every trace keeps what it read; "Verify facts" with progress and
+      Stop on live and saved traces (evidence saved with case traces, carried by case export/import);
+      the verdict never passes while anything is wrong, unverified or not checked; PDF "Verification of the
+      facts" section (or "Not verified"), JSON export
 - [ ] Large set of short real traces checked against a reference implementation
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published

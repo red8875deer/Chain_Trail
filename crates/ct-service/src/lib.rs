@@ -5,8 +5,11 @@
 
 pub mod cases;
 pub mod error;
+pub mod evidence;
 mod fsutil;
 pub mod labels;
+pub mod settings;
+mod verify;
 pub mod views;
 
 use std::path::PathBuf;
@@ -35,6 +38,8 @@ pub struct ServiceConfig {
     pub extra_labels: Option<PathBuf>,
     /// Folder of case files; `None` uses `cases` in the app's data folder.
     pub cases: Option<PathBuf>,
+    /// The settings file; `None` uses `settings.json` in the app's data folder.
+    pub settings: Option<PathBuf>,
 }
 
 pub struct AppService {
@@ -46,6 +51,9 @@ pub struct AppService {
     cache_path: Option<PathBuf>,
     warnings: RwLock<Vec<String>>,
     cases: Option<cases::CaseStore>,
+    /// What this run's traces read, for "Verify facts".
+    evidence: evidence::EvidenceStore,
+    settings: settings::SettingsStore,
 }
 
 impl AppService {
@@ -114,6 +122,12 @@ impl AppService {
             .clone()
             .or_else(|| Some(ct_store::app_data_dir()?.join("cases")))
             .map(cases::CaseStore::new);
+        let settings = settings::SettingsStore::new(
+            config
+                .settings
+                .clone()
+                .or_else(|| Some(ct_store::app_data_dir()?.join("settings.json"))),
+        );
         Ok(AppService {
             provider,
             accounts: Vec::new(),
@@ -122,6 +136,8 @@ impl AppService {
             cache_path,
             warnings: RwLock::new(problems),
             cases,
+            evidence: evidence::EvidenceStore::default(),
+            settings,
         })
     }
 
@@ -404,18 +420,25 @@ impl AppService {
         }
         let labels = self.labels();
         let provider = ct_providers::bitcoin::Stoppable::new(self.provider.as_ref(), stop);
+        // Everything the trace reads is kept, so its facts can be verified (ADR-0016).
+        let recorder = ct_trace::testing::Recorder::new(&provider);
         let report =
-            ct_trace::trace_bitcoin(&provider, labels.as_ref(), seed, config, progress).await?;
+            ct_trace::trace_bitcoin(&recorder, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::graph::build(&report);
         let generated_at = now_secs();
+        let tip_height = self.provider.tip_height().await.ok();
+        let mut recording = recorder.into_recording();
+        recording.tip_height = req.as_of_height.or(tip_height);
+        let evidence = self.evidence.put(evidence::Evidence::Bitcoin { recording });
         let data = TraceData {
             app_version: app_version(),
             chain: Chain::Bitcoin,
             source: self.provider.name().to_string(),
-            tip_height: self.provider.tip_height().await.ok(),
+            tip_height,
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
             as_of_height: req.as_of_height,
+            evidence: Some(evidence),
         };
         Ok(TraceView {
             report,
@@ -630,9 +653,14 @@ impl AppService {
             check_as_of(h, provider.tip_height().await.ok())?;
         }
         let labels = self.labels();
-        let report = trace_account(provider, labels.as_ref(), seed, config, progress).await?;
+        // Everything the trace reads is kept, so its facts can be verified (ADR-0016).
+        let recorder = ct_trace::account::testing::AccountRecorder::new(provider);
+        let report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::account::graph::build(&report);
         let generated_at = now_secs();
+        let evidence = self.evidence.put(evidence::Evidence::Account {
+            recording: recorder.into_recording(),
+        });
         let data = TraceData {
             app_version: app_version(),
             chain,
@@ -641,6 +669,7 @@ impl AppService {
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
             as_of_height: req.as_of_height,
+            evidence: Some(evidence),
         };
         Ok(AccountTraceView {
             report,
@@ -782,9 +811,14 @@ impl AppService {
         self.case_store()?.delete(&req.id)
     }
 
-    /// Save a trace (its request and the result as shown) into a case.
+    /// Save a trace (its request and the result as shown) into a case, with the facts it
+    /// read when this run still holds them (so it can be verified later).
     pub fn case_add_trace(&self, req: cases::CaseAddTraceRequest) -> Result<cases::CaseFile> {
-        self.case_store()?.add_trace(req)
+        let evidence = req.view["data"]["evidence"]
+            .as_str()
+            .and_then(|id| self.evidence.get(id))
+            .map(|e| e.to_file());
+        self.case_store()?.add_trace_with(req, evidence)
     }
 
     pub fn case_trace(&self, req: cases::CaseTraceRequest) -> Result<cases::CaseTraceView> {

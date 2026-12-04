@@ -131,6 +131,7 @@ function SavedTrace({ saved }: { saved: Saved }) {
         restore={restore}
         canvasEmpty={null}
         canvasRunning={null}
+        verifyTarget={{ case: saved.case_id, trace: entry.id }}
         report={{
           heading: `Saved trace ${entry.id}: ${entry.title}`,
           caseTitle: saved.case_title,

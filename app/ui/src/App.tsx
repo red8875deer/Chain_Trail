@@ -15,6 +15,7 @@ import { CasesView } from "./views/CasesView";
 import { CaseView } from "./views/CaseView";
 import { Home } from "./views/Home";
 import { LabelsView } from "./views/LabelsView";
+import { SettingsView } from "./views/SettingsView";
 import { TraceView } from "./views/TraceView";
 import { TxView } from "./views/TxView";
 
@@ -91,6 +92,9 @@ export function App() {
     case "labels":
       page = <LabelsView key={route.address ?? ""} address={route.address} />;
       break;
+    case "settings":
+      page = <SettingsView />;
+      break;
     case "cases":
       page = <CasesView />;
       break;
@@ -150,6 +154,9 @@ export function App() {
           </a>
           <a href={href({ page: "labels" })} aria-current={route.page === "labels" ? "page" : undefined}>
             Labels
+          </a>
+          <a href={href({ page: "settings" })} aria-current={route.page === "settings" ? "page" : undefined}>
+            Settings
           </a>
         </nav>
         {current && (
