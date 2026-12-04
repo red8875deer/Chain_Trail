@@ -48,6 +48,10 @@ pub struct Verification {
     pub spends: Tally,
     pub addresses: Tally,
     pub findings: Vec<Finding>,
+    /// Kinds of fact this verification cannot check yet: until there are none, it has not
+    /// shown that every fact is right.
+    #[serde(default)]
+    pub gaps: Vec<String>,
 }
 
 impl Verification {
@@ -60,7 +64,9 @@ impl Verification {
 
     /// Every fact checked, and none wrong.
     pub fn passed(&self) -> bool {
-        self.count(Severity::Mismatch) == 0 && self.count(Severity::Unverified) == 0
+        self.count(Severity::Mismatch) == 0
+            && self.count(Severity::Unverified) == 0
+            && self.gaps.is_empty()
     }
 }
 

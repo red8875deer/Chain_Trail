@@ -6,6 +6,7 @@
 //! confirmed by independent sources agreeing; a disagreement is reported, never resolved by
 //! picking one answer.
 
+pub mod account;
 pub mod btc;
 mod report;
 

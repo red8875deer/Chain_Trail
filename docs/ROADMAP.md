@@ -145,7 +145,14 @@ Dates are not committed; quality is.
       read proved (txid hash, prevouts, Merkle proof, header proof of work, block agreed by both
       hosts); spends and address counts cross-checked; tampering tests on real data; the golden
       recordings pass live
-- [ ] Ethereum and Tron cross-source verification (public RPC node, optional Etherscan key; Tronscan)
+- [x] Ethereum and Tron cross-checks (`eth|tron verify`, `trace --verify`): Tron against the TronGrid node
+      API (raw transaction hash-checked) and Tronscan; Ethereum against a public node; every transfer, fee,
+      block and contract flag, and each read history complete in the transactions seen; tampering tests on
+      real data; both Tron golden recordings agree live (SDNY: 1,170 transactions, 13 addresses, 0 wrong)
+- [ ] Ethereum full-history second source: Etherscan with the user's free key (the free public node keeps
+      receipts for about a week only, so older Ethereum facts are "not verified")
+- [ ] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
+      never saw)
 - [ ] Verification in the app and in reports (button, result on screen, PDF/JSON)
 - [ ] Large set of short real traces checked against a reference implementation
 - [ ] More golden cases from court documents (about 30, all chains)

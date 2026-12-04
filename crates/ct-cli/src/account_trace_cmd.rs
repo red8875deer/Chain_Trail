@@ -30,6 +30,8 @@ pub struct AccountTraceArgs {
     pub record: Option<std::path::PathBuf>,
     /// Trace as the chain stood at this block (later movements ignored).
     pub as_of: Option<u64>,
+    /// Then check every fact the trace read against second sources (ADR-0015).
+    pub verify: bool,
 }
 
 pub fn parse_rule(s: &str) -> Result<AllocationRule> {
@@ -178,23 +180,41 @@ pub async fn account_trace(
             let _ = e.flush();
         }
     };
-    let report = match &args.record {
-        Some(path) => {
-            let recorder = AccountRecorder::new(p);
-            let r = trace_account(&recorder, labels, seed, config, &mut progress).await?;
-            let json = serde_json::to_string(&recorder.into_recording())?;
-            std::fs::write(path, json)?;
-            r
-        }
-        None => trace_account(p, labels, seed, config, &mut progress).await?,
+    let (report, recording) = if args.record.is_some() || args.verify {
+        let recorder = AccountRecorder::new(p);
+        let r = trace_account(&recorder, labels, seed, config, &mut progress).await?;
+        (r, Some(recorder.into_recording()))
+    } else {
+        (
+            trace_account(p, labels, seed, config, &mut progress).await?,
+            None,
+        )
     };
     if show_progress {
         eprint!("\r{:70}\r", "");
     }
-    if json {
-        return Ok(serde_json::to_string_pretty(&report)?);
+    if let (Some(path), Some(rec)) = (&args.record, &recording) {
+        std::fs::write(path, serde_json::to_string(rec)?)?;
     }
-    render(&report, p.name())
+    let verification = match (&recording, args.verify) {
+        (Some(rec), true) => Some(crate::verify_cmd::verify_account(args.chain, rec).await?),
+        _ => None,
+    };
+    if json {
+        return Ok(match verification {
+            Some(v) => serde_json::to_string_pretty(&serde_json::json!({
+                "report": report,
+                "verification": v,
+            }))?,
+            None => serde_json::to_string_pretty(&report)?,
+        });
+    }
+    let mut text = render(&report, p.name())?;
+    if let Some(v) = &verification {
+        text.push('\n');
+        text.push_str(&crate::verify_cmd::render(v)?);
+    }
+    Ok(text)
 }
 
 fn render_lead(out: &mut String, n: usize, l: &AccountLead, r: &AccountTraceReport) -> Result<()> {
@@ -477,6 +497,7 @@ mod tests {
             no_address_checks: false,
             record: None,
             as_of: None,
+            verify: false,
         };
         let text = account_trace(&p, &NoLabels, args, false).await.unwrap();
         assert!(text.contains("Amount    5 TOK"), "{text}");

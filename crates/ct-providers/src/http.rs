@@ -56,6 +56,12 @@ impl Default for HttpConfig {
 pub trait Transport: Send + Sync {
     /// GET `url` and return the body. `source_name` names the data source in errors.
     async fn get_text(&self, source_name: &str, url: &str) -> Result<String>;
+
+    /// POST a JSON `body` to `url` (JSON-RPC) and return the response body.
+    async fn post_json_text(&self, source_name: &str, url: &str, body: &str) -> Result<String> {
+        let _ = (url, body);
+        Err(ProviderError::Unsupported(format!("{source_name}: POST")))
+    }
 }
 
 /// GET a URL through `transport` and decode JSON.
@@ -80,6 +86,10 @@ pub fn decode_json<T: DeserializeOwned>(source_name: &str, url: &str, body: &str
 impl Transport for HttpClient {
     async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
         HttpClient::get_text(self, source_name, url).await
+    }
+
+    async fn post_json_text(&self, source_name: &str, url: &str, body: &str) -> Result<String> {
+        self.send(source_name, url, Some(body)).await
     }
 }
 
@@ -144,6 +154,11 @@ impl HttpClient {
 
     /// GET a URL and return the body, retrying transient failures.
     pub async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
+        self.send(source_name, url, None).await
+    }
+
+    /// GET (no body) or POST a JSON body, with the host's pacing and retries.
+    async fn send(&self, source_name: &str, url: &str, body: Option<&str>) -> Result<String> {
         let host = reqwest::Url::parse(url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
@@ -153,7 +168,14 @@ impl HttpClient {
         let mut attempt = 0;
         loop {
             self.wait_for_slot(&host).await;
-            let mut request = self.inner.get(url);
+            let mut request = match body {
+                Some(b) => self
+                    .inner
+                    .post(url)
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(b.to_string()),
+                None => self.inner.get(url),
+            };
             if let Some(t) = self.config.host_timeouts.get(&host) {
                 request = request.timeout(*t);
             }

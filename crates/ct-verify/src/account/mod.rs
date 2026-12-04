@@ -1,0 +1,11 @@
+//! Ethereum and Tron: facts cross-checked against second sources (ADR-0015). Account chains
+//! offer no cheap proof of a transaction's effects, so a fact is agreed when an independent
+//! source confirms it and none contradicts it.
+
+mod check;
+pub mod eth;
+pub mod facts;
+pub mod tron;
+
+pub use check::verify_account_recording;
+pub use facts::{FactSource, Move, Sees, TxFacts};

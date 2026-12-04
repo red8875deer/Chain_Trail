@@ -597,6 +597,7 @@ pub async fn verify_recording(
         spends: Tally::default(),
         addresses: Tally::default(),
         findings: Vec::new(),
+        gaps: Vec::new(),
     };
 
     // The trace's tip cannot be past the chain's.

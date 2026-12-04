@@ -223,6 +223,15 @@ enum AccountCommand {
         /// repeat a trace at the chain tip it recorded).
         #[arg(long, value_name = "BLOCK")]
         as_of: Option<u64>,
+        /// Then check every fact the trace read against second sources, live and
+        /// independently of the cache.
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Check every fact a recorded trace read (a --record file) against second sources.
+    Verify {
+        /// Recording made with `trace --record`.
+        recording: std::path::PathBuf,
     },
 }
 
@@ -399,6 +408,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
             record,
             no_labels,
             as_of,
+            verify,
         } => {
             let args = account_trace_cmd::AccountTraceArgs {
                 chain,
@@ -414,6 +424,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
                 no_address_checks,
                 record,
                 as_of,
+                verify,
             };
             if no_labels {
                 account_trace_cmd::account_trace(p, &ct_trace::NoLabels, args, o.json).await?
@@ -421,6 +432,26 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
                 let labels = labels_cmd::load_index(o.labels.as_deref())?;
                 account_trace_cmd::account_trace(p, &labels, args, o.json).await?
             }
+        }
+        AccountCommand::Verify { recording } => {
+            let rec: ct_trace::account::testing::AccountRecording = serde_json::from_str(
+                &std::fs::read_to_string(&recording)
+                    .with_context(|| format!("reading {}", recording.display()))?,
+            )
+            .with_context(|| format!("{} is not an account recording", recording.display()))?;
+            if rec.chain.is_some_and(|c| c != chain) {
+                anyhow::bail!("{} is a recording of another chain", recording.display());
+            }
+            let v = verify_cmd::verify_account(chain, &rec).await?;
+            emit(&if o.json {
+                serde_json::to_string_pretty(&v)? + "\n"
+            } else {
+                verify_cmd::render(&v)?
+            })?;
+            if !v.passed() {
+                anyhow::bail!("verification did not pass");
+            }
+            String::new()
         }
     })
 }

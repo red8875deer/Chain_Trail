@@ -1,0 +1,8 @@
+{
+  "POST https://ethereum-rpc.publicnode.com {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getBlockByNumber\",\"params\":[\"0x7b0e66\",false]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":4444,\"message\":\"pruned history unavailable: requested 8064614, earliest available 15500000\"}}\n",
+  "POST https://ethereum-rpc.publicnode.com {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getBlockByNumber\",\"params\":[\"0x7b2969\",false]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":4444,\"message\":\"pruned history unavailable: requested 8071529, earliest available 15500000\"}}\n",
+  "POST https://ethereum-rpc.publicnode.com {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getCode\",\"params\":[\"0x1016b7835d409692e02ed2035e053fbfb4602982\",\"latest\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0x\"}",
+  "POST https://ethereum-rpc.publicnode.com {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getCode\",\"params\":[\"0x46705dfff24256421a05d056c29e81bdc09723b8\",\"latest\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0x\"}",
+  "POST https://ethereum-rpc.publicnode.com {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getTransactionByHash\",\"params\":[\"0x2c9c7ed09163ef24d5b54c305ca0383640ca68648867984bf93b627ac4cf6797\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}",
+  "POST https://ethereum-rpc.publicnode.com {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getTransactionByHash\",\"params\":[\"0xd65b41dbb20c866b37c3358b3a60008c293a5e9de7ce4aea29fd3c8a8872bc90\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}"
+}

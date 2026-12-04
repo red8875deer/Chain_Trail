@@ -5,102 +5,17 @@
 //! Record missing responses once (live, one test at a time so the file is written in turn):
 //! `CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test btc_verify -- --test-threads=1`
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use async_trait::async_trait;
 use ct_core::{Address, AddressSummary, Chain};
-use ct_providers::{HttpClient, ProviderError, Transport};
+use ct_providers::Transport;
 use ct_trace::testing::Recording;
 use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording};
 use ct_verify::{Severity, Verification};
 
-const NOT_FOUND: &str = "NOT FOUND";
-
-/// Saved responses by URL; with `CT_RECORD_FIXTURES=1`, missing ones are fetched live once.
-struct Fixtures {
-    path: PathBuf,
-    saved: Mutex<BTreeMap<String, String>>,
-    live: tokio::sync::OnceCell<HttpClient>,
-}
-
-impl Fixtures {
-    fn open(set: &str) -> Arc<Self> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(format!("{set}.json"));
-        let saved = std::fs::read_to_string(&path)
-            .ok()
-            .map(|s| serde_json::from_str(&s).unwrap())
-            .unwrap_or_default();
-        Arc::new(Fixtures {
-            path,
-            saved: Mutex::new(saved),
-            live: tokio::sync::OnceCell::new(),
-        })
-    }
-
-    fn recording() -> bool {
-        std::env::var("CT_RECORD_FIXTURES").is_ok_and(|v| v == "1")
-    }
-}
-
-#[async_trait]
-impl Transport for Fixtures {
-    async fn get_text(&self, source_name: &str, url: &str) -> ct_providers::Result<String> {
-        let known = self.saved.lock().unwrap().get(url).cloned();
-        let body = match known {
-            Some(b) => b,
-            None if Self::recording() => {
-                let http = self
-                    .live
-                    .get_or_init(|| async { ct_providers::default_http_client().unwrap() })
-                    .await;
-                let body = match http.get_text(source_name, url).await {
-                    Ok(b) => b,
-                    Err(ProviderError::NotFound(_)) => NOT_FOUND.to_string(),
-                    Err(e) => return Err(e),
-                };
-                // Merge with what other tests saved meanwhile, then write.
-                let mut all: BTreeMap<String, String> = std::fs::read_to_string(&self.path)
-                    .ok()
-                    .map(|s| serde_json::from_str(&s).unwrap())
-                    .unwrap_or_default();
-                all.insert(url.to_string(), body.clone());
-                std::fs::create_dir_all(self.path.parent().unwrap()).unwrap();
-                std::fs::write(&self.path, serde_json::to_string_pretty(&all).unwrap()).unwrap();
-                self.saved
-                    .lock()
-                    .unwrap()
-                    .insert(url.to_string(), body.clone());
-                body
-            }
-            None => panic!("no saved response for {url}: record it (see the file's header)"),
-        };
-        if body == NOT_FOUND {
-            return Err(ProviderError::NotFound(url.to_string()));
-        }
-        Ok(body)
-    }
-}
-
-/// How an altered source changes an answer: (URL, body) to the body it serves.
-type Change = Box<dyn Fn(&str, String) -> String + Send + Sync>;
-
-/// A source that answers some URLs differently (a misbehaving or lagging source).
-struct Altered {
-    inner: Arc<Fixtures>,
-    change: Change,
-}
-
-#[async_trait]
-impl Transport for Altered {
-    async fn get_text(&self, source_name: &str, url: &str) -> ct_providers::Result<String> {
-        let body = self.inner.get_text(source_name, url).await?;
-        Ok((self.change)(url, body))
-    }
-}
+mod common;
+use common::{Altered, Fixtures};
 
 fn colonial() -> Recording {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
