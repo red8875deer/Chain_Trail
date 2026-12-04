@@ -8,6 +8,7 @@ mod labels_cmd;
 mod lookup;
 mod serve;
 mod trace_cmd;
+mod verify_cmd;
 
 use std::io::Write as _;
 
@@ -153,6 +154,18 @@ enum BtcCommand {
         /// repeat a trace at the chain tip it recorded).
         #[arg(long, value_name = "BLOCK")]
         as_of: Option<u64>,
+        /// Then check every fact the trace read against the chain, live and independently
+        /// of the cache (raw transactions, Merkle proofs, both public sources).
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Check every fact a recorded trace read (a --record file) against the chain.
+    Verify {
+        /// Recording made with `btc trace --record`.
+        recording: std::path::PathBuf,
+        /// The chain tip when the trace finished (an output unspent then may be spent now).
+        #[arg(long, value_name = "BLOCK")]
+        tip: Option<u64>,
     },
 }
 
@@ -210,6 +223,15 @@ enum AccountCommand {
         /// repeat a trace at the chain tip it recorded).
         #[arg(long, value_name = "BLOCK")]
         as_of: Option<u64>,
+        /// Then check every fact the trace read against second sources, live and
+        /// independently of the cache.
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Check every fact a recorded trace read (a --record file) against second sources.
+    Verify {
+        /// Recording made with `trace --record`.
+        recording: std::path::PathBuf,
     },
 }
 
@@ -296,6 +318,7 @@ async fn main() -> Result<()> {
                     record,
                     no_labels,
                     as_of,
+                    verify,
                 } => {
                     let args = trace_cmd::TraceArgs {
                         txid,
@@ -308,6 +331,7 @@ async fn main() -> Result<()> {
                         no_address_checks,
                         record,
                         as_of,
+                        verify,
                     };
                     if no_labels {
                         trace_cmd::btc_trace(provider, &ct_trace::NoLabels, args, cli.json).await?
@@ -315,6 +339,24 @@ async fn main() -> Result<()> {
                         let labels = labels_cmd::load_index(cli.labels.as_deref())?;
                         trace_cmd::btc_trace(provider, &labels, args, cli.json).await?
                     }
+                }
+                BtcCommand::Verify { recording, tip } => {
+                    let rec: ct_trace::testing::Recording = serde_json::from_str(
+                        &std::fs::read_to_string(&recording)
+                            .with_context(|| format!("reading {}", recording.display()))?,
+                    )
+                    .with_context(|| format!("{} is not a recording", recording.display()))?;
+                    let v = verify_cmd::verify(&rec, tip.or(rec.tip_height)).await?;
+                    let text = if cli.json {
+                        serde_json::to_string_pretty(&v)? + "\n"
+                    } else {
+                        verify_cmd::render(&v)?
+                    };
+                    emit(&text)?;
+                    if !v.passed() {
+                        anyhow::bail!("verification failed");
+                    }
+                    String::new()
                 }
             }
         }
@@ -366,6 +408,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
             record,
             no_labels,
             as_of,
+            verify,
         } => {
             let args = account_trace_cmd::AccountTraceArgs {
                 chain,
@@ -381,6 +424,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
                 no_address_checks,
                 record,
                 as_of,
+                verify,
             };
             if no_labels {
                 account_trace_cmd::account_trace(p, &ct_trace::NoLabels, args, o.json).await?
@@ -388,6 +432,26 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
                 let labels = labels_cmd::load_index(o.labels.as_deref())?;
                 account_trace_cmd::account_trace(p, &labels, args, o.json).await?
             }
+        }
+        AccountCommand::Verify { recording } => {
+            let rec: ct_trace::account::testing::AccountRecording = serde_json::from_str(
+                &std::fs::read_to_string(&recording)
+                    .with_context(|| format!("reading {}", recording.display()))?,
+            )
+            .with_context(|| format!("{} is not an account recording", recording.display()))?;
+            if rec.chain.is_some_and(|c| c != chain) {
+                anyhow::bail!("{} is a recording of another chain", recording.display());
+            }
+            let v = verify_cmd::verify_account(chain, &rec).await?;
+            emit(&if o.json {
+                serde_json::to_string_pretty(&v)? + "\n"
+            } else {
+                verify_cmd::render(&v)?
+            })?;
+            if !v.passed() {
+                anyhow::bail!("verification did not pass");
+            }
+            String::new()
         }
     })
 }

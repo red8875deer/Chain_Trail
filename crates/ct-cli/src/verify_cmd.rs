@@ -1,0 +1,147 @@
+//! `btc verify` and `btc trace --verify`: check every fact a trace read against the chain,
+//! independently of the trace engine and the local cache (ADR-0015).
+
+use std::fmt::Write as _;
+use std::io::{IsTerminal, Write as _};
+
+use anyhow::Result;
+use ct_trace::testing::Recording;
+use ct_verify::btc::{EsploraProofs, ProofSource};
+use ct_verify::{Severity, Tally, Verification};
+
+/// Findings listed in full; the rest are counted.
+const SHOW_FINDINGS: usize = 40;
+
+/// Check a recording against mempool.space and blockstream.info, read live (never the cache).
+pub async fn verify(rec: &Recording, trace_tip: Option<u64>) -> Result<Verification> {
+    let http = ct_providers::default_http_client()?;
+    let a = EsploraProofs::mempool_space(http.clone());
+    let b = EsploraProofs::blockstream(http);
+    let sources: [&dyn ProofSource; 2] = [&a, &b];
+    let show = std::io::stderr().is_terminal();
+    let mut progress = |p: ct_verify::Progress| {
+        if show {
+            let mut e = std::io::stderr().lock();
+            let _ = write!(e, "\r  verifying {}/{}   ", p.done, p.total);
+            let _ = e.flush();
+        }
+    };
+    let v = ct_verify::btc::verify_recording(
+        rec,
+        trace_tip,
+        &sources,
+        ct_service::now_secs(),
+        &mut progress,
+    )
+    .await;
+    if show {
+        eprintln!();
+    }
+    Ok(v)
+}
+
+/// Check an Ethereum or Tron recording against the second sources for its chain, read live
+/// (never the cache): Tron against the TronGrid node API and Tronscan; Ethereum against a
+/// public node (recent history only).
+pub async fn verify_account(
+    chain: ct_core::Chain,
+    rec: &ct_trace::account::testing::AccountRecording,
+) -> Result<Verification> {
+    use ct_verify::account::{FactSource, eth::EthRpc, tron};
+    let http = ct_providers::default_http_client()?;
+    let sources: Vec<Box<dyn FactSource>> = match chain {
+        ct_core::Chain::Tron => vec![
+            Box::new(tron::TronNode::trongrid(http.clone())),
+            Box::new(tron::Tronscan::mainnet(http)),
+        ],
+        ct_core::Chain::Ethereum => vec![Box::new(EthRpc::publicnode(http))],
+        ct_core::Chain::Bitcoin => {
+            anyhow::bail!("Bitcoin recordings are checked with `btc verify`")
+        }
+    };
+    let refs: Vec<&dyn FactSource> = sources.iter().map(|s| s.as_ref()).collect();
+    let show = std::io::stderr().is_terminal();
+    let mut progress = |p: ct_verify::Progress| {
+        if show {
+            let mut e = std::io::stderr().lock();
+            let _ = write!(e, "\r  verifying {}/{}   ", p.done, p.total);
+            let _ = e.flush();
+        }
+    };
+    let v = ct_verify::account::verify_account_recording(
+        rec,
+        &refs,
+        ct_service::now_secs(),
+        &mut progress,
+    )
+    .await;
+    if show {
+        eprintln!();
+    }
+    Ok(v)
+}
+
+fn tally(out: &mut String, what: &str, t: &Tally) -> Result<()> {
+    if t.checked == 0 {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "  {what:<13} {:>5} checked: {} proved, {} agreed by every source, {} wrong, {} not verified",
+        t.checked, t.proved, t.agreed, t.mismatched, t.unverified
+    )?;
+    Ok(())
+}
+
+pub fn render(v: &Verification) -> Result<String> {
+    let mut out = String::new();
+    writeln!(
+        out,
+        "VERIFICATION: every fact the trace read, checked against the chain"
+    )?;
+    writeln!(
+        out,
+        "  sources       {} (read live, not from the cache){}",
+        v.sources.join(", "),
+        v.trace_tip
+            .map(|t| format!("; trace tip block {t}"))
+            .unwrap_or_default()
+    )?;
+    tally(&mut out, "transactions", &v.transactions)?;
+    tally(&mut out, "spends", &v.spends)?;
+    tally(&mut out, "addresses", &v.addresses)?;
+    for g in &v.gaps {
+        writeln!(out, "  NOT CHECKED {g}")?;
+    }
+    for f in v.findings.iter().take(SHOW_FINDINGS) {
+        let tag = match f.severity {
+            Severity::Mismatch => "WRONG     ",
+            Severity::Unverified => "UNVERIFIED",
+            Severity::Note => "note      ",
+        };
+        writeln!(out, "  {tag} {}: {}", f.subject, f.detail)?;
+    }
+    if v.findings.len() > SHOW_FINDINGS {
+        writeln!(
+            out,
+            "  … and {} more (see --json)",
+            v.findings.len() - SHOW_FINDINGS
+        )?;
+    }
+    let verdict = if v.passed() {
+        "PASSED: no fact the trace read is wrong, and every one was checked".to_string()
+    } else if v.count(Severity::Mismatch) == 0 && v.count(Severity::Unverified) == 0 {
+        format!(
+            "NO WRONG FACT FOUND in what was checked, but {} kind(s) of fact are not checked yet (above)",
+            v.gaps.len()
+        )
+    } else {
+        format!(
+            "FAILED: {} wrong, {} not verified. Do not rely on this trace until they are explained.",
+            v.count(Severity::Mismatch),
+            v.count(Severity::Unverified)
+        )
+    };
+    writeln!(out, "  {verdict}")?;
+    Ok(out)
+}

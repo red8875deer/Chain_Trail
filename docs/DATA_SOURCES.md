@@ -103,6 +103,48 @@ Observed:
 - **Not in the history:** TRC-10 assets (ignored), staking (freeze/unfreeze), voting
   rewards and other balance changes that are not transfers between addresses.
 
+### Verification sources (ADR-0015, checked 2026-11-30)
+
+The fact checker (`crates/ct-verify`) reads the chain itself, live and never through the
+local cache, with its own request and parsing code. For Bitcoin it asks **both**
+mempool.space and blockstream.info:
+
+| Need | Endpoint | How it is used |
+|---|---|---|
+| Raw transaction | `/tx/{txid}/hex` | Proof: its double SHA-256 (witness removed) must be the txid; inputs, outputs, scripts, addresses, fee and size are read from the bytes |
+| Merkle proof | `/tx/{txid}/merkle-proof` | Proof: must lead to the merkle root of the block header |
+| Block header | `/block/{hash}/header` | Proof: 80 bytes whose hash meets their own target (no easier than difficulty 1) |
+| Block at a height | `/block-height/{height}` | Both sources must name the same block |
+| Where a transaction is now | `/tx/{txid}/status` | Only to explain a failed proof |
+| Spend status | `/tx/{txid}/outspends` | Both must agree; a spend whose spending transaction was read is proved from its input |
+| Address counts | `/address/{address}` | Recorded counts may not exceed what both sources report now |
+| Tip | `/blocks/tip/height` | The trace's tip may not be above every source's |
+
+Observed: a 27-transaction trace verifies in about 25 seconds; the five golden recordings
+(148 transactions, 254 spends) in about 8 minutes. A source that serves bytes not hashing to
+the txid is not trusted for them (the other source is used); sources naming different
+blocks, or failing, leave the fact "not verified", never "wrong".
+
+**Ethereum and Tron** cannot be proved this cheaply, so each fact a trace read is checked
+against second sources (`crates/ct-verify/src/account`): a fact is agreed when at least one
+confirms it and none contradicts it; a contradiction with no source agreeing is "wrong";
+sources disagreeing, or none able to answer, is "not verified". Each address history the
+trace read must itself hold every transfer the sources see touching that address, in that
+asset, in the blocks it read (from the address's first movement when the first page was
+read; the last, possibly unfinished block is left out).
+
+| Chain | Source | What it checks | Limits seen 2026-11-30 |
+|---|---|---|---|
+| Tron | api.trongrid.io node API (`/wallet/gettransactionbyid`, `/wallet/gettransactioninfobyid`, `/wallet/getcontract`) | The raw transaction must hash (SHA-256) to its id, so sender, contract and amount are proved; block, time, fee, success, TRC-20 `Transfer` events, internal TRX transfers; contract flag | Full history; a different service from the indexed `/v1` lists the trace reads, same operator |
+| Tron | apilist.tronscanapi.com (`/api/transaction-info`) | Block, time, success, fee (sum of its cost fields), TRX and TRC-20 transfers (not internal) | Full history; another operator's index |
+| Ethereum | ethereum-rpc.publicnode.com (JSON-RPC) | Block, time, position, sender, success, fee (gas × price + blob gas), top-level value, ERC-20 `Transfer` and WETH deposit/withdrawal events; contract flag (`eth_getCode`; EIP-7702 delegated accounts are not contracts) | **Receipts only for about the last week** (null beyond ~7,000 blocks back), blocks only from 15,500,000 (2022), `eth_getLogs` beyond recent blocks refused ("archive requests require a personal token"), no traces: older data is "not verified" (never "wrong": an unknown transaction is wrong only if the node holds the named block and it lacks it); internal transfers are never seen |
+
+Not checked yet on account chains (listed as gaps in every result, so none passes yet):
+activity counts (the busy-wallet check), and transfers of a read history in transactions the
+trace never saw. Ethereum needs a full-history second source: Etherscan with the user's free
+key (passed as a URL parameter, so it is entered in the app, not as a network secret) is the
+planned one.
+
 ### Not supported (yet), and why
 
 - **BNB Smart Chain:** no free address-history source found. Etherscan v2 returns

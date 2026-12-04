@@ -10,6 +10,8 @@ next session can continue without re-deriving context.
 - `docs/TRACING.md` – heuristics and confidence rules (code must follow it)
 - `docs/DATA_SOURCES.md` – free APIs, limits, what is not allowed (no scraping)
 - `docs/decisions/` – ADRs; add a new one for any significant decision
+- `docs/decisions/0015-accuracy-standard.md` – facts verified independently, release gate; no
+  release without it (test builds come from `.github/workflows/test-build.yml` on every push to main)
 
 ## Hard constraints
 - Zero running cost: free data sources only; standalone desktop app; no servers.
@@ -24,6 +26,9 @@ next session can continue without re-deriving context.
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
+- `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
+  proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
+  (`account/`); own request/parsing code, never the cache; tests on saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`
 - `data/labels` – built-in label packs + `SOURCES.md` (generated)
@@ -49,9 +54,13 @@ cargo test --workspace                 # offline
 cargo test --workspace -- --ignored    # live API tests (needs network)
 CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's missing API fixtures once
 cargo run -p ct-cli -- btc address <addr>
-cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward]
+cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
+cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
+cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min)
+CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
-cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison]
+cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
+cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: public node, ~1 week)
 # record an account golden case: … trace … --no-labels --record crates/ct-trace/tests/golden/account/<case>.json
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml

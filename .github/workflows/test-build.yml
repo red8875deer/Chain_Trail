@@ -50,6 +50,16 @@ jobs:
         working-directory: app/src-tauri
         shell: bash
         run: npx --yes @tauri-apps/cli@2.12.6 build
+      # The app records its version in every trace: it must say it is a test build.
+      - name: The build says it is a test build
+        shell: bash
+        run: |
+          bin=app/src-tauri/target/release/chaintrail-app
+          [ -f "$bin" ] || bin="$bin.exe"
+          # app_version() joins the package version and this id when it runs: the id is in
+          # the binary as written.
+          grep -a -q "$CT_BUILD_ID" "$bin" || { echo "::error::$bin does not contain $CT_BUILD_ID"; exit 1; }
+          echo "$bin records its version as <version>+$CT_BUILD_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: chaintrail-test-${{ runner.os }}-${{ env.SHORT_SHA }}

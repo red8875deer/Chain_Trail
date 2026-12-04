@@ -1,0 +1,136 @@
+//! Saved real responses for the verifier's tests, and sources that misbehave on purpose.
+//!
+//! With `CT_RECORD_FIXTURES=1`, a URL (or JSON-RPC request) missing from a set is fetched
+//! live once and saved; run one test at a time then (`-- --test-threads=1`).
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use ct_providers::{HttpClient, ProviderError, Transport};
+
+const NOT_FOUND: &str = "NOT FOUND";
+
+/// Saved responses by URL; with `CT_RECORD_FIXTURES=1`, missing ones are fetched live once.
+pub struct Fixtures {
+    path: PathBuf,
+    saved: Mutex<BTreeMap<String, String>>,
+    live: tokio::sync::OnceCell<HttpClient>,
+}
+
+impl Fixtures {
+    pub fn open(set: &str) -> Arc<Self> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(format!("{set}.json"));
+        let saved = std::fs::read_to_string(&path)
+            .ok()
+            .map(|s| serde_json::from_str(&s).unwrap())
+            .unwrap_or_default();
+        Arc::new(Fixtures {
+            path,
+            saved: Mutex::new(saved),
+            live: tokio::sync::OnceCell::new(),
+        })
+    }
+
+    fn recording() -> bool {
+        std::env::var("CT_RECORD_FIXTURES").is_ok_and(|v| v == "1")
+    }
+}
+
+impl Fixtures {
+    /// The saved answer to `key`, or (recording) the live one, saved.
+    async fn answer(
+        &self,
+        key: &str,
+        live: impl AsyncFnOnce(&HttpClient) -> ct_providers::Result<String>,
+    ) -> ct_providers::Result<String> {
+        let known = self.saved.lock().unwrap().get(key).cloned();
+        let body = match known {
+            Some(b) => b,
+            None if Self::recording() => {
+                let http = self
+                    .live
+                    .get_or_init(|| async { ct_providers::default_http_client().unwrap() })
+                    .await;
+                let body = match live(http).await {
+                    Ok(b) => b,
+                    Err(ProviderError::NotFound(_)) => NOT_FOUND.to_string(),
+                    Err(e) => return Err(e),
+                };
+                // Merge with what other tests saved meanwhile, then write.
+                let mut all: BTreeMap<String, String> = std::fs::read_to_string(&self.path)
+                    .ok()
+                    .map(|s| serde_json::from_str(&s).unwrap())
+                    .unwrap_or_default();
+                all.insert(key.to_string(), body.clone());
+                std::fs::create_dir_all(self.path.parent().unwrap()).unwrap();
+                std::fs::write(&self.path, serde_json::to_string_pretty(&all).unwrap()).unwrap();
+                self.saved
+                    .lock()
+                    .unwrap()
+                    .insert(key.to_string(), body.clone());
+                body
+            }
+            None => panic!("no saved response for {key}: record it (see the file's header)"),
+        };
+        if body == NOT_FOUND {
+            return Err(ProviderError::NotFound(key.to_string()));
+        }
+        Ok(body)
+    }
+}
+
+#[async_trait]
+impl Transport for Fixtures {
+    async fn get_text(&self, source_name: &str, url: &str) -> ct_providers::Result<String> {
+        self.answer(url, async |h: &HttpClient| {
+            h.get_text(source_name, url).await
+        })
+        .await
+    }
+
+    async fn post_json_text(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+    ) -> ct_providers::Result<String> {
+        let key = format!("POST {url} {body}");
+        self.answer(&key, async |h: &HttpClient| {
+            h.post_json_text(source_name, url, body).await
+        })
+        .await
+    }
+}
+
+/// How an altered source changes an answer: (URL, body) to the body it serves.
+pub type Change = Box<dyn Fn(&str, String) -> String + Send + Sync>;
+
+/// A source that answers some URLs differently (a misbehaving or lagging source).
+pub struct Altered {
+    pub inner: Arc<Fixtures>,
+    pub change: Change,
+}
+
+#[async_trait]
+impl Transport for Altered {
+    async fn get_text(&self, source_name: &str, url: &str) -> ct_providers::Result<String> {
+        let body = self.inner.get_text(source_name, url).await?;
+        Ok((self.change)(url, body))
+    }
+
+    async fn post_json_text(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+    ) -> ct_providers::Result<String> {
+        let answer = self.inner.post_json_text(source_name, url, body).await?;
+        Ok((self.change)(&format!("POST {url} {body}"), answer))
+    }
+}

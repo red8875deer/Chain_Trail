@@ -17,6 +17,7 @@ ct-providers = { version = "0.3.0", path = "../ct-providers" }
 ct-service = { version = "0.3.0", path = "../ct-service" }
 ct-store = { version = "0.3.0", path = "../ct-store" }
 ct-trace = { version = "0.3.0", path = "../ct-trace" }
+ct-verify = { version = "0.3.0", path = "../ct-verify" }
 getrandom = "0.4.3"
 serde = "1.0.229"
 serde_json = "1.0.154"
