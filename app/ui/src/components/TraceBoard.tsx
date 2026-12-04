@@ -4,6 +4,8 @@
 // model (lib/model.ts).
 
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { isMock, startTrace } from "../api/client";
+import type { TraceProgress, Verification, VerifyRequest } from "../api/types";
 import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
 import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, leadPath, leadSpine, nodeForLead, routeToNode } from "../lib/graph";
 import { formatInt } from "../lib/format";
@@ -16,6 +18,7 @@ import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
 import { type Saveable, SaveToCase } from "./SaveToCase";
+import { VerifyPanel } from "./VerifyPanel";
 
 /** What the investigator had on screen for a trace, kept in its history entry. */
 export interface ViewState {
@@ -61,6 +64,8 @@ export function TraceBoard(props: {
   header?: ReactNode;
   /** For the PDF report: the saved trace's case title, note and when it was saved. */
   report?: TraceContext;
+  /** A saved trace: verify the facts kept with it in its case (a live trace uses its own). */
+  verifyTarget?: VerifyRequest | null;
 }) {
   const { trace, running } = props;
   // A new trace starts its board afresh (selection, slider, groups), from `restore` if any.
@@ -88,6 +93,7 @@ function Board({
   save,
   header,
   report,
+  verifyTarget,
 }: {
   trace: Trace;
   error: unknown;
@@ -96,6 +102,7 @@ function Board({
   save?: Saveable | null;
   header?: ReactNode;
   report?: TraceContext;
+  verifyTarget?: VerifyRequest | null;
 }) {
   // The case open on this page: its notes on addresses and transactions this trace shows go
   // into the PDF report (and, for a saved trace, the case notes).
@@ -121,6 +128,34 @@ function Board({
   }, []);
   /** Where the last export went ("Saved to …"). */
   const [saved, setSaved] = useState("");
+  // "Verify facts" (ADR-0016): every fact the trace read, checked against independent sources.
+  const target: VerifyRequest | null =
+    verifyTarget ??
+    (trace.source.view.data?.evidence
+      ? { evidence: trace.source.view.data.evidence }
+      : // Demo mode: recorded traces predate kept evidence; the demo answer says nothing was checked.
+        isMock
+        ? { evidence: "demo" }
+        : null);
+  const [verification, setVerification] = useState<Verification | null>(null);
+  const [verifying, setVerifying] = useState<{ progress: TraceProgress | null; stop: () => void } | null>(null);
+  const [verifyError, setVerifyError] = useState<unknown>(null);
+  const verify = () => {
+    if (!target || verifying) return;
+    setVerifyError(null);
+    const run = startTrace("verify_trace", target, (p) => setVerifying((v) => (v ? { ...v, progress: p } : v)));
+    setVerifying({ progress: null, stop: run.stop });
+    run.result.then(
+      (v) => {
+        setVerification(v);
+        setVerifying(null);
+      },
+      (e: unknown) => {
+        setVerifyError(e);
+        setVerifying(null);
+      },
+    );
+  };
   /** The details of the selection take the whole side panel (the list is hidden). */
   const [detailsFull, setDetailsFull] = useState(false);
   const [selectedLead, setSelectedLead] = useState<number | null>(initial.lead);
@@ -459,7 +494,20 @@ function Board({
             it.
           </div>
           <div className="actions">
-            <button type="button" className="btn" onClick={() => exporting(exportJson(trace))}>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={verify}
+              disabled={!target || !!verifying}
+              title={
+                target
+                  ? "Check every fact this trace read (transactions, amounts, addresses, blocks, spends) against independent sources, live"
+                  : "This trace has no record of the facts it read (saved before ChainTrail kept them): run it again to verify it"
+              }
+            >
+              {verification ? "Verify facts again" : "Verify facts"}
+            </button>
+            <button type="button" className="btn" onClick={() => exporting(exportJson(trace, verification))}>
               Save report (JSON)
             </button>
             <button type="button" className="btn" onClick={() => exporting(exportCsv(trace))}>
@@ -477,6 +525,7 @@ function Board({
                       ...report,
                       caseNotes: report?.caseTitle ? caseCtx?.file.notes : undefined,
                       annotations: caseCtx?.file.annotations ?? [],
+                      verification: verification ?? undefined,
                     });
                   })(),
                 )
@@ -502,6 +551,22 @@ function Board({
               {saved}
             </p>
           )}
+          {verifying && (
+            <div className="verify-progress small" role="status">
+              <span>
+                Checking every fact this trace read against independent sources
+                {verifying.progress
+                  ? `: ${formatInt(verifying.progress.txs_examined)} of ${formatInt(verifying.progress.txs_examined + verifying.progress.pending)}`
+                  : "…"}{" "}
+                (Tron and Ethereum take about a second a transaction)
+              </span>
+              <button type="button" className="btn small" onClick={verifying.stop}>
+                Stop
+              </button>
+            </div>
+          )}
+          <ErrorBox error={verifyError} />
+          {verification && !verifying && <VerifyPanel v={verification} />}
         </div>
       </aside>
     </div>

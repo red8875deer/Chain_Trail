@@ -7,7 +7,7 @@
 // on made-up chain data, crates/ct-service/examples/synthetic_ui_fixtures.rs), which cover
 // swaps, Poison and backward cases the recordings do not.
 
-import type { Commands } from "./types";
+import type { Commands, Verification } from "./types";
 import status from "../../fixtures/status.json";
 import resolveAddress from "../../fixtures/resolve_address.json";
 import address from "../../fixtures/btc_address.json";
@@ -49,6 +49,32 @@ const TRON_TXS = new Set([tronTxPayment.hash, ...REAL_TRON_TXS.keys()]);
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Recorded traces, marked as holding their facts so "Verify facts" can be shown in demo mode. */
+function withEvidence(view: unknown): unknown {
+  const v = view as { data?: Record<string, unknown> | null };
+  return v.data ? { ...v, data: { ...v.data, evidence: "demo" } } : view;
+}
+
+/** Demo mode keeps a key only in memory, and never sends it anywhere. */
+let mockKey: string | null = null;
+
+/** A verification in demo mode: no network, so nothing is really checked. */
+function mockVerification(req: { evidence?: string | null; case?: string | null }): Verification {
+  return {
+    chain: "bitcoin",
+    sources: ["demo data (no network: nothing was checked)"],
+    verified_at: Math.floor(Date.now() / 1000),
+    trace_tip: null,
+    transactions: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
+    spends: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
+    addresses: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
+    findings: [],
+    gaps: [
+      `demo mode: the facts of this ${req.case ? "saved " : ""}trace were not checked (open ChainTrail itself to verify them)`,
+    ],
+  };
+}
+
 export async function mockCall<K extends keyof Commands>(
   name: K,
   req: Commands[K][0],
@@ -89,7 +115,7 @@ export async function mockCall<K extends keyof Commands>(
       // Loaded only when asked for.
       const r = req as { chain: string; hash: string; direction: string; rule?: string | null };
       const real = REAL_TRACES[`${r.hash.trim().toLowerCase()}|${r.direction}`];
-      if (real && (r.rule ?? "pro_rata") === "pro_rata") return (await real()).default;
+      if (real && (r.rule ?? "pro_rata") === "pro_rata") return withEvidence((await real()).default);
       const back = r.direction === "backward";
       const file =
         r.chain === "tron"
@@ -101,7 +127,7 @@ export async function mockCall<K extends keyof Commands>(
             : r.rule === "poison"
               ? import("../../fixtures/synthetic-eth_trace_forward_poison.json")
               : import("../../fixtures/synthetic-eth_trace_forward.json");
-      return (await file).default;
+      return withEvidence((await file).default);
     }
     case "btc_address":
       return address;
@@ -117,8 +143,24 @@ export async function mockCall<K extends keyof Commands>(
         "628fb3f0": () => import("../../fixtures/btc_trace_alloutputs.json"),
       };
       const load = big[r.txid.slice(0, 8)];
-      if (load) return (await load()).default;
-      return r.direction === "backward" ? traceBackward : traceForward;
+      if (load) return withEvidence((await load()).default);
+      return withEvidence(r.direction === "backward" ? traceBackward : traceForward);
+    }
+    case "verify_trace":
+      await delay(500);
+      return mockVerification(req as { evidence?: string | null; case?: string | null });
+    case "settings_get":
+      return { etherscan_key_set: mockKey !== null, etherscan_key_end: mockKey?.slice(-4) ?? null };
+    case "settings_set_etherscan_key": {
+      const key = String((req as { key: string }).key).trim();
+      if (key && !/^[0-9A-Za-z]{34}$/.test(key))
+        throw { kind: "invalid_input", message: "That does not look like an Etherscan API key (34 letters and digits)." };
+      mockKey = key || null;
+      return {
+        etherscan_key_set: mockKey !== null,
+        etherscan_key_end: mockKey?.slice(-4) ?? null,
+        ...(mockKey ? { etherscan_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
+      };
     }
     case "label_lookup":
       return labelLookup;

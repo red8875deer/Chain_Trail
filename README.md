@@ -71,7 +71,9 @@ the cache). To trace your own transaction, paste its id in the search box: on Bi
 use *Trace this output* (or trace the whole transaction), on Ethereum and Tron *Where it
 went* or *Where it came from* on the transfer you care about. Click a lead to see its path
 and why ChainTrail believes it; *Save to case…* keeps it with your notes, and the results
-export as PDF, CSV, JSON or PNG.
+export as PDF, CSV, JSON or PNG. *Verify facts* checks every fact the trace read against
+independent sources, live (for Ethereum facts older than about a week, add a free Etherscan
+key under *Settings*).
 
 **Command line.**
 

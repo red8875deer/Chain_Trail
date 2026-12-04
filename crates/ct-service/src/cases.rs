@@ -7,6 +7,8 @@
 //!   transactions. Rewritten atomically; the previous version is kept as `case.json.bak`.
 //! - `traces/<trace id>.json`: one saved trace exactly as the engine produced it (the request,
 //!   the result with its data record, and what was on screen). Written once.
+//! - `traces/<trace id>.evidence.json`: the facts that trace read, for "Verify facts"
+//!   (ADR-0016), when the app still held them when the trace was saved. Written once.
 //!
 //! Every change holds the case's lock file, so two windows (or the app and `chaintrail serve`)
 //! never lose each other's changes. An edit of a note says what text it replaces and is
@@ -160,6 +162,11 @@ pub struct CaseExport {
     pub app_version: String,
     pub case: CaseFile,
     pub traces: Vec<SavedTrace>,
+    /// The facts each saved trace read, by trace id, as the evidence file's text kept
+    /// verbatim (a JSON value would round amounts above 64 bits). Traces saved before they
+    /// were kept have none.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub evidence: std::collections::BTreeMap<String, String>,
 }
 
 /// A case as the list of cases shows it.
@@ -743,6 +750,15 @@ impl CaseStore {
     }
 
     pub fn add_trace(&self, req: CaseAddTraceRequest) -> Result<CaseFile> {
+        self.add_trace_with(req, None)
+    }
+
+    /// Save a trace with the facts it read (an evidence file, [`crate::evidence`]).
+    pub fn add_trace_with(
+        &self,
+        req: CaseAddTraceRequest,
+        evidence: Option<Vec<u8>>,
+    ) -> Result<CaseFile> {
         let title = req
             .title
             .as_deref()
@@ -785,9 +801,25 @@ impl CaseStore {
             let json =
                 serde_json::to_vec(&saved).map_err(|e| ServiceError::internal(e.to_string()))?;
             write_atomic(&dir.join(format!("{id}.json")), json)?;
+            if let Some(e) = &evidence {
+                write_atomic(&dir.join(format!("{id}.evidence.json")), e)?;
+            }
             c.traces.push(entry);
             Ok(())
         })
+    }
+
+    /// The facts a saved trace read, if they were kept with it.
+    pub fn read_evidence(&self, id: &str, trace: &str) -> Result<Option<Vec<u8>>> {
+        let path = self
+            .case_dir(id)?
+            .join("traces")
+            .join(format!("{}.evidence.json", check_trace_id(trace)?));
+        match std::fs::read(&path) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     fn read_trace(&self, id: &str, trace: &str) -> Result<SavedTrace> {
@@ -890,11 +922,9 @@ impl CaseStore {
                     format!("no saved trace {trace}"),
                 ));
             }
-            let path = self
-                .case_dir(&c.id)?
-                .join("traces")
-                .join(format!("{trace}.json"));
-            let _ = std::fs::remove_file(&path);
+            let dir = self.case_dir(&c.id)?.join("traces");
+            let _ = std::fs::remove_file(dir.join(format!("{trace}.json")));
+            let _ = std::fs::remove_file(dir.join(format!("{trace}.evidence.json")));
             Ok(())
         })
     }
@@ -952,6 +982,14 @@ impl CaseStore {
             .iter()
             .map(|t| self.read_trace(id, &t.id))
             .collect::<Result<Vec<_>>>()?;
+        let mut evidence = std::collections::BTreeMap::new();
+        for t in &case.traces {
+            if let Some(b) = self.read_evidence(id, &t.id)?
+                && let Ok(text) = String::from_utf8(b)
+            {
+                evidence.insert(t.id.clone(), text);
+            }
+        }
         Ok(CaseExport {
             format: EXPORT_FORMAT.into(),
             version: FORMAT_VERSION,
@@ -959,6 +997,7 @@ impl CaseStore {
             app_version: crate::app_version(),
             case,
             traces,
+            evidence,
         })
     }
 
@@ -1013,7 +1052,12 @@ impl CaseStore {
                 view_state: check_view_state(saved.view_state.clone())?,
             };
             case.traces.push(e);
-            files.push(file);
+            // Its evidence comes along when it is a well-formed evidence file.
+            let ev = export.evidence.get(&entry.id).and_then(|text| {
+                crate::evidence::Evidence::from_file(text.as_bytes()).ok()?;
+                Some(text.as_bytes().to_vec())
+            });
+            files.push((file, ev));
         }
         for a in &src.annotations {
             case.annotations.push(Annotation {
@@ -1028,10 +1072,13 @@ impl CaseStore {
         let written = (|| -> Result<()> {
             let dir = self.dir.join(&case.id).join("traces");
             std::fs::create_dir_all(&dir)?;
-            for f in &files {
+            for (f, ev) in &files {
                 let json =
                     serde_json::to_vec(f).map_err(|e| ServiceError::internal(e.to_string()))?;
                 write_atomic(&dir.join(format!("{}.json", f.id)), json)?;
+                if let Some(ev) = ev {
+                    write_atomic(&dir.join(format!("{}.evidence.json", f.id)), ev)?;
+                }
             }
             // Last: the case appears in the list only once all its traces are written.
             self.write(&mut case)

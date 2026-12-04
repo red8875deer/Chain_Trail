@@ -7,5 +7,5 @@ pub mod eth;
 pub mod facts;
 pub mod tron;
 
-pub use check::verify_account_recording;
+pub use check::{verify_account_recording, verify_account_recording_stoppable};
 pub use facts::{FactSource, Move, Sees, TxFacts};

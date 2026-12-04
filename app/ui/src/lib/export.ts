@@ -5,7 +5,7 @@
 // seed equivalent and the allocation rule.
 
 import { call, isDesktop } from "../api/client";
-import type { StatusView } from "../api/types";
+import type { StatusView, Verification } from "../api/types";
 import { csvCell, formatShare, formatUnits, formatUtc, plainUnits } from "./format";
 import type { AnyTrace } from "./graph";
 import { categoryName, describeClaim, leadKindName } from "./meaning";
@@ -194,10 +194,11 @@ export function provenance(view: AnyTrace, s: StatusView | null, generated = new
   };
 }
 
-export async function exportJson(view: AnyTrace): Promise<string> {
+export async function exportJson(view: AnyTrace, verification?: Verification | null): Promise<string> {
   const t = toTrace(view);
   const meta = provenance(t, await status());
-  return download(`${baseName(t)}.json`, JSON.stringify({ chaintrail_export: meta, ...t.source.view }, null, 2), "application/json");
+  const body = { chaintrail_export: meta, ...t.source.view, ...(verification ? { verification } : {}) };
+  return download(`${baseName(t)}.json`, JSON.stringify(body, null, 2), "application/json");
 }
 
 /** Sats as a plain BTC number for data tools: no digit grouping, 8 decimals. */

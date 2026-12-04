@@ -1,0 +1,356 @@
+//! "Verify facts" (ADR-0015/0016) and the settings it uses: every fact a trace read, checked
+//! live against independent sources, never through the cache.
+
+use std::sync::atomic::AtomicBool;
+
+use ct_core::Chain;
+use ct_providers::ProviderError;
+use ct_trace::Progress;
+use ct_verify::account::eth::{EthRpc, is_etherscan_key};
+use ct_verify::account::tron::{TronNode, Tronscan};
+use ct_verify::account::{FactSource, verify_account_recording_stoppable};
+use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording_stoppable};
+
+use crate::error::{ErrorKind, Result, ServiceError};
+use crate::evidence::Evidence;
+use crate::views::{SetEtherscanKeyRequest, SettingsView, VerificationView, VerifyRequest};
+use crate::{AppService, now_secs};
+
+/// Shown with Ethereum results when no key is set: why older facts are not verified.
+pub const NO_ETHERSCAN_KEY: &str = "Ethereum facts older than about a week can only be checked with an Etherscan key (free; add it in Settings): the free public node keeps receipts for about a week and sees no internal transfers";
+
+impl AppService {
+    /// Check every fact a trace read against independent sources. Progress counts facts
+    /// checked (`txs_examined`) and left (`pending`); `stop` ends it early (what was not
+    /// checked is then a gap, so it does not pass).
+    pub async fn verify_trace(
+        &self,
+        req: VerifyRequest,
+        progress: &mut (dyn FnMut(Progress) + Send),
+        stop: &AtomicBool,
+    ) -> Result<VerificationView> {
+        let evidence = match (&req.case, &req.trace, &req.evidence) {
+            (Some(case), Some(trace), _) => {
+                let bytes = self.case_store()?.read_evidence(case, trace)?.ok_or_else(|| {
+                    ServiceError::new(
+                        ErrorKind::NotFound,
+                        "This saved trace has no record of the facts it read (it was saved before ChainTrail kept them, or after the app was restarted). Run it again to verify it.",
+                    )
+                })?;
+                std::sync::Arc::new(Evidence::from_file(&bytes).map_err(|e| {
+                    ServiceError::invalid(format!("The record of this trace's facts is damaged: {e}"))
+                })?)
+            }
+            (_, _, Some(id)) => self.evidence.get(id).ok_or_else(|| {
+                ServiceError::new(
+                    ErrorKind::NotFound,
+                    "The facts this trace read are no longer held (the app keeps those of its last 16 traces until it closes; a trace saved in a case keeps them). Run it again to verify it.",
+                )
+            })?,
+            _ => return Err(ServiceError::invalid("say which trace to verify")),
+        };
+        let http = ct_providers::default_http_client()?;
+        let mut on_progress = |p: ct_verify::Progress| {
+            progress(Progress {
+                txs_examined: p.done as u32,
+                pending: p.total.saturating_sub(p.done),
+                leads: 0,
+            })
+        };
+        let verified_at = now_secs();
+        Ok(match evidence.as_ref() {
+            Evidence::Bitcoin { recording } => {
+                let a = EsploraProofs::mempool_space(http.clone());
+                let b = EsploraProofs::blockstream(http);
+                let sources: [&dyn ProofSource; 2] = [&a, &b];
+                verify_recording_stoppable(
+                    recording,
+                    recording.tip_height,
+                    &sources,
+                    verified_at,
+                    &mut on_progress,
+                    stop,
+                )
+                .await
+            }
+            Evidence::Account { recording } => {
+                let chain = recording.chain.unwrap_or(Chain::Ethereum);
+                let key = self.settings.load().etherscan_key;
+                let mut sources: Vec<Box<dyn FactSource>> = Vec::new();
+                match chain {
+                    Chain::Tron => {
+                        sources.push(Box::new(TronNode::trongrid(http.clone())));
+                        sources.push(Box::new(Tronscan::mainnet(http)));
+                    }
+                    Chain::Ethereum => {
+                        if let Some(k) = &key {
+                            sources.push(Box::new(EthRpc::etherscan(k.clone(), http.clone())));
+                        }
+                        sources.push(Box::new(EthRpc::publicnode(http)));
+                    }
+                    Chain::Bitcoin => {
+                        return Err(ServiceError::internal(
+                            "a Bitcoin trace kept as an account trace",
+                        ));
+                    }
+                }
+                let refs: Vec<&dyn FactSource> = sources.iter().map(|s| s.as_ref()).collect();
+                let mut v = verify_account_recording_stoppable(
+                    recording,
+                    &refs,
+                    verified_at,
+                    &mut on_progress,
+                    stop,
+                )
+                .await;
+                if chain == Chain::Ethereum && key.is_none() {
+                    v.gaps.push(NO_ETHERSCAN_KEY.into());
+                }
+                v
+            }
+        })
+    }
+
+    /// The settings, without the key itself.
+    pub fn settings_get(&self) -> SettingsView {
+        let s = self.settings.load();
+        SettingsView {
+            etherscan_key_set: s.etherscan_key.is_some(),
+            etherscan_key_end: s.etherscan_key.as_deref().map(key_end),
+            etherscan_check: None,
+        }
+    }
+
+    /// Save the Etherscan key after Etherscan accepts it (an empty key removes it). A key
+    /// Etherscan refuses is not saved; one that cannot be tried now (no network) is saved
+    /// and the result says so.
+    pub async fn settings_set_etherscan_key(
+        &self,
+        req: SetEtherscanKeyRequest,
+    ) -> Result<SettingsView> {
+        let key = req.key.trim();
+        let mut s = self.settings.load();
+        if key.is_empty() {
+            s.etherscan_key = None;
+            self.settings.save(&s)?;
+            return Ok(self.settings_get());
+        }
+        if !is_etherscan_key(key) {
+            return Err(ServiceError::invalid(
+                "That does not look like an Etherscan API key (34 letters and digits). Copy it from etherscan.io → API Keys.",
+            ));
+        }
+        let http = ct_providers::default_http_client()?;
+        let check = match EthRpc::etherscan(key.to_string(), http).check().await {
+            Ok(block) => format!("Etherscan accepted the key (latest block {block})."),
+            Err(ProviderError::Rejected { body, .. }) => {
+                return Err(ServiceError::invalid(format!(
+                    "Etherscan refused this key: {body}. Nothing was saved."
+                )));
+            }
+            Err(e) => format!("Saved, but the key could not be tried now: {e}"),
+        };
+        s.etherscan_key = Some(key.to_string());
+        self.settings.save(&s)?;
+        let mut v = self.settings_get();
+        v.etherscan_check = Some(check);
+        Ok(v)
+    }
+}
+
+/// The last four characters of a key, as a reminder of which one is saved.
+fn key_end(k: &str) -> String {
+    k.chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ServiceConfig;
+    use crate::cases::{CaseAddTraceRequest, CaseCreateRequest, CaseIdRequest, TraceKind};
+    use crate::views::TraceRequest;
+    use ct_trace::testing::{MemoryBitcoin, addr, tx, txid};
+
+    fn service(dir: &std::path::Path) -> AppService {
+        let t1 = tx(
+            &txid(1),
+            100,
+            &[(&txid(900), 0, &addr(1), 100_010_000)],
+            &[(&addr(2), 100_000_000)],
+        );
+        AppService::with_provider(
+            Box::new(MemoryBitcoin::new([t1])),
+            ServiceConfig {
+                cases: Some(dir.join("cases")),
+                settings: Some(dir.join("settings.json")),
+                no_cache: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+    }
+
+    async fn trace(s: &AppService) -> crate::views::TraceView {
+        s.btc_trace(
+            TraceRequest {
+                txid: txid(1),
+                vout: Some(0),
+                to: None,
+                direction: ct_trace::Direction::Forward,
+                max_hops: None,
+                max_txs: None,
+                min_sats: Some(1),
+                check_addresses: Some(false),
+                share_sats: None,
+                mixed_in: None,
+                continued_from: None,
+                as_of_height: None,
+            },
+            &mut |_| {},
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_trace_keeps_what_it_read_and_a_case_keeps_it_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = service(dir.path());
+        let t = trace(&s).await;
+        let id = t
+            .data
+            .as_ref()
+            .unwrap()
+            .evidence
+            .clone()
+            .expect("evidence id");
+        let Evidence::Bitcoin { recording } = s.evidence.get(&id).unwrap().as_ref().clone() else {
+            panic!("a Bitcoin trace keeps Bitcoin evidence");
+        };
+        assert!(recording.txs.contains_key(&txid(1)));
+        assert_eq!(recording.tip_height, Some(100));
+
+        // Saved into a case: the evidence is written beside it, exported and imported.
+        let case = s
+            .case_create(CaseCreateRequest {
+                title: "Case".into(),
+                notes: None,
+            })
+            .unwrap();
+        let case = s
+            .case_add_trace(CaseAddTraceRequest {
+                id: case.id.clone(),
+                kind: TraceKind::Bitcoin,
+                request: serde_json::json!({"txid": txid(1), "vout": 0, "direction": "forward"}),
+                view: serde_json::to_value(&t).unwrap(),
+                view_state: None,
+                title: None,
+                note: None,
+            })
+            .unwrap();
+        let trace_id = case.traces[0].id.clone();
+        let saved = s
+            .case_store()
+            .unwrap()
+            .read_evidence(&case.id, &trace_id)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            Evidence::from_file(&saved),
+            Ok(Evidence::Bitcoin { .. })
+        ));
+        let export = s
+            .case_export(CaseIdRequest {
+                id: case.id.clone(),
+            })
+            .unwrap();
+        assert!(export.evidence.contains_key(&trace_id));
+        let copy = s
+            .case_import(crate::cases::CaseImportRequest {
+                bundle: serde_json::to_value(&export).unwrap(),
+            })
+            .unwrap();
+        assert!(
+            s.case_store()
+                .unwrap()
+                .read_evidence(&copy.id, &copy.traces[0].id)
+                .unwrap()
+                .is_some()
+        );
+        // Removing the trace removes its evidence.
+        s.case_remove_trace(crate::cases::CaseTraceRequest {
+            id: case.id.clone(),
+            trace: trace_id.clone(),
+        })
+        .unwrap();
+        assert!(
+            s.case_store()
+                .unwrap()
+                .read_evidence(&case.id, &trace_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn verifying_an_unknown_trace_says_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = service(dir.path());
+        let stop = AtomicBool::new(false);
+        let e = s
+            .verify_trace(
+                VerifyRequest {
+                    evidence: Some("e0-0".into()),
+                    ..Default::default()
+                },
+                &mut |_| {},
+                &stop,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotFound);
+        assert!(e.message.contains("Run it again"), "{}", e.message);
+        assert!(
+            s.verify_trace(VerifyRequest::default(), &mut |_| {}, &stop)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_key_is_checked_for_shape_and_never_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = service(dir.path());
+        assert!(!s.settings_get().etherscan_key_set);
+        // Not a key: refused before anything is sent.
+        let e = s
+            .settings_set_etherscan_key(SetEtherscanKeyRequest {
+                key: "not a key".into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidInput);
+        // A saved key shows only its last four characters; an empty one removes it.
+        s.settings
+            .save(&crate::settings::Settings {
+                etherscan_key: Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678".into()),
+            })
+            .unwrap();
+        let v = s.settings_get();
+        assert!(v.etherscan_key_set);
+        assert_eq!(v.etherscan_key_end.as_deref(), Some("5678"));
+        assert!(!serde_json::to_string(&v).unwrap().contains("ABCDEFGH"));
+        let v = s
+            .settings_set_etherscan_key(SetEtherscanKeyRequest { key: " ".into() })
+            .await
+            .unwrap();
+        assert!(!v.etherscan_key_set);
+    }
+}

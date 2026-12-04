@@ -37,7 +37,9 @@ next session can continue without re-deriving context.
   (DEX, bridge, mixer contracts; USDT issuer from the ledger); `tools/label_addresses.py` is
   their shared address checks (EIP-55, Base58Check)
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract; `cases.rs` keeps
-  case files (ADR-0013) in `<app data>/cases`
+  case files (ADR-0013) in `<app data>/cases`; `evidence.rs` keeps what each trace read and `verify.rs`
+  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Etherscan key (`<app data>/settings.json`,
+  never sent to the UI, logs or exports)
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
   `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
   by `crates/ct-service/examples/synthetic_ui_fixtures.rs` until real recordings replace them);
@@ -61,6 +63,7 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|e
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
 cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: public node, ~1 week)
+CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored   # Etherscan live, with a real key
 # record an account golden case: … trace … --no-labels --record crates/ct-trace/tests/golden/account/<case>.json
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml

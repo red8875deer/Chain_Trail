@@ -395,6 +395,49 @@ async fn api(
             }
             Err(e) => Err(e),
         },
+        // Check a trace's facts against independent sources; progress and Stop as a trace.
+        "verify_trace" => match parse(&body) {
+            Ok(r) => {
+                let id = headers
+                    .get(TRACE_ID_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|v| valid_trace_id(v))
+                    .map(str::to_owned);
+                let run = match &id {
+                    Some(id) => {
+                        let mut t = state.traces.lock().unwrap();
+                        match t.get(id) {
+                            Some(r) if r.early.swap(false, Ordering::Relaxed) => r.clone(),
+                            _ => {
+                                let r = Arc::new(TraceRun::new(false));
+                                t.insert(id.clone(), r.clone());
+                                r
+                            }
+                        }
+                    }
+                    None => Arc::new(TraceRun::new(false)),
+                };
+                let _registered = Registration {
+                    traces: &state.traces,
+                    id: id.clone(),
+                    run: run.clone(),
+                };
+                let progress_run = run.clone();
+                s.verify_trace(
+                    r,
+                    &mut move |p| *progress_run.progress.lock().unwrap() = Some(p),
+                    &run.stop,
+                )
+                .await
+                .and_then(json)
+            }
+            Err(e) => Err(e),
+        },
+        "settings_get" => json(s.settings_get()),
+        "settings_set_etherscan_key" => match parse(&body) {
+            Ok(r) => s.settings_set_etherscan_key(r).await.and_then(json),
+            Err(e) => Err(e),
+        },
         "label_lookup" => match parse(&body) {
             Ok(r) => s.label_lookup(r).and_then(json),
             Err(e) => Err(e),

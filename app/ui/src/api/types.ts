@@ -449,6 +449,60 @@ export interface TraceData {
   /** Run as the chain stood at this block: later transactions were ignored (address activity
    * counts and contract checks are still today's). */
   as_of_height?: number | null;
+  /** The facts this trace read are kept under this id for "Verify facts" (ADR-0016). */
+  evidence?: string | null;
+}
+
+// ---- verification (crates/ct-verify, ADR-0015/0016) ------------------------------------
+
+/** Wrong: the data the trace used is not what the chain says. Not verified: no source could
+ * check it, or the sources disagree. Note: changed since, as the chain allows. */
+export type Severity = "mismatch" | "unverified" | "note";
+
+export interface Finding {
+  severity: Severity;
+  /** A transaction, `txid:output`, or an address. */
+  subject: string;
+  detail: string;
+}
+
+export interface Tally {
+  checked: number;
+  /** Proved from the chain's own data (hashes, Merkle proofs, proof of work). */
+  proved: number;
+  /** Confirmed by independent sources agreeing. */
+  agreed: number;
+  mismatched: number;
+  unverified: number;
+}
+
+export interface Verification {
+  chain: Chain;
+  sources: string[];
+  verified_at: number;
+  trace_tip: number | null;
+  transactions: Tally;
+  spends: Tally;
+  addresses: Tally;
+  findings: Finding[];
+  /** Kinds of fact not checked yet: while any is listed, the verification does not pass. */
+  gaps: string[];
+}
+
+/** A trace of this app run (`evidence`), or one saved in a case (`case` + `trace`). */
+export interface VerifyRequest {
+  evidence?: string | null;
+  case?: string | null;
+  trace?: string | null;
+}
+
+/** The settings as the app shows them: never the key itself. */
+export interface SettingsView {
+  etherscan_key_set: boolean;
+  /** Its last four characters. */
+  etherscan_key_end: string | null;
+  /** After a change: what Etherscan said when the key was tried. */
+  etherscan_check?: string;
 }
 
 export interface LabelData {
@@ -509,6 +563,9 @@ export interface Commands {
   case_annotate: [CaseAnnotateRequest, CaseFile];
   case_export: [{ id: string }, CaseExport];
   case_import: [{ bundle: unknown }, CaseFile];
+  verify_trace: [VerifyRequest, Verification];
+  settings_get: [Record<string, never>, SettingsView];
+  settings_set_etherscan_key: [{ key: string }, SettingsView];
 }
 
 // ---- case files (crates/ct-service/src/cases.rs, ADR-0013) ----------------------------
@@ -643,6 +700,8 @@ export interface CaseExport {
   app_version: string;
   case: CaseFile;
   traces: unknown[];
+  /** The facts each saved trace read (evidence files' text, by trace id). */
+  evidence?: Record<string, string>;
 }
 
 // ---- Ethereum and Tron (account chains, ADR-0012) -------------------------------------

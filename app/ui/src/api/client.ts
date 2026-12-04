@@ -101,8 +101,8 @@ export async function call<K extends keyof Commands>(name: K, req: Req<K>): Prom
   }
 }
 
-/** The commands that run a trace (with progress and Stop). */
-export type TraceCommand = "btc_trace" | "account_trace";
+/** The commands that run a trace, or check one (with progress and Stop). */
+export type TraceCommand = "btc_trace" | "account_trace" | "verify_trace";
 
 /** A trace that can report progress and be stopped (it then ends early with what it found). */
 export interface RunningTrace<K extends TraceCommand = "btc_trace"> {

@@ -1,8 +1,13 @@
-//! Ethereum: a JSON-RPC node (a different implementation and operator from the Blockscout
-//! index the trace reads). It sees top-level transfers, token events and fees, not internal
-//! transfers (public nodes do not serve traces). Free public nodes keep only recent history:
-//! a transaction they cannot find is "not available", never "not on the chain", unless the
-//! block the trace names is available and lacks it.
+//! Ethereum: a node's view of each transaction (a different implementation and operator from
+//! the Blockscout index the trace reads), from one of two endpoints:
+//!
+//! - **A public JSON-RPC node** (free, no key): top-level transfers, token events and fees,
+//!   not internal transfers (public nodes do not serve traces). Free public nodes keep only
+//!   recent history: a transaction they cannot find is "not available", never "not on the
+//!   chain", unless the block the trace names is available and lacks it.
+//! - **Etherscan** with the user's free key: the same node answers through its proxy module
+//!   for the whole history, plus internal transfers (`txlistinternal`). The key goes in the
+//!   request URL (Etherscan reads it nowhere else) and is removed from every error message.
 
 use std::sync::Arc;
 
@@ -19,10 +24,23 @@ const DEPOSIT_TOPIC: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c
 const WITHDRAWAL_TOPIC: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
 const ZERO: &str = "0x0000000000000000000000000000000000000000";
 
+/// Etherscan's multichain API (V2) for Ethereum mainnet.
+pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
+
+enum Endpoint {
+    Rpc { url: String },
+    Etherscan { base: String, key: String },
+}
+
 pub struct EthRpc {
     name: String,
-    url: String,
+    endpoint: Endpoint,
     transport: Arc<dyn Transport>,
+}
+
+/// Whether a string looks like an Etherscan API key (34 letters and digits).
+pub fn is_etherscan_key(key: &str) -> bool {
+    key.len() == 34 && key.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 impl EthRpc {
@@ -33,12 +51,12 @@ impl EthRpc {
     ) -> Self {
         EthRpc {
             name: name.into(),
-            url: url.into(),
+            endpoint: Endpoint::Rpc { url: url.into() },
             transport,
         }
     }
 
-    /// ethereum-rpc.publicnode.com: free, no key; history from block 15,500,000 (2022) only.
+    /// ethereum-rpc.publicnode.com: free, no key; receipts for about the last week only.
     pub fn publicnode(http: HttpClient) -> Self {
         Self::new(
             "ethereum-rpc.publicnode.com",
@@ -47,30 +65,176 @@ impl EthRpc {
         )
     }
 
-    fn bad(&self, detail: impl Into<String>) -> ProviderError {
-        ProviderError::BadResponse {
-            source_name: self.name.clone(),
-            detail: detail.into(),
+    /// Etherscan with the user's key: full history and internal transfers.
+    pub fn etherscan_with(
+        base: impl Into<String>,
+        key: impl Into<String>,
+        transport: Arc<dyn Transport>,
+    ) -> Self {
+        EthRpc {
+            name: "api.etherscan.io".into(),
+            endpoint: Endpoint::Etherscan {
+                base: base.into(),
+                key: key.into(),
+            },
+            transport,
         }
     }
 
-    async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        let body =
-            json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
-        let text = self
-            .transport
-            .post_json_text(&self.name, &self.url, &body)
-            .await?;
+    pub fn etherscan(key: impl Into<String>, http: HttpClient) -> Self {
+        Self::etherscan_with(ETHERSCAN_API, key, Arc::new(http))
+    }
+
+    fn bad(&self, detail: impl Into<String>) -> ProviderError {
+        ProviderError::BadResponse {
+            source_name: self.name.clone(),
+            detail: self.redact(&detail.into()),
+        }
+    }
+
+    /// Text with the key (if any) removed.
+    fn redact(&self, text: &str) -> String {
+        match &self.endpoint {
+            Endpoint::Etherscan { key, .. } if !key.is_empty() => {
+                text.replace(key.as_str(), "<key>")
+            }
+            _ => text.to_string(),
+        }
+    }
+
+    /// GET an Etherscan query (key added) and decode its answer; the key never leaves in an
+    /// error.
+    async fn etherscan_get(&self, base: &str, key: &str, query: &str) -> Result<Value> {
+        let url = format!("{base}?chainid=1&{query}&apikey={key}");
+        let text = match self.transport.get_text(&self.name, &url).await {
+            Ok(t) => t,
+            Err(ProviderError::RateLimited(_)) => {
+                return Err(ProviderError::RateLimited(self.name.clone()));
+            }
+            Err(e) => {
+                return Err(ProviderError::Unavailable {
+                    source_name: self.name.clone(),
+                    detail: self.redact(&e.to_string()),
+                });
+            }
+        };
         let v: Value =
-            serde_json::from_str(&text).map_err(|e| self.bad(format!("{method}: {e}")))?;
+            serde_json::from_str(&text).map_err(|e| self.bad(format!("{query}: {e}")))?;
+        if v["status"] == "0" && v["message"] == "NOTOK" {
+            let why = v["result"].as_str().unwrap_or("refused").to_string();
+            let limited = why.to_ascii_lowercase().contains("rate limit");
+            return Err(if limited {
+                ProviderError::RateLimited(self.name.clone())
+            } else {
+                ProviderError::Rejected {
+                    source_name: self.name.clone(),
+                    status: 200,
+                    body: self.redact(&why),
+                }
+            });
+        }
+        Ok(v)
+    }
+
+    /// A JSON-RPC call, to the node or through Etherscan's proxy module.
+    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        let v = match &self.endpoint {
+            Endpoint::Rpc { url } => {
+                let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+                    .to_string();
+                let text = self
+                    .transport
+                    .post_json_text(&self.name, url, &body)
+                    .await?;
+                serde_json::from_str::<Value>(&text)
+                    .map_err(|e| self.bad(format!("{method}: {e}")))?
+            }
+            Endpoint::Etherscan { base, key } => {
+                let p = |i: usize| params[i].as_str().unwrap_or_default().to_string();
+                let query = match method {
+                    "eth_getTransactionByHash" | "eth_getTransactionReceipt" => {
+                        format!("module=proxy&action={method}&txhash={}", p(0))
+                    }
+                    "eth_getBlockByNumber" => {
+                        format!("module=proxy&action={method}&tag={}&boolean=false", p(0))
+                    }
+                    "eth_blockNumber" => format!("module=proxy&action={method}"),
+                    "eth_getCode" => {
+                        format!("module=proxy&action={method}&address={}&tag={}", p(0), p(1))
+                    }
+                    other => {
+                        return Err(ProviderError::Unsupported(format!(
+                            "{}: {other}",
+                            self.name
+                        )));
+                    }
+                };
+                self.etherscan_get(base, key, &query).await?
+            }
+        };
         if let Some(e) = v.get("error") {
             // Pruned or archive-only history is unavailable here, not absent from the chain.
             return Err(ProviderError::Unavailable {
                 source_name: self.name.clone(),
-                detail: format!("{method}: {}", e["message"].as_str().unwrap_or("error")),
+                detail: format!(
+                    "{method}: {}",
+                    self.redact(e["message"].as_str().unwrap_or("error"))
+                ),
             });
         }
         Ok(v["result"].clone())
+    }
+
+    /// The latest block, as a check that the source (and its key) works.
+    pub async fn check(&self) -> Result<u64> {
+        let v = self.call("eth_blockNumber", json!([])).await?;
+        Ok(self.num(&v, "eth_blockNumber")? as u64)
+    }
+
+    /// Internal transfers of a transaction (Etherscan only): `None` from a plain node.
+    async fn internal(&self, hash: &str) -> Result<Option<Vec<Move>>> {
+        let Endpoint::Etherscan { base, key } = &self.endpoint else {
+            return Ok(None);
+        };
+        let v = self
+            .etherscan_get(
+                base,
+                key,
+                &format!("module=account&action=txlistinternal&txhash={hash}"),
+            )
+            .await?;
+        let mut moves = Vec::new();
+        // "No transactions found" comes as status 0 with an empty list.
+        for x in v["result"].as_array().into_iter().flatten() {
+            if x["isError"].as_str() != Some("0") {
+                continue;
+            }
+            let Some(value) = x["value"].as_str().and_then(|s| s.parse::<u128>().ok()) else {
+                return Err(self.bad(format!("{hash}: internal transfer value {}", x["value"])));
+            };
+            if value == 0 {
+                continue;
+            }
+            let from = Self::addr(&x["from"]);
+            let to = Self::addr(&x["to"]).or_else(|| Self::addr(&x["contractAddress"]));
+            if let (Some(from), Some(to)) = (from, to) {
+                moves.push(Move {
+                    kind: TransferKind::Internal,
+                    from,
+                    to,
+                    token: None,
+                    amount: value,
+                    optional: false,
+                });
+            }
+        }
+        if v["status"] != "1" && !moves.is_empty() {
+            return Err(self.bad(format!(
+                "{hash}: internal transfers with status {}",
+                v["status"]
+            )));
+        }
+        Ok(Some(moves))
     }
 
     fn num(&self, v: &Value, what: &str) -> Result<u128> {
@@ -137,7 +301,12 @@ impl FactSource for EthRpc {
             .call("eth_getTransactionReceipt", json!([hash]))
             .await?;
         if r.is_null() {
-            return Err(self.bad(format!("{hash}: no receipt (unconfirmed?)")));
+            return Err(ProviderError::Unavailable {
+                source_name: self.name.clone(),
+                detail: format!(
+                    "{hash}: no receipt here (beyond this node's history, or unconfirmed)"
+                ),
+            });
         }
         let height = self.num(&r["blockNumber"], "blockNumber")? as u64;
         let blk = self
@@ -214,6 +383,13 @@ impl FactSource for EthRpc {
                 }
             }
         }
+        let internal = if success {
+            self.internal(&hash).await?
+        } else {
+            Some(Vec::new())
+        };
+        let sees_internal = internal.is_some();
+        moves.extend(internal.into_iter().flatten());
         Ok(Some(TxFacts {
             block_height: height,
             time: Some(time),
@@ -224,7 +400,7 @@ impl FactSource for EthRpc {
             moves,
             sees: Sees {
                 native: true,
-                internal: false,
+                internal: sees_internal,
                 token: true,
             },
         }))
@@ -236,5 +412,17 @@ impl FactSource for EthRpc {
         // An account delegating to code (EIP-7702) is still a key holder's account.
         let delegated = code.starts_with("0xef0100") && code.len() == 2 + 46;
         Ok(code != "0x" && !delegated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_look_like_etherscan_keys() {
+        assert!(is_etherscan_key("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678"));
+        assert!(!is_etherscan_key("short"));
+        assert!(!is_etherscan_key("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567&"));
     }
 }
