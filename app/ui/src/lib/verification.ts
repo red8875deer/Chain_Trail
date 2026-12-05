@@ -67,6 +67,7 @@ export function tallies(v: Verification): { label: string; text: string }[] {
     { label: "Transactions", t: v.transactions },
     { label: "Spends (where outputs went)", t: v.spends },
     { label: "Addresses (activity, contract or not)", t: v.addresses },
+    { label: "Address histories (none missing)", t: v.histories ?? { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 } },
   ]
     .filter((x) => x.t.checked > 0)
     .map((x) => ({ label: x.label, text: tallyText(x.t) }));

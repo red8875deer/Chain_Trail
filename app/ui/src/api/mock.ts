@@ -68,6 +68,7 @@ function mockVerification(req: { evidence?: string | null; case?: string | null 
     transactions: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
     spends: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
     addresses: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
+    histories: { checked: 0, proved: 0, agreed: 0, mismatched: 0, unverified: 0 },
     findings: [],
     gaps: [
       `demo mode: the facts of this ${req.case ? "saved " : ""}trace were not checked (open ChainTrail itself to verify them)`,

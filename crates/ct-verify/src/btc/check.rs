@@ -611,6 +611,7 @@ pub async fn verify_recording_stoppable(
         transactions: Tally::default(),
         spends: Tally::default(),
         addresses: Tally::default(),
+        histories: Tally::default(),
         findings: Vec::new(),
         gaps: Vec::new(),
     };

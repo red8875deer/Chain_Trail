@@ -12,9 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ct_core::{AccountTx, FeePayment, Transfer, TransferKind};
+use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM};
 use ct_trace::account::testing::AccountRecording;
 
-use super::facts::{FactSource, TxFacts};
+use super::facts::{Activity, FactSource, HistoryFacts, Move, Span, TxFacts};
 use crate::report::{Finding, Progress, Severity, Tally, Verification};
 
 /// What the trace's data says about one transaction.
@@ -77,8 +78,8 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
     // Pages by (address, token): the lowest and highest block they hold, whether the first
     // page (from the address's first movement) was read, and whether the last page was the
     // end. Histories are read oldest first, page after page.
-    type Span = (Option<u64>, Option<u64>, bool, bool);
-    let mut by: BTreeMap<(String, String), Span> = BTreeMap::new();
+    type PageSpan = (Option<u64>, Option<u64>, bool, bool);
+    let mut by: BTreeMap<(String, String), PageSpan> = BTreeMap::new();
     let mut items: HashMap<(String, String), HashMap<MoveKey, usize>> = HashMap::new();
     let mut fees: HashMap<(String, String), HashSet<String>> = HashMap::new();
     for (key, page) in &rec.history {
@@ -389,7 +390,7 @@ pub async fn verify_account_recording_stoppable(
         }
     }
     let histories = histories(rec);
-    let total = claims.len() + rec.accounts.len();
+    let total = claims.len() + rec.accounts.len() + histories.len();
     let mut done = 0;
     let mut out = Verification {
         chain,
@@ -400,11 +401,20 @@ pub async fn verify_account_recording_stoppable(
         spends: Tally::default(),
         addresses: Tally::default(),
         findings: Vec::new(),
-        gaps: vec![
-            "address activity counts (the busy-wallet check) are not cross-checked on account chains yet".into(),
-            "transfers of a read history in transactions the trace never saw are not cross-checked yet".into(),
-        ],
+        histories: Tally::default(),
+        gaps: Vec::new(),
     };
+    // The tip the trace ended at: histories read to their end, and activity counts, are
+    // checked up to it. Without one (older recordings), up to the highest block the
+    // recording holds, and the rest is a gap.
+    let floor = highest_block(rec);
+    let tip = rec.tip_height.unwrap_or(floor);
+    if rec.tip_height.is_none() {
+        out.gaps.push(format!(
+            "this recording has no chain tip: whole histories and activity counts were checked up to block {floor}, the highest it holds, not to the tip the trace ended at"
+        ));
+    }
+    let times = block_times(rec);
     let note = |out: &mut Verification, severity, subject: &str, detail: String| {
         out.findings.push(Finding {
             severity,
@@ -507,6 +517,7 @@ pub async fn verify_account_recording_stoppable(
         progress(Progress { done, total });
     }
 
+    let mut counted_any = false;
     for (address, a) in &rec.accounts {
         if stopped || stop.load(Ordering::Relaxed) {
             stopped = true;
@@ -528,6 +539,23 @@ pub async fn verify_account_recording_stoppable(
             "recorded as {}a contract",
             if a.is_contract { "" } else { "not " }
         );
+        // The busy-wallet band the trace's counts put it in, as every counting source sees it.
+        let bands = activity_bands(address, a, sources, tip).await;
+        if bands.counted {
+            counted_any = true;
+        }
+        if contra.is_empty() && agree > 0 && !bands.problems.is_empty() {
+            out.addresses.unverified += 1;
+            note(
+                &mut out,
+                Severity::Unverified,
+                address,
+                bands.problems.join("; "),
+            );
+            done += 1;
+            progress(Progress { done, total });
+            continue;
+        }
         if !contra.is_empty() && agree == 0 {
             out.addresses.mismatched += 1;
             note(
@@ -558,11 +586,384 @@ pub async fn verify_account_recording_stoppable(
         done += 1;
         progress(Progress { done, total });
     }
+    if !rec.accounts.is_empty() && !counted_any && !stopped {
+        out.gaps.push(no_source_gap(
+            rec,
+            "activity counts (the busy-wallet check)",
+        ));
+    }
+
+    // Every history the trace read, whole, against a second source's list of it.
+    let mut listed_any = false;
+    for h in &histories {
+        if stopped || stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
+        let r = check_history(h, sources, tip, &times).await;
+        if r.listed {
+            listed_any = true;
+            out.histories.checked += 1;
+            match &r.outcome {
+                Some((Severity::Mismatch, d)) => {
+                    out.histories.mismatched += 1;
+                    note(&mut out, Severity::Mismatch, &h.address, d.clone());
+                }
+                Some((s, d)) => {
+                    out.histories.unverified += 1;
+                    note(&mut out, *s, &h.address, d.clone());
+                }
+                None => out.histories.agreed += 1,
+            }
+        }
+        done += 1;
+        progress(Progress { done, total });
+    }
+    if !histories.is_empty() && !listed_any && !stopped {
+        out.gaps.push(no_source_gap(
+            rec,
+            "whole histories (transfers in transactions the trace never saw)",
+        ));
+    }
     out.findings.sort_by_key(|f| f.severity);
     if stopped {
         out.gaps.push(format!(
-            "stopped by the user after {done} of {total} transactions and addresses"
+            "stopped by the user after {done} of {total} transactions, addresses and histories"
         ));
     }
     out
+}
+
+/// A gap for a kind of fact no source here can check, saying what would.
+fn no_source_gap(rec: &AccountRecording, what: &str) -> String {
+    match rec.chain {
+        Some(ct_core::Chain::Ethereum) => format!(
+            "{what}: not checked (needs an Etherscan key: the free public node cannot list or count them)"
+        ),
+        _ => format!("{what}: not checked (no source here can list or count them)"),
+    }
+}
+
+/// The highest block the recording holds (a lower bound of the tip the trace ended at).
+fn highest_block(rec: &AccountRecording) -> u64 {
+    rec.history
+        .values()
+        .flat_map(|p| {
+            p.transfers
+                .iter()
+                .map(|t| t.block_height)
+                .chain(p.fees.iter().map(|f| f.block_height))
+        })
+        .chain(
+            rec.txs
+                .values()
+                .filter_map(|t| t.block.as_ref().map(|b| b.height)),
+        )
+        .max()
+        .unwrap_or(0)
+}
+
+/// Block times the recording knows (for sources that filter by time).
+fn block_times(rec: &AccountRecording) -> HashMap<u64, u64> {
+    let mut m = HashMap::new();
+    for p in rec.history.values() {
+        for t in &p.transfers {
+            m.insert(t.block_height, t.time);
+        }
+        for f in &p.fees {
+            m.insert(f.block_height, f.time);
+        }
+    }
+    for t in rec.txs.values() {
+        if let Some(b) = &t.block {
+            m.insert(b.height, b.time);
+        }
+    }
+    m
+}
+
+/// The busy-wallet band of a count: 0 below Medium, 1 Medium, 2 High
+/// (`ct_heuristics::account::service_from_account`).
+fn band(activity: u64) -> u8 {
+    if activity >= ACCOUNT_SERVICE_HIGH {
+        2
+    } else if activity >= ACCOUNT_SERVICE_MEDIUM {
+        1
+    } else {
+        0
+    }
+}
+
+fn band_name(b: u8) -> &'static str {
+    match b {
+        0 => "under 1,000 movements (not a busy wallet)",
+        1 => "1,000 to 9,999 movements (busy wallet, Medium)",
+        _ => "10,000 movements or more (busy wallet, High)",
+    }
+}
+
+struct Bands {
+    /// At least one source could count.
+    counted: bool,
+    /// Why the band is not confirmed (empty: confirmed by every counting source).
+    problems: Vec<String>,
+}
+
+/// The band a source puts an address in, up to block `tip`.
+async fn source_band(s: &dyn FactSource, address: &str, tip: u64) -> ct_providers::Result<u8> {
+    let at_least = |kind, n| s.activity_at_least(address, kind, n, tip);
+    let tx_m = at_least(Activity::Transactions, ACCOUNT_SERVICE_MEDIUM).await?;
+    let tok_m = at_least(Activity::TokenTransfers, ACCOUNT_SERVICE_MEDIUM).await?;
+    if !tx_m && !tok_m {
+        return Ok(0);
+    }
+    let tx_h = tx_m && at_least(Activity::Transactions, ACCOUNT_SERVICE_HIGH).await?;
+    let tok_h = tok_m && at_least(Activity::TokenTransfers, ACCOUNT_SERVICE_HIGH).await?;
+    Ok(if tx_h || tok_h { 2 } else { 1 })
+}
+
+async fn activity_bands(
+    address: &str,
+    a: &ct_core::AccountSummary,
+    sources: &[&dyn FactSource],
+    tip: u64,
+) -> Bands {
+    let recorded = band(a.tx_count.max(a.token_transfer_count));
+    let mut out = Bands {
+        counted: false,
+        problems: Vec::new(),
+    };
+    for s in sources {
+        match source_band(*s, address, tip).await {
+            Ok(b) if b == recorded => out.counted = true,
+            Ok(b) => {
+                out.counted = true;
+                out.problems.push(format!(
+                    "activity: recorded {} transactions and {} token transfers ({}); {} counts {} up to block {tip}",
+                    a.tx_count,
+                    a.token_transfer_count,
+                    band_name(recorded),
+                    s.name(),
+                    band_name(b)
+                ));
+            }
+            Err(ct_providers::ProviderError::Unsupported(_)) => {}
+            Err(e) => {
+                out.counted = true;
+                out.problems
+                    .push(format!("activity could not be counted: {e}"));
+            }
+        }
+    }
+    out
+}
+
+struct HistoryCheck {
+    /// At least one source could list it.
+    listed: bool,
+    /// `None`: agreed; else the severity and what is wrong or not verified.
+    outcome: Option<(Severity, String)>,
+}
+
+/// Missing movements confirmed one by one in their transaction; past this, the rest are
+/// counted (the history is wrong already).
+const CONFIRM_AT_MOST: usize = 20;
+
+fn move_matches(
+    m: &Move,
+    kind: &TransferKind,
+    from: &str,
+    to: &str,
+    token: Option<&str>,
+    amount: u128,
+) -> bool {
+    m.kind == *kind
+        && m.from == from
+        && m.to == to
+        && m.token.as_deref() == token
+        && m.amount == amount
+}
+
+/// A history the trace read, against each source that lists it: every movement and fee a
+/// source lists in the span must be in the history (each history is replayed on its own).
+/// A movement the history lacks is wrong when a source confirms it in its transaction, not
+/// verified when none can.
+async fn check_history(
+    h: &History,
+    sources: &[&dyn FactSource],
+    tip: u64,
+    times: &HashMap<u64, u64>,
+) -> HistoryCheck {
+    let to_block = h.last.unwrap_or(tip);
+    let asset = h.token.clone().unwrap_or_else(|| "the native coin".into());
+    if to_block < h.first {
+        return HistoryCheck {
+            listed: true,
+            outcome: None,
+        };
+    }
+    let span = Span {
+        from_block: h.first,
+        to_block,
+        from_time: if h.first == 0 {
+            Some(0)
+        } else {
+            times.get(&h.first).copied()
+        },
+        to_time: times.get(&to_block).copied(),
+    };
+    let mut listed = false;
+    let mut unavailable = Vec::new();
+    for s in sources {
+        let facts: HistoryFacts = match s.history(&h.address, h.token.as_deref(), span).await {
+            Ok(f) => f,
+            Err(ct_providers::ProviderError::Unsupported(_)) => continue,
+            Err(e) => {
+                listed = true;
+                unavailable.push(e.to_string());
+                continue;
+            }
+        };
+        listed = true;
+        // What the source lists that the history lacks.
+        let mut need: BTreeMap<MoveKey, (usize, u64)> = BTreeMap::new();
+        for l in facts
+            .moves
+            .iter()
+            .filter(|l| !l.m.optional && l.m.amount > 0)
+        {
+            if !facts.sees.kind(&l.m.kind) {
+                continue;
+            }
+            let key = (
+                l.tx_hash.clone(),
+                kind_name(&l.m.kind),
+                l.m.from.clone(),
+                l.m.to.clone(),
+                l.m.token.clone(),
+                l.m.amount,
+            );
+            let e = need.entry(key).or_insert((0, l.block));
+            e.0 += 1;
+        }
+        let missing: Vec<(MoveKey, u64)> = need
+            .into_iter()
+            .filter(|(k, (n, _))| h.items.get(k).copied().unwrap_or(0) < *n)
+            .map(|(k, (_, b))| (k, b))
+            .collect();
+        let missing_fees: Vec<_> = if facts.sees_fees && h.token.is_none() {
+            facts
+                .fees
+                .iter()
+                .filter(|f| f.amount > 0 && !h.fees.contains(&f.tx_hash))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if missing.is_empty() && missing_fees.is_empty() {
+            continue;
+        }
+        // Confirm each in its transaction, with every source.
+        let mut confirmed = Vec::new();
+        let mut unconfirmed = Vec::new();
+        for (k, block) in missing.iter().take(CONFIRM_AT_MOST) {
+            let kind = match k.1 {
+                "native" => TransferKind::Native,
+                "internal" => TransferKind::Internal,
+                _ => TransferKind::Token,
+            };
+            let text = format!(
+                "{} in {} (block {block})",
+                describe(&kind, &k.2, &k.3, k.4.as_deref(), k.5),
+                k.0
+            );
+            let mut seen_by = None;
+            for t in sources {
+                if let Ok(Some(f)) = t.tx(&k.0, Some(*block)).await
+                    && f.moves
+                        .iter()
+                        .any(|m| move_matches(m, &kind, &k.2, &k.3, k.4.as_deref(), k.5))
+                {
+                    seen_by = Some(t.name().to_string());
+                    break;
+                }
+            }
+            match seen_by {
+                Some(by) => confirmed.push(format!("{text}, confirmed in the transaction by {by}")),
+                None => unconfirmed.push(text),
+            }
+        }
+        for f in missing_fees.iter().take(CONFIRM_AT_MOST) {
+            let text = format!(
+                "its fee of {} in {} (block {})",
+                f.amount, f.tx_hash, f.block
+            );
+            let mut seen_by = None;
+            for t in sources {
+                if let Ok(Some(x)) = t.tx(&f.tx_hash, Some(f.block)).await
+                    && x.from.as_deref() == Some(h.address.as_str())
+                    && x.fee == Some(f.amount)
+                {
+                    seen_by = Some(t.name().to_string());
+                    break;
+                }
+            }
+            match seen_by {
+                Some(by) => confirmed.push(format!("{text}, confirmed in the transaction by {by}")),
+                None => unconfirmed.push(text),
+            }
+        }
+        let more = (missing.len() + missing_fees.len())
+            .saturating_sub(confirmed.len() + unconfirmed.len());
+        let tail = if more > 0 {
+            format!("; and {more} more listed by {}", s.name())
+        } else {
+            String::new()
+        };
+        return HistoryCheck {
+            listed,
+            outcome: Some(if !confirmed.is_empty() {
+                (
+                    Severity::Mismatch,
+                    format!(
+                        "its history of {asset} read by the trace (blocks {} to {to_block}) lacks: {}{}{tail}",
+                        h.first,
+                        confirmed.join("; "),
+                        if unconfirmed.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "; also listed by {} but not confirmed: {}",
+                                s.name(),
+                                unconfirmed.join("; ")
+                            )
+                        }
+                    ),
+                )
+            } else {
+                (
+                    Severity::Unverified,
+                    format!(
+                        "{} lists movements its history of {asset} read by the trace lacks, which no source confirms in their transactions: {}{tail}",
+                        s.name(),
+                        unconfirmed.join("; ")
+                    ),
+                )
+            }),
+        };
+    }
+    HistoryCheck {
+        listed,
+        outcome: if !unavailable.is_empty() && listed {
+            Some((
+                Severity::Unverified,
+                format!(
+                    "its history of {asset} could not be listed: {}",
+                    unavailable.join("; ")
+                ),
+            ))
+        } else {
+            None
+        },
+    }
 }

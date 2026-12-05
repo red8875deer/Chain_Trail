@@ -658,14 +658,16 @@ impl AppService {
         let report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::account::graph::build(&report);
         let generated_at = now_secs();
-        let evidence = self.evidence.put(evidence::Evidence::Account {
-            recording: recorder.into_recording(),
-        });
+        let tip_height = provider.tip_height().await.ok();
+        let mut recording = recorder.into_recording();
+        // Histories read to their end hold every movement up to this block.
+        recording.tip_height = req.as_of_height.or(tip_height);
+        let evidence = self.evidence.put(evidence::Evidence::Account { recording });
         let data = TraceData {
             app_version: app_version(),
             chain,
             source: provider.name().to_string(),
-            tip_height: provider.tip_height().await.ok(),
+            tip_height,
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
             as_of_height: req.as_of_height,

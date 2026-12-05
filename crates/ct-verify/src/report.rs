@@ -47,6 +47,9 @@ pub struct Verification {
     pub transactions: Tally,
     pub spends: Tally,
     pub addresses: Tally,
+    /// Address histories the trace read, each checked whole against a second source's list.
+    #[serde(default)]
+    pub histories: Tally,
     pub findings: Vec<Finding>,
     /// Kinds of fact this verification cannot check yet: until there are none, it has not
     /// shown that every fact is right.
