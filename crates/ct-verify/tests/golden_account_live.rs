@@ -1,9 +1,9 @@
 //! Accuracy gate (ADR-0015) for the Ethereum and Tron golden recordings, checked live.
 //! Needs the network: `cargo test -p ct-verify --test golden_account_live -- --ignored`.
 //!
-//! Tron: nothing wrong and nothing left unverified. Ethereum: nothing wrong; its facts stay
-//! "not verified" until a full-history second source is configured (the free public node
-//! keeps receipts for about a week), so the gate cannot pass for Ethereum yet.
+//! Tron: nothing wrong and nothing left unverified. Ethereum: nothing wrong; with
+//! `CT_ETHERSCAN_KEY` set (full history) nothing left unverified either, without it its old
+//! facts stay "not verified" (the free public node keeps receipts for about a week).
 
 use std::path::PathBuf;
 
@@ -20,6 +20,10 @@ async fn account_golden_recordings_have_no_wrong_facts() {
     let http = ct_providers::default_http_client().unwrap();
     let node = TronNode::trongrid(http.clone());
     let scan = Tronscan::mainnet(http.clone());
+    let key = std::env::var("CT_ETHERSCAN_KEY")
+        .ok()
+        .filter(|k| !k.is_empty());
+    let etherscan = key.map(|k| EthRpc::etherscan(k, http.clone()));
     let eth = EthRpc::publicnode(http);
     let mut failures = Vec::new();
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
@@ -33,10 +37,15 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         let rec: AccountRecording =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let tron = rec.chain == Some(ct_core::Chain::Tron);
-        let sources: Vec<&dyn FactSource> = if tron { vec![&node, &scan] } else { vec![&eth] };
+        let sources: Vec<&dyn FactSource> = match (&etherscan, tron) {
+            (_, true) => vec![&node, &scan],
+            (Some(es), false) => vec![es, &eth],
+            (None, false) => vec![&eth],
+        };
+        let strict = tron || etherscan.is_some();
         let v = verify_account_recording(&rec, &sources, 0, &mut |_| {}).await;
         let bad = v.count(Severity::Mismatch)
-            + if tron {
+            + if strict {
                 v.count(Severity::Unverified)
             } else {
                 0

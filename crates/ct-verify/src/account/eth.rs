@@ -26,6 +26,9 @@ const ZERO: &str = "0x0000000000000000000000000000000000000000";
 
 /// Etherscan's multichain API (V2) for Ethereum mainnet.
 pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
+/// Retries after Etherscan's "rate limit reached" (a daily limit is not waited out: the
+/// last retry waits about 10 s).
+const ETHERSCAN_RETRIES: u32 = 5;
 
 enum Endpoint {
     Rpc { url: String },
@@ -103,37 +106,46 @@ impl EthRpc {
     }
 
     /// GET an Etherscan query (key added) and decode its answer; the key never leaves in an
-    /// error.
+    /// error. Etherscan says "rate limit reached" in an ordinary answer (HTTP 200), so that
+    /// is waited out and retried here.
     async fn etherscan_get(&self, base: &str, key: &str, query: &str) -> Result<Value> {
         let url = format!("{base}?chainid=1&{query}&apikey={key}");
-        let text = match self.transport.get_text(&self.name, &url).await {
-            Ok(t) => t,
-            Err(ProviderError::RateLimited(_)) => {
-                return Err(ProviderError::RateLimited(self.name.clone()));
-            }
-            Err(e) => {
-                return Err(ProviderError::Unavailable {
-                    source_name: self.name.clone(),
-                    detail: self.redact(&e.to_string()),
-                });
-            }
-        };
-        let v: Value =
-            serde_json::from_str(&text).map_err(|e| self.bad(format!("{query}: {e}")))?;
-        if v["status"] == "0" && v["message"] == "NOTOK" {
-            let why = v["result"].as_str().unwrap_or("refused").to_string();
-            let limited = why.to_ascii_lowercase().contains("rate limit");
-            return Err(if limited {
-                ProviderError::RateLimited(self.name.clone())
-            } else {
-                ProviderError::Rejected {
+        let mut wait = std::time::Duration::from_millis(1100);
+        let mut attempt = 0;
+        loop {
+            let text = match self.transport.get_text(&self.name, &url).await {
+                Ok(t) => t,
+                Err(ProviderError::RateLimited(_)) => {
+                    return Err(ProviderError::RateLimited(self.name.clone()));
+                }
+                Err(e) => {
+                    return Err(ProviderError::Unavailable {
+                        source_name: self.name.clone(),
+                        detail: self.redact(&e.to_string()),
+                    });
+                }
+            };
+            let v: Value =
+                serde_json::from_str(&text).map_err(|e| self.bad(format!("{query}: {e}")))?;
+            if v["status"] == "0" && v["message"] == "NOTOK" {
+                let why = v["result"].as_str().unwrap_or("refused").to_string();
+                if why.to_ascii_lowercase().contains("rate limit") {
+                    if attempt < ETHERSCAN_RETRIES {
+                        attempt += 1;
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(std::time::Duration::from_secs(10));
+                        continue;
+                    }
+                    return Err(ProviderError::RateLimited(self.name.clone()));
+                }
+                return Err(ProviderError::Rejected {
                     source_name: self.name.clone(),
                     status: 200,
                     body: self.redact(&why),
-                }
-            });
+                });
+            }
+            return Ok(v);
         }
-        Ok(v)
     }
 
     /// A JSON-RPC call, to the node or through Etherscan's proxy module.

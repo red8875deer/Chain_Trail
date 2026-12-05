@@ -152,9 +152,9 @@ Dates are not committed; quality is.
 - [x] Ethereum full-history second source: Etherscan with the user's free key (Settings page; tried before
       it is kept; never shown, logged or exported), its proxy for the whole history plus internal transfers;
       the free public node second (receipts for about a week only)
-- [ ] Etherscan checked live with a real key (`CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test
-      etherscan_verify -- --ignored`): its success answers are tested on the node's real answers in
-      Etherscan's documented format until then
+- [x] Etherscan checked live with a real key: both 2019 Ethereum golden cases agree in full (Exchange 10:
+      117 transactions, 6 addresses), in the app too; real answers saved as fixtures (filed without the key);
+      a free key allows 3 calls a second (paced at 400 ms, rate-limit answers retried)
 - [ ] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
       never saw)
 - [x] Verification in the app (ADR-0016): every trace keeps what it read; "Verify facts" with progress and
