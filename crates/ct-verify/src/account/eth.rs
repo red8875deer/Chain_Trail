@@ -35,9 +35,9 @@ const ZERO: &str = "0x0000000000000000000000000000000000000000";
 pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
 /// eth.blockscout.com's Etherscan-compatible API (no key).
 pub const BLOCKSCOUT_LISTS: &str = "https://eth.blockscout.com/api";
-/// Blockscout has processed internal transfers from this block on (it refuses ranges that
-/// reach earlier: "not yet been processed", checked 2026-12-05; ct-providers'
-/// `EARLY_GAPS_END` for the trace's reader).
+/// Blockscout has processed internal transfers from this block on, except single blocks (it
+/// refuses ranges that reach unprocessed blocks: "not yet been processed", checked
+/// 2026-12-05; ct-providers' `EARLY_GAPS_END` for the trace's reader).
 const BLOCKSCOUT_EARLY_END: u64 = 4_000_000;
 /// Retries after Etherscan's "rate limit reached" (a daily limit is not waited out: the
 /// last retry waits about 10 s).
@@ -770,8 +770,8 @@ impl FactSource for EthRpc {
                     .filter_map(|r| self.row_block(r, "txlist").ok())
                     .min();
                 match first {
-                    Some(f) if f >= BLOCKSCOUT_EARLY_END => {
-                        self.list(
+                    Some(f) if f >= BLOCKSCOUT_EARLY_END => match self
+                        .list(
                             base,
                             key,
                             "txlistinternal",
@@ -780,8 +780,21 @@ impl FactSource for EthRpc {
                             from.max(BLOCKSCOUT_EARLY_END),
                             to,
                         )
-                        .await?
-                    }
+                        .await
+                    {
+                        // Single later blocks can be unprocessed too (block 23,397,594,
+                        // September 2025, still was in December 2026).
+                        Err(e) if e.to_string().contains("not yet been processed") => {
+                            return Err(ProviderError::Unsupported(format!(
+                                "{}: some internal transfers in blocks {}-{to} are not \
+                                 processed yet, so the native history of {address} cannot \
+                                 be listed whole",
+                                self.name,
+                                from.max(BLOCKSCOUT_EARLY_END)
+                            )));
+                        }
+                        r => r?,
+                    },
                     _ => {
                         return Err(ProviderError::Unsupported(format!(
                             "{}: internal transfers of blocks before {BLOCKSCOUT_EARLY_END} \

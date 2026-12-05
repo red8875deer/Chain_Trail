@@ -475,3 +475,75 @@ async fn blockscout_lists_give_transfers_only_and_lack_what_its_index_lacks() {
         Err(ProviderError::Unsupported(_))
     ));
 }
+
+/// Blockscout's lists with unprocessed internal transfers, as it answers (December 2026):
+/// blocks before 4,000,000 and the single block 23,397,594. A range reaching one is
+/// refused with status "2"; `first` is the address's only transaction.
+struct Unprocessed {
+    first: u64,
+}
+
+#[async_trait]
+impl Transport for Unprocessed {
+    async fn get_text(&self, _: &str, url: &str) -> ct_providers::Result<String> {
+        let q: BTreeMap<&str, &str> = url
+            .split_once('?')
+            .unwrap()
+            .1
+            .split('&')
+            .filter_map(|p| p.split_once('='))
+            .collect();
+        let n = |k: &str| q[k].parse::<u64>().unwrap();
+        let (start, end) = (n("startblock"), n("endblock"));
+        // One row at most: only the first page holds it.
+        let first_page = n("page") == 1;
+        let none = json!({"status": "0", "message": "No transactions found", "result": []});
+        Ok(match q["action"] {
+            "txlist" if first_page && (start..=end).contains(&self.first) => json!({"status": "1",
+                "message": "OK", "result": [{"blockNumber": self.first.to_string(),
+                "hash": format!("0x{:064x}", 1), "from": B, "to": A, "value": "1",
+                "isError": "0", "gasUsed": "21000", "gasPrice": "1"}]}),
+            "txlistinternal" if start < 4_000_000 || (start..=end).contains(&23_397_594) => {
+                json!({"status": "2", "message":
+                    "Some internal transactions within this block range have not yet been processed",
+                    "result": []})
+            }
+            _ => none,
+        }
+        .to_string())
+    }
+}
+
+#[tokio::test]
+async fn a_native_history_over_unprocessed_blocks_is_not_checked() {
+    let bs = |first| {
+        EthRpc::blockscout_lists_with(
+            "https://eth.blockscout.com/api",
+            Arc::new(Unprocessed { first }),
+        )
+    };
+    // Active only after block 4,000,000 and before the unprocessed block: listed.
+    let h = bs(5_000_000)
+        .history(A, None, span(20_000_000))
+        .await
+        .unwrap();
+    assert_eq!(h.moves.len(), 1);
+    // Active in 2015-2017, or over a later unprocessed block: cannot be listed whole (a gap
+    // in the result, never an error or a partial list).
+    for (first, to) in [(2_000_000, 20_000_000), (5_000_000, 26_000_000)] {
+        assert!(
+            matches!(
+                bs(first).history(A, None, span(to)).await,
+                Err(ProviderError::Unsupported(_))
+            ),
+            "{first}-{to}"
+        );
+    }
+    // Token histories have no internal transfers: unaffected.
+    assert!(
+        bs(5_000_000)
+            .history(A, Some(TOKEN), span(26_000_000))
+            .await
+            .is_ok()
+    );
+}

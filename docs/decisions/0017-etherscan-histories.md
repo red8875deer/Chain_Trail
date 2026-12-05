@@ -46,9 +46,9 @@ a key is saved.
    from; "Verify facts" checks a history against other sources only. For Etherscan-read
    histories the second index is Blockscout's Etherscan-compatible API, transfers only (its
    fees are the ones found wrong): a transfer Blockscout lacks goes unchecked there, never
-   reported. Blockscout has not processed the internal transfers of 2015-2017 blocks, so a
-   native history of an address active then cannot be listed by it, and is reported as not
-   checked. Any history no other source can list is a gap in the result, even when other
+   reported. Blockscout has not processed the internal transfers of 2015-2017 blocks, nor of
+   single later blocks (block 23,397,594, September 2025, still unprocessed in December 2026),
+   so a native history reaching one cannot be listed by it, and is reported as not checked. Any history no other source can list is a gap in the result, even when other
    histories were checked.
 
 ## Consequences

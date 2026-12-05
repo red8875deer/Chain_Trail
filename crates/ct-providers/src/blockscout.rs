@@ -29,8 +29,9 @@
 //! - Blockscout fetches internal transactions after the blocks and still lacks them for
 //!   many blocks below [`EARLY_GAPS_END`] (2015-2017): a native history page covering those
 //!   blocks is checked (Etherscan-compatible status `"2"`) and refused as unavailable when
-//!   they are missing. Later blocks are fetched within minutes (single blocks can stay
-//!   unfetched for longer; such a gap is not detected).
+//!   they are missing. Later blocks are fetched within minutes, but single blocks can stay
+//!   unfetched for long (block 23,397,594 of September 2025 still was in December 2026,
+//!   DATA_SOURCES.md); such a gap is not detected.
 //! - A transaction with an impossible gas use (below 21,000; Blockscout reports 0 for some
 //!   2020 transactions) has an unknown fee: a page or transaction that needs that fee is
 //!   refused as a bad response rather than giving a wrong balance.
