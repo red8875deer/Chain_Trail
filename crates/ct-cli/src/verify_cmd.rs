@@ -133,6 +133,7 @@ pub fn render(v: &Verification) -> Result<String> {
     tally(&mut out, "transactions", &v.transactions)?;
     tally(&mut out, "spends", &v.spends)?;
     tally(&mut out, "addresses", &v.addresses)?;
+    tally(&mut out, "histories", &v.histories)?;
     for g in &v.gaps {
         writeln!(out, "  NOT CHECKED {g}")?;
     }
