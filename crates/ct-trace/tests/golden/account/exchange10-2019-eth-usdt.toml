@@ -35,19 +35,6 @@ address = "0x742b115424ccda93d9228ca9aa56ec2442b94ca9"
 min_units = "194491330000"
 why = "¶59: then the stolen USDT was sent to Defendant Property 171"
 
-# A defect in the trace's source, not in ChainTrail: found by "Verify facts" (whole-history
-# check against Etherscan, 2026-12-05). eth.blockscout.com returns no logs and no token
-# transfers for these four transactions, while the node's receipt (eth_getTransactionReceipt)
-# holds a successful USDT Transfer in each. So the trace's USDT history of 0xdc58… (a
-# counterparty after DP171, not on the path the complaint describes) lacks them. The live gate
-# expects exactly these as "wrong": any other wrong fact still fails it, and so does one of
-# these disappearing (the source fixed, or the check broken).
-[[known_source_defect]]
-subject = "0xdc58acf135dd118449e638412c7618253debf324"
-source = "eth.blockscout.com"
-txs = [
-  "0xc279e85196e741ca34032ce4f23473def7d3ddec3b30f24ca0b055a418337668",
-  "0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793",
-  "0x71f33035f2b6044d45858ab830622799aaf40d39befc2343627b65324b091a5e",
-  "0x4f8654531266d710ccf870b05b38b17205cd7a9b8c9ff53da87c7e50a429d1f4",
-]
+# Recorded 2026-12-05 with an Etherscan key: histories from api.etherscan.io (ADR-0017). The first
+# recording (histories from eth.blockscout.com) lacked four USDT transfers of 0xdc58… whose logs
+# Blockscout does not have (DATA_SOURCES.md, "Found by these checks"); this one holds them.
