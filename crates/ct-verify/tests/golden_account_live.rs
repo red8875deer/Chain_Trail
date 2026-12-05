@@ -4,14 +4,44 @@
 //! Tron: nothing wrong and nothing left unverified. Ethereum: nothing wrong; with
 //! `CT_ETHERSCAN_KEY` set (full history) nothing left unverified either, without it its old
 //! facts stay "not verified" (the free public node keeps receipts for about a week).
+//!
+//! A case's `[[known_source_defect]]` names transfers the trace's own source is known to lack
+//! (each documented in the case file): the history finding for that subject must name exactly
+//! those transactions, so a new wrong fact or a defect that disappears still fails the gate.
 
 use std::path::PathBuf;
 
 use ct_trace::account::testing::AccountRecording;
-use ct_verify::Severity;
 use ct_verify::account::eth::EthRpc;
 use ct_verify::account::tron::{TronNode, Tronscan};
 use ct_verify::account::{FactSource, verify_account_recording};
+use ct_verify::{Finding, Severity};
+
+#[derive(serde::Deserialize, Default)]
+struct CaseFile {
+    #[serde(default)]
+    known_source_defect: Vec<KnownDefect>,
+}
+
+#[derive(serde::Deserialize)]
+struct KnownDefect {
+    subject: String,
+    txs: Vec<String>,
+}
+
+/// The finding is the documented defect: same subject, every listed transaction named, and
+/// no other transaction named.
+fn is_known(f: &Finding, defects: &[KnownDefect]) -> bool {
+    defects.iter().any(|d| {
+        let named = f.detail.matches(" in 0x").count();
+        f.severity == Severity::Mismatch
+            && f.subject == d.subject
+            && named == d.txs.len()
+            && d.txs
+                .iter()
+                .all(|t| f.detail.contains(&format!(" in {t} ")))
+    })
+}
 
 #[tokio::test]
 #[ignore = "live: checks the Ethereum and Tron golden recordings against second sources"]
@@ -43,8 +73,23 @@ async fn account_golden_recordings_have_no_wrong_facts() {
             (None, false) => vec![&eth],
         };
         let strict = tron || etherscan.is_some();
+        let case: CaseFile = std::fs::read_to_string(path.with_extension("toml"))
+            .map(|t| toml::from_str(&t).unwrap())
+            .unwrap_or_default();
         let v = verify_account_recording(&rec, &sources, 0, &mut |_| {}).await;
-        let bad = v.count(Severity::Mismatch)
+        let known = v
+            .findings
+            .iter()
+            .filter(|f| is_known(f, &case.known_source_defect))
+            .count();
+        if known != case.known_source_defect.len() {
+            failures.push(format!(
+                "{}: {} documented source defect(s), {known} found as documented",
+                path.display(),
+                case.known_source_defect.len()
+            ));
+        }
+        let bad = v.count(Severity::Mismatch) - known
             + if strict {
                 v.count(Severity::Unverified)
             } else {
@@ -54,7 +99,7 @@ async fn account_golden_recordings_have_no_wrong_facts() {
             let shown: Vec<_> = v
                 .findings
                 .iter()
-                .filter(|f| f.severity != Severity::Note)
+                .filter(|f| f.severity != Severity::Note && !is_known(f, &case.known_source_defect))
                 .take(20)
                 .collect();
             failures.push(format!("{}: {shown:#?}", path.display()));
