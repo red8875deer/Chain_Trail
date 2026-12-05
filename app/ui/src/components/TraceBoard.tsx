@@ -558,7 +558,7 @@ function Board({
                 {verifying.progress
                   ? `: ${formatInt(verifying.progress.txs_examined)} of ${formatInt(verifying.progress.txs_examined + verifying.progress.pending)}`
                   : "…"}{" "}
-                (Tron and Ethereum take about a second a transaction)
+                (Tron and Ethereum take one to three seconds a transaction)
               </span>
               <button type="button" className="btn small" onClick={verifying.stop}>
                 Stop

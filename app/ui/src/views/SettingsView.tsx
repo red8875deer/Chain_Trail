@@ -121,7 +121,8 @@ export function SettingsView() {
             The key stays on this computer (a settings file in your ChainTrail data folder, readable by your account
             only). It is sent only to api.etherscan.io, inside the requests that check Ethereum facts, which is how
             Etherscan reads keys. It is never shown again, and never goes into reports, exports or logs. Etherscan's
-            free plan allows 5 requests a second and 100,000 a day: plenty for verifying traces.
+            free plan allows 3 requests a second and 100,000 a day: plenty for verifying traces (ChainTrail keeps
+            under that).
           </p>
         </section>
       </div>

@@ -54,7 +54,16 @@ pub async fn verify_account(
             Box::new(tron::TronNode::trongrid(http.clone())),
             Box::new(tron::Tronscan::mainnet(http)),
         ],
-        ct_core::Chain::Ethereum => vec![Box::new(EthRpc::publicnode(http))],
+        // Etherscan first when a key is set (the app's Settings, or CT_ETHERSCAN_KEY): it holds
+        // the whole history; the free public node only the last week or so.
+        ct_core::Chain::Ethereum => {
+            let mut v: Vec<Box<dyn FactSource>> = Vec::new();
+            if let Some(key) = etherscan_key() {
+                v.push(Box::new(EthRpc::etherscan(key, http.clone())));
+            }
+            v.push(Box::new(EthRpc::publicnode(http)));
+            v
+        }
         ct_core::Chain::Bitcoin => {
             anyhow::bail!("Bitcoin recordings are checked with `btc verify`")
         }
@@ -79,6 +88,20 @@ pub async fn verify_account(
         eprintln!();
     }
     Ok(v)
+}
+
+/// The Etherscan key: `CT_ETHERSCAN_KEY`, else the one saved in the app's Settings.
+fn etherscan_key() -> Option<String> {
+    std::env::var("CT_ETHERSCAN_KEY")
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .or_else(|| {
+            let path = ct_store::app_data_dir()?.join("settings.json");
+            ct_service::settings::SettingsStore::new(Some(path))
+                .load()
+                .etherscan_key
+        })
 }
 
 fn tally(out: &mut String, what: &str, t: &Tally) -> Result<()> {

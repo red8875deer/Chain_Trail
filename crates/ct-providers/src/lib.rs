@@ -38,6 +38,9 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
         "apilist.tronscanapi.com",
         std::time::Duration::from_millis(1000),
     ),
+    // A free Etherscan key allows 3 calls a second ("Max calls per sec rate limit reached
+    // (3/sec)", measured 2026-12-05; its documents say 5): a little under that.
+    ("api.etherscan.io", std::time::Duration::from_millis(400)),
 ];
 
 /// Hosts that compute some answers on demand and need longer than the default timeout:

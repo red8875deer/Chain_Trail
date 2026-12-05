@@ -62,6 +62,11 @@ impl Fixtures {
                     Err(ProviderError::NotFound(_)) => NOT_FOUND.to_string(),
                     Err(e) => return Err(e),
                 };
+                // A "slow down" answer (Etherscan's comes as HTTP 200) is not data: never
+                // saved, so the next attempt asks again.
+                if body.contains("rate limit reached") {
+                    return Ok(body);
+                }
                 // Merge with what other tests saved meanwhile, then write.
                 let mut all: BTreeMap<String, String> = std::fs::read_to_string(&self.path)
                     .ok()
@@ -132,5 +137,24 @@ impl Transport for Altered {
     ) -> ct_providers::Result<String> {
         let answer = self.inner.post_json_text(source_name, url, body).await?;
         Ok((self.change)(&format!("POST {url} {body}"), answer))
+    }
+}
+
+/// Saved answers looked up (and, recording, saved) under the URL with `secret` replaced by
+/// `<key>`, so an API key is never written to a fixture; live requests use the real URL.
+pub struct Redacted {
+    pub inner: Arc<Fixtures>,
+    pub secret: String,
+}
+
+#[async_trait]
+impl Transport for Redacted {
+    async fn get_text(&self, source_name: &str, url: &str) -> ct_providers::Result<String> {
+        let key = url.replace(self.secret.as_str(), "<key>");
+        self.inner
+            .answer(&key, async |h: &HttpClient| {
+                h.get_text(source_name, url).await
+            })
+            .await
     }
 }

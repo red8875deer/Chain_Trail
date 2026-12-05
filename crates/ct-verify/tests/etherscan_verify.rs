@@ -1,11 +1,12 @@
-//! Etherscan as the full-history Ethereum source. Its proxy module returns the node's own
-//! JSON-RPC answers, so these tests serve the real node answers saved for a recent
-//! transaction (`fixtures/eth_recent.json`) under Etherscan's URLs; its internal-transfer list
-//! follows Etherscan's documented format. Etherscan's refusal of a bad key is a real saved
-//! answer (`fixtures/etherscan_bad_key.json`). A live check needs a real key:
-//! `CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored`.
+//! Etherscan as the full-history Ethereum source, on its real answers saved for a recent
+//! transaction and for the 2019 Exchange 3 golden case (`fixtures/etherscan_*.json`, filed
+//! under the URL with the key replaced by `<key>`: no key is ever saved), and its real
+//! refusal of an unknown key (`fixtures/etherscan_bad_key.json`).
+//!
+//! Record missing answers once with a real key (one test at a time):
+//! `CT_ETHERSCAN_KEY=… CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test etherscan_verify -- --test-threads=1`
+//! Live check: `CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored`.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -16,94 +17,21 @@ use ct_verify::account::{FactSource, verify_account_recording};
 use ct_verify::{Severity, Verification};
 
 mod common;
-use common::Fixtures;
+use common::{Fixtures, Redacted};
 
 const RECENT: &str = "0x0e079ea1b34168f377025ffefd47361e21a2f8af50eb66665057612fec0103d9";
 const BASE: &str = "https://api.etherscan.io/v2/api";
 /// Not a real key: the right shape, so a leak would be visible.
 const KEY: &str = "TESTKEYTESTKEYTESTKEYTESTKEYTESTKE";
 
-/// Etherscan's URLs answered with the node's saved JSON-RPC answers, and the documented
-/// internal-transfer list for the recent transaction.
-struct EtherscanLike {
-    answers: BTreeMap<String, String>,
-    internal: String,
-}
-
-impl EtherscanLike {
-    fn new() -> Self {
-        let saved: BTreeMap<String, String> = serde_json::from_str(
-            &std::fs::read_to_string(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/eth_recent.json"
-            ))
-            .unwrap(),
-        )
-        .unwrap();
-        let mut answers = BTreeMap::new();
-        for (k, body) in saved {
-            let Some(req) = k.strip_prefix("POST https://ethereum-rpc.publicnode.com ") else {
-                continue;
-            };
-            let r: serde_json::Value = serde_json::from_str(req).unwrap();
-            let p = |i: usize| r["params"][i].as_str().unwrap_or_default().to_string();
-            let m = r["method"].as_str().unwrap();
-            let q = match m {
-                "eth_getBlockByNumber" => {
-                    format!("module=proxy&action={m}&tag={}&boolean=false", p(0))
-                }
-                "eth_getCode" => format!("module=proxy&action={m}&address={}&tag={}", p(0), p(1)),
-                _ => format!("module=proxy&action={m}&txhash={}", p(0)),
-            };
-            answers.insert(q, body);
-        }
-        // The three internal transfers Blockscout lists in it (ether unwrapped from WETH, then
-        // paid on), in Etherscan's documented `txlistinternal` format. This checks the format
-        // and the comparison; that Etherscan says the same is the live test's job.
-        let row = |from: &str, to: &str, value: &str| {
-            serde_json::json!({
-                "blockNumber": "26528563", "timeStamp": "1796036000", "from": from, "to": to,
-                "value": value, "contractAddress": "", "input": "", "type": "call",
-                "gas": "0", "gasUsed": "0", "isError": "0", "errCode": ""
-            })
-        };
-        // A failed internal call moves nothing and is not compared.
-        let mut failed = row(
-            "0xe41698520e4817b55c1841859a36847d50f0c82f",
-            "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
-            "5",
-        );
-        failed["isError"] = "1".into();
-        let internal = serde_json::json!({
-            "status": "1",
-            "message": "OK",
-            "result": [
-                row("0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "0xe41698520e4817b55c1841859a36847d50f0c82f", "423343702815440256"),
-                row("0xe41698520e4817b55c1841859a36847d50f0c82f", "0x000000000004444c5dc75cb358380d2e3de08a90", "423343702815440256"),
-                row("0xe41698520e4817b55c1841859a36847d50f0c82f", "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97", "2103654842155318"),
-                failed,
-            ]
-        })
-        .to_string();
-        EtherscanLike { answers, internal }
-    }
-}
-
-#[async_trait]
-impl Transport for EtherscanLike {
-    async fn get_text(&self, _: &str, url: &str) -> ct_providers::Result<String> {
-        let q = url
-            .strip_prefix(&format!("{BASE}?chainid=1&"))
-            .and_then(|q| q.strip_suffix(&format!("&apikey={KEY}")))
-            .unwrap_or_else(|| panic!("unexpected url {url}"));
-        if q.starts_with("module=account&action=txlistinternal") {
-            return Ok(self.internal.clone());
-        }
-        self.answers
-            .get(q)
-            .cloned()
-            .ok_or_else(|| ProviderError::NotFound(url.to_string()))
-    }
+/// Etherscan on saved real answers (a real key only to record missing ones).
+fn etherscan(set: &str) -> EthRpc {
+    let key = std::env::var("CT_ETHERSCAN_KEY").unwrap_or_else(|_| KEY.to_string());
+    let t = Redacted {
+        inner: Fixtures::open(set),
+        secret: key.clone(),
+    };
+    EthRpc::etherscan_with(BASE, key, Arc::new(t))
 }
 
 async fn recent() -> AccountRecording {
@@ -127,8 +55,11 @@ async fn verify(rec: &AccountRecording, transport: Arc<dyn Transport>) -> Verifi
 
 #[tokio::test]
 async fn etherscan_sees_internal_transfers_too() {
-    let v = verify(&recent().await, Arc::new(EtherscanLike::new())).await;
-    // The public node left the internal transfer not verified; Etherscan confirms it.
+    // The public node left the internal transfers not verified; Etherscan confirms them, and
+    // every other fact.
+    let es = etherscan("etherscan_recent");
+    let s: [&dyn FactSource; 1] = [&es];
+    let v = verify_account_recording(&recent().await, &s, 0, &mut |_| {}).await;
     assert_eq!(v.count(Severity::Mismatch), 0, "{:#?}", v.findings);
     assert_eq!(v.count(Severity::Unverified), 0, "{:#?}", v.findings);
     assert_eq!(v.transactions.agreed, 1);
@@ -144,13 +75,37 @@ async fn a_wrong_internal_transfer_is_caught() {
         .position(|x| x.kind == ct_core::TransferKind::Internal)
         .unwrap();
     t.transfers[k].amount.raw -= 1;
-    let v = verify(&rec, Arc::new(EtherscanLike::new())).await;
+    let es = etherscan("etherscan_recent");
+    let s: [&dyn FactSource; 1] = [&es];
+    let v = verify_account_recording(&rec, &s, 0, &mut |_| {}).await;
     assert_eq!(v.count(Severity::Mismatch), 1, "{:#?}", v.findings);
     assert!(
         v.findings[0].detail.contains("has no internal"),
         "{:#?}",
         v.findings
     );
+}
+
+#[tokio::test]
+async fn old_data_is_checked_in_full() {
+    // 2019: beyond any free public node's history, within Etherscan's.
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../ct-trace/tests/golden/account/exchange3-2019-eth-yee.json"
+    );
+    let mut rec: AccountRecording =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let es = etherscan("etherscan_2019");
+    let s: [&dyn FactSource; 1] = [&es];
+    let v = verify_account_recording(&rec, &s, 0, &mut |_| {}).await;
+    assert_eq!(v.count(Severity::Mismatch), 0, "{:#?}", v.findings);
+    assert_eq!(v.count(Severity::Unverified), 0, "{:#?}", v.findings);
+    assert_eq!(v.transactions.agreed, v.transactions.checked);
+    // A changed amount in the trace's data is caught on old data too.
+    let page = rec.history.values_mut().next().unwrap();
+    page.transfers[0].amount.raw += 1;
+    let v = verify_account_recording(&rec, &s, 0, &mut |_| {}).await;
+    assert!(v.count(Severity::Mismatch) >= 1, "{:#?}", v.findings);
 }
 
 #[tokio::test]
