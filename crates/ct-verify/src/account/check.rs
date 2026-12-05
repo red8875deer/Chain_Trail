@@ -593,14 +593,22 @@ pub async fn verify_account_recording_stoppable(
         ));
     }
 
-    // Every history the trace read, whole, against a second source's list of it.
+    // Every history the trace read, whole, against another source's list of it: never the
+    // source it was read from (that would only compare an index with itself).
+    let read_from = history_source(rec);
+    let others: Vec<&dyn FactSource> = sources
+        .iter()
+        .copied()
+        .filter(|s| s.name() != read_from)
+        .collect();
     let mut listed_any = false;
+    let mut unlisted: Vec<String> = Vec::new();
     for h in &histories {
         if stopped || stop.load(Ordering::Relaxed) {
             stopped = true;
             break;
         }
-        let r = check_history(h, sources, tip, &times).await;
+        let r = check_history(h, &others, tip, &times).await;
         if r.listed {
             listed_any = true;
             out.histories.checked += 1;
@@ -615,6 +623,12 @@ pub async fn verify_account_recording_stoppable(
                 }
                 None => out.histories.agreed += 1,
             }
+        } else {
+            unlisted.push(format!(
+                "{} ({})",
+                h.address,
+                h.token.as_deref().unwrap_or("native")
+            ));
         }
         done += 1;
         progress(Progress { done, total });
@@ -624,6 +638,14 @@ pub async fn verify_account_recording_stoppable(
             rec,
             "whole histories (transfers in transactions the trace never saw)",
         ));
+    } else if !unlisted.is_empty() {
+        // Some listed, these not: never left out silently.
+        out.gaps.push(format!(
+            "{} of {} whole histories not checked (no other source could list them): {}",
+            unlisted.len(),
+            histories.len(),
+            unlisted.join(", ")
+        ));
     }
     out.findings.sort_by_key(|f| f.severity);
     if stopped {
@@ -632,6 +654,16 @@ pub async fn verify_account_recording_stoppable(
         ));
     }
     out
+}
+
+/// Where the recording's histories were read from (before recordings kept it, the only
+/// history source of each chain).
+fn history_source(rec: &AccountRecording) -> String {
+    match (&rec.history_source, rec.chain) {
+        (Some(s), _) => s.clone(),
+        (None, Some(ct_core::Chain::Tron)) => "api.trongrid.io".into(),
+        (None, _) => "eth.blockscout.com".into(),
+    }
 }
 
 /// A gap for a kind of fact no source here can check, saying what would.

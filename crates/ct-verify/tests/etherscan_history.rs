@@ -33,6 +33,7 @@ const EXCHANGE10_TOP: u64 = 10_872_593;
 /// hold it.
 const PAYER: &str = "0x8bb65fb263585d04a139d4213cc6a96637fd1fc5";
 const PAYEE: &str = "0x742b115424ccda93d9228ca9aa56ec2442b94ca9";
+const USDT: &str = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 const PAID: &str = "0xfc7a01daca52748cf496e3e5b7b7245ab02058ce25c2f1015f233109d6f1af95";
 /// Exchange 10's largest history (108 USDT transfers), left out of the small case.
 const BIG_HISTORY: &str = "0xdc58acf135dd118449e638412c7618253debf324";
@@ -422,6 +423,49 @@ async fn a_plain_node_neither_lists_nor_counts() {
     ));
     assert!(matches!(
         node.activity_at_least(A, Activity::Transactions, 1, 10)
+            .await,
+        Err(ProviderError::Unsupported(_))
+    ));
+}
+
+/// eth.blockscout.com's Etherscan-compatible lists (no key), on saved real answers: the
+/// second index for histories the trace read from Etherscan. Transfers only.
+#[tokio::test]
+async fn blockscout_lists_give_transfers_only_and_lack_what_its_index_lacks() {
+    let bs = EthRpc::blockscout_lists_with(
+        "https://eth.blockscout.com/api",
+        Fixtures::open("blockscout_lists"),
+    );
+    let span = Span {
+        from_block: 0,
+        to_block: EXCHANGE10_TOP,
+        from_time: Some(0),
+        to_time: None,
+    };
+    // 0x742b…'s USDT history: the 10 USDT test payment is there.
+    let h: HistoryFacts = bs.history(PAYEE, Some(USDT), span).await.unwrap();
+    assert!(h.moves.iter().any(|l| l.tx_hash == PAID), "{:?}", h.moves);
+    assert!(h.moves.iter().all(|l| l.m.kind == TransferKind::Token));
+    assert!(!h.sees_fees && h.fees.is_empty());
+    // Native: fees never compared (Blockscout's gas used is wrong for some transactions);
+    // internal transfers listed from the address's first transaction (after the 2015-2017
+    // blocks Blockscout has not processed).
+    let n = bs.history(PAYEE, None, span).await.unwrap();
+    assert!(!n.sees_fees && n.fees.is_empty());
+    assert!(n.sees.internal);
+    // 0xdc58…: Blockscout's index lacks the logs of four transactions, so its list does too
+    // (the reason the trace reads Etherscan when it can).
+    let big = bs.history(BIG_HISTORY, Some(USDT), span).await.unwrap();
+    let lacks = "0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793";
+    assert!(!big.moves.iter().any(|l| l.tx_hash == lacks));
+    assert_eq!(big.moves.len(), 108);
+    // Histories only.
+    assert!(matches!(
+        bs.tx(PAID, None).await,
+        Err(ProviderError::Unsupported(_))
+    ));
+    assert!(matches!(
+        bs.activity_at_least(PAYEE, Activity::Transactions, 1, EXCHANGE10_TOP)
             .await,
         Err(ProviderError::Unsupported(_))
     ));

@@ -61,7 +61,10 @@ pub async fn verify_account(
             if let Some(key) = etherscan_key() {
                 v.push(Box::new(EthRpc::etherscan(key, http.clone())));
             }
-            v.push(Box::new(EthRpc::publicnode(http)));
+            v.push(Box::new(EthRpc::publicnode(http.clone())));
+            // Another index for histories the trace read from Etherscan (never used for
+            // histories read from Blockscout itself).
+            v.push(Box::new(EthRpc::blockscout_lists(http)));
             v
         }
         ct_core::Chain::Bitcoin => {
@@ -91,7 +94,7 @@ pub async fn verify_account(
 }
 
 /// The Etherscan key: `CT_ETHERSCAN_KEY`, else the one saved in the app's Settings.
-fn etherscan_key() -> Option<String> {
+pub(crate) fn etherscan_key() -> Option<String> {
     std::env::var("CT_ETHERSCAN_KEY")
         .ok()
         .map(|k| k.trim().to_string())

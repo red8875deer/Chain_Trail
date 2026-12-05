@@ -26,6 +26,8 @@ pub(crate) struct Fixtures {
     /// Every URL requested, in order.
     requests: Mutex<Vec<String>>,
     live: tokio::sync::OnceCell<HttpClient>,
+    /// An API key in the URLs: saved and looked up as `<key>`, never written to a fixture.
+    secret: Option<String>,
 }
 
 impl Fixtures {
@@ -47,6 +49,21 @@ impl Fixtures {
             index: Mutex::new(index),
             requests: Mutex::new(Vec::new()),
             live: tokio::sync::OnceCell::new(),
+            secret: None,
+        }
+    }
+
+    /// URLs hold this API key: it is replaced by `<key>` in the index (live requests while
+    /// recording use the real URL).
+    pub(crate) fn with_secret(mut self, secret: impl Into<String>) -> Self {
+        self.secret = Some(secret.into()).filter(|s: &String| !s.is_empty());
+        self
+    }
+
+    fn stored(&self, url: &str) -> String {
+        match &self.secret {
+            Some(k) => url.replace(k.as_str(), "<key>"),
+            None => url.to_string(),
         }
     }
 
@@ -68,7 +85,7 @@ impl Fixtures {
         format!("{}-{n:03}.json", self.set)
     }
 
-    async fn record(&self, source_name: &str, url: &str) -> Result<String> {
+    async fn record(&self, source_name: &str, url: &str, stored: &str) -> Result<String> {
         let http = self
             .live
             .get_or_try_init(|| async {
@@ -81,7 +98,7 @@ impl Fixtures {
         let mut body = None;
         for _ in 0..6 {
             match http.get_text(source_name, url).await {
-                Ok(b) if b.contains("Too many requests") => {
+                Ok(b) if b.contains("Too many requests") || b.contains("rate limit") => {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 }
                 Ok(b) => {
@@ -100,7 +117,7 @@ impl Fixtures {
         let file = self.file_name(index.len());
         std::fs::create_dir_all(&self.dir).expect("fixture dir");
         std::fs::write(self.dir.join(&file), &body).expect("write fixture");
-        index.insert(url.to_string(), file);
+        index.insert(stored.to_string(), file);
         let index_path = self.dir.join(format!("{}.index.json", self.set));
         let json = serde_json::to_string_pretty(&*index).expect("index json");
         std::fs::write(index_path, json + "\n").expect("write index");
@@ -111,16 +128,17 @@ impl Fixtures {
 #[async_trait]
 impl Transport for Fixtures {
     async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
-        self.requests.lock().unwrap().push(url.to_string());
-        let file = self.index.lock().unwrap().get(url).cloned();
+        let stored = self.stored(url);
+        self.requests.lock().unwrap().push(stored.clone());
+        let file = self.index.lock().unwrap().get(&stored).cloned();
         let body = match file {
             Some(file) => {
                 let path = self.dir.join(&file);
                 std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
             }
-            None if Self::recording() => self.record(source_name, url).await?,
+            None if Self::recording() => self.record(source_name, url, &stored).await?,
             None => panic!(
-                "no fixture for {url} in set {} (record with CT_RECORD_FIXTURES=1)",
+                "no fixture for {stored} in set {} (record with CT_RECORD_FIXTURES=1)",
                 self.set
             ),
         };

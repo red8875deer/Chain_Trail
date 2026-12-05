@@ -33,6 +33,12 @@ const ZERO: &str = "0x0000000000000000000000000000000000000000";
 
 /// Etherscan's multichain API (V2) for Ethereum mainnet.
 pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
+/// eth.blockscout.com's Etherscan-compatible API (no key).
+pub const BLOCKSCOUT_LISTS: &str = "https://eth.blockscout.com/api";
+/// Blockscout has processed internal transfers from this block on (it refuses ranges that
+/// reach earlier: "not yet been processed", checked 2026-12-05; ct-providers'
+/// `EARLY_GAPS_END` for the trace's reader).
+const BLOCKSCOUT_EARLY_END: u64 = 4_000_000;
 /// Retries after Etherscan's "rate limit reached" (a daily limit is not waited out: the
 /// last retry waits about 10 s).
 const ETHERSCAN_RETRIES: u32 = 5;
@@ -57,6 +63,8 @@ pub struct EthRpc {
     name: String,
     endpoint: Endpoint,
     transport: Arc<dyn Transport>,
+    /// Histories only, transfers without fees ([`EthRpc::blockscout_lists`]).
+    lists_only: bool,
 }
 
 /// Whether a string looks like an Etherscan API key (34 letters and digits).
@@ -74,6 +82,7 @@ impl EthRpc {
             name: name.into(),
             endpoint: Endpoint::Rpc { url: url.into() },
             transport,
+            lists_only: false,
         }
     }
 
@@ -99,6 +108,39 @@ impl EthRpc {
                 key: key.into(),
             },
             transport,
+            lists_only: false,
+        }
+    }
+
+    /// eth.blockscout.com's Etherscan-compatible lists (no key), for whole histories only:
+    /// another operator's index than Etherscan's, which the trace reads histories from when
+    /// a key is saved (ADR-0017). Only transfers are compared: Blockscout's gas used, so its
+    /// fees, are wrong for some transactions (DATA_SOURCES.md). A transfer it lacks (it
+    /// misses the logs of some transactions) only goes unchecked here, never reported.
+    pub fn blockscout_lists_with(base: impl Into<String>, transport: Arc<dyn Transport>) -> Self {
+        EthRpc {
+            name: "eth.blockscout.com".into(),
+            endpoint: Endpoint::Etherscan {
+                base: base.into(),
+                key: String::new(),
+            },
+            transport,
+            lists_only: true,
+        }
+    }
+
+    pub fn blockscout_lists(http: HttpClient) -> Self {
+        Self::blockscout_lists_with(BLOCKSCOUT_LISTS, Arc::new(http))
+    }
+
+    fn lists_only(&self, what: &str) -> Result<()> {
+        if self.lists_only {
+            Err(ProviderError::Unsupported(format!(
+                "{}: {what} (used for histories only)",
+                self.name
+            )))
+        } else {
+            Ok(())
         }
     }
 
@@ -133,6 +175,12 @@ impl EthRpc {
         loop {
             let text = match self.transport.get_text(&self.name, &url).await {
                 Ok(t) => t,
+                Err(ProviderError::RateLimited(_)) if attempt < ETHERSCAN_RETRIES => {
+                    attempt += 1;
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(std::time::Duration::from_secs(10));
+                    continue;
+                }
                 Err(ProviderError::RateLimited(_)) => {
                     return Err(ProviderError::RateLimited(self.name.clone()));
                 }
@@ -491,6 +539,7 @@ impl FactSource for EthRpc {
     }
 
     async fn tx(&self, hash: &str, block: Option<u64>) -> Result<Option<TxFacts>> {
+        self.lists_only("transactions")?;
         let hash = check_hash(hash)?;
         let t = self.call("eth_getTransactionByHash", json!([hash])).await?;
         if t.is_null() {
@@ -627,6 +676,7 @@ impl FactSource for EthRpc {
     }
 
     async fn is_contract(&self, address: &str) -> Result<bool> {
+        self.lists_only("contract checks")?;
         let code = self.call("eth_getCode", json!([address, "latest"])).await?;
         let code = code.as_str().unwrap_or("0x");
         // An account delegating to code (EIP-7702) is still a key holder's account.
@@ -706,9 +756,44 @@ impl FactSource for EthRpc {
         let txs = self
             .list(base, key, "txlist", "", &address, from, to)
             .await?;
-        let internal = self
+        let internal = match self
             .list(base, key, "txlistinternal", "", &address, from, to)
-            .await?;
+            .await
+        {
+            // Blockscout has not processed the internal transfers of 2015-2017 blocks: it
+            // refuses any range reaching into them. Like the trace's Blockscout reader, the
+            // history is then listed from its first transaction, if that is after them;
+            // otherwise Blockscout cannot list it (never a partial list).
+            Err(e) if self.lists_only && e.to_string().contains("not yet been processed") => {
+                let first = txs
+                    .iter()
+                    .filter_map(|r| self.row_block(r, "txlist").ok())
+                    .min();
+                match first {
+                    Some(f) if f >= BLOCKSCOUT_EARLY_END => {
+                        self.list(
+                            base,
+                            key,
+                            "txlistinternal",
+                            "",
+                            &address,
+                            from.max(BLOCKSCOUT_EARLY_END),
+                            to,
+                        )
+                        .await?
+                    }
+                    _ => {
+                        return Err(ProviderError::Unsupported(format!(
+                            "{}: internal transfers of blocks before {BLOCKSCOUT_EARLY_END} \
+                             are not processed yet, so the native history of {address} \
+                             cannot be listed whole",
+                            self.name
+                        )));
+                    }
+                }
+            }
+            r => r?,
+        };
         let mut moves = Vec::new();
         let mut fees = Vec::new();
         for r in &txs {
@@ -781,6 +866,9 @@ impl FactSource for EthRpc {
                 },
             });
         }
+        if self.lists_only {
+            fees.clear();
+        }
         Ok(HistoryFacts {
             moves,
             fees,
@@ -789,7 +877,7 @@ impl FactSource for EthRpc {
                 internal: true,
                 token: false,
             },
-            sees_fees: true,
+            sees_fees: !self.lists_only,
         })
     }
 
@@ -803,6 +891,7 @@ impl FactSource for EthRpc {
         n: u64,
         to_block: u64,
     ) -> Result<bool> {
+        self.lists_only("activity counts")?;
         let Endpoint::Etherscan { base, key } = &self.endpoint else {
             return Err(ProviderError::Unsupported(format!(
                 "{}: activity counts",

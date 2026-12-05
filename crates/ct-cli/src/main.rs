@@ -462,13 +462,21 @@ fn account_provider(
     no_cache: bool,
     path: Option<&std::path::Path>,
 ) -> Result<Box<dyn ct_providers::AccountProvider>> {
-    let live = match chain {
-        ct_core::Chain::Ethereum => ct_providers::default_ethereum_provider()?,
-        ct_core::Chain::Tron => ct_providers::default_tron_provider()?,
+    let live: Box<dyn ct_providers::AccountProvider> = match chain {
+        // Histories from Etherscan when a key is set (CT_ETHERSCAN_KEY or the app's
+        // Settings), from Blockscout otherwise (ADR-0017).
+        ct_core::Chain::Ethereum => {
+            let key = crate::verify_cmd::etherscan_key();
+            Box::new(ct_providers::ethereum_provider_with_key(
+                ct_providers::default_http_client()?,
+                std::sync::Arc::new(move || key.clone()),
+            ))
+        }
+        ct_core::Chain::Tron => Box::new(ct_providers::default_tron_provider()?),
         ct_core::Chain::Bitcoin => anyhow::bail!("Bitcoin is not an account chain"),
     };
     if no_cache {
-        return Ok(Box::new(live));
+        return Ok(live);
     }
     let store = open_store(path)?;
     Ok(Box::new(ct_store::CachedAccount::new(

@@ -141,7 +141,11 @@ impl FactSource for Scripted {
         let Some(list) = &self.listed else {
             return Err(ProviderError::Unsupported("scripted: histories".into()));
         };
-        assert_eq!((address, token), (A, Some(TOKEN)));
+        if (address, token) != (A, Some(TOKEN)) {
+            return Err(ProviderError::Unsupported(
+                "scripted: only A's history".into(),
+            ));
+        }
         Ok(HistoryFacts {
             moves: list
                 .iter()
@@ -299,6 +303,58 @@ async fn kinds_no_source_can_check_stay_gaps() {
     let v = verify(&recording(None, 12), &s).await;
     assert!(
         v.gaps.iter().any(|g| g.contains("no chain tip")),
+        "{:?}",
+        v.gaps
+    );
+}
+
+#[tokio::test]
+async fn a_history_is_never_checked_against_the_source_it_was_read_from() {
+    let s = Scripted {
+        txs: chain(),
+        listed: Some(chain()),
+        activity: Some(12),
+    };
+    let mut rec = recording(Some(200), 12);
+    rec.history_source = Some("scripted".into());
+    let v = verify(&rec, &s).await;
+    assert_eq!(v.histories.checked, 0, "{:#?}", v.findings);
+    assert!(
+        v.gaps.iter().any(|g| g.contains("whole histories")),
+        "{:?}",
+        v.gaps
+    );
+    // Read elsewhere (and recordings that do not say: Blockscout's): checked.
+    rec.history_source = Some("api.etherscan.io".into());
+    assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
+    rec.history_source = None;
+    assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
+}
+
+#[tokio::test]
+async fn a_history_no_source_lists_is_a_gap_even_when_others_are_checked() {
+    let s = Scripted {
+        txs: chain(),
+        listed: Some(chain()),
+        activity: Some(12),
+    };
+    let mut rec = recording(Some(200), 12);
+    // C's history of TOK was read too; no source here can list it.
+    rec.history.insert(
+        format!("{C}|{TOKEN}|"),
+        HistoryPage {
+            transfers: vec![transfer(2, A, C, 300, 110)],
+            fees: Vec::new(),
+            next: None,
+        },
+    );
+    let v = verify(&rec, &s).await;
+    assert_eq!(v.histories.agreed, 1);
+    assert!(!v.passed());
+    assert!(
+        v.gaps
+            .iter()
+            .any(|g| g.starts_with("1 of 2 whole histories not checked") && g.contains(C)),
         "{:?}",
         v.gaps
     );

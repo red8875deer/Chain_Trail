@@ -180,6 +180,7 @@ pub async fn account_trace(
             let _ = e.flush();
         }
     };
+    let history_source = p.history_source();
     let (report, recording) = if args.record.is_some() || args.verify {
         let recorder = AccountRecorder::new(p);
         let r = trace_account(&recorder, labels, seed, config, &mut progress).await?;
@@ -200,6 +201,7 @@ pub async fn account_trace(
                 Some(h) => Some(h),
                 None => p.tip_height().await.ok(),
             };
+            rec.history_source = Some(history_source);
             Some(rec)
         }
         None => None,

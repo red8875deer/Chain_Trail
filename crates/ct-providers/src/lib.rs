@@ -9,6 +9,7 @@ pub mod bitcoin;
 pub mod blockscout;
 pub mod error;
 pub mod esplora;
+pub mod etherscan;
 #[cfg(test)]
 mod fixtures;
 pub mod http;
@@ -21,6 +22,7 @@ pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use blockscout::Blockscout;
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
+pub use etherscan::{EthereumAccount, Etherscan, KeySource};
 pub use http::{HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
@@ -72,6 +74,14 @@ pub fn default_http_client() -> Result<HttpClient> {
 /// wrapper lets a self-hosted source be added in front).
 pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
     FallbackAccount::new(vec![Box::new(Blockscout::eth(http))])
+}
+
+/// [`ethereum_provider`] with histories from Etherscan while `key` gives a key (ADR-0017).
+pub fn ethereum_provider_with_key(http: HttpClient, key: KeySource) -> EthereumAccount {
+    EthereumAccount::new(
+        Etherscan::mainnet(key, http.clone()),
+        ethereum_provider(http),
+    )
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
