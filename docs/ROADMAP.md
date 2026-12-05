@@ -155,8 +155,12 @@ Dates are not committed; quality is.
 - [x] Etherscan checked live with a real key: both 2019 Ethereum golden cases agree in full (Exchange 10:
       117 transactions, 6 addresses), in the app too; real answers saved as fixtures (filed without the key);
       a free key allows 3 calls a second (paced at 400 ms, rate-limit answers retried)
-- [ ] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
-      never saw)
+- [x] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
+      never saw): Tron via Tronscan's lists and TronGrid's counts, Ethereum via Etherscan (with a key);
+      recordings keep the chain tip; a lacking transfer its own transaction confirms is "wrong"
+- [ ] Ethereum trace source: Blockscout silently lacks logs of some 2020 transactions (DATA_SOURCES,
+      "Found by these checks"); decide how the trace itself avoids it (second log source, or Etherscan
+      lists when a key is set). Re-record the four golden recordings with a chain tip
 - [x] Verification in the app (ADR-0016): every trace keeps what it read; "Verify facts" with progress and
       Stop on live and saved traces (evidence saved with case traces, carried by case export/import);
       the verdict never passes while anything is wrong, unverified or not checked; PDF "Verification of the

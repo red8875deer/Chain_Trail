@@ -141,10 +141,30 @@ read; the last, possibly unfinished block is left out).
 
 | Ethereum | api.etherscan.io V2 (`chainid=1`) with the user's free key: `module=proxy` (`eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`, `eth_getCode`, `eth_blockNumber`) and `module=account&action=txlistinternal&txhash=` | The node's answers for the whole history (parsed as for the public node), plus internal transfers (failed calls and zero values left out) | Free plan: **3 calls a second** ("Max calls per sec rate limit reached (3/sec)", measured 2026-12-05; its documents say 5), 100,000 a day: paced at 400 ms, and a rate-limit answer (HTTP 200) is waited out and retried up to 5 times. Checked live with a real key: both Ethereum golden cases (2019) agree in full. The key goes only in the URL (a header is ignored: checked 2026-12-04, "Missing/Invalid API Key"); a refusal (`status 0, NOTOK`) is "rejected", "rate limit" texts are rate limiting; the key is removed from every error. Asked before the public node when a key is set |
 
-Not checked yet on account chains (listed as gaps in every result, so none passes yet):
-activity counts (the busy-wallet check), and transfers of a read history in transactions the
-trace never saw. Without an Etherscan key, Ethereum facts older than about a week are not
-verified (the result says so and points to Settings).
+Whole histories and activity counts (checked 2026-12-05):
+
+| Chain | Check | Source | Notes |
+|---|---|---|---|
+| Tron | Whole histories (every transfer a read history lacks, up to the trace's tip) | Tronscan `/api/token_trc20/transfers` (TRC-20), `/api/transaction` (TRX transfers, TRX sent with contract calls, fees) and `/api/internal-transaction` | Another operator's index (the trace reads TronGrid's `/v1` lists). Pages of 50 by offset, only the first 10,000 rows of a listing, rows of one block in any order: every request restarts at a block boundary; a block with more rows than a page is read by offset and refused if rows repeat. Never a short list: what cannot be read whole is an error |
+| Tron | Activity counts (busy-wallet bands, 1,000 and 10,000) | TronGrid `/v1/accounts/…/transactions` and `/transactions/trc20`, counted as Tronscan's account view (the recorded counts) counts | Pages reused between the two thresholds |
+| Ethereum (key) | Whole histories | Etherscan `module=account`: `tokentx` (one token's contract), `txlist` (ether of successful transactions; fee of every transaction the address sent, failed ones too), `txlistinternal` (successful internal transfers; delegatecall, staticcall, callcode left out) | **Etherscan cuts long answers to 1,000 rows without saying so** (asked for 2,000 or 10,000, status "OK"): lists are read in block windows of at most 1,000 rows, and the end of a shorter answer is confirmed by asking for the next row alone; a cut answer is an error, a block of 1,000+ rows "cannot be listed". `txlist` fees (gas used × price) equal the receipt's for types 0 and 2; for blob transactions (type 3) they leave out the blob fee, as Blockscout's do |
+| Ethereum (key) | Activity counts | Etherscan `txlist`, and `tokentx` + `tokennfttx` + `token1155tx` (the recorded count holds all three), each asked for row *n* alone (`page=n&offset=1`, up to 10,000) | Exact at the edge: checked on a busy wallet's 10,000th transaction |
+| Ethereum (no key) | Neither | ethereum-rpc.publicnode.com cannot list histories (`eth_getLogs` beyond recent blocks needs a paid token) | Listed as a gap pointing to Settings |
+
+A transfer a read history lacks is **wrong** when its own transaction, read from a second source,
+shows it; listed but not shown there, it is **not verified**. Counts are compared as bands
+(busy or not, Medium or High): a band the second source does not support is not verified.
+Recordings made before 2026-12-05 hold no chain tip: their histories and counts are checked up
+to the highest block they hold, and the result lists that as a gap.
+
+**Found by these checks:** eth.blockscout.com, the trace's Ethereum source, returns no logs and
+no token transfers for some 2020 transactions whose node receipts hold successful USDT
+`Transfer` events (four in the Exchange 10 golden case: blocks 10081755, 10081906, 10109549,
+10340642; in 10081906 and 10340642 the whole block's logs are missing), and wrong gas used for
+some 2019-2020 transactions (`0xb559…`, block 8807424: 0 against 21,000), which the trace
+already refuses as impossible. The missing logs are silent: only the whole-history check
+catches them, so a trace that read such a history fails verification. Recorded as a known
+source defect in `exchange10-2019-eth-usdt.toml`.
 
 ### Not supported (yet), and why
 
