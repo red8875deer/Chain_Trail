@@ -740,12 +740,14 @@ dependencies = [
  "bech32",
  "bs58",
  "ct-core",
+ "ct-heuristics",
  "ct-providers",
  "ct-trace",
  "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]
