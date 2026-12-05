@@ -86,7 +86,10 @@ impl AppService {
                         if let Some(k) = &key {
                             sources.push(Box::new(EthRpc::etherscan(k.clone(), http.clone())));
                         }
-                        sources.push(Box::new(EthRpc::publicnode(http)));
+                        sources.push(Box::new(EthRpc::publicnode(http.clone())));
+                        // Another index for histories the trace read from Etherscan (never
+                        // used for histories read from Blockscout itself).
+                        sources.push(Box::new(EthRpc::blockscout_lists(http)));
                     }
                     Chain::Bitcoin => {
                         return Err(ServiceError::internal(
@@ -111,6 +114,14 @@ impl AppService {
         })
     }
 
+    /// Ethereum histories read from Etherscan from now on (`None`: from Blockscout).
+    fn set_etherscan_key(&self, key: Option<String>) {
+        *self
+            .etherscan_key
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = key;
+    }
+
     /// The settings, without the key itself.
     pub fn settings_get(&self) -> SettingsView {
         let s = self.settings.load();
@@ -133,6 +144,7 @@ impl AppService {
         if key.is_empty() {
             s.etherscan_key = None;
             self.settings.save(&s)?;
+            self.set_etherscan_key(None);
             return Ok(self.settings_get());
         }
         if !is_etherscan_key(key) {
@@ -152,6 +164,7 @@ impl AppService {
         };
         s.etherscan_key = Some(key.to_string());
         self.settings.save(&s)?;
+        self.set_etherscan_key(Some(key.to_string()));
         let mut v = self.settings_get();
         v.etherscan_check = Some(check);
         Ok(v)

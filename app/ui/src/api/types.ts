@@ -484,6 +484,8 @@ export interface Verification {
   transactions: Tally;
   spends: Tally;
   addresses: Tally;
+  /** Address histories the trace read, each checked whole against a second source's list. */
+  histories?: Tally;
   findings: Finding[];
   /** Kinds of fact not checked yet: while any is listed, the verification does not pass. */
   gaps: string[];

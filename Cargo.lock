@@ -544,6 +544,7 @@ dependencies = [
  "bech32",
  "bs58",
  "ct-core",
+ "ct-heuristics",
  "ct-providers",
  "ct-trace",
  "hex",
@@ -551,6 +552,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "toml",
 ]
 
 [[package]]

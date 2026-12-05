@@ -352,6 +352,16 @@ pub struct AccountRecording {
     pub accounts: std::collections::BTreeMap<String, AccountSummary>,
     /// Keyed by `address|token|cursor` (empty token: native; empty cursor: first page).
     pub history: std::collections::BTreeMap<String, HistoryPage>,
+    /// The chain tip when the trace finished (or the block it was traced as of): histories
+    /// read to their end hold every movement up to it. Recordings made before this was kept
+    /// have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_height: Option<u64>,
+    /// The source the trace's histories were read from (`AccountProvider::history_source`).
+    /// Verification checks them against other sources only. Recordings made before this was
+    /// kept have none: theirs came from eth.blockscout.com or api.trongrid.io.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_source: Option<String>,
 }
 
 fn history_key(address: &Address, token: Option<&Address>, cursor: Option<&str>) -> String {

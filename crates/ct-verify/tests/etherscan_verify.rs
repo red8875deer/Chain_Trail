@@ -91,7 +91,7 @@ async fn old_data_is_checked_in_full() {
     // 2019: beyond any free public node's history, within Etherscan's.
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../ct-trace/tests/golden/account/exchange3-2019-eth-yee.json"
+        "/tests/fixtures/recording_exchange3_blockscout.json"
     );
     let mut rec: AccountRecording =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -142,7 +142,7 @@ async fn live_with_a_real_key() {
     // A 2019 transfer (the Exchange 3 golden case): beyond any free node's history.
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../ct-trace/tests/golden/account/exchange3-2019-eth-yee.json"
+        "/tests/fixtures/recording_exchange3_blockscout.json"
     );
     let rec: AccountRecording =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

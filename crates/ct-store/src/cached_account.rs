@@ -172,6 +172,10 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
         self.inner.name()
     }
 
+    fn history_source(&self) -> String {
+        self.inner.history_source()
+    }
+
     fn chain(&self) -> Chain {
         self.inner.chain()
     }
@@ -211,10 +215,16 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
         cursor: Option<&str>,
     ) -> Result<HistoryPage> {
         let chain = self.chain_key();
+        // Continuation cursors name their source; a first page is kept under the source that
+        // starts histories now, so saving or removing a key never serves the other's pages.
+        let start = match cursor.map(str::trim) {
+            Some(c) => c.to_owned(),
+            None => format!("@{}", self.inner.history_source()),
+        };
         let key = (
             address.as_str().to_owned(),
             token.map(|t| t.as_str().to_owned()).unwrap_or_default(),
-            cursor.unwrap_or("").trim().to_owned(),
+            start,
         );
         let ttl = self.policy.volatile_ttl;
         let k = key.clone();

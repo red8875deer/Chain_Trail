@@ -155,12 +155,29 @@ Dates are not committed; quality is.
 - [x] Etherscan checked live with a real key: both 2019 Ethereum golden cases agree in full (Exchange 10:
       117 transactions, 6 addresses), in the app too; real answers saved as fixtures (filed without the key);
       a free key allows 3 calls a second (paced at 400 ms, rate-limit answers retried)
-- [ ] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
-      never saw)
+- [x] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
+      never saw): Tron via Tronscan's lists and TronGrid's counts, Ethereum via Etherscan (with a key);
+      recordings keep the chain tip; a lacking transfer its own transaction confirms is "wrong"
+- [x] Ethereum histories from Etherscan while a key is saved (ADR-0017): Blockscout lacks the logs of some
+      2020 transactions and has wrong gas used (so fees) for others; never a silent switch between sources;
+      cache keeps first pages apart by source; recordings keep their history source and are checked against
+      other sources only (Blockscout's Etherscan-compatible lists as the second index, transfers only); a
+      history no source can list is a gap. The four account golden recordings re-recorded with a chain tip
 - [x] Verification in the app (ADR-0016): every trace keeps what it read; "Verify facts" with progress and
       Stop on live and saved traces (evidence saved with case traces, carried by case export/import);
       the verdict never passes while anything is wrong, unverified or not checked; PDF "Verification of the
       facts" section (or "Not verified"), JSON export
+- [ ] Decide: Ethereum traces from Etherscan only, key required (2026-12-05 proposal; the next ADR would
+      replace part of ADR-0017). Seed and opened transactions from Etherscan's `proxy` receipt and
+      `txlistinternal&txhash=`, contract flag from `eth_getCode`, counts from the lists, token balances
+      via `tokenbalance` for tokens seen in the history (the all-tokens endpoint is paid); Blockscout
+      kept only as "Verify facts"' second index. Re-read Etherscan's API terms (attribution) first.
+- [ ] If keyless traces stay: check every native page for unprocessed blocks on Blockscout, not only
+      below 4,000,000 (block 23,397,594 is unprocessed, DATA_SOURCES.md "Found by these checks")
+- [ ] Optional second free-key source (e.g. Alchemy `alchemy_getAssetTransfers`, archive receipts):
+      independent history lists and old receipts; check its terms against ADR-0007/0008 first
+- [ ] Report the Blockscout defects upstream (block 23,397,594, missing logs in blocks 10081906 and
+      10340642, wrong gas used): only with the owner's OK
 - [ ] Large set of short real traces checked against a reference implementation
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published

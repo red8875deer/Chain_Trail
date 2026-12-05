@@ -19,6 +19,13 @@ pub trait AccountProvider: Send + Sync {
     /// The chain this source serves.
     fn chain(&self) -> Chain;
 
+    /// The source that answers a history started now (no cursor). Caches keep first pages
+    /// apart by it, so a page of one source is never served where another now reads
+    /// histories (Ethereum histories move to Etherscan when a key is saved, ADR-0017).
+    fn history_source(&self) -> String {
+        self.name().to_string()
+    }
+
     /// Height of the latest block.
     async fn tip_height(&self) -> Result<u64>;
 
@@ -53,6 +60,43 @@ pub trait AccountProvider: Send + Sync {
             "{} does not list token balances of {address}",
             self.name()
         )))
+    }
+}
+
+/// A boxed provider is a provider (so wrappers such as the cache can hold any of them).
+#[async_trait]
+impl<P: AccountProvider + ?Sized> AccountProvider for Box<P> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+    fn chain(&self) -> Chain {
+        (**self).chain()
+    }
+    fn history_source(&self) -> String {
+        (**self).history_source()
+    }
+    async fn tip_height(&self) -> Result<u64> {
+        (**self).tip_height().await
+    }
+    async fn account(&self, address: &Address) -> Result<AccountSummary> {
+        (**self).account(address).await
+    }
+    async fn history(
+        &self,
+        address: &Address,
+        token: Option<&Address>,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage> {
+        (**self).history(address, token, cursor).await
+    }
+    async fn tx(&self, hash: &str) -> Result<AccountTx> {
+        (**self).tx(hash).await
+    }
+    async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
+        (**self).recent(address, cursor).await
+    }
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        (**self).token_balances(address).await
     }
 }
 
@@ -208,6 +252,10 @@ impl AccountProvider for FallbackAccount {
         self.providers[0].name()
     }
 
+    fn history_source(&self) -> String {
+        self.providers[0].history_source()
+    }
+
     fn chain(&self) -> Chain {
         self.providers[0].chain()
     }
@@ -285,6 +333,10 @@ impl<'a> Stoppable<'a> {
 impl AccountProvider for Stoppable<'_> {
     fn name(&self) -> &str {
         self.inner.name()
+    }
+
+    fn history_source(&self) -> String {
+        self.inner.history_source()
     }
 
     fn chain(&self) -> Chain {

@@ -54,6 +54,9 @@ pub struct AppService {
     /// What this run's traces read, for "Verify facts".
     evidence: evidence::EvidenceStore,
     settings: settings::SettingsStore,
+    /// The saved Etherscan key, read by the Ethereum source for every request (histories come
+    /// from Etherscan while it is set, ADR-0017); updated when Settings saves or removes it.
+    etherscan_key: Arc<RwLock<Option<String>>>,
 }
 
 impl AppService {
@@ -87,7 +90,7 @@ impl AppService {
         };
         // Ethereum and Tron share one HTTP client (per-host request spacing) and the cache.
         let http = ct_providers::default_http_client()?;
-        let cached = |p: ct_providers::FallbackAccount| -> Box<dyn AccountProvider> {
+        let cached = |p: Box<dyn AccountProvider>| -> Box<dyn AccountProvider> {
             match &store {
                 Some(s) => Box::new(ct_store::CachedAccount::new(
                     p,
@@ -97,9 +100,16 @@ impl AppService {
                 None => Box::new(p),
             }
         };
-        let ethereum = cached(ct_providers::ethereum_provider(http.clone()));
-        let tron = cached(ct_providers::tron_provider(http));
-        let service = Self::with_provider(provider, config, cache_path)?
+        let mut service = Self::with_provider(provider, config, cache_path)?;
+        let slot = service.etherscan_key.clone();
+        let key: ct_providers::KeySource =
+            Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
+        let ethereum = cached(Box::new(ct_providers::ethereum_provider_with_key(
+            http.clone(),
+            key,
+        )));
+        let tron = cached(Box::new(ct_providers::tron_provider(http)));
+        service = service
             .with_account_provider(ethereum)
             .with_account_provider(tron);
         service
@@ -128,7 +138,9 @@ impl AppService {
                 .clone()
                 .or_else(|| Some(ct_store::app_data_dir()?.join("settings.json"))),
         );
+        let etherscan_key = Arc::new(RwLock::new(settings.load().etherscan_key));
         Ok(AppService {
+            etherscan_key,
             provider,
             accounts: Vec::new(),
             labels: RwLock::new(Arc::new(index)),
@@ -654,18 +666,24 @@ impl AppService {
         }
         let labels = self.labels();
         // Everything the trace reads is kept, so its facts can be verified (ADR-0016).
+        // Where histories start now (Etherscan while a key is saved): verification checks
+        // them against other sources only.
+        let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);
         let report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::account::graph::build(&report);
         let generated_at = now_secs();
-        let evidence = self.evidence.put(evidence::Evidence::Account {
-            recording: recorder.into_recording(),
-        });
+        let tip_height = provider.tip_height().await.ok();
+        let mut recording = recorder.into_recording();
+        // Histories read to their end hold every movement up to this block.
+        recording.tip_height = req.as_of_height.or(tip_height);
+        recording.history_source = Some(history_source);
+        let evidence = self.evidence.put(evidence::Evidence::Account { recording });
         let data = TraceData {
             app_version: app_version(),
             chain,
             source: provider.name().to_string(),
-            tip_height: provider.tip_height().await.ok(),
+            tip_height,
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
             as_of_height: req.as_of_height,

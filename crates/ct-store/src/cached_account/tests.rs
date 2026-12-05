@@ -21,6 +21,8 @@ struct Fake {
     summary: Option<AccountSummary>,
     tip_fails: bool,
     calls: Calls,
+    /// Where histories start now ("" = its name).
+    starts: std::sync::Mutex<String>,
 }
 
 #[derive(Default)]
@@ -51,6 +53,10 @@ impl AccountProvider for Fake {
     }
     fn chain(&self) -> Chain {
         Chain::Ethereum
+    }
+    fn history_source(&self) -> String {
+        let s = self.starts.lock().unwrap().clone();
+        if s.is_empty() { "fake".into() } else { s }
     }
     async fn tip_height(&self) -> Result<u64> {
         bump(&self.calls.tip);
@@ -232,6 +238,28 @@ async fn final_history_pages_survive_the_ttl() {
     // First page: final (newest movement deep, another page follows). Second: its newest
     // movement is within the safe depth. Last: never final.
     assert_eq!(count(&c.inner.calls.history), 5);
+}
+
+#[tokio::test]
+async fn first_pages_are_kept_apart_by_the_source_that_starts_histories() {
+    let mut fake = Fake::default();
+    fake.pages.insert(
+        (String::new(), String::new()),
+        page(&[10, DEEP], Some("c:1")),
+    );
+    let c = cached(fake, LONG);
+    let a = addr(ADDR);
+    c.history(&a, None, None).await.unwrap();
+    c.history(&a, None, None).await.unwrap();
+    assert_eq!(count(&c.inner.calls.history), 1);
+    // A key is saved: histories now start at another source, whose pages are not cached.
+    *c.inner.starts.lock().unwrap() = "api.etherscan.io".into();
+    c.history(&a, None, None).await.unwrap();
+    assert_eq!(count(&c.inner.calls.history), 2);
+    // Removed again: the first source's page is still kept.
+    *c.inner.starts.lock().unwrap() = String::new();
+    c.history(&a, None, None).await.unwrap();
+    assert_eq!(count(&c.inner.calls.history), 2);
 }
 
 #[tokio::test]

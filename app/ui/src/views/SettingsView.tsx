@@ -56,6 +56,11 @@ export function SettingsView() {
             internal transfers, so older facts stay <em>not verified</em>. With your own free Etherscan key, the whole
             history can be checked.
           </p>
+          <p className="small" style={{ maxWidth: "75ch" }}>
+            With a key saved, traces also read Ethereum address histories from Etherscan instead of Blockscout, whose
+            histories were found to miss some transfers and to carry wrong fees for some transactions. Transactions and
+            address details still come from Blockscout.
+          </p>
           <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
             <li>
               Create a free account at{" "}

@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use ct_core::{Chain, TransferKind};
-use ct_providers::Result;
+use ct_providers::{ProviderError, Result};
 
 /// One value movement: who paid whom, which asset, how much.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +53,53 @@ pub struct TxFacts {
     pub sees: Sees,
 }
 
+/// A range of blocks, both ends included. The times (Unix seconds) are those of the two end
+/// blocks when known; a source that filters by time (Tronscan) uses them, or looks them up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub from_block: u64,
+    pub to_block: u64,
+    pub from_time: Option<u64>,
+    pub to_time: Option<u64>,
+}
+
+/// One movement of an address's history, as a source lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub tx_hash: String,
+    pub block: u64,
+    pub m: Move,
+}
+
+/// A fee an address paid (native histories), as a source lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedFee {
+    pub tx_hash: String,
+    pub block: u64,
+    pub amount: u128,
+}
+
+/// Every movement of one address in one asset within a span, as a source lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryFacts {
+    /// Movements from or to the address, of the kinds in `sees`, in the span only.
+    pub moves: Vec<Listed>,
+    /// Fees the address paid (native histories, when `sees_fees`).
+    pub fees: Vec<ListedFee>,
+    pub sees: Sees,
+    pub sees_fees: bool,
+}
+
+/// What the busy-wallet check counts (`ct_heuristics::account::service_from_account`: the
+/// larger of the two).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// Transactions sent by or to the address.
+    Transactions,
+    /// Token transfers in or out.
+    TokenTransfers,
+}
+
 #[async_trait]
 pub trait FactSource: Send + Sync {
     fn name(&self) -> &str;
@@ -63,6 +110,36 @@ pub trait FactSource: Send + Sync {
     async fn tx(&self, hash: &str, block: Option<u64>) -> Result<Option<TxFacts>>;
     /// Whether the address holds contract code now.
     async fn is_contract(&self, address: &str) -> Result<bool>;
+    /// Every movement of `address` in `token` (`None`: the native coin, with its internal
+    /// transfers and the fees it paid) within `span`. `Unsupported` from a source that cannot
+    /// list histories; an error, never a short list, when it cannot list all of it.
+    async fn history(
+        &self,
+        address: &str,
+        token: Option<&str>,
+        span: Span,
+    ) -> Result<HistoryFacts> {
+        let _ = (address, token, span);
+        Err(ProviderError::Unsupported(format!(
+            "{}: address histories",
+            self.name()
+        )))
+    }
+    /// Whether `address` had at least `n` movements of this kind up to block `to_block`
+    /// (included). `Unsupported` from a source that cannot count.
+    async fn activity_at_least(
+        &self,
+        address: &str,
+        kind: Activity,
+        n: u64,
+        to_block: u64,
+    ) -> Result<bool> {
+        let _ = (address, kind, n, to_block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: activity counts",
+            self.name()
+        )))
+    }
 }
 
 /// The last 20 bytes of a 32-byte hex word (an indexed address topic).

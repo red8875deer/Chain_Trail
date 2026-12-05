@@ -180,6 +180,7 @@ pub async fn account_trace(
             let _ = e.flush();
         }
     };
+    let history_source = p.history_source();
     let (report, recording) = if args.record.is_some() || args.verify {
         let recorder = AccountRecorder::new(p);
         let r = trace_account(&recorder, labels, seed, config, &mut progress).await?;
@@ -193,6 +194,18 @@ pub async fn account_trace(
     if show_progress {
         eprint!("\r{:70}\r", "");
     }
+    // The tip the trace ended at: histories read to their end hold everything up to it.
+    let recording = match recording {
+        Some(mut rec) => {
+            rec.tip_height = match args.as_of {
+                Some(h) => Some(h),
+                None => p.tip_height().await.ok(),
+            };
+            rec.history_source = Some(history_source);
+            Some(rec)
+        }
+        None => None,
+    };
     if let (Some(path), Some(rec)) = (&args.record, &recording) {
         std::fs::write(path, serde_json::to_string(rec)?)?;
     }
