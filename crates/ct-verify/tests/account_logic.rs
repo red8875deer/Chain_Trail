@@ -359,3 +359,42 @@ async fn a_history_no_source_lists_is_a_gap_even_when_others_are_checked() {
         v.gaps
     );
 }
+
+#[tokio::test]
+async fn a_transfer_numbered_differently_by_two_sources_is_one_transfer() {
+    let s = Scripted {
+        txs: chain(),
+        listed: Some(chain()),
+        activity: Some(12),
+    };
+    let mut rec = recording(Some(200), 12);
+    // B's history (another source's numbering): B pays A, position 9 instead of 1.
+    let mut renumbered = transfer(1, B, A, 500, 100);
+    renumbered.index = 9;
+    rec.history.insert(
+        format!("{B}|{TOKEN}|"),
+        HistoryPage {
+            transfers: vec![renumbered],
+            fees: Vec::new(),
+            next: None,
+        },
+    );
+    let v = verify(&rec, &s).await;
+    assert_eq!(v.count(Severity::Mismatch), 0, "{:#?}", v.findings);
+    assert_eq!(v.transactions.agreed, 2, "{:#?}", v.findings);
+
+    // Two identical transfers in one transaction are two: a source showing one is wrong.
+    let mut rec = recording(Some(200), 12);
+    let twice = rec.history.get_mut(&format!("{A}|{TOKEN}|")).unwrap();
+    let mut second = transfer(2, A, C, 300, 110);
+    second.index = 7;
+    twice.transfers.push(second);
+    let v = verify(&rec, &s).await;
+    assert!(
+        v.findings
+            .iter()
+            .any(|f| f.severity == Severity::Mismatch && f.subject == h(2)),
+        "{:#?}",
+        v.findings
+    );
+}

@@ -55,11 +55,16 @@ fn etherscan(set: &str) -> EthRpc {
     EthRpc::etherscan_with(BASE, key, Arc::new(t))
 }
 
+/// The first recordings of the 2019 golden cases (2026-11-30), whose histories came from
+/// eth.blockscout.com: Etherscan checks them as the second source. (The golden cases are now
+/// recorded with histories from Etherscan, ADR-0017.)
 fn golden(case: &str) -> AccountRecording {
-    let path = format!(
-        "{}/../ct-trace/tests/golden/account/{case}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let name = match case {
+        "exchange3-2019-eth-yee" => "recording_exchange3_blockscout",
+        "exchange10-2019-eth-usdt" => "recording_exchange10_blockscout",
+        other => panic!("no saved recording for {other}"),
+    };
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

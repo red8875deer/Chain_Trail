@@ -38,7 +38,7 @@ const BUSY: [&str; 2] = [
 
 fn hamas() -> AccountRecording {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ct-trace/tests/golden/account/hamas-2025-tron-binance.json");
+        .join("tests/fixtures/recording_hamas_trongrid.json");
     let mut rec: AccountRecording =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     for b in BUSY {

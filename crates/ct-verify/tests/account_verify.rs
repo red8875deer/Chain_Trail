@@ -26,7 +26,7 @@ const USDT: &str = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 
 fn hamas() -> AccountRecording {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ct-trace/tests/golden/account/hamas-2025-tron-binance.json");
+        .join("tests/fixtures/recording_hamas_trongrid.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

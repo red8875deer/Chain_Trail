@@ -97,7 +97,7 @@ async fn wrong_token_amount_fee_and_block_are_caught() {
 #[tokio::test]
 async fn old_data_beyond_the_nodes_history_is_not_verified_not_wrong() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ct-trace/tests/golden/account/exchange3-2019-eth-yee.json");
+        .join("tests/fixtures/recording_exchange3_blockscout.json");
     let rec: AccountRecording =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let v = verify(&rec, "eth_2019").await;

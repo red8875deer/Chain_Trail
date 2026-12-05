@@ -346,26 +346,38 @@ pub async fn verify_account_recording_stoppable(
     for t in rec.txs.values() {
         claims.entry(t.hash.clone()).or_default().tx = Some(t);
     }
-    // Per transaction, the transfers already taken: (position, from, to, amount, kind).
-    type Taken = BTreeSet<(u32, String, String, u128, String)>;
-    let mut seen: HashMap<String, Taken> = HashMap::new();
-    for page in rec.history.values() {
+    // A transaction's transfers, from every sighting of it: each history the trace read (the
+    // same transfer is in the sender's and the receiver's) and the transaction read whole.
+    // Sources number transfers within a transaction differently (Etherscan's token lists
+    // carry no log index), so a transfer is known by what it moves, not its position: each
+    // is claimed as many times as the one sighting showing it most often shows it.
+    type Moved = (String, String, u128, String, Option<String>);
+    let moved = |t: &Transfer| -> Moved {
+        (
+            t.from.to_string(),
+            t.to.to_string(),
+            t.amount.raw,
+            format!("{:?}", t.kind),
+            t.asset.contract.as_ref().map(|c| c.to_string()),
+        )
+    };
+    let mut sightings: BTreeMap<(String, String), Vec<&Transfer>> = BTreeMap::new();
+    for t in rec.txs.values() {
+        for x in &t.transfers {
+            sightings
+                .entry((t.hash.clone(), String::new()))
+                .or_default()
+                .push(x);
+        }
+    }
+    for (key, page) in &rec.history {
+        // One history: the key without its page cursor.
+        let history = key.rsplit_once('|').map_or(key.as_str(), |(h, _)| h);
         for t in &page.transfers {
-            // The same transfer can be in two histories (sender's and receiver's).
-            let key = (
-                t.index,
-                t.from.to_string(),
-                t.to.to_string(),
-                t.amount.raw,
-                format!("{:?}", t.kind),
-            );
-            if seen.entry(t.tx_hash.clone()).or_default().insert(key) {
-                claims
-                    .entry(t.tx_hash.clone())
-                    .or_default()
-                    .transfers
-                    .push(t);
-            }
+            sightings
+                .entry((t.tx_hash.clone(), format!("|{history}")))
+                .or_default()
+                .push(t);
         }
         for f in &page.fees {
             let c = claims.entry(f.tx_hash.clone()).or_default();
@@ -374,19 +386,25 @@ pub async fn verify_account_recording_stoppable(
             }
         }
     }
-    // Transfers in a transaction the trace read whole, not already in a history.
-    for t in rec.txs.values() {
-        for x in &t.transfers {
-            let key = (
-                x.index,
-                x.from.to_string(),
-                x.to.to_string(),
-                x.amount.raw,
-                format!("{:?}", x.kind),
-            );
-            if seen.entry(t.hash.clone()).or_default().insert(key) {
-                claims.entry(t.hash.clone()).or_default().transfers.push(x);
+    // Per transaction and transfer, the sighting that shows it most (the transaction read
+    // whole first: it carries the source's own positions).
+    let mut most: BTreeMap<String, BTreeMap<Moved, Vec<&Transfer>>> = BTreeMap::new();
+    for ((hash, _), seen) in &sightings {
+        let mut by: BTreeMap<Moved, Vec<&Transfer>> = BTreeMap::new();
+        for t in seen {
+            by.entry(moved(t)).or_default().push(*t);
+        }
+        let best = most.entry(hash.clone()).or_default();
+        for (k, v) in by {
+            if best.get(&k).is_none_or(|b| v.len() > b.len()) {
+                best.insert(k, v);
             }
+        }
+    }
+    for (hash, by) in most {
+        let c = claims.entry(hash).or_default();
+        for v in by.into_values() {
+            c.transfers.extend(v);
         }
     }
     let histories = histories(rec);
