@@ -22,7 +22,8 @@ next session can continue without re-deriving context.
 
 ## Layout
 - `crates/ct-core` – domain types, no I/O
-- `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`
+- `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum histories
+  from Etherscan while a key is saved (`etherscan.rs`, ADR-0017), Blockscout otherwise
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)

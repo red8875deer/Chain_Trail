@@ -158,9 +158,11 @@ Dates are not committed; quality is.
 - [x] Account chains: cross-check activity counts and whole histories (transfers in transactions the trace
       never saw): Tron via Tronscan's lists and TronGrid's counts, Ethereum via Etherscan (with a key);
       recordings keep the chain tip; a lacking transfer its own transaction confirms is "wrong"
-- [ ] Ethereum trace source: Blockscout silently lacks logs of some 2020 transactions (DATA_SOURCES,
-      "Found by these checks"); decide how the trace itself avoids it (second log source, or Etherscan
-      lists when a key is set). Re-record the four golden recordings with a chain tip
+- [x] Ethereum histories from Etherscan while a key is saved (ADR-0017): Blockscout lacks the logs of some
+      2020 transactions and has wrong gas used (so fees) for others; never a silent switch between sources;
+      cache keeps first pages apart by source; recordings keep their history source and are checked against
+      other sources only (Blockscout's Etherscan-compatible lists as the second index, transfers only); a
+      history no source can list is a gap. The four account golden recordings re-recorded with a chain tip
 - [x] Verification in the app (ADR-0016): every trace keeps what it read; "Verify facts" with progress and
       Stop on live and saved traces (evidence saved with case traces, carried by case export/import);
       the verdict never passes while anything is wrong, unverified or not checked; PDF "Verification of the
