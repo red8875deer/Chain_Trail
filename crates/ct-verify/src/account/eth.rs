@@ -451,6 +451,22 @@ impl EthRpc {
 
     /// Whether an Etherscan list holds at least `n` rows (1 ≤ n ≤ 10,000) up to block `to`:
     /// row `n` is asked for alone.
+    /// Whether the address's `action` list (`txlist`, `tokentx`) has an `n`th row up to block
+    /// `to`: one request for that row alone. Also for Blockscout's lists, which answer it.
+    pub(crate) async fn row_exists(
+        &self,
+        action: &str,
+        address: &str,
+        n: u64,
+        to: u64,
+    ) -> Result<bool> {
+        let Endpoint::Etherscan { base, key } = &self.endpoint else {
+            return Err(ProviderError::Unsupported(format!("{}: lists", self.name)));
+        };
+        let a = check_address(address)?;
+        self.has_rows(base, key, action, &a, n, to).await
+    }
+
     async fn has_rows(
         &self,
         base: &str,

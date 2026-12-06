@@ -47,8 +47,10 @@ with a key required.
    "wrong" (`FactSource::may_be_wrong`); it claims to see no internal transfers in blocks it
    has not processed; WETH deposits and withdrawals, which it lists as mints and burns, are
    optional moves. Its counts: exact when its tab counter says 50 or fewer, else counted row
-   by row from the trace's tip block up to 1,000, else its counters' lower bound (now, not at
-   the tip), else not verified. Recordings without `tx_source` (before this decision) read
+   by row from the trace's tip block up to 1,000, else row `n` alone from its
+   Etherscan-compatible list (the 10,000 band), else its counters' lower bound (now, not at
+   the tip), else not verified. The golden cases document the transfers Blockscout lacks
+   (`[[known_second_source_defect]]`); the live gate fails if one disappears or another appears. Recordings without `tx_source` (before this decision) read
    their transactions from Blockscout and are checked against Etherscan (with a key) and the
    node as before.
 

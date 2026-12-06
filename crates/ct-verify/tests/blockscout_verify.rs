@@ -25,6 +25,7 @@ const SWAP: &str = "0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85
 /// A 2020 transaction whose logs Blockscout lacks (block 10,081,906; Exchange 10 case).
 const LACKING_LOGS: &str = "0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793";
 const EOA: &str = "0x5e903981f9c8fce6c2c48214e3c8056de91c291b";
+const BUSY: &str = "0x689c56aef474df92d44a1b70850f808488f9769c";
 const ROUTER: &str = "0x7a250d5630b4cf539739df2c5dacb4c659f2488d";
 
 /// The trace's reader: Etherscan on saved real answers.
@@ -123,6 +124,18 @@ async fn contract_flags_and_activity() {
     // (to 60 here, to keep the saved answers small; the check counts to 1,000).
     assert!(
         bs.activity_at_least(ROUTER, Activity::Transactions, 60, 26_560_000)
+            .await
+            .unwrap()
+    );
+}
+
+/// A busy wallet of the Exchange 10 case: its counters cannot tell 10,000, its
+/// Etherscan-compatible list answers row 10,000 alone.
+#[tokio::test]
+async fn busy_wallet_band_from_one_list_row() {
+    let bs = blockscout("bs_band");
+    assert!(
+        bs.activity_at_least(BUSY, Activity::Transactions, 10_000, 26_567_000)
             .await
             .unwrap()
     );

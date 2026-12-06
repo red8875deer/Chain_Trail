@@ -380,6 +380,18 @@ impl FactSource for Blockscout {
         {
             return Ok(c >= n);
         }
+        // Above what rows are counted: its Etherscan-compatible lists give row `n` alone (the
+        // busy-wallet bands, 10,000, checked 2026-12-06). Fewer ERC-20 transfers says nothing
+        // of the other kinds, so only "at least" is taken from that list.
+        let action = match kind {
+            Activity::Transactions => "txlist",
+            Activity::TokenTransfers => "tokentx",
+        };
+        match self.lists.row_exists(action, &a, n, to_block).await {
+            Ok(true) => return Ok(true),
+            Ok(false) if kind == Activity::Transactions => return Ok(false),
+            _ => {}
+        }
         // Token transfers of every kind: no lower bound of the ERC-20 ones.
         if kind == Activity::Transactions {
             let counters = self
