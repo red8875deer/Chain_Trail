@@ -38,3 +38,16 @@ why = "¶59: then the stolen USDT was sent to Defendant Property 171"
 # Recorded 2026-12-05 with an Etherscan key: histories from api.etherscan.io (ADR-0017). The first
 # recording (histories from eth.blockscout.com) lacked four USDT transfers of 0xdc58… whose logs
 # Blockscout does not have (DATA_SOURCES.md, "Found by these checks"); this one holds them.
+
+# Recorded again 2026-12-06 with every Ethereum read from Etherscan (ADR-0018). Its second index,
+# eth.blockscout.com, lacks the logs of these four USDT transfers of 0xdc58… (the same defect,
+# DATA_SOURCES.md "Found by these checks"), and the public node keeps receipts for about a week:
+# no free source confirms them, so they stay "not verified" (live check 2026-12-06: 0 wrong).
+[[known_second_source_defect]]
+source = "eth.blockscout.com"
+txs = [
+  "0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793",
+  "0x4f8654531266d710ccf870b05b38b17205cd7a9b8c9ff53da87c7e50a429d1f4",
+  "0x71f33035f2b6044d45858ab830622799aaf40d39befc2343627b65324b091a5e",
+  "0xc279e85196e741ca34032ce4f23473def7d3ddec3b30f24ca0b055a418337668",
+]

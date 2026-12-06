@@ -277,7 +277,7 @@ async fn no_key_means_no_histories_and_nothing_is_requested() {
     let es =
         Etherscan::with_transport("api.etherscan.io", "https://x", key_source(None), f.clone());
     let e = es.history(&eth(EOA), None, None).await.unwrap_err();
-    assert!(matches!(e, ProviderError::Unsupported(_)), "{e}");
+    assert!(matches!(e, ProviderError::KeyRequired(_)), "{e}");
     assert_eq!(f.requested(""), 0);
 }
 
@@ -421,44 +421,10 @@ async fn spam_runs_cannot_hold_the_cursor_in_place() {
     assert_eq!(all.transfers[0].block_height, 900);
 }
 
-// --- Which source reads a history ------------------------------------------------------------
-
-/// Stands in for Blockscout: answers histories with an empty page tagged as its own.
-struct Rest;
-
-#[async_trait]
-impl AccountProvider for Rest {
-    fn name(&self) -> &str {
-        "eth.blockscout.com"
-    }
-    fn chain(&self) -> Chain {
-        Chain::Ethereum
-    }
-    async fn tip_height(&self) -> Result<u64> {
-        Ok(1)
-    }
-    async fn account(&self, a: &Address) -> Result<AccountSummary> {
-        Err(ProviderError::NotFound(a.to_string()))
-    }
-    async fn history(
-        &self,
-        _: &Address,
-        _: Option<&Address>,
-        c: Option<&str>,
-    ) -> Result<HistoryPage> {
-        assert!(c.is_none_or(|c| c.starts_with("bs1:")));
-        Ok(HistoryPage::default())
-    }
-    async fn tx(&self, h: &str) -> Result<AccountTx> {
-        Err(ProviderError::NotFound(h.into()))
-    }
-    async fn recent(&self, _: &Address, _: Option<&str>) -> Result<HistoryPage> {
-        Ok(HistoryPage::default())
-    }
-}
+// --- Key required ----------------------------------------------------------------------------
 
 #[tokio::test]
-async fn histories_come_from_etherscan_only_while_a_key_is_saved() {
+async fn every_call_needs_a_key_and_a_saved_key_applies_at_once() {
     let key: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let k = key.clone();
     let source: KeySource = Arc::new(move || k.lock().unwrap().clone());
@@ -468,42 +434,33 @@ async fn histories_come_from_etherscan_only_while_a_key_is_saved() {
         calls: Mutex::new(Vec::new()),
     });
     let es = Etherscan::with_transport("api.etherscan.io", "https://x", source, s.clone());
-    let both = EthereumAccount::new(es, FallbackAccount::new(vec![Box::new(Rest)]));
     let (a, t) = (eth(A1), eth(USDT));
-
-    // No key: Blockscout, and the cache keeps its first pages apart.
-    assert_eq!(both.history_source(), "eth.blockscout.com");
-    assert_eq!(both.name(), "eth.blockscout.com");
-    assert!(
-        both.history(&a, Some(&t), None)
-            .await
-            .unwrap()
-            .transfers
-            .is_empty()
-    );
+    let needs_key = |e: ProviderError| {
+        assert!(
+            matches!(&e, ProviderError::KeyRequired(m) if m.contains("Settings")),
+            "{e}"
+        );
+        assert!(!e.should_fall_back());
+    };
+    needs_key(es.history(&a, Some(&t), None).await.unwrap_err());
+    needs_key(es.tx(&format!("0x{}", "ab".repeat(32))).await.unwrap_err());
+    needs_key(es.account(&a).await.unwrap_err());
+    needs_key(es.recent(&a, None).await.unwrap_err());
+    needs_key(es.token_balances(&a).await.unwrap_err());
+    needs_key(es.tip_height().await.unwrap_err());
     assert!(s.calls.lock().unwrap().is_empty());
+    assert_eq!(es.history_source(), "api.etherscan.io");
 
-    // Key saved: Etherscan, at once.
+    // Key saved: answered at once.
     *key.lock().unwrap() = Some("SECRET".into());
-    assert_eq!(both.history_source(), "api.etherscan.io");
-    assert_eq!(
-        both.name(),
-        "api.etherscan.io (histories) and eth.blockscout.com"
-    );
-    let page = both.history(&a, Some(&t), None).await.unwrap();
+    let page = es.history(&a, Some(&t), None).await.unwrap();
     assert_eq!(page.transfers.len(), 1);
-    // A history Blockscout started finishes there.
-    both.history(&a, Some(&t), Some("bs1:a:5")).await.unwrap();
-    // A failing Etherscan is an error, never a silent switch to Blockscout.
-    *key.lock().unwrap() = Some("SECRET".into());
-    let failing = EthereumAccount::new(
-        Etherscan::with_transport(
-            "api.etherscan.io",
-            "https://x",
-            Arc::new(|| Some("SECRET".to_string())),
-            Arc::new(Down),
-        ),
-        FallbackAccount::new(vec![Box::new(Rest)]),
+    // A failing Etherscan is an error: there is no other source to switch to.
+    let failing = Etherscan::with_transport(
+        "api.etherscan.io",
+        "https://x",
+        Arc::new(|| Some("SECRET".to_string())),
+        Arc::new(Down),
     );
     assert!(failing.history(&a, Some(&t), None).await.is_err());
 }
@@ -518,6 +475,205 @@ impl Transport for Down {
             detail: "down".into(),
         })
     }
+}
+
+// --- Transactions, address facts, balances, recent activity (saved real answers) ---------------
+
+/// Uniswap V2 Router 02 (a busy, verified contract).
+const ROUTER: &str = "0x7a250d5630b4cf539739df2c5dacb4c659f2488d";
+const FAILED_TX: &str = "0x98b742ee9dc2b2842e31d0782a2a0c336009ba245219dae6372d4e28ef9d8d89";
+/// The first ether transfer between two people (block 46,147, 2015): before Byzantium, so
+/// its receipt has no status.
+const FIRST_TRANSFER: &str = "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060";
+
+type Moved = (String, String, u128, TransferKind, Option<String>);
+
+fn tx_moves(tx: &AccountTx) -> Vec<Moved> {
+    let mut v: Vec<Moved> = tx
+        .transfers
+        .iter()
+        .map(|t| {
+            (
+                t.from.to_string(),
+                t.to.to_string(),
+                t.amount.raw,
+                t.kind,
+                t.asset.contract.as_ref().map(|c| c.to_string()),
+            )
+        })
+        .collect();
+    v.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    v
+}
+
+#[tokio::test]
+async fn swap_transaction_from_the_node_agrees_with_blockscout() {
+    let es = api("tx_swap");
+    let tx = es.tx(SWAP).await.unwrap();
+    let me = eth(EOA);
+    assert!(tx.success);
+    assert_eq!(tx.from, me);
+    assert_eq!(tx.tx_index, 215);
+    let block = tx.block.as_ref().unwrap();
+    assert_eq!(
+        (block.height, block.time),
+        (20_794_024, 1_726_862_123) // 2024-09-20 19:55:23 UTC
+    );
+    assert_eq!(
+        block.hash,
+        "0x5e0cf4168bb770c3ee9190737d51f53819123af46e0271b4d14a3714ebdb1285"
+    );
+    // Gas used × the effective gas price of the receipt.
+    assert_eq!(tx.fee, 170_087 * 12_037_855_994);
+    // The 4-byte selector of 1inch's `swap`.
+    assert!(tx.method.as_deref().is_some_and(|m| m.len() == 10));
+    // Token symbols as Etherscan's token lists give them (equal to the history's assets).
+    let ccv2 = tx
+        .transfers
+        .iter()
+        .find(|t| t.from == me && t.kind == TransferKind::Token)
+        .unwrap();
+    assert_eq!(
+        (ccv2.asset.symbol.as_str(), ccv2.asset.decimals),
+        ("CCv2", 18)
+    );
+    assert_eq!(ccv2.index, 735);
+    let back: Vec<_> = tx.transfers.iter().filter(|t| t.to == me).collect();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].kind, TransferKind::Internal);
+    assert_eq!(back[0].amount.raw, 10_639_505_428_341_797);
+
+    // Every movement, and the fee, as Blockscout's saved answer has them, except the WETH
+    // unwrap: Blockscout lists the `Withdrawal` event as a burn (a transfer to the zero
+    // address); it is no `Transfer` event, and Etherscan's token lists leave it out too, so
+    // a transaction and the histories it is traced with agree.
+    let bs = blockscout("tx_swap").tx(SWAP).await.unwrap();
+    let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    let zero = "0x0000000000000000000000000000000000000000";
+    let mut theirs = tx_moves(&bs);
+    let burns = theirs.len();
+    theirs.retain(|m| !(m.1 == zero && m.4.as_deref() == Some(weth)));
+    assert_eq!(burns - theirs.len(), 1);
+    assert_eq!(tx_moves(&tx), theirs);
+    assert_eq!(
+        (tx.fee, tx.tx_index, &tx.block),
+        (bs.fee, bs.tx_index, &bs.block)
+    );
+}
+
+#[tokio::test]
+async fn failed_transaction_pays_its_fee_and_moves_nothing() {
+    let es = api("tx_failed");
+    let tx = es.tx(FAILED_TX).await.unwrap();
+    assert!(!tx.success);
+    assert_eq!(tx.fee, 23_707 * 38_500_000_000);
+    assert!(tx.transfers.is_empty());
+    assert_eq!(tx.block.unwrap().height, 13_000_033);
+}
+
+/// The transaction Blockscout has no logs for (block 10,081,906): the node's receipt holds
+/// its USDT transfer.
+#[tokio::test]
+async fn transaction_blockscout_lacks_the_logs_of() {
+    let es = api("tx_lacking_logs");
+    let tx = es.tx(BLOCKSCOUT_LACKS[1]).await.unwrap();
+    assert!(tx.success);
+    let usdt: Vec<_> = tx
+        .transfers
+        .iter()
+        .filter(|t| t.asset.contract == Some(eth(USDT)))
+        .collect();
+    assert_eq!(usdt.len(), 1);
+    assert_eq!(usdt[0].block_height, 10_081_906);
+    assert_eq!(
+        (usdt[0].from.clone(), usdt[0].amount.raw),
+        (eth(DC58), 182_649_539)
+    );
+    assert_eq!(
+        (usdt[0].asset.symbol.as_str(), usdt[0].asset.decimals),
+        ("USDT", 6)
+    );
+}
+
+#[tokio::test]
+async fn transaction_before_byzantium_takes_its_status_from_etherscan() {
+    let es = api("tx_2015");
+    let tx = es.tx(FIRST_TRANSFER).await.unwrap();
+    assert!(tx.success);
+    assert_eq!(tx.block.as_ref().unwrap().height, 46_147);
+    assert_eq!(tx.fee, 21_000 * 50_000_000_000_000);
+    assert_eq!(tx.transfers.len(), 1);
+    assert_eq!(tx.transfers[0].kind, TransferKind::Native);
+    assert_eq!(tx.transfers[0].amount.raw, 31_337);
+}
+
+#[tokio::test]
+async fn unknown_transaction_is_not_found() {
+    let es = api("tx_unknown");
+    let e = es.tx(&format!("0x{}", "12".repeat(32))).await.unwrap_err();
+    assert!(matches!(e, ProviderError::NotFound(_)), "{e}");
+}
+
+#[tokio::test]
+async fn address_facts_from_code_balance_and_lists() {
+    let es = api("accounts");
+    let router = es.account(&eth(ROUTER)).await.unwrap();
+    assert!(router.is_contract);
+    assert_eq!(router.contract_name.as_deref(), Some("UniswapV2Router02"));
+    // Millions of transactions: the busy-wallet band's floor, not a guess.
+    assert_eq!(router.tx_count, 10_000);
+    assert_eq!(router.first_seen, None);
+    assert!(router.last_seen.is_some());
+
+    let eoa = es.account(&eth(EOA)).await.unwrap();
+    assert!(!eoa.is_contract);
+    assert_eq!(eoa.contract_name, None);
+    // The same count Blockscout gives (its tests: 34).
+    assert_eq!(eoa.tx_count, 34);
+    assert!(eoa.token_transfer_count > 0);
+    // Its first movement: the ether received in block 11,934,581.
+    assert_eq!(eoa.first_seen, Some(1_614_365_555));
+}
+
+#[tokio::test]
+async fn token_balances_of_the_tokens_moved() {
+    let es = api("balances");
+    let b = es.token_balances(&eth(EOA)).await.unwrap();
+    assert!(b.iter().all(|t| t.amount > 0 && t.asset.contract.is_some()));
+    // One `tokenbalance` call per token the account moved, after its token list.
+    let index: BTreeMap<String, String> = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/etherscan/balances.index.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(index.keys().any(|u| u.contains("action=tokenbalance")));
+}
+
+#[tokio::test]
+async fn recent_activity_newest_first_across_assets() {
+    let es = api("recent");
+    let me = eth(EOA);
+    let mut all = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = es.recent(&me, cursor.as_deref()).await.unwrap();
+        assert!(page.fees.is_empty());
+        all.extend(page.transfers);
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let positions: Vec<_> = all.iter().map(|t| (t.block_height, t.tx_index)).collect();
+    assert!(positions.windows(2).all(|w| w[0] >= w[1]), "{positions:?}");
+    // Native, internal and token movements.
+    assert!(all.iter().any(|t| t.kind == TransferKind::Token));
+    assert!(all.iter().any(|t| t.kind == TransferKind::Internal));
+    assert!(all.iter().any(|t| t.kind == TransferKind::Native));
+    assert!(all.iter().all(|t| t.from == me || t.to == me));
 }
 
 /// Live: needs `CT_ETHERSCAN_KEY`.

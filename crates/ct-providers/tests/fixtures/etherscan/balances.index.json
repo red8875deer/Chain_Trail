@@ -1,0 +1,15 @@
+{
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x1681bcb589b3cfcf0c0616b0ce9b19b240643dc1&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-008.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x2b591e99afe9f32eaa6214f7b7629768c40eeb39&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-002.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x389999216860ab8e0175387a0c90e5c52522c945&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-007.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x56a980328aee33aabb540a02e002c8323326bf36&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-011.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x612e1726435fe38dd49a0b35b4065b56f49c8f11&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-003.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x6b175474e89094c44da98b954eedeac495271d0f&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-006.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0x9e547061a345015869d26c7b6ee4ab5b63424441&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-010.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0xa8c8cfb141a3bb59fea1e2ea6b79b5ecbcd7b6ca&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-009.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0xc40af1e4fecfa05ce6bab79dcd8b373d2e436c4e&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-005.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0xe87e15b9c7d989474cb6d8c56b3db4efad5b21e8&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-004.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokenbalance&contractaddress=0xfad45e47083e4607302aa43c65fb3106f1cd7607&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&tag=latest&apikey=<key>": "balances-012.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=1&offset=1000&sort=asc&apikey=<key>": "balances-000.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=28&offset=1&sort=asc&apikey=<key>": "balances-001.json"
+}

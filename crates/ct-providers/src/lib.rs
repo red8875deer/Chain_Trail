@@ -22,7 +22,7 @@ pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use blockscout::Blockscout;
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
-pub use etherscan::{EthereumAccount, Etherscan, KeySource};
+pub use etherscan::{Etherscan, KEY_REQUIRED, KeySource};
 pub use http::{HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
@@ -70,18 +70,10 @@ pub fn default_http_client() -> Result<HttpClient> {
     HttpClient::new(public_http_config())
 }
 
-/// Ethereum from eth.blockscout.com (the only keyless source with address history; the
-/// wrapper lets a self-hosted source be added in front).
-pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
-    FallbackAccount::new(vec![Box::new(Blockscout::eth(http))])
-}
-
-/// [`ethereum_provider`] with histories from Etherscan while `key` gives a key (ADR-0017).
-pub fn ethereum_provider_with_key(http: HttpClient, key: KeySource) -> EthereumAccount {
-    EthereumAccount::new(
-        Etherscan::mainnet(key, http.clone()),
-        ethereum_provider(http),
-    )
+/// Ethereum from Etherscan with the key `key` gives (ADR-0018): without one, every call
+/// fails with [`ProviderError::KeyRequired`]. The key is read for every request.
+pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Etherscan {
+    Etherscan::mainnet(key, http)
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
@@ -99,11 +91,6 @@ pub fn tron_provider(http: HttpClient) -> FallbackAccount {
         Box::new(Tronscan::mainnet(http)),
     ])
     .with_account_order(&[1, 0])
-}
-
-/// [`ethereum_provider`] with its own [`default_http_client`].
-pub fn default_ethereum_provider() -> Result<FallbackAccount> {
-    Ok(ethereum_provider(default_http_client()?))
 }
 
 /// [`tron_provider`] with its own [`default_http_client`].
@@ -127,9 +114,9 @@ mod tests {
 
     #[test]
     fn default_providers() {
-        let eth = default_ethereum_provider().unwrap();
+        let eth = ethereum_provider(default_http_client().unwrap(), std::sync::Arc::new(|| None));
         assert_eq!(eth.chain(), ct_core::Chain::Ethereum);
-        assert_eq!(eth.name(), "eth.blockscout.com");
+        assert_eq!(eth.name(), "api.etherscan.io");
         let tron = default_tron_provider().unwrap();
         assert_eq!(tron.chain(), ct_core::Chain::Tron);
         assert_eq!(tron.name(), "api.trongrid.io");

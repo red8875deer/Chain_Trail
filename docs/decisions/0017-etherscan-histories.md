@@ -1,6 +1,8 @@
 # 0017: Ethereum histories from Etherscan when a key is saved
 
-**Status:** Accepted (2026-12-05)
+**Status:** Accepted (2026-12-05); decisions 1 to 3 and the source choices of decision 5
+replaced by [ADR-0018](0018-etherscan-only-ethereum.md) (Ethereum from Etherscan only, key
+required). Decision 4 stays.
 
 ## Context
 The trace reads Ethereum address histories from eth.blockscout.com (ADR-0012), the only free

@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use ct_core::Chain;
 use ct_providers::ProviderError;
 use ct_trace::Progress;
+use ct_verify::account::blockscout::Blockscout;
 use ct_verify::account::eth::{EthRpc, is_etherscan_key};
 use ct_verify::account::tron::{TronNode, Tronscan};
 use ct_verify::account::{FactSource, verify_account_recording_stoppable};
@@ -17,7 +18,7 @@ use crate::views::{SetEtherscanKeyRequest, SettingsView, VerificationView, Verif
 use crate::{AppService, now_secs};
 
 /// Shown with Ethereum results when no key is set: why older facts are not verified.
-pub const NO_ETHERSCAN_KEY: &str = "Ethereum facts older than about a week can only be checked with an Etherscan key (free; add it in Settings): the free public node keeps receipts for about a week and sees no internal transfers";
+pub const NO_ETHERSCAN_KEY: &str = "This trace was read from Blockscout (before ChainTrail read Ethereum from Etherscan): its facts older than about a week can only be checked with an Etherscan key (free; add it in Settings), as the free public node keeps receipts for about a week and sees no internal transfers";
 
 impl AppService {
     /// Check every fact a trace read against independent sources. Progress counts facts
@@ -87,9 +88,9 @@ impl AppService {
                             sources.push(Box::new(EthRpc::etherscan(k.clone(), http.clone())));
                         }
                         sources.push(Box::new(EthRpc::publicnode(http.clone())));
-                        // Another index for histories the trace read from Etherscan (never
-                        // used for histories read from Blockscout itself).
-                        sources.push(Box::new(EthRpc::blockscout_lists(http)));
+                        // The second index for facts the trace read from Etherscan (never
+                        // used for facts read from Blockscout itself, before ADR-0018).
+                        sources.push(Box::new(Blockscout::mainnet(http)));
                     }
                     Chain::Bitcoin => {
                         return Err(ServiceError::internal(
@@ -106,7 +107,12 @@ impl AppService {
                     stop,
                 )
                 .await;
-                if chain == Chain::Ethereum && key.is_none() {
+                // Traces read from Blockscout (before ADR-0018) are checked against Etherscan.
+                let read_from_blockscout = recording
+                    .tx_source
+                    .as_deref()
+                    .is_none_or(|s| s == "eth.blockscout.com");
+                if chain == Chain::Ethereum && key.is_none() && read_from_blockscout {
                     v.gaps.push(NO_ETHERSCAN_KEY.into());
                 }
                 v

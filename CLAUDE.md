@@ -22,14 +22,16 @@ next session can continue without re-deriving context.
 
 ## Layout
 - `crates/ct-core` – domain types, no I/O
-- `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum histories
-  from Etherscan while a key is saved (`etherscan.rs`, ADR-0017), Blockscout otherwise
+- `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum from
+  Etherscan only, the user's free key required (`etherscan.rs` lists, `etherscan/reads.rs` transactions,
+  address facts, balances; ADR-0017/0018); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
 - `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
-  (`account/`); own request/parsing code, never the cache; tests on saved real responses (`tests/fixtures`)
+  (`account/`; Ethereum's second index is Blockscout, `account/blockscout.rs`, "may be wrong": its
+  contradiction alone is "not verified"); own request/parsing code, never the cache; tests on saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`
 - `data/labels` – built-in label packs + `SOURCES.md` (generated)
@@ -62,9 +64,11 @@ cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --recor
 cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
+CT_ETHERSCAN_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key (Tron: none)
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
-cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: public node, ~1 week)
+cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: Blockscout + public node, ~1 week)
 CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored   # Etherscan live, with a real key
+CT_RECORD_FIXTURES=1 CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test blockscout_verify -- --test-threads=1   # record Blockscout second-index fixtures
 # record an account golden case: … trace … --no-labels --record crates/ct-trace/tests/golden/account/<case>.json
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml

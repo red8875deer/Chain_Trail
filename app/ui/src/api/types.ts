@@ -54,8 +54,10 @@ export interface BlockRef {
 
 /** Errors come back with a kind (for styling) and a plain-language message. */
 export interface ServiceError {
-  /** `conflict`: changed in another window since it was opened; nothing was written. */
-  kind: "invalid_input" | "not_found" | "unavailable" | "cancelled" | "conflict" | "internal";
+  /** `conflict`: changed in another window since it was opened; nothing was written.
+   * `key_required`: the chain's source needs an API key not saved yet (Ethereum: a free
+   * Etherscan key, in Settings). */
+  kind: "invalid_input" | "not_found" | "unavailable" | "cancelled" | "conflict" | "key_required" | "internal";
   message: string;
 }
 

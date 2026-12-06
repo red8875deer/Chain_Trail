@@ -412,7 +412,12 @@ pub async fn verify_account_recording_stoppable(
     let mut done = 0;
     let mut out = Verification {
         chain,
-        sources: sources.iter().map(|s| s.name().to_string()).collect(),
+        // Sources that can check something here: not the one the trace read everything from.
+        sources: sources
+            .iter()
+            .map(|s| s.name().to_string())
+            .filter(|n| !(*n == tx_source(rec) && *n == history_source(rec)))
+            .collect(),
         verified_at,
         trace_tip: None,
         transactions: Tally::default(),
@@ -441,24 +446,62 @@ pub async fn verify_account_recording_stoppable(
         });
     };
 
+    // Transactions, contract flags and counts are checked against sources other than the
+    // one the trace read them from (that would only compare a source with itself).
+    let tx_from = tx_source(rec);
+    let all_sources = sources;
+    let fact_sources: Vec<&dyn FactSource> = sources
+        .iter()
+        .copied()
+        .filter(|s| s.name() != tx_from)
+        .collect();
+    let sources = fact_sources.as_slice();
     let mut stopped = false;
-    for (hash, claim) in &claims {
-        if stop.load(Ordering::Relaxed) {
-            stopped = true;
-            break;
-        }
-        let block = claim
+    let block_of = |claim: &Claim<'_>| {
+        claim
             .transfers
             .first()
             .map(|t| t.block_height)
             .or_else(|| claim.fees.first().map(|f| f.block_height))
-            .or_else(|| claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)));
+            .or_else(|| claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)))
+    };
+    // Each source's answer for a few transactions at once: an index can take most of a minute
+    // to answer one old transaction (Blockscout computes internal transfers on demand), so one
+    // at a time a trace of 100 transactions took hours. Judged in order below, as before.
+    let claim_list: Vec<(&String, &Claim<'_>)> = claims.iter().collect();
+    let mut answers: Vec<Vec<ct_providers::Result<Option<TxFacts>>>> = Vec::new();
+    for (i, (hash, claim)) in claim_list.iter().enumerate() {
+        if stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
+        if i % TX_CHECKS_AT_ONCE == 0 {
+            let batch = claim_list[i..]
+                .iter()
+                .take(TX_CHECKS_AT_ONCE)
+                .map(|(h, c)| {
+                    let block = block_of(c);
+                    async move {
+                        let mut r = Vec::with_capacity(sources.len());
+                        for s in sources {
+                            r.push(s.tx(h, block).await);
+                        }
+                        r
+                    }
+                });
+            answers = futures_util::future::join_all(batch).await;
+            answers.reverse();
+        }
+        let (hash, claim) = (*hash, *claim);
+        let answer = answers.pop().unwrap_or_default();
         let mut agree: Vec<String> = Vec::new();
         let mut contra: Vec<(String, Vec<String>)> = Vec::new();
         let mut unavailable: Vec<String> = Vec::new();
         let mut confirmed = vec![false; claim.transfers.len()];
-        for s in sources {
-            match s.tx(hash, block).await {
+        // Whether every contradiction comes from a source known to be wrong on some facts.
+        let mut contra_trusted = false;
+        for (s, a) in sources.iter().zip(answer) {
+            match a {
                 Ok(Some(f)) => {
                     let (wrong, ok) = compare(hash, claim, &f, &histories);
                     if wrong.is_empty() {
@@ -467,10 +510,14 @@ pub async fn verify_account_recording_stoppable(
                             *c |= o;
                         }
                     } else {
+                        contra_trusted |= !s.may_be_wrong();
                         contra.push((s.name().to_string(), wrong));
                     }
                 }
-                Ok(None) => contra.push((s.name().to_string(), vec!["no such transaction".into()])),
+                Ok(None) => {
+                    contra_trusted |= !s.may_be_wrong();
+                    contra.push((s.name().to_string(), vec!["no such transaction".into()]));
+                }
                 Err(e) => unavailable.push(e.to_string()),
             }
         }
@@ -482,9 +529,20 @@ pub async fn verify_account_recording_stoppable(
                 .collect::<Vec<_>>()
                 .join(" | ")
         };
-        if !contra.is_empty() && agree.is_empty() {
+        if !contra.is_empty() && agree.is_empty() && contra_trusted {
             out.transactions.mismatched += 1;
             note(&mut out, Severity::Mismatch, hash, contra_text());
+        } else if !contra.is_empty() && agree.is_empty() {
+            out.transactions.unverified += 1;
+            note(
+                &mut out,
+                Severity::Unverified,
+                hash,
+                format!(
+                    "only a source known to be wrong on some facts disagrees, and none confirms it: {}",
+                    contra_text()
+                ),
+            );
         } else if !contra.is_empty() {
             out.transactions.unverified += 1;
             note(
@@ -544,10 +602,14 @@ pub async fn verify_account_recording_stoppable(
         let mut agree = 0;
         let mut contra = Vec::new();
         let mut unavailable = Vec::new();
+        let mut contra_trusted = false;
         for s in sources {
             match s.is_contract(address).await {
                 Ok(c) if c == a.is_contract => agree += 1,
-                Ok(c) => contra.push(format!("{}: contract {c}", s.name())),
+                Ok(c) => {
+                    contra_trusted |= !s.may_be_wrong();
+                    contra.push(format!("{}: contract {c}", s.name()));
+                }
                 Err(ct_providers::ProviderError::Unsupported(_)) => {}
                 Err(e) => unavailable.push(e.to_string()),
             }
@@ -574,7 +636,7 @@ pub async fn verify_account_recording_stoppable(
             progress(Progress { done, total });
             continue;
         }
-        if !contra.is_empty() && agree == 0 {
+        if !contra.is_empty() && agree == 0 && contra_trusted {
             out.addresses.mismatched += 1;
             note(
                 &mut out,
@@ -614,7 +676,7 @@ pub async fn verify_account_recording_stoppable(
     // Every history the trace read, whole, against another source's list of it: never the
     // source it was read from (that would only compare an index with itself).
     let read_from = history_source(rec);
-    let others: Vec<&dyn FactSource> = sources
+    let others: Vec<&dyn FactSource> = all_sources
         .iter()
         .copied()
         .filter(|s| s.name() != read_from)
@@ -684,11 +746,25 @@ fn history_source(rec: &AccountRecording) -> String {
     }
 }
 
+/// Where the recording's transactions and address facts were read from (before recordings
+/// kept it, the only source of each chain).
+fn tx_source(rec: &AccountRecording) -> String {
+    match (&rec.tx_source, rec.chain) {
+        (Some(s), _) => s.clone(),
+        (None, Some(ct_core::Chain::Tron)) => "api.trongrid.io".into(),
+        (None, _) => "eth.blockscout.com".into(),
+    }
+}
+
 /// A gap for a kind of fact no source here can check, saying what would.
 fn no_source_gap(rec: &AccountRecording, what: &str) -> String {
     match rec.chain {
-        Some(ct_core::Chain::Ethereum) => format!(
+        // Read from Blockscout (before ADR-0018): Etherscan, with a key, lists and counts.
+        Some(ct_core::Chain::Ethereum) if tx_source(rec) == "eth.blockscout.com" => format!(
             "{what}: not checked (needs an Etherscan key: the free public node cannot list or count them)"
+        ),
+        Some(ct_core::Chain::Ethereum) => format!(
+            "{what}: not checked (no source other than the one the trace read could list or count them)"
         ),
         _ => format!("{what}: not checked (no source here can list or count them)"),
     }
@@ -818,6 +894,8 @@ struct HistoryCheck {
 /// Missing movements confirmed one by one in their transaction; past this, the rest are
 /// counted (the history is wrong already).
 const CONFIRM_AT_MOST: usize = 20;
+/// Transactions whose sources are asked at the same time (each source still paced per host).
+const TX_CHECKS_AT_ONCE: usize = 4;
 
 fn move_matches(
     m: &Move,
