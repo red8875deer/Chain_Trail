@@ -457,25 +457,51 @@ pub async fn verify_account_recording_stoppable(
         .collect();
     let sources = fact_sources.as_slice();
     let mut stopped = false;
-    for (hash, claim) in &claims {
-        if stop.load(Ordering::Relaxed) {
-            stopped = true;
-            break;
-        }
-        let block = claim
+    let block_of = |claim: &Claim<'_>| {
+        claim
             .transfers
             .first()
             .map(|t| t.block_height)
             .or_else(|| claim.fees.first().map(|f| f.block_height))
-            .or_else(|| claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)));
+            .or_else(|| claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)))
+    };
+    // Each source's answer for a few transactions at once: an index can take most of a minute
+    // to answer one old transaction (Blockscout computes internal transfers on demand), so one
+    // at a time a trace of 100 transactions took hours. Judged in order below, as before.
+    let claim_list: Vec<(&String, &Claim<'_>)> = claims.iter().collect();
+    let mut answers: Vec<Vec<ct_providers::Result<Option<TxFacts>>>> = Vec::new();
+    for (i, (hash, claim)) in claim_list.iter().enumerate() {
+        if stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
+        if i % TX_CHECKS_AT_ONCE == 0 {
+            let batch = claim_list[i..]
+                .iter()
+                .take(TX_CHECKS_AT_ONCE)
+                .map(|(h, c)| {
+                    let block = block_of(c);
+                    async move {
+                        let mut r = Vec::with_capacity(sources.len());
+                        for s in sources {
+                            r.push(s.tx(h, block).await);
+                        }
+                        r
+                    }
+                });
+            answers = futures_util::future::join_all(batch).await;
+            answers.reverse();
+        }
+        let (hash, claim) = (*hash, *claim);
+        let answer = answers.pop().unwrap_or_default();
         let mut agree: Vec<String> = Vec::new();
         let mut contra: Vec<(String, Vec<String>)> = Vec::new();
         let mut unavailable: Vec<String> = Vec::new();
         let mut confirmed = vec![false; claim.transfers.len()];
         // Whether every contradiction comes from a source known to be wrong on some facts.
         let mut contra_trusted = false;
-        for s in sources {
-            match s.tx(hash, block).await {
+        for (s, a) in sources.iter().zip(answer) {
+            match a {
                 Ok(Some(f)) => {
                     let (wrong, ok) = compare(hash, claim, &f, &histories);
                     if wrong.is_empty() {
@@ -868,6 +894,8 @@ struct HistoryCheck {
 /// Missing movements confirmed one by one in their transaction; past this, the rest are
 /// counted (the history is wrong already).
 const CONFIRM_AT_MOST: usize = 20;
+/// Transactions whose sources are asked at the same time (each source still paced per host).
+const TX_CHECKS_AT_ONCE: usize = 4;
 
 fn move_matches(
     m: &Move,
