@@ -18,6 +18,9 @@ pub enum ErrorKind {
     Unavailable,
     /// The user stopped the work.
     Cancelled,
+    /// The data source needs an API key the user has not saved (Ethereum: a free Etherscan
+    /// key, added in Settings).
+    KeyRequired,
     /// What the user changed was changed elsewhere since they opened it (another window):
     /// nothing was written.
     Conflict,
@@ -52,6 +55,7 @@ impl From<ct_providers::ProviderError> for ServiceError {
             }
             P::Rejected { .. } | P::Unsupported(_) => ErrorKind::Internal,
             P::Cancelled => ErrorKind::Cancelled,
+            P::KeyRequired(_) => ErrorKind::KeyRequired,
         };
         let message = match &e {
             P::NotFound(_) => "Not found on the blockchain (check for a typo).".to_string(),

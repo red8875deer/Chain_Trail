@@ -104,6 +104,11 @@ pub enum Activity {
 pub trait FactSource: Send + Sync {
     fn name(&self) -> &str;
     fn chain(&self) -> Chain;
+    /// Known to be wrong on some facts (eth.blockscout.com, DATA_SOURCES.md): its
+    /// contradiction alone leaves a fact "not verified", never "wrong".
+    fn may_be_wrong(&self) -> bool {
+        false
+    }
     /// The transaction as this source sees it. `Ok(None)` only when the source can tell the
     /// transaction is not on its chain (`block`: the block the trace's data names), never
     /// because its history does not reach that far (that is an error).

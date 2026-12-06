@@ -104,10 +104,8 @@ impl AppService {
         let slot = service.etherscan_key.clone();
         let key: ct_providers::KeySource =
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
-        let ethereum = cached(Box::new(ct_providers::ethereum_provider_with_key(
-            http.clone(),
-            key,
-        )));
+        // Ethereum from Etherscan only, with the key saved in Settings (ADR-0018).
+        let ethereum = cached(Box::new(ct_providers::ethereum_provider(http.clone(), key)));
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
         service = service
             .with_account_provider(ethereum)
@@ -666,8 +664,8 @@ impl AppService {
         }
         let labels = self.labels();
         // Everything the trace reads is kept, so its facts can be verified (ADR-0016).
-        // Where histories start now (Etherscan while a key is saved): verification checks
-        // them against other sources only.
+        // The source it reads (Etherscan for Ethereum): verification checks its facts
+        // against other sources only.
         let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);
         let report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
@@ -678,6 +676,7 @@ impl AppService {
         // Histories read to their end hold every movement up to this block.
         recording.tip_height = req.as_of_height.or(tip_height);
         recording.history_source = Some(history_source);
+        recording.tx_source = Some(provider.name().to_string());
         let evidence = self.evidence.put(evidence::Evidence::Account { recording });
         let data = TraceData {
             app_version: app_version(),

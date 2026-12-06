@@ -42,7 +42,9 @@ pub async fn verify(rec: &Recording, trace_tip: Option<u64>) -> Result<Verificat
 
 /// Check an Ethereum or Tron recording against the second sources for its chain, read live
 /// (never the cache): Tron against the TronGrid node API and Tronscan; Ethereum against a
-/// public node (recent history only).
+/// public node (recent history only), Blockscout's index, and Etherscan (with a key) for
+/// traces read before Ethereum came from Etherscan (each source is used only for facts it
+/// did not itself give the trace).
 pub async fn verify_account(
     chain: ct_core::Chain,
     rec: &ct_trace::account::testing::AccountRecording,
@@ -62,9 +64,11 @@ pub async fn verify_account(
                 v.push(Box::new(EthRpc::etherscan(key, http.clone())));
             }
             v.push(Box::new(EthRpc::publicnode(http.clone())));
-            // Another index for histories the trace read from Etherscan (never used for
-            // histories read from Blockscout itself).
-            v.push(Box::new(EthRpc::blockscout_lists(http)));
+            // The second index for facts the trace read from Etherscan (never used for facts
+            // read from Blockscout itself, before ADR-0018).
+            v.push(Box::new(
+                ct_verify::account::blockscout::Blockscout::mainnet(http),
+            ));
             v
         }
         ct_core::Chain::Bitcoin => {

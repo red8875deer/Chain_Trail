@@ -24,6 +24,9 @@ pub enum ProviderError {
     BadResponse { source_name: String, detail: String },
     #[error("feature not supported by {0}")]
     Unsupported(String),
+    /// The source needs an API key the user has not saved (Etherscan, for Ethereum).
+    #[error("{0}")]
+    KeyRequired(String),
     /// The caller stopped the work (e.g. the user pressed Stop during a trace).
     #[error("stopped by the user")]
     Cancelled,

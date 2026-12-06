@@ -401,3 +401,41 @@ fn safe_depths() {
     assert_eq!(safe_depth(Chain::Tron), 20);
     assert_eq!(safe_depth(Chain::Bitcoin), 6);
 }
+
+/// Transactions and address facts belong to the source that read them: once another source
+/// answers the chain (Ethereum moved from Blockscout to Etherscan), they are read again.
+#[tokio::test]
+async fn cached_facts_are_kept_apart_by_source() {
+    let mut fake = Fake {
+        summary: Some(AccountSummary {
+            address: addr(ADDR),
+            is_contract: false,
+            contract_name: None,
+            tx_count: 3,
+            token_transfer_count: 1,
+            balance: 7,
+            first_seen: None,
+            last_seen: None,
+        }),
+        ..Fake::default()
+    };
+    fake.txs.insert(hash(1), tx(1, Some(DEEP)));
+    fake.recent
+        .insert(String::new(), page(&[DEEP], Some("r:1")));
+    *fake.starts.lock().unwrap() = "eth.blockscout.com".into();
+    let c = cached(fake, LONG);
+    let a = addr(ADDR);
+    for _ in 0..2 {
+        c.tx(&hash(1)).await.unwrap();
+        c.account(&a).await.unwrap();
+        c.recent(&a, None).await.unwrap();
+    }
+    assert_eq!(count(&c.inner.calls.tx), 1);
+    *c.inner.starts.lock().unwrap() = "api.etherscan.io".into();
+    c.tx(&hash(1)).await.unwrap();
+    c.account(&a).await.unwrap();
+    c.recent(&a, None).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 2);
+    assert_eq!(count(&c.inner.calls.account), 2);
+    assert_eq!(count(&c.inner.calls.recent), 2);
+}

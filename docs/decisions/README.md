@@ -21,4 +21,5 @@ Supersede a decision with a new record instead of editing the old one.
 | [0014](0014-pdf-report.md) | PDF reports of a trace or a whole case, made in the UI from the same model as the screen | Accepted |
 | [0015](0015-accuracy-standard.md) | Accuracy standard: facts verified independently, inferences measured, releases gated | Accepted |
 | [0016](0016-verification-in-the-app.md) | Verifying a trace's facts from the app; evidence kept with saved traces; Etherscan key in Settings | Accepted |
-| [0017](0017-etherscan-histories.md) | Ethereum histories from Etherscan when a key is saved (Blockscout lacks some logs, has wrong fees) | Accepted |
+| [0017](0017-etherscan-histories.md) | Ethereum histories from Etherscan when a key is saved (Blockscout lacks some logs, has wrong fees) | Partly replaced by 0018 |
+| [0018](0018-etherscan-only-ethereum.md) | Ethereum from Etherscan only, with the user's free key; Blockscout only as Verify facts' second index | Accepted |

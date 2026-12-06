@@ -3,8 +3,8 @@ import { call } from "../api/client";
 import type { SettingsView as Settings } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
 
-/** Settings kept on this computer: the Etherscan key that lets "Verify facts" check Ethereum
- * facts of any age (ADR-0016). The key is never shown again once saved. */
+/** Settings kept on this computer: the Etherscan key every Ethereum trace and lookup reads with
+ * (ADR-0018). The key is never shown again once saved. */
 export function SettingsView() {
   const loaded = useLoad(() => call("settings_get", {}), []);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -49,17 +49,17 @@ export function SettingsView() {
         </header>
 
         <section className="panel" style={{ display: "grid", gap: 12 }} aria-labelledby="etherscan-key">
-          <h2 id="etherscan-key">Etherscan key (checking Ethereum facts)</h2>
+          <h2 id="etherscan-key">Etherscan key (needed for Ethereum)</h2>
           <p className="small" style={{ maxWidth: "75ch" }}>
-            <strong>Verify facts</strong> checks every fact a trace read against a second, independent source. For
-            Ethereum, the free public node it uses without a key keeps only about the last week of history and sees no
-            internal transfers, so older facts stay <em>not verified</em>. With your own free Etherscan key, the whole
-            history can be checked.
+            ChainTrail reads Ethereum from Etherscan only: transactions, address details, balances and address
+            histories. Etherscan needs a free API key, so <strong>Ethereum traces and lookups need your own key</strong>.
+            Bitcoin and Tron need none. The free keyless source used before (Blockscout) was found to miss some
+            transfers, to carry wrong fees for some transactions and to lack the internal transfers of some blocks, so
+            it is no longer used for traces.
           </p>
           <p className="small" style={{ maxWidth: "75ch" }}>
-            With a key saved, traces also read Ethereum address histories from Etherscan instead of Blockscout, whose
-            histories were found to miss some transfers and to carry wrong fees for some transactions. Transactions and
-            address details still come from Blockscout.
+            <strong>Verify facts</strong> then checks what a trace read from Etherscan against other sources: Blockscout
+            as a second index, and a free public node for about the last week.
           </p>
           <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
             <li>
@@ -84,11 +84,11 @@ export function SettingsView() {
             <p className="small" role="status">
               {current.etherscan_key_set ? (
                 <>
-                  A key ending in <strong className="mono">…{current.etherscan_key_end}</strong> is saved: Ethereum facts of
-                  any age can be checked.
+                  A key ending in <strong className="mono">…{current.etherscan_key_end}</strong> is saved: Ethereum traces
+                  and lookups read from Etherscan.
                 </>
               ) : (
-                <>No key saved: Ethereum facts older than about a week cannot be checked yet.</>
+                <>No key saved: Ethereum traces and lookups cannot run until you add one.</>
               )}
             </p>
           )}
@@ -124,10 +124,10 @@ export function SettingsView() {
           <ErrorBox error={error ?? loaded.error} />
           <p id="etherscan-privacy" className="muted small" style={{ maxWidth: "75ch" }}>
             The key stays on this computer (a settings file in your ChainTrail data folder, readable by your account
-            only). It is sent only to api.etherscan.io, inside the requests that check Ethereum facts, which is how
+            only). It is sent only to api.etherscan.io, inside the requests that read Ethereum data, which is how
             Etherscan reads keys. It is never shown again, and never goes into reports, exports or logs. Etherscan's
-            free plan allows 3 requests a second and 100,000 a day: plenty for verifying traces (ChainTrail keeps
-            under that).
+            free plan allows 3 requests a second and 100,000 a day: ChainTrail keeps under the first, and a trace of
+            20 addresses takes a few hundred requests.
           </p>
         </section>
       </div>

@@ -38,7 +38,7 @@ pub const BLOCKSCOUT_LISTS: &str = "https://eth.blockscout.com/api";
 /// Blockscout has processed internal transfers from this block on, except single blocks (it
 /// refuses ranges that reach unprocessed blocks: "not yet been processed", checked
 /// 2026-12-05; ct-providers' `EARLY_GAPS_END` for the trace's reader).
-const BLOCKSCOUT_EARLY_END: u64 = 4_000_000;
+pub(crate) const BLOCKSCOUT_EARLY_END: u64 = 4_000_000;
 /// Retries after Etherscan's "rate limit reached" (a daily limit is not waited out: the
 /// last retry waits about 10 s).
 const ETHERSCAN_RETRIES: u32 = 5;

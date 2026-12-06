@@ -48,7 +48,8 @@ pub fn safe_depth(chain: Chain) -> u64 {
 /// - **`tip_height`**: never cached; the latest answer is reused for 30 s to decide
 ///   finality. When the tip cannot be fetched nothing is cached as final.
 ///
-/// Keys: the chain, normalised hashes ([`normalize_tx_hash`]) and addresses
+/// Keys: the chain (with the answering source for transactions, address facts and first
+/// pages), normalised hashes ([`normalize_tx_hash`]) and addresses
 /// ([`Address::as_str`]); cursors as given (they carry their source). The cache never makes
 /// a request fail: database errors are logged and treated as misses, and errors from
 /// `inner` are returned unchanged and never cached.
@@ -87,6 +88,13 @@ impl<P: AccountProvider> CachedAccount<P> {
 
     fn chain_key(&self) -> &'static str {
         self.inner.chain().as_str()
+    }
+
+    /// The chain and the source answering now: transactions and address facts are kept under
+    /// the source that read them, so a source's answers are never served once another reads
+    /// the chain (Ethereum moved from Blockscout to Etherscan, ADR-0018).
+    fn source_key(&self) -> String {
+        format!("{}@{}", self.chain_key(), self.inner.history_source())
     }
 
     async fn lookup<T, F>(&self, what: &'static str, read: F) -> Option<T>
@@ -187,12 +195,12 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
     }
 
     async fn account(&self, address: &Address) -> Result<AccountSummary> {
-        let (chain, key) = (self.chain_key(), address.as_str().to_owned());
+        let (chain, key) = (self.source_key(), address.as_str().to_owned());
         let ttl = self.policy.volatile_ttl;
-        let k = key.clone();
+        let (c, k) = (chain.clone(), key.clone());
         if let Some(s) = self
             .lookup("account", move |store| {
-                let row = store.get_acct_summary(chain, &k)?;
+                let row = store.get_acct_summary(&c, &k)?;
                 Ok(row.filter(|r| r.is_fresh(ttl)).map(|r| r.value))
             })
             .await
@@ -202,7 +210,7 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
         let summary = self.inner.account(address).await?;
         let s = summary.clone();
         self.save("account", move |store| {
-            store.put_acct_summary(chain, &key, &s)
+            store.put_acct_summary(&chain, &key, &s)
         })
         .await;
         Ok(summary)
@@ -252,11 +260,11 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
     async fn tx(&self, hash: &str) -> Result<AccountTx> {
         let chain = self.inner.chain();
         let hash = normalize_tx_hash(chain, hash)?;
-        let chain_key = chain.as_str();
-        let k = hash.clone();
+        let chain_key = self.source_key();
+        let (c, k) = (chain_key.clone(), hash.clone());
         if let Some(tx) = self
             .lookup("tx", move |store| {
-                Ok(store.get_acct_tx(chain_key, &k)?.map(|r| r.value))
+                Ok(store.get_acct_tx(&c, &k)?.map(|r| r.value))
             })
             .await
         {
@@ -269,7 +277,7 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
         };
         if deep {
             let t = tx.clone();
-            self.save("tx", move |store| store.put_acct_tx(chain_key, &hash, &t))
+            self.save("tx", move |store| store.put_acct_tx(&chain_key, &hash, &t))
                 .await;
         }
         Ok(tx)
@@ -277,9 +285,13 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
 
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
         let chain = self.chain_key();
+        // Continuation cursors name their source; first pages are kept under it too.
         let key = (
             address.as_str().to_owned(),
-            cursor.unwrap_or("").trim().to_owned(),
+            match cursor.map(str::trim) {
+                Some(c) if !c.is_empty() => c.to_owned(),
+                _ => format!("@{}", self.inner.history_source()),
+            },
         );
         let ttl = self.policy.volatile_ttl;
         let k = key.clone();

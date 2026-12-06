@@ -475,6 +475,8 @@ async fn api(
                     StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST)
                 }
                 ErrorKind::Conflict => StatusCode::CONFLICT,
+                // The app has no key yet for this chain's source (Settings).
+                ErrorKind::KeyRequired => StatusCode::PRECONDITION_REQUIRED,
                 ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (status, axum::Json(e)).into_response()
