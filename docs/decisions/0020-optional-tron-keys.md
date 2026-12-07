@@ -45,3 +45,22 @@ Alchemy keys.
   two optional for Tron.
 - The keys are stored like the others (`settings.json`, readable by its owner only, never
   sent to the UI, reports, exports or logs).
+- **TronGrid's terms** (supplied by the owner, 2026-12-07; DATA_SOURCES.md): the API is meant
+  for this use (its scraping ban covers website content); limits must not be got around nor
+  the service overloaded, so the app paces itself under the key's limit and slows down when
+  refused; keys are confidential and must not be resold or shared, so ChainTrail never ships a
+  built-in or shared key (each user adds their own; keys never go in fixtures, tests or
+  commits); no attribution; data may be incomplete or inaccurate, hence the cross-check
+  against Tronscan; fees for paid plans only, and limits may change, so `KEYED_HOST_INTERVALS`
+  may need updating; Singapore law, SIAC arbitration; no countries excluded. A key's own
+  settings page may adjust its rate limit and quota; its User-Agent, request-API and
+  contract-address allowlists and JWT must stay off, or the app's requests are refused
+  (Settings says so).
+- **Tronscan's terms** (supplied by the owner, 2026-12-07; last revised 2018-09-21; general
+  site terms, nothing on API keys): no ban on API or automated use, no rate rules, no
+  attribution; section 2.d excludes citizens and residents of mainland China, Taiwan, Hong
+  Kong, the United States and Singapore, sanctioned parties and anyone under 18 (Settings asks
+  users to check, with or without a key); section 3.b makes its name and logo trademarks (it
+  is named in plain text, its logo never used); section 7 gives no accuracy warranty (it is a
+  cross-check, never trusted alone); the service may be suspended or changed without notice;
+  California law.

@@ -158,6 +158,19 @@ try {
     check(true, `the ${k.name} key can be removed`);
   }
 
+  // The Tron sections say how to get a key, and what each service's terms ask of the user.
+  const tronscanText = (await page.locator('section[aria-labelledby="tronscan-key"]').textContent()) ?? "";
+  check(
+    tronscanText.includes("open Developer, then API") && tronscanText.includes("Create API Key"),
+    "the Tronscan section gives the Developer → API → Create API Key steps",
+  );
+  check(
+    tronscanText.includes("sanctioned parties") && tronscanText.includes("with or without a key"),
+    "the Tronscan section says whom its terms exclude",
+  );
+  const trongridText = (await page.locator('section[aria-labelledby="trongrid-key"]').textContent()) ?? "";
+  check(trongridText.includes("allowlists and JWT off"), "the TronGrid section says to leave allowlists and JWT off");
+
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.slice(0, 2).join(" | ")}` : ""}`);
   await browser.close();
 } finally {

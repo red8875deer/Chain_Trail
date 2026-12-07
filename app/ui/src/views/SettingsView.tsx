@@ -156,6 +156,10 @@ export function SettingsView() {
                 </li>
                 <li>Copy the key, paste it below and press Save. It is tried once before it is kept.</li>
               </ol>
+              <p className="small" style={{ maxWidth: "75ch" }}>
+                On the key's own settings page, leave the User-Agent, API and contract-address allowlists and JWT off:
+                with any of them on, TronGrid refuses ChainTrail's requests.
+              </p>
             </>
           }
           privacy={
@@ -191,12 +195,19 @@ export function SettingsView() {
                   Sign in at{" "}
                   <a href="https://tronscan.org/" target="_blank" rel="noreferrer noopener">
                     tronscan.org
-                  </a>{" "}
-                  and open <strong>API Keys</strong> from your account menu.
+                  </a>
+                  , open <strong>Developer</strong>, then <strong>API</strong>.
                 </li>
-                <li>Create a key (any name will do).</li>
+                <li>
+                  Press <strong>Create API Key</strong> (any name will do).
+                </li>
                 <li>Copy the key, paste it below and press Save. It is tried once before it is kept.</li>
               </ol>
+              <p className="small" style={{ maxWidth: "75ch" }}>
+                Tronscan's terms exclude citizens and residents of some places (mainland China, Taiwan, Hong Kong, the
+                United States and Singapore) and sanctioned parties: check that you may use it. This applies with or
+                without a key.
+              </p>
             </>
           }
           privacy={

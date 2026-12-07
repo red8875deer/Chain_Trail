@@ -177,7 +177,9 @@ Dates are not committed; quality is.
 - [x] Optional TronGrid and Tronscan keys (ADR-0020): Settings sections and `CT_TRONGRID_KEY` /
       `CT_TRONSCAN_KEY`; sent only to their host in `TRON-PRO-API-KEY` by the shared HTTP client; keyed paces
       measured under the services' lockouts (TronGrid ~3/s, Tronscan 5/s); SDNY verification 2,019 s → 1,292 s
-- [ ] Re-read TronGrid's and Tronscan's API terms (Tronscan's site blocks the build environment) before a release
+- [x] Re-read TronGrid's and Tronscan's API terms: the owner supplied both on 2026-12-07 (Tronscan's site
+      blocks the build environment); recorded in DATA_SOURCES.md and ADR-0020; Settings gives Tronscan's real
+      key steps (Developer → API → Create API Key), its excluded places, and TronGrid's allowlist/JWT hint
 - [ ] Re-read Etherscan's current API terms (attribution, free-tier use) and note them in DATA_SOURCES.md:
       could not be fetched from the build environment on 2026-12-05; before a release
 - [ ] WETH deposits and withdrawals in Ethereum histories: Etherscan's token lists and `Transfer` logs leave
