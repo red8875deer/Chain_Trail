@@ -144,7 +144,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `synapse-bridge` | 6 | 0 | bridge | 2025-06-18 | https://github.com/synapsecns/synapse-contracts/blob/60f1c25cf2f115911e11255f515e1450fe96100c/deployments/mainnet/SynapseBridge.json | synapsecns/synapse-contracts (ISC (package.json)) |
 | `ronin-bridge` | 1 | 0 | bridge | 2024-03-05 | https://github.com/axieinfinity/ronin-bridge-contracts/blob/b037428593c5d79808e7e34a808704a64d8b18a9/deployments/ethereum/MainchainGatewayV3Proxy.json | axieinfinity/ronin-bridge-contracts (MIT (package.json)) |
 | `tornado-cash-pools` | 20 | 0 | mixer | 2022-07-02 | https://github.com/tornadocash/tornado-cli/blob/378ddf8b8b92a4924037d7b64a94dbfd5a7dd6e8/config.js | tornadocash/tornado-cli (ISC (package.json)) |
-| `tether-usdt-issuer` | 1 | 1 | token_issuer | 2026-11-28 | https://eth.blockscout.com/address/0xdac17f958d2ee523a2206206994597c13d831ec7?tab=read_contract | Ledger data (public): owner() of the USDT token contracts |
+| `tether-usdt-issuer` | 1 | 1 | token_issuer | 2026-11-28 | https://etherscan.io/address/0xdac17f958d2ee523a2206206994597c13d831ec7#readContract | Ledger data (public): owner() of the USDT token contracts |
 
 ### Official sources considered and not used
 

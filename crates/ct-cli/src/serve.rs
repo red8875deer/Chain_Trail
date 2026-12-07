@@ -438,6 +438,10 @@ async fn api(
             Ok(r) => s.settings_set_etherscan_key(r).await.and_then(json),
             Err(e) => Err(e),
         },
+        "settings_set_alchemy_key" => match parse(&body) {
+            Ok(r) => s.settings_set_alchemy_key(r).await.and_then(json),
+            Err(e) => Err(e),
+        },
         "label_lookup" => match parse(&body) {
             Ok(r) => s.label_lookup(r).and_then(json),
             Err(e) => Err(e),
@@ -475,6 +479,8 @@ async fn api(
                     StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST)
                 }
                 ErrorKind::Conflict => StatusCode::CONFLICT,
+                // The app has no key yet for this chain's source (Settings).
+                ErrorKind::KeyRequired => StatusCode::PRECONDITION_REQUIRED,
                 ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (status, axum::Json(e)).into_response()

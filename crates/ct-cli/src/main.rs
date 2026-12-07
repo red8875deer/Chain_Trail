@@ -463,13 +463,19 @@ fn account_provider(
     path: Option<&std::path::Path>,
 ) -> Result<Box<dyn ct_providers::AccountProvider>> {
     let live: Box<dyn ct_providers::AccountProvider> = match chain {
-        // Histories from Etherscan when a key is set (CT_ETHERSCAN_KEY or the app's
-        // Settings), from Blockscout otherwise (ADR-0017).
+        // Etherscan only, with the key from CT_ETHERSCAN_KEY or the app's Settings
+        // (ADR-0018).
         ct_core::Chain::Ethereum => {
-            let key = crate::verify_cmd::etherscan_key();
-            Box::new(ct_providers::ethereum_provider_with_key(
+            let Some(key) = crate::verify_cmd::etherscan_key() else {
+                anyhow::bail!(
+                    "Ethereum data comes from Etherscan and needs your free Etherscan API key: \
+                     set CT_ETHERSCAN_KEY, or add it in the app's Settings (create one at \
+                     etherscan.io, API Keys). Bitcoin and Tron need no key."
+                );
+            };
+            Box::new(ct_providers::ethereum_provider(
                 ct_providers::default_http_client()?,
-                std::sync::Arc::new(move || key.clone()),
+                std::sync::Arc::new(move || Some(key.clone())),
             ))
         }
         ct_core::Chain::Tron => Box::new(ct_providers::default_tron_provider()?),

@@ -3,8 +3,7 @@
 
 Usage:
     python3 -B tools/import_official.py <sources-dir> data/labels [--check-chain] [--only ID,ID]
-        [--eth-rpc URL]   (Ethereum JSON-RPC for the checks; default publicnode, or e.g.
-                           https://eth.blockscout.com/api/eth-rpc)
+        [--eth-rpc URL]   (Ethereum JSON-RPC for the checks; default publicnode)
 
 <sources-dir> holds shallow clones of the official repositories in REPOS, one folder per
 repository named owner_repo. The tool prints the clone commands for any that are missing:
@@ -543,7 +542,7 @@ def ex_tether(src):
                  "source was not checked), so funds arriving here are with Tether." + tail)
     return [
         Entry("Tether (USDT issuer)", eth_note, "ethereum", "0xc6cde7c39eb2f0f0095f41570af89efc2c1ea828",
-              source=f"https://eth.blockscout.com/address/{USDT_ETH}?tab=read_contract",
+              source=f"https://etherscan.io/address/{USDT_ETH}#readContract",
               check=("eth_owner", USDT_ETH)),
         Entry("Tether (USDT issuer)", tron_note, "tron", "TBPxhVAsuzoFnKyXtc1o2UySEydPHgATto",
               source=f"https://tronscan.org/#/contract/{USDT_TRON}/code",

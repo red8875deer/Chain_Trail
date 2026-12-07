@@ -14,56 +14,85 @@ error and never cached.
 | Chain | Primary | Fallback | Key needed | Notes |
 |---|---|---|---|---|
 | Bitcoin | mempool.space (Esplora API) | blockstream.info (Esplora API) | No | Address stats, address txs (25/page), tx detail with prevouts, **outspends** (needed for forward tracing), historical BTC price in USD/CAD |
-| Ethereum | eth.blockscout.com (REST API v2); **address histories from api.etherscan.io while the user has saved a free key** (ADR-0017) | — | No (a free Etherscan key for histories) | Native, internal and ERC-20 transfers, transactions, address details. Blockscout itself is open-source; its histories can lack transfers and carry wrong fees (below), Etherscan's matched the node's receipts |
+| Ethereum | **api.etherscan.io** (API V2, the user's free key; ADR-0018) | — (no fallback: without a key Ethereum stops and says so) | **Yes**: a free Etherscan key, saved in Settings | Native, internal and ERC-20 transfers, transactions (the node's receipts through Etherscan's proxy), address details, token balances. "Verify facts" checks it against Alchemy, with a second free key (ADR-0019, below) |
 | Tron | api.trongrid.io | apilist.tronscanapi.com (account, tx, tip only) | No (an optional free key raises TronGrid's limits; not used) | TRX transfers with internal transfers and fees, TRC-20 transfers, transaction info with event logs |
 
-### Ethereum: eth.blockscout.com (checked 2026-11-28/29)
+### Ethereum: api.etherscan.io (ADR-0018, checked 2026-12-05)
 
-Code: `ct_providers::Blockscout` (`crates/ct-providers/src/blockscout.rs`), fixtures in
-`crates/ct-providers/tests/fixtures/blockscout`.
+Code: `ct_providers::Etherscan` (`crates/ct-providers/src/etherscan.rs`, `etherscan/reads.rs`),
+fixtures in `crates/ct-providers/tests/fixtures/etherscan` (saved without the key). Every
+call needs the user's free key (`chainid=1&…&apikey=`; the key goes only in the URL and is
+removed from every error).
 
 | Need | Endpoint |
 |---|---|
-| Address transactions, oldest or newest first | `/api/v2/addresses/{a}/transactions[?sort=block_number&order=asc]` |
-| Internal transactions (newest first only) | `/api/v2/addresses/{a}/internal-transactions` |
-| ERC-20 transfers, one token or all (newest first only) | `/api/v2/addresses/{a}/token-transfers?type=ERC-20[&token={contract}]` |
-| Transaction, its token transfers and internal transactions | `/api/v2/transactions/{h}`, `.../token-transfers`, `.../internal-transactions` |
-| Block hash when the transaction view lacks it | `/api/v2/blocks/{n}` |
-| Address details and counts | `/api/v2/addresses/{a}`, `.../counters`, `.../tabs-counters` |
-| Current ERC-20 balances (address page, freeze block) | `/api/v2/addresses/{a}/token-balances` (NFTs left out) |
-| Tip | `/api/v2/main-page/blocks` |
-| Unfetched internal transactions of 2015-2017 blocks (status `"2"`) | `/api?module=account&action=txlistinternal&startblock=…&endblock=…&offset=1` |
+| Address histories (oldest first, block windows of ≤ 1,000 rows, ADR-0017) | `module=account&action=txlist`, `txlistinternal`, `tokentx[&contractaddress=]` |
+| Recent activity (newest first) | the same three lists, `sort=desc` |
+| Transaction | `module=proxy&action=eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber` (hash, time); `module=account&action=txlistinternal&txhash=` |
+| Success before Byzantium (no receipt status) | `module=transaction&action=getstatus` (answers "no error" for any hash, even made up: asked only once the node has the transaction) |
+| Token symbol and decimals of a transaction's transfer | `tokentx` for that token, party and block (so they equal the history's); else `eth_call` `decimals()` / `symbol()` |
+| Contract flag, verified name, balance | `eth_getCode`, `module=contract&action=getsourcecode`, `module=account&action=balance` |
+| Activity counts | `txlist`, `tokentx` newest first (≤ 1,000 rows); above, row 10,000 alone (`page=10000&offset=1`) |
+| Token balances | `tokentx` (tokens the address moved, ≤ 5,000 transfers), then `tokenbalance` per token (≤ 50) |
+| Tip | `eth_blockNumber` |
+
+Observed (2026-12-05, free key): all of these answer on the free plan;
+`addresstokenbalance` (all tokens at once) answers "API Pro endpoint". Lists are cut at 1,000
+rows silently (ADR-0017). Internal rows now carry a `transactionIndex` that is **not** the
+transaction's position (15 for one at position 148, block 13,626,814): positions come from the
+`txlist` row or the node. Token symbols are Etherscan's spelling (`CCv2`, where another index
+says `CCV2`). Etherscan's token lists, like the `Transfer` logs, leave out WETH deposits and
+withdrawals (no `Transfer` event; some indexes list them as mints and burns).
+
+**API terms:** re-reading Etherscan's current API terms (attribution, free-tier use) was asked
+for on 2026-12-05 but etherscan.io could not be fetched from the build environment; to do
+before a release (ROADMAP).
+
+### Ethereum: eth-mainnet.g.alchemy.com (verification only; ADR-0019, checked 2026-12-07)
+
+"Verify facts"' second source for Ethereum, with the user's free key (Settings, or
+`CT_ALCHEMY_KEY` in the CLI); never read by traces. Code:
+`crates/ct-verify/src/account/eth.rs` (node calls) and `eth/alchemy.rs` (Transfers API);
+fixtures in `crates/ct-verify/tests/fixtures/al_*.json` (filed without the key).
+
+| Need | Call (JSON-RPC POST to `https://eth-mainnet.g.alchemy.com/v2/<key>`) |
+|---|---|
+| Transaction, receipt, block (hash, time) | `eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber` (archive: the whole history) |
+| Internal transfers of a transaction | `alchemy_getAssetTransfers` for its block, `category: ["internal"]`, kept for its hash |
+| Whole histories | `alchemy_getAssetTransfers` from and to the address: `external` + `internal` (native), `erc20` with `contractAddresses` (one token) |
+| Activity counts | nonce at the tip block (`eth_getTransactionCount`; none for a contract, `eth_getCode`) plus distinct top-level transfers to it; ERC-20 transfers from and to it |
+| Contract flag, tip | `eth_getCode`, `eth_blockNumber` |
 
 Observed:
-- **Slow first answers:** Blockscout computes some lists on demand: the internal transactions
-  of a 2019 transaction it had not traced before took 50 s (an empty list, 2026-11-29). The
-  client waits up to 120 s for eth.blockscout.com (`PUBLIC_HOST_TIMEOUTS`), 30 s elsewhere.
-- **Limits:** REST v2 answered `x-ratelimit-limit: 180` per minute without a key. The
-  Etherscan-compatible `/api` allowed only **10 requests per 15 minutes** per server
-  (`Too many requests. Increase limits now at https://dev.blockscout.com`, HTTP 429 or 200),
-  so it is used for one rare check only. The client waits 400 ms between requests.
-  Requests need a `User-Agent` (sent: `chaintrail/<version>`).
-- **Paging:** 50 rows a page, keyset `next_page_params`. A keyset can be built to start at
-  any block (`block_number` + position; the transaction list also needs `hash`,
-  `inserted_at`, `value` and `fee` present, any value). A keyset the server does not accept
-  is silently ignored (the list restarts at the newest row), so rows outside the requested
-  range are a bad response. Internal and token lists cannot sort oldest first: oldest-first
-  pages read them newest first down to the page's first block and keep what was read in
-  memory (an address with more than 10,000 rows to read is refused as too busy).
-- **Positions:** internal transactions carry `transaction_index` and trace `index`; token
-  transfers the block-wide `log_index` but no transaction position.
-- **Fees:** `fee.value` is the actual fee (gas used × effective gas price for EIP-1559).
-  Blob fees of EIP-4844 transactions are not in it.
-- **Data gaps:** some 2020 transactions have `gas_used` 0 (impossible; their fee is unknown:
-  refused as a bad response when needed). Internal transactions are fetched after the
-  blocks: blocks below 4,000,000 lack them in many places (status `"2"` for any such
-  range; native history there is refused), and single later blocks can stay unfetched for
-  a while (one near 23,397,500 in Nov 2026; not detected).
-- **Counts:** `/counters` is often 0 or far too low (29, later 61, transactions for the
-  Uniswap V2 router); `/tabs-counters` is exact up to 50 and says 51 for "more". Account
-  counts are the larger of the two: a lower bound.
-- EIP-7702 delegated accounts are reported as contracts (`proxy_type: eip7702`); they are
-  treated as ordinary accounts.
+- **Free plan:** 30 million compute units a month, 300 a second; a node call costs 20, a
+  Transfers API call 120. The client waits 400 ms between requests. Full archive data;
+  the Trace and Debug APIs are not in the free plan (internal transfers come from the
+  Transfers API instead).
+- **Transfers API:** 1,000 rows a page (`maxCount` `0x3e8`), continued by a `pageKey` that
+  lives 10 minutes; oldest first. Internal transfers leave out zero-value ones and
+  `delegatecall`s (as Etherscan's `txlistinternal` does); `rawContract.value` is the exact
+  amount in hex; `uniqueId` (`hash:log:N`, `hash:internal:N`, `hash:external`) tells rows
+  apart. It lists no fees. A list longer than 100,000 rows is not read (an error, never a
+  short list).
+- **Key:** at the end of the URL; a bad key answers HTTP 401 `Must be authenticated!`
+  (rejected, nothing saved); the key is removed from every error.
+- **Agreement:** the Exchange 10 swap and the transaction whose logs Blockscout lacked
+  (block 10,081,906: 182.649539 USDT in the archive receipt) agree with Etherscan; histories
+  of the 2021 test account (native) and of a busy wallet's USDT (blocks 10,081,000 to
+  10,082,000) equal Etherscan's (`tests/alchemy_verify.rs`).
+- **Before Byzantium** (block 4,370,000) receipts have no `status`: success is unavailable
+  there, never guessed.
+- **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
+  resale, no sharing one account's access among others (multiplexing), no scraping; no
+  attribution requirement found. Each user uses their own key.
+
+### Ethereum: eth.blockscout.com (removed, ADR-0019)
+
+Read by traces until ADR-0018 and by "Verify facts" until ADR-0019; no code reads it now.
+Why it went: it computes some answers on demand (internal transfers of a 2019 transaction
+took 28–50 s each), its Etherscan-compatible lists allowed about 10 requests per 15
+minutes, and its data has silent defects (below, "Found by these checks"). Recordings made
+before ADR-0018 still name it as the source of what they read.
 
 ### Tron: api.trongrid.io, apilist.tronscanapi.com (checked 2026-11-28/29)
 
@@ -147,9 +176,9 @@ Whole histories and activity counts (checked 2026-12-05):
 |---|---|---|---|
 | Tron | Whole histories (every transfer a read history lacks, up to the trace's tip) | Tronscan `/api/token_trc20/transfers` (TRC-20), `/api/transaction` (TRX transfers, TRX sent with contract calls, fees) and `/api/internal-transaction` | Another operator's index (the trace reads TronGrid's `/v1` lists). Pages of 50 by offset, only the first 10,000 rows of a listing, rows of one block in any order: every request restarts at a block boundary; a block with more rows than a page is read by offset and refused if rows repeat. Never a short list: what cannot be read whole is an error |
 | Tron | Activity counts (busy-wallet bands, 1,000 and 10,000) | TronGrid `/v1/accounts/…/transactions` and `/transactions/trc20`, counted as Tronscan's account view (the recorded counts) counts | Pages reused between the two thresholds |
-| Ethereum (key) | Whole histories, for traces whose histories came from Blockscout | Etherscan `module=account`: `tokentx` (one token's contract), `txlist` (ether of successful transactions; fee of every transaction the address sent, failed ones too), `txlistinternal` (successful internal transfers; delegatecall, staticcall, callcode left out) | **Etherscan cuts long answers to 1,000 rows without saying so** (asked for 2,000 or 10,000, status "OK"): lists are read in block windows of at most 1,000 rows, and the end of a shorter answer is confirmed by asking for the next row alone; a cut answer is an error, a block of 1,000+ rows "cannot be listed". `txlist` fees (gas used × price) equal the receipt's for types 0 and 2; for blob transactions (type 3) they leave out the blob fee, as Blockscout's do |
+| Ethereum (key) | Whole histories, for traces whose histories came from Blockscout | Etherscan `module=account`: `tokentx` (one token's contract), `txlist` (ether of successful transactions; fee of every transaction the address sent, failed ones too), `txlistinternal` (successful internal transfers; delegatecall, staticcall, callcode left out) | **Etherscan cuts long answers to 1,000 rows without saying so** (asked for 2,000 or 10,000, status "OK"): lists are read in block windows of at most 1,000 rows, and the end of a shorter answer is confirmed by asking for the next row alone; a cut answer is an error, a block of 1,000+ rows "cannot be listed". `txlist` fees (gas used × price) equal the receipt's for types 0 and 2; for blob transactions (type 3) they leave out the blob fee |
 | Ethereum (key) | Activity counts | Etherscan `txlist`, and `tokentx` + `tokennfttx` + `token1155tx` (the recorded count holds all three), each asked for row *n* alone (`page=n&offset=1`, up to 10,000) | Exact at the edge: checked on a busy wallet's 10,000th transaction |
-| Ethereum (key) | Whole histories, for traces whose histories came from Etherscan | eth.blockscout.com's Etherscan-compatible API (`/api?module=account&action=txlist|txlistinternal|tokentx`, no key): another operator's index, transfers only (its fees are among the defects below) | Same fields and answers as Etherscan's ("No … found" for none), 1,000 rows an answer. Refuses internal-transfer ranges reaching unprocessed blocks ("not yet been processed", status 2): blocks before 4,000,000, and single later ones (block 23,397,594 of September 2025, the only one from 4,000,000 to the tip in December 2026). A native history is then listed from the address's first transaction if that is after 4,000,000 and the range then holds no unprocessed block, else not checked (a gap). A transfer Blockscout lacks goes unchecked here, never reported |
+| Ethereum (Alchemy key) | Transactions, internal transfers, contract flags, activity counts, whole histories (ADR-0019) | Alchemy: archive receipts and `alchemy_getAssetTransfers` (above) | Another operator's index; asked first. Histories are transfers only (each transaction's fee is checked from its receipt). Counts are taken up to the trace's tip block and stop once the threshold is reached (a busy wallet's 10,000 transactions: its nonce alone). Checked live 2026-12-07: both 2019 golden cases agree in full, nothing unverified (Exchange 10: 127 transactions, 6 addresses, 5 histories in about 4 minutes; Exchange 3 in 12 s) |
 | Any | — | A history is never checked against the source it was read from (recordings keep it) | A history no other source can list is a gap in the result |
 | Ethereum (no key) | Neither | ethereum-rpc.publicnode.com cannot list histories (`eth_getLogs` beyond recent blocks needs a paid token) | Listed as a gap pointing to Settings |
 
@@ -159,7 +188,7 @@ shows it; listed but not shown there, it is **not verified**. Counts are compare
 Recordings made before 2026-12-05 hold no chain tip: their histories and counts are checked up
 to the highest block they hold, and the result lists that as a gap.
 
-**Found by these checks** (2026-12-05), in eth.blockscout.com's data:
+**Found by these checks** (2026-12-05), in eth.blockscout.com's data (why it is no longer used):
 
 - **Missing logs:** no logs and no token transfers for some 2020 transactions whose node
   receipts hold successful USDT `Transfer` events (four in the Exchange 10 golden case: blocks
@@ -168,7 +197,7 @@ to the highest block they hold, and the result lists that as a gap.
 - **Wrong gas used, so wrong fees:** 8 of the 26 transactions of a small 2021 test account
   (`0x5e90…291b`) have a gas used that differs from the receipt's (`0x390b…`: 30,174 against
   51,854), in both directions; Etherscan's `txlist` matches the receipts on all 8 (test
-  `etherscan::tests::native_history_matches_the_explorer_and_blockscout`). Impossible values
+  `etherscan::tests::native_history_has_exact_positions_fees_and_internal_transfers`). Impossible values
   (`0xb559…`, block 8807424: 0 against 21,000) were already refused by the trace.
 - **An unprocessed later block:** the internal transfers of block 23,397,594 (September 2025)
   were still "not yet processed" in December 2026, for every address; it is the only such
@@ -178,7 +207,9 @@ to the highest block they hold, and the result lists that as a gap.
 
 Hence ADR-0017: with a saved key, traces read Ethereum histories from Etherscan. The first
 Exchange 10 recording (histories from Blockscout) failed verification on the missing logs;
-it was re-recorded with a key.
+it was re-recorded with a key. Then ADR-0018: Ethereum traces read everything from Etherscan,
+and need a key. Then ADR-0019: Alchemy replaced Blockscout as the second source, and
+Blockscout was removed.
 
 ### Not supported (yet), and why
 
@@ -190,8 +221,7 @@ it was re-recorded with a key.
 ## Prices
 
 - **BTC:** mempool.space `/api/v1/historical-price` (USD, CAD and others), full history.
-- **ETH and ERC-20:** Blockscout returns a `historic_exchange_rate` per transaction (not
-  read yet).
+- **ETH and ERC-20:** no free historical source chosen yet.
 - **Stablecoins (USDT, USDC):** treated as 1 USD, flagged if a depeg period applies.
 - **CoinGecko public API:** only the last 365 days without a paid plan. Not relied on.
 
@@ -213,7 +243,6 @@ research ("forensic") → medium, web crawl or untrusted → low.
 | Protocol documentation and official deployment records (contract addresses of DEXs, bridges, mixers) | Public facts; taken only from documentation or permissively licensed official repositories (a list that exists only under BUSL is not used) | DeFi / bridge / mixer contracts (`tools/import_official.py`) |
 | Ledger data (e.g. `owner()` of the USDT contracts) | Public | Token issuers (`tether-usdt-issuer`); re-checked with `--check-chain` |
 | GraphSense TagPacks (github.com/graphsense/graphsense-tagpacks) | Repository is MIT; **each pack must be checked individually**, some are derived from sites whose terms forbid redistribution | Candidate import, pack by pack |
-| Blockscout public tags (shown live from the API) | Displayed with attribution, not copied into our dataset | Live hints |
 | Our own heuristics | — | Behavioural classification (e.g. "likely exchange") |
 | User-added labels | User's own | Stored locally, optionally contributed back |
 
@@ -225,7 +254,7 @@ it, and it would put the project at legal risk.
 Every public API sees the addresses you query. Self-hosting removes this:
 
 - Bitcoin: Bitcoin Core + electrs/Esplora (~0.7 TB disk)
-- Ethereum: an archive node with traces (multi-TB) or a self-hosted Blockscout
+- Ethereum: an archive node with traces (multi-TB)
 - Tron: java-tron full node (multi-TB)
 
 All are free software. The Esplora adapter takes a base URL in code, but the app does not

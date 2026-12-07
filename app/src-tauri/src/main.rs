@@ -308,6 +308,14 @@ async fn settings_set_etherscan_key(
     service.settings_set_etherscan_key(req).await
 }
 
+#[tauri::command]
+async fn settings_set_alchemy_key(
+    service: State<'_, AppService>,
+    req: ct_service::views::SetAlchemyKeyRequest,
+) -> Res<ct_service::views::SettingsView> {
+    service.settings_set_alchemy_key(req).await
+}
+
 /// Stop a running trace: it ends early with what it found.
 #[tauri::command]
 fn trace_stop(runs: State<'_, TraceRuns>, req: TraceIdRequest) {
@@ -569,6 +577,7 @@ fn main() {
             verify_trace,
             settings_get,
             settings_set_etherscan_key,
+            settings_set_alchemy_key,
             label_lookup,
             label_packs,
             label_add,

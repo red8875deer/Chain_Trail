@@ -324,7 +324,7 @@ async fn a_history_is_never_checked_against_the_source_it_was_read_from() {
         "{:?}",
         v.gaps
     );
-    // Read elsewhere (and recordings that do not say: Blockscout's): checked.
+    // Read elsewhere: checked.
     rec.history_source = Some("api.etherscan.io".into());
     assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
     rec.history_source = None;
@@ -397,4 +397,24 @@ async fn a_transfer_numbered_differently_by_two_sources_is_one_transfer() {
         "{:#?}",
         v.findings
     );
+}
+
+#[tokio::test]
+async fn transactions_and_address_facts_are_never_checked_against_the_source_they_came_from() {
+    let s = Scripted {
+        txs: chain(),
+        listed: Some(chain()),
+        activity: Some(12),
+    };
+    let mut rec = recording(Some(200), 12);
+    rec.tx_source = Some("scripted".into());
+    let v = verify(&rec, &s).await;
+    assert!(!v.passed());
+    assert_eq!(v.transactions.agreed, 0, "{:#?}", v.findings);
+    assert_eq!(v.addresses.agreed, 0, "{:#?}", v.findings);
+    // Histories come from elsewhere here: still checked against it.
+    assert_eq!(v.histories.agreed, 1);
+    // Read elsewhere: checked.
+    rec.tx_source = Some("api.etherscan.io".into());
+    assert!(verify(&rec, &s).await.passed());
 }

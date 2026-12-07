@@ -167,15 +167,25 @@ Dates are not committed; quality is.
       Stop on live and saved traces (evidence saved with case traces, carried by case export/import);
       the verdict never passes while anything is wrong, unverified or not checked; PDF "Verification of the
       facts" section (or "Not verified"), JSON export
-- [ ] Decide: Ethereum traces from Etherscan only, key required (2026-12-05 proposal; the next ADR would
-      replace part of ADR-0017). Seed and opened transactions from Etherscan's `proxy` receipt and
-      `txlistinternal&txhash=`, contract flag from `eth_getCode`, counts from the lists, token balances
-      via `tokenbalance` for tokens seen in the history (the all-tokens endpoint is paid); Blockscout
-      kept only as "Verify facts"' second index. Re-read Etherscan's API terms (attribution) first.
-- [ ] If keyless traces stay: check every native page for unprocessed blocks on Blockscout, not only
-      below 4,000,000 (block 23,397,594 is unprocessed, DATA_SOURCES.md "Found by these checks")
-- [ ] Optional second free-key source (e.g. Alchemy `alchemy_getAssetTransfers`, archive receipts):
-      independent history lists and old receipts; check its terms against ADR-0007/0008 first
+- [x] Ethereum traces from Etherscan only, key required (ADR-0018): transactions from Etherscan's `proxy`
+      receipt and `txlistinternal&txhash=`, contract flag from `eth_getCode`, counts from the lists, token
+      balances via `tokenbalance` for tokens the address moved; without a key a clear "add your free
+      Etherscan key in Settings" (CLI and UI, link to Settings); cache keeps facts apart by source;
+      Blockscout only as "Verify facts"' second index (REST v2, its contradiction alone "not verified").
+      Both 2019 Ethereum golden cases re-recorded with the new reader. (The keyless unprocessed-blocks
+      check is no longer needed: traces never read Blockscout.)
+- [ ] Re-read Etherscan's current API terms (attribution, free-tier use) and note them in DATA_SOURCES.md:
+      could not be fetched from the build environment on 2026-12-05; before a release
+- [ ] WETH deposits and withdrawals in Ethereum histories: Etherscan's token lists and `Transfer` logs leave
+      them out (no `Transfer` event), so a WETH balance replay misses wrapping; read the `Deposit` /
+      `Withdrawal` events (receipt logs; `getLogs` by address for histories) as moves to and from the
+      WETH contract, with a fixture
+- [x] Alchemy replaces Blockscout as Ethereum's second source (ADR-0019): the user's free key in Settings
+      ("Alchemy key", `CT_ALCHEMY_KEY` in the CLI); archive receipts for the whole history, internal
+      transfers, whole histories and activity counts from `alchemy_getAssetTransfers`; a contradiction no
+      source agrees with is "wrong" again; pre-Byzantium success "unavailable", never guessed. Blockscout
+      removed everywhere (verifier source, old reader, fixtures, host limits, golden-case defect entries);
+      the four Exchange 10 transfers Blockscout lacked are now verified
 - [ ] Report the Blockscout defects upstream (block 23,397,594, missing logs in blocks 10081906 and
       10340642, wrong gas used): only with the owner's OK
 - [ ] Large set of short real traces checked against a reference implementation

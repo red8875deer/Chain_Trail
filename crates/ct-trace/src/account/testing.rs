@@ -362,6 +362,12 @@ pub struct AccountRecording {
     /// kept have none: theirs came from eth.blockscout.com or api.trongrid.io.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_source: Option<String>,
+    /// The source the trace's transactions and address facts were read from
+    /// (`AccountProvider::name`). Verification checks them against other sources only.
+    /// Recordings made before this was kept have none: theirs came from eth.blockscout.com
+    /// or api.trongrid.io.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_source: Option<String>,
 }
 
 fn history_key(address: &Address, token: Option<&Address>, cursor: Option<&str>) -> String {

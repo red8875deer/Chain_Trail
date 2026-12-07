@@ -7,10 +7,11 @@
 //! `CT_ETHERSCAN_KEY=… CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test etherscan_verify -- --test-threads=1`
 //! Live check: `CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ct_providers::{AccountProvider, Blockscout, ProviderError, Transport};
+use ct_providers::{ProviderError, Transport};
 use ct_trace::account::testing::AccountRecording;
 use ct_verify::account::eth::EthRpc;
 use ct_verify::account::{FactSource, verify_account_recording};
@@ -34,17 +35,12 @@ fn etherscan(set: &str) -> EthRpc {
     EthRpc::etherscan_with(BASE, key, Arc::new(t))
 }
 
+/// The transaction as the trace's reader of the time (Blockscout, before ADR-0018) read it,
+/// saved as a recording.
 async fn recent() -> AccountRecording {
-    let f: Arc<dyn Transport> = Fixtures::open("eth_recent");
-    let blockscout =
-        Blockscout::with_transport("eth.blockscout.com", "https://eth.blockscout.com", f);
-    let t = blockscout.tx(RECENT).await.unwrap();
-    let mut rec = AccountRecording {
-        chain: Some(ct_core::Chain::Ethereum),
-        ..Default::default()
-    };
-    rec.txs.insert(t.hash.clone(), t);
-    rec
+    let p =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recording_eth_recent.json");
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
 async fn verify(rec: &AccountRecording, transport: Arc<dyn Transport>) -> Verification {

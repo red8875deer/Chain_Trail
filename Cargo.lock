@@ -547,6 +547,7 @@ dependencies = [
  "ct-heuristics",
  "ct-providers",
  "ct-trace",
+ "futures-util",
  "hex",
  "serde",
  "serde_json",

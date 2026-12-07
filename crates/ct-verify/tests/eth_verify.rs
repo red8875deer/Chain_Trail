@@ -1,14 +1,12 @@
-//! The account-chain verifier on Ethereum: a recent transaction as the trace's source
-//! (Blockscout) reads it, checked against a public node; and 2019 data, which free public
+//! The account-chain verifier on Ethereum: a recent transaction as the trace's source of the
+//! time (Blockscout, before ADR-0018) read it, checked against a public node; and 2019 data, which free public
 //! nodes no longer hold, reported as not verified rather than wrong. Real responses saved.
 //!
 //! Record missing responses once (live, one test at a time):
 //! `CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test eth_verify -- --test-threads=1`
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use ct_providers::{AccountProvider, Blockscout, Transport};
 use ct_trace::account::testing::AccountRecording;
 use ct_verify::account::eth::EthRpc;
 use ct_verify::account::{FactSource, verify_account_recording};
@@ -20,17 +18,12 @@ use common::Fixtures;
 /// A DEX aggregator transaction of 2026-11-30 moving USDT between contracts.
 const RECENT: &str = "0x0e079ea1b34168f377025ffefd47361e21a2f8af50eb66665057612fec0103d9";
 
+/// The transaction as the trace's reader of the time (Blockscout, before ADR-0018) read it,
+/// saved as a recording.
 async fn recent() -> AccountRecording {
-    let f: Arc<dyn Transport> = Fixtures::open("eth_recent");
-    let blockscout =
-        Blockscout::with_transport("eth.blockscout.com", "https://eth.blockscout.com", f);
-    let t = blockscout.tx(RECENT).await.unwrap();
-    let mut rec = AccountRecording {
-        chain: Some(ct_core::Chain::Ethereum),
-        ..Default::default()
-    };
-    rec.txs.insert(t.hash.clone(), t);
-    rec
+    let p =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recording_eth_recent.json");
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
 async fn verify(rec: &AccountRecording, set: &str) -> Verification {

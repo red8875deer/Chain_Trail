@@ -1,11 +1,8 @@
-//! Ethereum address histories from Etherscan's account lists (API V2, the user's free key).
+//! Ethereum from Etherscan (API V2, the user's free key): the only source of the trace's
+//! Ethereum data (ADR-0018); "Verify facts" checks what it reads against Alchemy (ADR-0019).
+//! Without a key every call fails with [`ProviderError::KeyRequired`].
 //!
-//! Used for the trace's histories when the user has saved a key (ADR-0017): eth.blockscout.com
-//! silently lacks the logs of some transactions (found by "Verify facts", DATA_SOURCES.md),
-//! so a history read from it can miss transfers. Etherscan answers only histories and the
-//! tip here; transactions, address facts and balances stay with Blockscout
-//! ([`EthereumAccount`]).
-//!
+//! Histories:
 //! - Token histories: `tokentx` for one token contract.
 //! - Native histories: `txlist` (ether of successful transactions; the fee of every
 //!   transaction the address sent, failed ones too) merged with `txlistinternal` (successful
@@ -18,8 +15,12 @@
 //! Rows carry the transaction's position in its block; token rows carry no log index, so
 //! transfers are numbered within their transaction in the list's order (the trace engine
 //! matches sightings by transaction, counterparty and amount where sources number them
-//! differently). Internal rows carry no position: it is taken from the same transaction's
-//! `txlist` row, else from the node (`eth_getTransactionByHash` through Etherscan's proxy).
+//! differently). Internal rows carry no usable position (their `transactionIndex`, added in
+//! 2026, is not the transaction's: 15 for one at position 148): it is taken from the same
+//! transaction's `txlist` row, else from the node (`eth_getTransactionByHash` through the
+//! proxy).
+//!
+//! Transactions, address facts, token balances and recent activity: see [`reads`].
 //!
 //! The key is read for every request (saving or removing it in Settings applies at once),
 //! sent only in the URL (Etherscan ignores headers) and removed from every error.
@@ -35,7 +36,7 @@ use ct_core::{
 };
 use serde_json::Value;
 
-use crate::account::{AccountProvider, FallbackAccount, normalize_tx_hash, require_chain};
+use crate::account::{AccountProvider, normalize_tx_hash, require_chain};
 use crate::error::{ProviderError, Result};
 use crate::http::{HttpClient, Transport};
 use crate::window::{self, Dir, Reach};
@@ -56,12 +57,20 @@ const RETRIES: u32 = 5;
 /// Where the key comes from: called for every request; `None` (or empty) means no key.
 pub type KeySource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// Etherscan's account lists, for histories only.
+mod reads;
+pub use reads::{MAX_BALANCE_TOKENS, MAX_TOKEN_ROWS};
+
+/// What a missing key says, wherever Ethereum data is asked for.
+pub const KEY_REQUIRED: &str = "Ethereum data comes from Etherscan and needs your free Etherscan API key: add it in Settings (create one at etherscan.io, API Keys). Bitcoin and Tron need no key.";
+
+/// Ethereum from Etherscan: histories, transactions, address facts, balances.
 pub struct Etherscan {
     name: String,
     base: String,
     key: KeySource,
     transport: Arc<dyn Transport>,
+    /// Symbol and decimals of the tokens seen in transactions, by contract.
+    tokens: std::sync::Mutex<HashMap<Address, Asset>>,
 }
 
 impl Etherscan {
@@ -86,6 +95,7 @@ impl Etherscan {
             base: base.into(),
             key,
             transport,
+            tokens: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -102,7 +112,7 @@ impl Etherscan {
     }
 
     fn no_key(&self) -> ProviderError {
-        ProviderError::Unsupported(format!("{}: no API key saved", self.name))
+        ProviderError::KeyRequired(KEY_REQUIRED.to_string())
     }
 
     /// GET a query (key added) and decode it; rate-limit answers are waited out.
@@ -189,12 +199,31 @@ impl Etherscan {
         from: u64,
         to: Option<u64>,
     ) -> Result<(Vec<Value>, Reach)> {
-        let end = to.unwrap_or(END_BLOCK);
+        self.list_window(action, filter, address, Dir::Asc, Some(from), to)
+            .await
+    }
+
+    /// One window of a list for `address` in listing order `dir`, starting at block `from`
+    /// (inclusive; `None`: the first block, or the latest when newest first) and stopping at
+    /// block `to` (inclusive; `None`: the end of the listing), and how far it is complete.
+    pub(crate) async fn list_window(
+        &self,
+        action: &str,
+        filter: &str,
+        address: &Address,
+        dir: Dir,
+        from: Option<u64>,
+        to: Option<u64>,
+    ) -> Result<(Vec<Value>, Reach)> {
+        let (start, end, sort) = match dir {
+            Dir::Asc => (from.unwrap_or(0), to.unwrap_or(END_BLOCK), "asc"),
+            Dir::Desc => (to.unwrap_or(0), from.unwrap_or(END_BLOCK), "desc"),
+        };
         let q = format!(
-            "module=account&action={action}&address={address}{filter}&startblock={from}&endblock={end}"
+            "module=account&action={action}&address={address}{filter}&startblock={start}&endblock={end}"
         );
         let rows = self
-            .rows(&format!("{q}&page=1&offset={LIST_ROWS}&sort=asc"))
+            .rows(&format!("{q}&page=1&offset={LIST_ROWS}&sort={sort}"))
             .await?;
         if rows.len() > LIST_ROWS {
             return Err(self.bad(format!(
@@ -202,12 +231,13 @@ impl Etherscan {
                 rows.len()
             )));
         }
-        let mut blocks = Vec::with_capacity(rows.len());
+        let mut blocks: Vec<u64> = Vec::with_capacity(rows.len());
         for r in &rows {
             let b = block_of(r).ok_or_else(|| self.bad(format!("{action}: block {r}")))?;
-            if b < blocks.last().copied().unwrap_or(from) || b > end {
+            let in_order = blocks.last().is_none_or(|p| dir.within(*p, b));
+            if !in_order || b < start || b > end {
                 return Err(self.bad(format!(
-                    "{action} for {address}: block {b} out of order, or outside blocks {from} to {end}"
+                    "{action} for {address}: block {b} out of order, or outside blocks {start} to {end}"
                 )));
             }
             blocks.push(b);
@@ -215,11 +245,11 @@ impl Etherscan {
         if rows.len() < LIST_ROWS {
             if !rows.is_empty() {
                 let after = self
-                    .rows(&format!("{q}&page={}&offset=1&sort=asc", rows.len() + 1))
+                    .rows(&format!("{q}&page={}&offset=1&sort={sort}", rows.len() + 1))
                     .await?;
                 if !after.is_empty() {
                     return Err(self.bad(format!(
-                        "{action} for {address}: {} rows listed from block {from}, but there are more",
+                        "{action} for {address}: {} rows listed from block {start} to {end}, but there are more",
                         rows.len()
                     )));
                 }
@@ -242,10 +272,10 @@ impl Etherscan {
         let kept = rows
             .into_iter()
             .zip(blocks)
-            .filter(|(_, b)| *b < last)
+            .filter(|(_, b)| *b != last)
             .map(|(r, _)| r)
             .collect();
-        Ok((kept, window::complete_through(Dir::Asc, Some(last), None)))
+        Ok((kept, window::complete_through(dir, Some(last), None)))
     }
 
     /// A transaction's position in its block, from the node.
@@ -311,7 +341,7 @@ impl Etherscan {
                         None,
                     )
                     .await?;
-                let mut page = self.token_page(address, t, &rows)?;
+                let mut page = self.token_page(address, Some(t), &rows)?;
                 page.next = next(dir, from, &rows, h);
                 page
             }
@@ -335,10 +365,11 @@ impl Etherscan {
         Ok(page)
     }
 
+    /// Token transfers of `rows` (`token`: the one contract they must all be of).
     fn token_page(
         &self,
         address: &Address,
-        token: &Address,
+        token: Option<&Address>,
         rows: &[Value],
     ) -> Result<HistoryPage> {
         let mut transfers = Vec::with_capacity(rows.len());
@@ -346,18 +377,21 @@ impl Etherscan {
         let mut skipped = 0usize;
         for r in rows {
             let hash = self.row_hash(r)?;
-            let contract = self.address(&r["contractAddress"], "token", &hash)?;
-            if contract.as_ref() != Some(token) {
+            let Some(contract) = self.address(&r["contractAddress"], "token", &hash)? else {
+                return Err(self.bad(format!("tokentx: {hash}: no token contract")));
+            };
+            if let Some(token) = token
+                && &contract != token
+            {
                 return Err(self.bad(format!(
-                    "tokentx for {address}: a transfer of {} listed for {token}",
-                    r["contractAddress"]
+                    "tokentx for {address}: a transfer of {contract} listed for {token}"
                 )));
             }
             let n = ordinal.entry(hash.clone()).or_insert(0);
             let index = *n;
             *n += 1;
             let Some(asset) = token_asset(
-                token,
+                &contract,
                 r["tokenSymbol"].as_str().unwrap_or_default(),
                 r["tokenDecimal"].as_str().unwrap_or_default(),
             ) else {
@@ -518,6 +552,8 @@ impl Etherscan {
                     "txlistinternal: {hash}: sender or recipient missing"
                 )));
             };
+            // Internal rows carry a `transactionIndex` (since late 2026) that is not the
+            // transaction's position: 15 for one at position 148 (block 13,626,814).
             let tx_index = match known
                 .get(&hash)
                 .map(|(i, _)| *i)
@@ -646,10 +682,8 @@ impl AccountProvider for Etherscan {
     }
 
     async fn account(&self, address: &Address) -> Result<AccountSummary> {
-        Err(ProviderError::Unsupported(format!(
-            "{}: address facts of {address}",
-            self.name
-        )))
+        require_chain(Chain::Ethereum, address)?;
+        self.read_account(address).await
     }
 
     async fn history(
@@ -669,103 +703,17 @@ impl AccountProvider for Etherscan {
     }
 
     async fn tx(&self, hash: &str) -> Result<AccountTx> {
-        Err(ProviderError::Unsupported(format!(
-            "{}: transaction {hash}",
-            self.name
-        )))
-    }
-
-    async fn recent(&self, address: &Address, _: Option<&str>) -> Result<HistoryPage> {
-        Err(ProviderError::Unsupported(format!(
-            "{}: recent activity of {address}",
-            self.name
-        )))
-    }
-}
-
-/// Ethereum as the app reads it: histories from Etherscan while a key is saved, from
-/// Blockscout otherwise; everything else from Blockscout. A history is never switched to the
-/// other source part-way (each page cursor names its source), and a key-holding history is
-/// never read from Blockscout instead: if Etherscan fails, the history fails (ADR-0017).
-pub struct EthereumAccount {
-    etherscan: Etherscan,
-    rest: FallbackAccount,
-    /// "api.etherscan.io and eth.blockscout.com".
-    both: String,
-}
-
-impl EthereumAccount {
-    pub fn new(etherscan: Etherscan, rest: FallbackAccount) -> Self {
-        let both = format!("{} (histories) and {}", etherscan.name(), rest.name());
-        EthereumAccount {
-            etherscan,
-            rest,
-            both,
-        }
-    }
-
-    fn keyed(&self) -> bool {
-        self.etherscan.key().is_some()
-    }
-}
-
-#[async_trait]
-impl AccountProvider for EthereumAccount {
-    fn name(&self) -> &str {
-        if self.keyed() {
-            &self.both
-        } else {
-            self.rest.name()
-        }
-    }
-
-    fn chain(&self) -> Chain {
-        Chain::Ethereum
-    }
-
-    fn history_source(&self) -> String {
-        if self.keyed() {
-            self.etherscan.name().to_string()
-        } else {
-            self.rest.history_source()
-        }
-    }
-
-    async fn tip_height(&self) -> Result<u64> {
-        self.rest.tip_height().await
-    }
-
-    async fn account(&self, address: &Address) -> Result<AccountSummary> {
-        self.rest.account(address).await
-    }
-
-    async fn history(
-        &self,
-        address: &Address,
-        token: Option<&Address>,
-        cursor: Option<&str>,
-    ) -> Result<HistoryPage> {
-        let ours = match cursor {
-            None => self.keyed(),
-            Some(c) => c.trim().starts_with(&format!("{CURSOR_TAG}:")),
-        };
-        if ours {
-            self.etherscan.history(address, token, cursor).await
-        } else {
-            self.rest.history(address, token, cursor).await
-        }
-    }
-
-    async fn tx(&self, hash: &str) -> Result<AccountTx> {
-        self.rest.tx(hash).await
+        self.read_tx(hash).await
     }
 
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
-        self.rest.recent(address, cursor).await
+        require_chain(Chain::Ethereum, address)?;
+        self.read_recent(address, cursor).await
     }
 
     async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
-        self.rest.token_balances(address).await
+        require_chain(Chain::Ethereum, address)?;
+        self.read_token_balances(address).await
     }
 }
 

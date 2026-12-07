@@ -1,0 +1,8 @@
+{
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&contractaddress=0x612e1726435fe38dd49a0b35b4065b56f49c8f11&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=20794024&endblock=20794024&page=1&offset=100&sort=asc&apikey=<key>": "tx_swap-004.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&contractaddress=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2&address=0xbebc3520759bf96f1fe400f792271c325eaa9c49&startblock=20794024&endblock=20794024&page=1&offset=100&sort=asc&apikey=<key>": "tx_swap-005.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlistinternal&txhash=0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf&apikey=<key>": "tx_swap-003.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getBlockByNumber&tag=0x13d4aa8&boolean=false&apikey=<key>": "tx_swap-002.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionByHash&txhash=0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf&apikey=<key>": "tx_swap-000.json",
+  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionReceipt&txhash=0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf&apikey=<key>": "tx_swap-001.json"
+}

@@ -6,7 +6,6 @@
 
 pub mod account;
 pub mod bitcoin;
-pub mod blockscout;
 pub mod error;
 pub mod esplora;
 pub mod etherscan;
@@ -19,19 +18,16 @@ mod window;
 
 pub use account::{AccountProvider, FallbackAccount};
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
-pub use blockscout::Blockscout;
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
-pub use etherscan::{EthereumAccount, Etherscan, KeySource};
+pub use etherscan::{Etherscan, KEY_REQUIRED, KeySource};
 pub use http::{HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
 
-/// Minimum gap between requests to each free public account-chain source. Conservative:
-/// eth.blockscout.com allowed 180 REST requests a minute without a key (Nov 2026);
+/// Minimum gap between requests to each free account-chain source. Conservative:
 /// api.trongrid.io and apilist.tronscanapi.com publish no keyless limit.
 pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
-    ("eth.blockscout.com", std::time::Duration::from_millis(400)),
     // About 2 requests a second: a long trace at 3-5 a second was refused so often that it
     // took three times as long (2026-11-29). The client also slows a host down by itself
     // when it refuses (see `http`).
@@ -43,13 +39,16 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
     // A free Etherscan key allows 3 calls a second ("Max calls per sec rate limit reached
     // (3/sec)", measured 2026-12-05; its documents say 5): a little under that.
     ("api.etherscan.io", std::time::Duration::from_millis(400)),
+    // Alchemy's free plan: 300 compute units a second; a Transfers API call costs 120.
+    (
+        "eth-mainnet.g.alchemy.com",
+        std::time::Duration::from_millis(400),
+    ),
 ];
 
-/// Hosts that compute some answers on demand and need longer than the default timeout:
-/// eth.blockscout.com took 50 s to list the internal transactions of a 2019 transaction it
-/// had not traced before (an empty list; Nov 2026), so every 30 s attempt timed out.
-pub const PUBLIC_HOST_TIMEOUTS: &[(&str, std::time::Duration)] =
-    &[("eth.blockscout.com", std::time::Duration::from_secs(120))];
+/// Hosts that need longer than the default timeout (none now: the one that did, the former
+/// Ethereum second index, is gone; ADR-0019).
+pub const PUBLIC_HOST_TIMEOUTS: &[(&str, std::time::Duration)] = &[];
 
 /// The shared HTTP settings with [`PUBLIC_HOST_INTERVALS`] and [`PUBLIC_HOST_TIMEOUTS`]
 /// applied.
@@ -70,18 +69,10 @@ pub fn default_http_client() -> Result<HttpClient> {
     HttpClient::new(public_http_config())
 }
 
-/// Ethereum from eth.blockscout.com (the only keyless source with address history; the
-/// wrapper lets a self-hosted source be added in front).
-pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
-    FallbackAccount::new(vec![Box::new(Blockscout::eth(http))])
-}
-
-/// [`ethereum_provider`] with histories from Etherscan while `key` gives a key (ADR-0017).
-pub fn ethereum_provider_with_key(http: HttpClient, key: KeySource) -> EthereumAccount {
-    EthereumAccount::new(
-        Etherscan::mainnet(key, http.clone()),
-        ethereum_provider(http),
-    )
+/// Ethereum from Etherscan with the key `key` gives (ADR-0018): without one, every call
+/// fails with [`ProviderError::KeyRequired`]. The key is read for every request.
+pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Etherscan {
+    Etherscan::mainnet(key, http)
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
@@ -99,11 +90,6 @@ pub fn tron_provider(http: HttpClient) -> FallbackAccount {
         Box::new(Tronscan::mainnet(http)),
     ])
     .with_account_order(&[1, 0])
-}
-
-/// [`ethereum_provider`] with its own [`default_http_client`].
-pub fn default_ethereum_provider() -> Result<FallbackAccount> {
-    Ok(ethereum_provider(default_http_client()?))
 }
 
 /// [`tron_provider`] with its own [`default_http_client`].
@@ -127,19 +113,19 @@ mod tests {
 
     #[test]
     fn default_providers() {
-        let eth = default_ethereum_provider().unwrap();
+        let eth = ethereum_provider(default_http_client().unwrap(), std::sync::Arc::new(|| None));
         assert_eq!(eth.chain(), ct_core::Chain::Ethereum);
-        assert_eq!(eth.name(), "eth.blockscout.com");
+        assert_eq!(eth.name(), "api.etherscan.io");
         let tron = default_tron_provider().unwrap();
         assert_eq!(tron.chain(), ct_core::Chain::Tron);
         assert_eq!(tron.name(), "api.trongrid.io");
         let config = public_http_config();
         assert_eq!(
-            config.host_timeouts["eth.blockscout.com"],
-            std::time::Duration::from_secs(120)
+            config.host_intervals["api.etherscan.io"],
+            std::time::Duration::from_millis(400)
         );
         assert_eq!(
-            config.host_intervals["eth.blockscout.com"],
+            config.host_intervals["eth-mainnet.g.alchemy.com"],
             std::time::Duration::from_millis(400)
         );
         assert!(config.user_agent.starts_with("chaintrail/"));

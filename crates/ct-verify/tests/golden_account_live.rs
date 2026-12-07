@@ -1,9 +1,10 @@
 //! Accuracy gate (ADR-0015) for the Ethereum and Tron golden recordings, checked live.
 //! Needs the network: `cargo test -p ct-verify --test golden_account_live -- --ignored`.
 //!
-//! Tron: nothing wrong and nothing left unverified. Ethereum: nothing wrong; with
-//! `CT_ETHERSCAN_KEY` set (full history) nothing left unverified either, without it its old
-//! facts stay "not verified" (the free public node keeps receipts for about a week).
+//! Tron: nothing wrong and nothing left unverified. Ethereum: checked against Alchemy
+//! (`CT_ALCHEMY_KEY`, ADR-0019), Etherscan (`CT_ETHERSCAN_KEY`, for recordings it did not
+//! give) and the public node: nothing wrong and nothing left unverified. Without
+//! `CT_ALCHEMY_KEY` the Ethereum cases fail: nothing else checks their old facts.
 //!
 //! A case's `[[known_source_defect]]` names transfers the trace's own source is known to lack
 //! (each documented in the case file): the history finding for that subject must name exactly
@@ -54,6 +55,10 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         .ok()
         .filter(|k| !k.is_empty());
     let etherscan = key.map(|k| EthRpc::etherscan(k, http.clone()));
+    let alchemy = std::env::var("CT_ALCHEMY_KEY")
+        .ok()
+        .filter(|k| !k.is_empty())
+        .map(|k| EthRpc::alchemy(k, http.clone()));
     let eth = EthRpc::publicnode(http);
     let mut failures = Vec::new();
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
@@ -67,12 +72,23 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         let rec: AccountRecording =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let tron = rec.chain == Some(ct_core::Chain::Tron);
-        let sources: Vec<&dyn FactSource> = match (&etherscan, tron) {
-            (_, true) => vec![&node, &scan],
-            (Some(es), false) => vec![es, &eth],
-            (None, false) => vec![&eth],
+        let sources: Vec<&dyn FactSource> = if tron {
+            vec![&node, &scan]
+        } else {
+            let Some(al) = &alchemy else {
+                failures.push(format!(
+                    "{}: set CT_ALCHEMY_KEY: Ethereum facts are checked against Alchemy",
+                    path.display()
+                ));
+                continue;
+            };
+            let mut v: Vec<&dyn FactSource> = vec![al];
+            if let Some(es) = &etherscan {
+                v.push(es);
+            }
+            v.push(&eth);
+            v
         };
-        let strict = tron || etherscan.is_some();
         let case: CaseFile = std::fs::read_to_string(path.with_extension("toml"))
             .map(|t| toml::from_str(&t).unwrap())
             .unwrap_or_default();
@@ -89,12 +105,7 @@ async fn account_golden_recordings_have_no_wrong_facts() {
                 case.known_source_defect.len()
             ));
         }
-        let bad = v.count(Severity::Mismatch) - known
-            + if strict {
-                v.count(Severity::Unverified)
-            } else {
-                0
-            };
+        let bad = v.count(Severity::Mismatch) - known + v.count(Severity::Unverified);
         if bad > 0 {
             let shown: Vec<_> = v
                 .findings
