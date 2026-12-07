@@ -135,6 +135,27 @@ Observed:
   benchmarking Alchemy against competitors); nothing limits keeping or publishing the chain data
   returned, so recorded node answers may be test fixtures here.
 
+**Trial: Ethereum from Alchemy alone (2026-12-07, for ADR-0022).** Ten addresses (the
+Exchange 10 and Exchange 3 golden addresses, the WETH test wrapper, the 2021 test account,
+two 2016 accounts with failed transactions, a busy exchange wallet over blocks
+10,000,000–10,200,000, a bot sending 7,557 transactions over blocks 18,000,000–18,010,000),
+the Transfers API (`external`, `internal`, `erc20`, zero values kept) against Etherscan's
+`txlist` and `txlistinternal`:
+- Internal transfers equal Etherscan's on all ten. Every successful sent transaction is
+  listed, zero-value ones included; failed ones are never listed as moving value (2016 ones
+  included, so the Transfers API knows failure before Byzantium where receipts do not).
+- Missing: only failed sent transactions (9 in all: 2, 2, 1, 1 and 3 on five addresses), whose
+  fees the list lacks. The sent count (nonce at the window's ends) found exactly that many on
+  every address; each was found from node data alone (binary search of the nonce between its
+  listed neighbours, then the block) and matched Etherscan's hash: 160–420 compute units each.
+- Cost: lists 120 a page (the busy wallet: 63 pages, 7,580); the fee of every sent transaction
+  needs its receipt or transaction (20 each: the bot's 7,557 cost 151,140). 30 million a month.
+- `eth_getLogs` is limited to **10 blocks** a request on the free plan, so WETH histories cannot
+  come from logs (ADR-0021's Etherscan way). WETH wraps and unwraps are the address's ether
+  moves to and from the WETH contract (value above zero; Deposit credits and Withdrawal pays
+  the caller): for the wrapper both equal Etherscan's Deposit and Withdrawal logs (2 and 3);
+  receipts then confirm each.
+
 ### Ethereum: eth.blockscout.com (removed, ADR-0019)
 
 Read by traces until ADR-0018 and by "Verify facts" until ADR-0019; no code reads it now.
