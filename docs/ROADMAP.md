@@ -184,10 +184,11 @@ Dates are not committed; quality is.
 - [x] Re-read TronGrid's and Tronscan's API terms: the owner supplied both on 2026-12-07 (Tronscan's site
       blocks the build environment); recorded in DATA_SOURCES.md and ADR-0020; Settings gives Tronscan's real
       key steps (Developer → API → Create API Key), its excluded places, and TronGrid's allowlist/JWT hint
-- [ ] Re-read Etherscan's current API terms (attribution, free-tier use) and note them in DATA_SOURCES.md:
-      etherscan.io refuses the build environment (2026-12-05, 2026-12-07); its documentation's limits are
-      recorded (3/s, 100,000 a day across an account's keys, blocked at the daily limit since 2026-11-03);
-      the terms page itself needs the owner to supply it, as for Tron; before a release
+- [x] Etherscan's API terms read (supplied by the owner 2026-12-07; DATA_SOURCES.md): "Powered by
+      Etherscan.io APIs" with a link on every Ethereum screen, PDF record, JSON/CSV provenance and PNG header
+- [ ] Etherscan terms, owner's decisions (ADR-0022, before a release): free plan is Personal & Research use
+      only (say so in Settings and the README); cache and case-file retention (ask Etherscan); raw Etherscan
+      answers as fixtures in this public repository (ask Etherscan, else replace with node answers)
 - [x] WETH deposits and withdrawals (ADR-0021): read as WETH from and to the WETH contract (its `Deposit` /
       `Withdrawal` events), so ether into WETH and back is followed as a swap; WETH histories from the
       contract's event logs (`getLogs`, numbered by log index like transactions), transactions from receipts;

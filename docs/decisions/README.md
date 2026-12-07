@@ -26,3 +26,4 @@ Supersede a decision with a new record instead of editing the old one.
 | [0019](0019-alchemy-second-source.md) | Alchemy (the user's free key) replaces Blockscout as Ethereum's second source; Blockscout removed | Accepted |
 | [0020](0020-optional-tron-keys.md) | Optional TronGrid and Tronscan keys (a header, sent only to their hosts) for faster Tron | Accepted |
 | [0021](0021-weth-wraps-as-moves.md) | WETH wrapping and unwrapping read as moves to and from the WETH contract (histories from its event logs) | Accepted |
+| [0022](0022-etherscan-terms.md) | Living with Etherscan's API terms: attribution everywhere; free-plan use, cache retention and public fixtures to decide | Proposed |

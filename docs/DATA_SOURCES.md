@@ -50,14 +50,44 @@ For the WETH contract's own busy token list, asked for 1,000 rows newest first, 
 answered 999 (34 of them repeated; 2026-12-07): activity counts therefore decide the band
 from its rows alone (row 1,000, row 10,000), never from a short answer that is not the end.
 
-**API terms:** re-reading Etherscan's current API terms (attribution, free-tier use) was asked
-for on 2026-12-05 but etherscan.io could not be fetched from the build environment (again on
-2026-12-07: etherscan.io refuses it; only docs.etherscan.io answers); to do before a release
-(ROADMAP). What the documentation says (docs.etherscan.io, read 2026-12-07): every request needs
-a key; the free plan allows 3 calls a second and 100,000 a day on most chains (Ethereum
-included), **counted across all the keys of one account**; since 2026-11-03 requests are blocked
-once the daily limit is reached until it resets (no overage on the free plan). The terms page
-itself (etherscan.io/apiterms) remains unread.
+**API terms** (etherscan.io/apiterms, supplied by the owner 2026-12-07; the site refuses the build
+environment). Documentation limits (docs.etherscan.io, 2026-12-07): every request needs a key; the
+free plan allows 3 calls a second and 100,000 a day, **counted across all of an account's keys**;
+since 2026-11-03 requests are blocked at the daily limit until it resets. What the terms say, and
+what ChainTrail does:
+
+- **Plans decide the use.** Free, Lite and Standard are for *Personal & Research use* only: an
+  individual's non-commercial projects, non-commercial academic or independent research whose
+  results are not sold, and prototyping; never for or on behalf of a business, organisation or
+  third party, nor anything generating revenue. *Commercial Application use* (anything offered to
+  third parties, generating revenue, or operated by or for an organisation, **compliance and
+  reporting included**) needs the Advanced plan or higher. ChainTrail is free and each user brings
+  their own key, so the user's own plan decides what they may do with it: **open (ADR-0022)**.
+- **Attribution, whatever the plan:** wherever API data or results derived from it are displayed,
+  published or made available (application, report, research, analysis), "Powered by Etherscan.io
+  APIs" with a link to https://etherscan.io, reasonably prominent, not suggesting endorsement; not
+  needed for purely private use shown to no one. ChainTrail shows it on Ethereum transaction,
+  address and trace screens read from Etherscan, in the PDF record, in JSON/CSV provenance (every
+  CSV row) and in the PNG header (`dataAttribution`, `app/ui/src/lib/format.ts`). Etherscan's logo
+  is not used.
+- **Keys:** never shared, disclosed or embedded in public or client-side code. Each user adds their
+  own; it stays in `settings.json` and is sent only to api.etherscan.io.
+- **Prohibited** (among others): copying or recreating API data except as displayed; redistributing
+  it raw or substantially similar; a proxy or feed passing it to third parties; **bulk-downloading,
+  mirroring, replicating or archiving its datasets**; requests beyond reasonable usage (the app
+  paces itself at 400 ms, under 3 a second); services that directly compete with Etherscan's
+  (its explorer, for example; the non-competition clause survives the subscription).
+- **Caching and retention:** "any caching, storage, or retention of API Data or Output beyond the
+  retention period otherwise permitted" needs a separate licence, and the terms name no permitted
+  period. ChainTrail's local cache keeps final Ethereum data forever, and case files keep traces
+  and their evidence: **open (ADR-0022)**.
+- **AI use:** API data must not be used to train, fine-tune, benchmark or build datasets for AI
+  models. ChainTrail uses none of it so.
+- **No accuracy warranty**: hence "Verify facts" against Alchemy (ADR-0019). The free plan may be
+  throttled or withdrawn without notice. Singapore law; disputes to the Courts of Singapore.
+- **Test fixtures:** this repository (public) holds real Etherscan answers as test fixtures
+  (`crates/ct-providers/tests/fixtures/etherscan`, `crates/ct-verify/tests/fixtures/es_*`, and
+  UI fixtures derived from Ethereum traces): **open (ADR-0022)**.
 
 ### Ethereum: eth-mainnet.g.alchemy.com (verification only; ADR-0019, checked 2026-12-07)
 

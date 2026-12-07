@@ -1,0 +1,43 @@
+# 0022: Living with Etherscan's API terms
+
+**Status:** Proposed (2026-12-07): needs the owner's decisions below. Attribution (decision 1)
+is implemented.
+
+## Context
+Ethereum is read from Etherscan only, with each user's own key (ADR-0018). The owner supplied
+Etherscan's API terms on 2026-12-07 (summary in DATA_SOURCES.md). They require attribution on
+every plan, limit the free plan to *Personal & Research use* (no use by or for a business or
+organisation, compliance and reporting included), forbid copying, redistributing, mirroring or
+archiving API data, and need a separate licence for caching or retaining it "beyond the
+retention period otherwise permitted" (the terms name no period). ChainTrail is free, Apache-2.0,
+public, and keeps a local cache, case files and test fixtures of real answers.
+
+## Decision
+1. **Attribution (done):** "Powered by Etherscan.io APIs" with a link to https://etherscan.io
+   wherever Ethereum data read from Etherscan is shown: transaction, address and trace screens,
+   the PDF record, JSON and CSV provenance, the PNG header.
+2. **Who may use the free key (open):** proposed: Settings and the README say plainly that a free
+   Etherscan key covers personal, non-commercial and independent research use only, and that use
+   by or for an organisation (an exchange, a firm, an agency, compliance work) needs a paid
+   Etherscan plan under Etherscan's terms, the user's responsibility. ChainTrail itself sells
+   nothing and passes no data to anyone.
+3. **Cache and case files (open):** the cache keeps final Ethereum data forever; case files keep
+   traces and their evidence. Options: (a) keep as is, reading the cache as the app's own
+   working copy on the user's computer, not a dataset; (b) give Etherscan data in the cache an
+   expiry (for example 30 days) and keep only what a saved case needs; (c) ask Etherscan
+   (info@etherscan.io) what retention an investigator's local cache and case files may keep.
+   Proposed: (c), with (b) as the fallback.
+4. **Test fixtures in this public repository (open):** about 100 raw Etherscan answers
+   (`crates/ct-providers/tests/fixtures/etherscan`, `crates/ct-verify/tests/fixtures/es_*`) and
+   UI fixtures derived from Ethereum traces. Publishing them may count as redistribution.
+   Options: (a) ask Etherscan for permission; (b) replace them with the same answers taken from
+   the node (Alchemy or a public node, whose terms allow it), keeping only Etherscan's list
+   formats as small hand-made samples; (c) keep the Etherscan fixtures out of the public tree.
+   Proposed: (a), and (b) if refused.
+5. **Non-competition:** ChainTrail is a tracing tool, not a block explorer; its transaction and
+   address pages serve the trace. Keep them so (no general explorer features).
+
+## Consequences
+- Every Ethereum display and export carries the attribution.
+- Until 2 to 4 are decided, the Ethereum features stay as they are; no release before they are
+  (ADR-0015's release gate).

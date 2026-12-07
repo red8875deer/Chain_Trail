@@ -6,7 +6,7 @@
 
 import { call, isDesktop } from "../api/client";
 import type { StatusView, Verification } from "../api/types";
-import { csvCell, formatShare, formatUnits, formatUtc, plainUnits } from "./format";
+import { csvCell, dataAttribution, formatShare, formatUnits, formatUtc, plainUnits } from "./format";
 import type { AnyTrace } from "./graph";
 import { categoryName, describeClaim, leadKindName } from "./meaning";
 import {
@@ -108,6 +108,8 @@ export interface Provenance {
   /** The chain tip when the trace finished: nothing it read is in a later block. */
   chain_tip: number | null;
   settings: string;
+  /** What the data source's terms require wherever its data is shown (Etherscan's). */
+  attribution: string | null;
   notes: string[];
 }
 
@@ -184,6 +186,7 @@ export function provenance(view: AnyTrace, s: StatusView | null, generated = new
     traced_at: at ? formatUtc(at) : null,
     chain_tip: d?.tip_height ?? null,
     settings: settingsText(t),
+    attribution: dataAttribution(d?.source ?? (t.chain === "ethereum" ? s?.account_sources?.find((x) => x.chain === t.chain)?.name : null)),
     notes: [
       ...partialNotes(t),
       "Leads are leads, not proof: anything inferred or taken from a label is marked as such.",
@@ -364,7 +367,7 @@ function metaCells(meta: Provenance, status: string): string[] {
     meta.generated_at,
     meta.traced_at ?? "",
     meta.app_version ?? "",
-    `${meta.data_source ?? "unknown source"}${meta.label_data ? `; labels: ${meta.label_data.packs} packs, ${meta.label_data.labelled_addresses} addresses` : ""}`,
+    `${meta.data_source ?? "unknown source"}${meta.attribution ? `; ${meta.attribution}` : ""}${meta.label_data ? `; labels: ${meta.label_data.packs} packs, ${meta.label_data.labelled_addresses} addresses` : ""}`,
     meta.chain_tip !== null ? String(meta.chain_tip) : "",
     meta.label_data?.digest ?? "",
     meta.settings,
@@ -407,6 +410,7 @@ export function exportPng(view: AnyTrace, dataUrl: string, drawnNote: string): P
     const lines = [
       `ChainTrail trace${account ? ` (${t.chain})` : ""}: ${t.direction} from ${t.seed}`,
       `Traced amount ${exact(t, t.seedAmount)}. ${meta.traced_at ? `Traced ${meta.traced_at}` : `Generated ${meta.generated_at}`}${meta.app_version ? ` with ChainTrail ${meta.app_version}` : ""}${meta.data_source ? ` from ${meta.data_source}` : ""}${meta.chain_tip !== null ? `, chain tip block ${meta.chain_tip}` : ""}${meta.label_data?.digest ? `, label data SHA3 ${meta.label_data.digest.slice(0, 16)}…` : ""}. Settings: ${meta.settings}.`,
+      meta.attribution ?? "",
       ...partialNotes(t),
       drawnNote,
       account

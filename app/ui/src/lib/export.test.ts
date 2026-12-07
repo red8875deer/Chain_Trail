@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { StatusView, TraceView } from "../api/types";
+import type { AccountTraceView, StatusView, TraceView } from "../api/types";
 import forward from "../../fixtures/btc_trace_forward.json";
+import weth from "../../fixtures/eth_trace_weth.json";
 import status from "../../fixtures/status.json";
 import { groupLeads } from "../components/LeadsPanel";
 import { leadsCsv, leadsCsvWithProvenance, partialNotes, plainBtc, plainShare, provenance } from "./export";
@@ -132,5 +133,19 @@ describe("partial and labelled results are never lost in exports", () => {
     expect(groups).toHaveLength(2);
     expect(groups[0]!.members).toHaveLength(3);
     expect(groups[0]!.amount).toBe(33);
+  });
+});
+
+describe("exports credit Etherscan for Ethereum data read from it (its API terms)", () => {
+  it("names the attribution in the provenance and on every CSV row", () => {
+    const view = weth as unknown as AccountTraceView;
+    const meta = provenance(view, status as unknown as StatusView);
+    expect(meta.attribution).toBe("Powered by Etherscan.io APIs (https://etherscan.io)");
+    const rows = leadsCsvWithProvenance(view, meta).trim().split("\r\n").slice(1);
+    for (const row of rows) expect(row).toContain("Powered by Etherscan.io APIs");
+  });
+
+  it("adds none to data from other sources", () => {
+    expect(provenance(forward as unknown as TraceView, status as unknown as StatusView).attribution).toBeNull();
   });
 });

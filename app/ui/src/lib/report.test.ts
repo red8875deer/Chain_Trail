@@ -113,6 +113,12 @@ describe("a trace report", () => {
     expect(text(traceBlocks(btc))).toContain("did not yet record");
   });
 
+  it("credits Etherscan where Ethereum data read from it is reported (its API terms)", () => {
+    const fromEtherscan = text(traceBlocks({ ...eth, data: { ...record, chain: "ethereum", source: "api.etherscan.io" } }));
+    expect(fromEtherscan).toContain("Attribution: Powered by Etherscan.io APIs (https://etherscan.io)");
+    expect(text(traceBlocks({ ...btc, data: record }))).not.toContain("Etherscan");
+  });
+
   it("says whether the facts were verified, and how", () => {
     // Not run: the report says so, never implying a check.
     expect(text(traceBlocks(btc))).toContain("Not verified: the facts this trace read were not checked");

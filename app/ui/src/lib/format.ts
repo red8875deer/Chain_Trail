@@ -279,3 +279,14 @@ export function extractId(input: string): string {
   if (addr) return addr[1]!;
   return s;
 }
+
+/** Etherscan's API terms (DATA_SOURCES.md, 2026-12-07): wherever data read from its APIs, or
+ * results derived from it, are displayed, published or made available (screens, reports,
+ * exports), "Powered by Etherscan.io APIs" with a link to etherscan.io. */
+export const ETHERSCAN_ATTRIBUTION = "Powered by Etherscan.io APIs";
+export const ETHERSCAN_URL = "https://etherscan.io";
+
+/** The attribution a data source requires, in words with its link; null if none. */
+export function dataAttribution(source: string | null | undefined): string | null {
+  return source && /etherscan/i.test(source) ? `${ETHERSCAN_ATTRIBUTION} (${ETHERSCAN_URL})` : null;
+}

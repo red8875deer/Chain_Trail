@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Claim, Confidence, EntityCategory, LabelView } from "../api/types";
 import { ApiError } from "../api/client";
-import { btcParts, shortId, unitsParts } from "../lib/format";
+import { ETHERSCAN_ATTRIBUTION, ETHERSCAN_URL, btcParts, shortId, unitsParts } from "../lib/format";
 import { href } from "../lib/route";
 import {
   CONFIDENCE_MEANING,
@@ -216,5 +216,16 @@ export function Loading({ what }: { what: string }) {
       <div className="track" />
       <span className="muted small">{what}</span>
     </div>
+  );
+}
+
+/** The attribution Etherscan's API terms require wherever Ethereum data read from it is shown. */
+export function EtherscanAttribution() {
+  return (
+    <p className="small muted attribution">
+      <a href={ETHERSCAN_URL} target="_blank" rel="noreferrer noopener">
+        {ETHERSCAN_ATTRIBUTION}
+      </a>
+    </p>
   );
 }

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { call } from "../api/client";
 import type { AccountChain, AddressTransferView, TokenBalanceView } from "../api/types";
 import { AccountWho, AssetTag, transferKindHelp, transferKindName } from "../components/account";
-import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
+import { Amount, ErrorBox, EtherscanAttribution, Id, Loading, useLoad } from "../components/bits";
 import { CHAIN_NAMES, tokenStatus } from "../lib/assets";
 import { formatInt, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
@@ -251,6 +251,7 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
             <p className="small muted">
               <Id value={shown} copy />
             </p>
+            {chain === "ethereum" && <EtherscanAttribution />}
           </>
         )}
       </div>
