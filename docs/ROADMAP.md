@@ -186,9 +186,12 @@ Dates are not committed; quality is.
       key steps (Developer → API → Create API Key), its excluded places, and TronGrid's allowlist/JWT hint
 - [x] Etherscan's API terms read (supplied by the owner 2026-12-07; DATA_SOURCES.md): "Powered by
       Etherscan.io APIs" with a link on every Ethereum screen, PDF record, JSON/CSV provenance and PNG header
-- [ ] Etherscan terms, owner's decisions (ADR-0022, before a release): free plan is Personal & Research use
-      only (say so in Settings and the README); cache and case-file retention (ask Etherscan); raw Etherscan
-      answers as fixtures in this public repository (ask Etherscan, else replace with node answers)
+- [x] Etherscan terms, owner's decisions (ADR-0022): Settings and the README say a free key is personal and
+      research use only (organisations need a paid plan, the user's responsibility); trace-only tool, no
+      general explorer features
+- [ ] Etherscan cache and case-file retention (ADR-0022 decision 3, before a release)
+- [ ] Replace the raw Etherscan fixtures in this public repository with Alchemy node answers, Etherscan's
+      list formats as samples built from node data (ADR-0022 decision 4, before a release)
 - [x] WETH deposits and withdrawals (ADR-0021): read as WETH from and to the WETH contract (its `Deposit` /
       `Withdrawal` events), so ether into WETH and back is followed as a swap; WETH histories from the
       contract's event logs (`getLogs`, numbered by log index like transactions), transactions from receipts;

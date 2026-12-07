@@ -66,6 +66,15 @@ export function SettingsView() {
                 </li>
                 <li>Copy the key (34 letters and digits), paste it below and press Save. It is tried once before it is kept.</li>
               </ol>
+              <p className="small" data-testid="etherscan-terms" style={{ maxWidth: "75ch" }}>
+                <strong>Who may use a free key.</strong> Under{" "}
+                <a href="https://etherscan.io/apiterms" target="_blank" rel="noreferrer noopener">
+                  Etherscan's API terms
+                </a>
+                , a free key is for personal and research use only. Use by or for a business or organisation (an
+                exchange, a firm, an agency, compliance or reporting work) needs a paid Etherscan plan. Which plan you
+                need is your responsibility; ChainTrail sells nothing and passes no data to anyone.
+              </p>
             </>
           }
           privacy={

@@ -1,7 +1,7 @@
 # 0022: Living with Etherscan's API terms
 
-**Status:** Proposed (2026-12-07): needs the owner's decisions below. Attribution (decision 1)
-is implemented.
+**Status:** Accepted in part (2026-12-07): decisions 1, 2, 4 and 5 taken by the owner; 3 (cache
+and case-file retention) still open.
 
 ## Context
 Ethereum is read from Etherscan only, with each user's own key (ADR-0018). The owner supplied
@@ -16,7 +16,7 @@ public, and keeps a local cache, case files and test fixtures of real answers.
 1. **Attribution (done):** "Powered by Etherscan.io APIs" with a link to https://etherscan.io
    wherever Ethereum data read from Etherscan is shown: transaction, address and trace screens,
    the PDF record, JSON and CSV provenance, the PNG header.
-2. **Who may use the free key (open):** proposed: Settings and the README say plainly that a free
+2. **Who may use the free key (done):** Settings and the README say plainly that a free
    Etherscan key covers personal, non-commercial and independent research use only, and that use
    by or for an organisation (an exchange, a firm, an agency, compliance work) needs a paid
    Etherscan plan under Etherscan's terms, the user's responsibility. ChainTrail itself sells
@@ -27,17 +27,26 @@ public, and keeps a local cache, case files and test fixtures of real answers.
    expiry (for example 30 days) and keep only what a saved case needs; (c) ask Etherscan
    (info@etherscan.io) what retention an investigator's local cache and case files may keep.
    Proposed: (c), with (b) as the fallback.
-4. **Test fixtures in this public repository (open):** about 100 raw Etherscan answers
+4. **Test fixtures in this public repository (decided: replace):** about 100 raw Etherscan answers
    (`crates/ct-providers/tests/fixtures/etherscan`, `crates/ct-verify/tests/fixtures/es_*`) and
    UI fixtures derived from Ethereum traces. Publishing them may count as redistribution.
    Options: (a) ask Etherscan for permission; (b) replace them with the same answers taken from
    the node (Alchemy or a public node, whose terms allow it), keeping only Etherscan's list
    formats as small hand-made samples; (c) keep the Etherscan fixtures out of the public tree.
-   Proposed: (a), and (b) if refused.
-5. **Non-competition:** ChainTrail is a tracing tool, not a block explorer; its transaction and
-   address pages serve the trace. Keep them so (no general explorer features).
+   Owner's decision: (b), with Alchemy as the node. Alchemy's terms (legal.alchemy.com, version 3.0,
+   read 2026-12-07) restrict use of the *Services* (own internal purposes, no resale, framing or
+   mirroring of the service, no scraping, no circumventing limits, no competing service) and say
+   nothing against keeping or publishing the chain data returned, which any Ethereum node gives
+   alike. Etherscan's list formats (`txlist`, `tokentx`, `txlistinternal`, `getLogs`, balances)
+   are kept as samples built from node data, never Etherscan's own answers. The old fixtures stay
+   in public git history unless the owner decides to rewrite it (a force push).
+5. **Non-competition (decided):** ChainTrail is a tracing tool, not a block explorer; its transaction and
+   address pages serve the trace. Owner's decision: a trace-only tool; no general explorer
+   features (no block pages, chain statistics, token lists, gas trackers, address search beyond
+   what a trace starts from).
 
 ## Consequences
 - Every Ethereum display and export carries the attribution.
-- Until 2 to 4 are decided, the Ethereum features stay as they are; no release before they are
+- A free key's limits are the user's to respect; the app says what they are.
+- Until 3 is decided and 4 is done, the Ethereum features stay as they are; no release before
   (ADR-0015's release gate).

@@ -62,7 +62,8 @@ what ChainTrail does:
   third party, nor anything generating revenue. *Commercial Application use* (anything offered to
   third parties, generating revenue, or operated by or for an organisation, **compliance and
   reporting included**) needs the Advanced plan or higher. ChainTrail is free and each user brings
-  their own key, so the user's own plan decides what they may do with it: **open (ADR-0022)**.
+  their own key, so the user's own plan decides what they may do with it; Settings and the README
+  say so (ADR-0022).
 - **Attribution, whatever the plan:** wherever API data or results derived from it are displayed,
   published or made available (application, report, research, analysis), "Powered by Etherscan.io
   APIs" with a link to https://etherscan.io, reasonably prominent, not suggesting endorsement; not
@@ -87,7 +88,9 @@ what ChainTrail does:
   throttled or withdrawn without notice. Singapore law; disputes to the Courts of Singapore.
 - **Test fixtures:** this repository (public) holds real Etherscan answers as test fixtures
   (`crates/ct-providers/tests/fixtures/etherscan`, `crates/ct-verify/tests/fixtures/es_*`, and
-  UI fixtures derived from Ethereum traces): **open (ADR-0022)**.
+  UI fixtures derived from Ethereum traces): to be replaced by node answers from Alchemy, with
+  Etherscan's list formats as samples built from node data (ADR-0022).
+- **Non-competition:** ChainTrail stays a trace-only tool, no general explorer features (ADR-0022).
 
 ### Ethereum: eth-mainnet.g.alchemy.com (verification only; ADR-0019, checked 2026-12-07)
 
@@ -125,7 +128,11 @@ Observed:
   there, never guessed.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
-  attribution requirement found. Each user uses their own key.
+  attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)
+  for ADR-0022: the restrictions are on the *Services* (internal purposes, no selling, framing or
+  mirroring the service, no scraping, no circumventing limits, no competing service, no
+  benchmarking Alchemy against competitors); nothing limits keeping or publishing the chain data
+  returned, so recorded node answers may be test fixtures here.
 
 ### Ethereum: eth.blockscout.com (removed, ADR-0019)
 

@@ -72,8 +72,15 @@ use *Trace this output* (or trace the whole transaction), on Ethereum and Tron *
 went* or *Where it came from* on the transfer you care about. Click a lead to see its path
 and why ChainTrail believes it; *Save to case…* keeps it with your notes, and the results
 export as PDF, CSV, JSON or PNG. *Verify facts* checks every fact the trace read against
-independent sources, live (for Ethereum facts older than about a week, add a free Etherscan
+independent sources, live (for Ethereum facts older than about a week, add a free Alchemy
 key under *Settings*).
+
+**Ethereum needs your own Etherscan key, and Etherscan's terms apply to it.** A free key is
+for personal and research use only; use by or for a business or organisation (an exchange,
+a firm, an agency, compliance or reporting work) needs a paid Etherscan plan. Which plan you
+need is your responsibility. Ethereum data read from Etherscan is shown and exported with
+"Powered by Etherscan.io APIs". ChainTrail is a tracing tool, not a block explorer
+(ADR-0022).
 
 **Command line.**
 
