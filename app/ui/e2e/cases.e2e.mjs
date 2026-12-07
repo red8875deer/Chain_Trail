@@ -133,21 +133,28 @@ try {
   const panel = (await page.textContent(".verify-panel")) ?? "";
   check(panel.includes("not everything could be checked") && panel.includes("demo mode"), "Verify facts shows its result, and demo mode does not pass");
 
-  // Settings: a key of the wrong shape is refused; a key is kept, shown only by its end, and removed.
+  // Settings: for each key, one of the wrong shape is refused; a key is kept, shown only by
+  // its end, and removed. Each key has its own section.
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.waitForSelector("text=Etherscan key", { timeout: 10000 });
-  await page.getByLabel("Etherscan API key").fill("not a key");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.waitForSelector(".error", { timeout: 5000 });
-  check((await page.textContent(".error"))?.includes("34 letters and digits"), "a key of the wrong shape is refused");
-  await page.getByLabel("Etherscan API key").fill("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.waitForSelector("text=A key ending in", { timeout: 5000 });
-  const shown = (await page.textContent(".page")) ?? "";
-  check(shown.includes("…5678") && !shown.includes("ABCDEFGH"), "a saved key shows only its last four characters");
-  await page.getByRole("button", { name: "Remove key" }).click();
-  await page.waitForSelector("text=No key saved", { timeout: 5000 });
-  check(true, "the key can be removed");
+  for (const k of [
+    { id: "etherscan-key", label: "Etherscan API key", shape: "34 letters and digits", good: "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678", end: "5678", name: "Etherscan" },
+    { id: "alchemy-key", label: "Alchemy API key", shape: "20 to 64 letters", good: "alch_ABCDEFGHIJKLMNOPQRSTUV9876", end: "9876", name: "Alchemy" },
+  ]) {
+    const sec = page.locator(`section[aria-labelledby="${k.id}"]`);
+    await sec.getByLabel(k.label).fill("not a key");
+    await sec.getByRole("button", { name: "Save", exact: true }).click();
+    await sec.locator(".error").waitFor({ timeout: 5000 });
+    check((await sec.locator(".error").textContent())?.includes(k.shape), `a ${k.name} key of the wrong shape is refused`);
+    await sec.getByLabel(k.label).fill(k.good);
+    await sec.getByRole("button", { name: "Save", exact: true }).click();
+    await sec.getByText("A key ending in").waitFor({ timeout: 5000 });
+    const shown = (await page.textContent(".page")) ?? "";
+    check(shown.includes(`…${k.end}`) && !shown.includes(k.good.slice(0, 10)), `a saved ${k.name} key shows only its last four characters`);
+    await sec.getByRole("button", { name: "Remove key" }).click();
+    await sec.getByText("No key saved").waitFor({ timeout: 5000 });
+    check(true, `the ${k.name} key can be removed`);
+  }
 
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.slice(0, 2).join(" | ")}` : ""}`);
   await browser.close();

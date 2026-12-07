@@ -13,7 +13,7 @@ use crate::error::{ProviderError, Result};
 /// Everything the account-chain tracer needs from a data source.
 #[async_trait]
 pub trait AccountProvider: Send + Sync {
-    /// Short name for messages and provenance, e.g. "eth.blockscout.com".
+    /// Short name for messages and provenance, e.g. "api.etherscan.io".
     fn name(&self) -> &str;
 
     /// The chain this source serves.

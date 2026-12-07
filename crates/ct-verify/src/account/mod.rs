@@ -2,7 +2,6 @@
 //! offer no cheap proof of a transaction's effects, so a fact is agreed when an independent
 //! source confirms it and none contradicts it.
 
-pub mod blockscout;
 mod check;
 pub mod eth;
 pub mod facts;

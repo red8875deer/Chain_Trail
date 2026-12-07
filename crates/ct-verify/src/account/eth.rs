@@ -1,17 +1,19 @@
-//! Ethereum: a node's view of each transaction (a different implementation and operator from
-//! the Blockscout index the trace reads), from one of two endpoints:
+//! Ethereum: a node's view of each transaction, from one of three endpoints. None checks a
+//! fact it gave the trace itself (`check.rs`):
 //!
+//! - **Alchemy** with the user's free key (ADR-0019), the second source for traces read from
+//!   Etherscan: an archive node (every receipt) plus its Transfers API for internal
+//!   transfers, whole address histories and activity counts (`eth/alchemy.rs`). The key ends
+//!   the request URL and is removed from every error message.
 //! - **A public JSON-RPC node** (free, no key): top-level transfers, token events and fees,
 //!   not internal transfers (public nodes do not serve traces). Free public nodes keep only
 //!   recent history: a transaction they cannot find is "not available", never "not on the
 //!   chain", unless the block the trace names is available and lacks it.
-//! - **Etherscan** with the user's free key: the same node answers through its proxy module
-//!   for the whole history, plus internal transfers (`txlistinternal`). The key goes in the
-//!   request URL (Etherscan reads it nowhere else) and is removed from every error message.
-//!   Etherscan also lists whole address histories (`txlist`, `txlistinternal`, `tokentx`)
-//!   and answers "at least n movements" (one row asked for alone), so it checks that no
-//!   movement is missing from a history the trace read and the activity counts behind the
-//!   busy-wallet bands. A plain node can do neither.
+//! - **Etherscan** with the user's free key, for traces read before Ethereum came from
+//!   Etherscan (ADR-0018): its proxy module for the whole history, plus internal transfers
+//!   (`txlistinternal`), whole address histories (`txlist`, `txlistinternal`, `tokentx`) and
+//!   "at least n movements" (one row asked for alone). The key goes in the request URL and is
+//!   removed from every error message.
 
 use std::sync::Arc;
 
@@ -33,12 +35,6 @@ const ZERO: &str = "0x0000000000000000000000000000000000000000";
 
 /// Etherscan's multichain API (V2) for Ethereum mainnet.
 pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
-/// eth.blockscout.com's Etherscan-compatible API (no key).
-pub const BLOCKSCOUT_LISTS: &str = "https://eth.blockscout.com/api";
-/// Blockscout has processed internal transfers from this block on, except single blocks (it
-/// refuses ranges that reach unprocessed blocks: "not yet been processed", checked
-/// 2026-12-05; ct-providers' `EARLY_GAPS_END` for the trace's reader).
-pub(crate) const BLOCKSCOUT_EARLY_END: u64 = 4_000_000;
 /// Retries after Etherscan's "rate limit reached" (a daily limit is not waited out: the
 /// last retry waits about 10 s).
 const ETHERSCAN_RETRIES: u32 = 5;
@@ -49,27 +45,49 @@ const LIST_ROWS: usize = 1000;
 /// Etherscan pages only within the first 10,000 rows of a query (page × offset ≤ 10,000:
 /// "Result window is too large" beyond).
 const LIST_WINDOW: u64 = 10_000;
-/// Internal calls that move no ether of their own (Blockscout leaves them out of histories
-/// too): `delegatecall` and `callcode` run another contract's code in the caller's account,
+/// Internal calls that move no ether of their own (Alchemy leaves them out of histories too):
+/// `delegatecall` and `callcode` run another contract's code in the caller's account,
 /// `staticcall` cannot carry value.
 const NOT_TRANSFERS: [&str; 3] = ["delegatecall", "staticcall", "callcode"];
 
+mod alchemy;
+
+/// Alchemy's Ethereum mainnet endpoint; the user's key follows the last slash.
+pub const ALCHEMY_API: &str = "https://eth-mainnet.g.alchemy.com/v2/";
+
 enum Endpoint {
-    Rpc { url: String },
-    Etherscan { base: String, key: String },
+    Rpc {
+        url: String,
+    },
+    Etherscan {
+        base: String,
+        key: String,
+    },
+    /// A JSON-RPC archive node at `base` + key, with the Transfers API.
+    Alchemy {
+        base: String,
+        key: String,
+    },
 }
 
 pub struct EthRpc {
     name: String,
     endpoint: Endpoint,
     transport: Arc<dyn Transport>,
-    /// Histories only, transfers without fees ([`EthRpc::blockscout_lists`]).
-    lists_only: bool,
 }
 
 /// Whether a string looks like an Etherscan API key (34 letters and digits).
 pub fn is_etherscan_key(key: &str) -> bool {
     key.len() == 34 && key.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Whether a string looks like an Alchemy API key: 20 to 64 letters, digits, `-` or `_`
+/// (keys of 32 characters, and newer ones starting `alch_`, seen 2026-12-07).
+pub fn is_alchemy_key(key: &str) -> bool {
+    (20..=64).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 impl EthRpc {
@@ -82,7 +100,6 @@ impl EthRpc {
             name: name.into(),
             endpoint: Endpoint::Rpc { url: url.into() },
             transport,
-            lists_only: false,
         }
     }
 
@@ -93,6 +110,27 @@ impl EthRpc {
             "https://ethereum-rpc.publicnode.com",
             Arc::new(http),
         )
+    }
+
+    /// Alchemy with the user's key: an archive node (every receipt, and the code an address
+    /// held at a block) plus its Transfers API (internal transfers, histories, counts).
+    pub fn alchemy_with(
+        base: impl Into<String>,
+        key: impl Into<String>,
+        transport: Arc<dyn Transport>,
+    ) -> Self {
+        EthRpc {
+            name: "eth-mainnet.g.alchemy.com".into(),
+            endpoint: Endpoint::Alchemy {
+                base: base.into(),
+                key: key.into(),
+            },
+            transport,
+        }
+    }
+
+    pub fn alchemy(key: impl Into<String>, http: HttpClient) -> Self {
+        Self::alchemy_with(ALCHEMY_API, key, Arc::new(http))
     }
 
     /// Etherscan with the user's key: full history and internal transfers.
@@ -108,39 +146,6 @@ impl EthRpc {
                 key: key.into(),
             },
             transport,
-            lists_only: false,
-        }
-    }
-
-    /// eth.blockscout.com's Etherscan-compatible lists (no key), for whole histories only:
-    /// another operator's index than Etherscan's, which the trace reads histories from when
-    /// a key is saved (ADR-0017). Only transfers are compared: Blockscout's gas used, so its
-    /// fees, are wrong for some transactions (DATA_SOURCES.md). A transfer it lacks (it
-    /// misses the logs of some transactions) only goes unchecked here, never reported.
-    pub fn blockscout_lists_with(base: impl Into<String>, transport: Arc<dyn Transport>) -> Self {
-        EthRpc {
-            name: "eth.blockscout.com".into(),
-            endpoint: Endpoint::Etherscan {
-                base: base.into(),
-                key: String::new(),
-            },
-            transport,
-            lists_only: true,
-        }
-    }
-
-    pub fn blockscout_lists(http: HttpClient) -> Self {
-        Self::blockscout_lists_with(BLOCKSCOUT_LISTS, Arc::new(http))
-    }
-
-    fn lists_only(&self, what: &str) -> Result<()> {
-        if self.lists_only {
-            Err(ProviderError::Unsupported(format!(
-                "{}: {what} (used for histories only)",
-                self.name
-            )))
-        } else {
-            Ok(())
         }
     }
 
@@ -158,7 +163,7 @@ impl EthRpc {
     /// Text with the key (if any) removed.
     fn redact(&self, text: &str) -> String {
         match &self.endpoint {
-            Endpoint::Etherscan { key, .. } if !key.is_empty() => {
+            Endpoint::Etherscan { key, .. } | Endpoint::Alchemy { key, .. } if !key.is_empty() => {
                 text.replace(key.as_str(), "<key>")
             }
             _ => text.to_string(),
@@ -217,13 +222,33 @@ impl EthRpc {
     /// A JSON-RPC call, to the node or through Etherscan's proxy module.
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let v = match &self.endpoint {
-            Endpoint::Rpc { url } => {
+            Endpoint::Rpc { .. } | Endpoint::Alchemy { .. } => {
+                let url = match &self.endpoint {
+                    Endpoint::Alchemy { base, key } => format!("{base}{key}"),
+                    Endpoint::Rpc { url } => url.clone(),
+                    Endpoint::Etherscan { .. } => unreachable!(),
+                };
                 let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
                     .to_string();
+                // Errors name the URL, which holds Alchemy's key: removed.
                 let text = self
                     .transport
-                    .post_json_text(&self.name, url, &body)
-                    .await?;
+                    .post_json_text(&self.name, &url, &body)
+                    .await
+                    .map_err(|e| match e {
+                        ProviderError::RateLimited(_) => {
+                            ProviderError::RateLimited(self.name.clone())
+                        }
+                        ProviderError::Rejected { status, body, .. } => ProviderError::Rejected {
+                            source_name: self.name.clone(),
+                            status,
+                            body: self.redact(&body),
+                        },
+                        e => ProviderError::Unavailable {
+                            source_name: self.name.clone(),
+                            detail: self.redact(&e.to_string()),
+                        },
+                    })?;
                 serde_json::from_str::<Value>(&text)
                     .map_err(|e| self.bad(format!("{method}: {e}")))?
             }
@@ -269,10 +294,12 @@ impl EthRpc {
         Ok(self.num(&v, "eth_blockNumber")? as u64)
     }
 
-    /// Internal transfers of a transaction (Etherscan only): `None` from a plain node.
-    async fn internal(&self, hash: &str) -> Result<Option<Vec<Move>>> {
-        let Endpoint::Etherscan { base, key } = &self.endpoint else {
-            return Ok(None);
+    /// Internal transfers of a transaction (Etherscan, Alchemy): `None` from a plain node.
+    async fn internal(&self, hash: &str, block: u64) -> Result<Option<Vec<Move>>> {
+        let (base, key) = match &self.endpoint {
+            Endpoint::Etherscan { base, key } => (base, key),
+            Endpoint::Alchemy { .. } => return self.alchemy_internal(hash, block).await.map(Some),
+            Endpoint::Rpc { .. } => return Ok(None),
         };
         let v = self
             .etherscan_get(
@@ -451,22 +478,6 @@ impl EthRpc {
 
     /// Whether an Etherscan list holds at least `n` rows (1 ≤ n ≤ 10,000) up to block `to`:
     /// row `n` is asked for alone.
-    /// Whether the address's `action` list (`txlist`, `tokentx`) has an `n`th row up to block
-    /// `to`: one request for that row alone. Also for Blockscout's lists, which answer it.
-    pub(crate) async fn row_exists(
-        &self,
-        action: &str,
-        address: &str,
-        n: u64,
-        to: u64,
-    ) -> Result<bool> {
-        let Endpoint::Etherscan { base, key } = &self.endpoint else {
-            return Err(ProviderError::Unsupported(format!("{}: lists", self.name)));
-        };
-        let a = check_address(address)?;
-        self.has_rows(base, key, action, &a, n, to).await
-    }
-
     async fn has_rows(
         &self,
         base: &str,
@@ -555,7 +566,6 @@ impl FactSource for EthRpc {
     }
 
     async fn tx(&self, hash: &str, block: Option<u64>) -> Result<Option<TxFacts>> {
-        self.lists_only("transactions")?;
         let hash = check_hash(hash)?;
         let t = self.call("eth_getTransactionByHash", json!([hash])).await?;
         if t.is_null() {
@@ -604,7 +614,15 @@ impl FactSource for EthRpc {
             return Err(self.bad(format!("{hash}: receipt and block disagree (reorganised?)")));
         }
         let time = self.num(&blk["timestamp"], "timestamp")? as u64;
-        let success = r["status"].as_str() == Some("0x1");
+        // Receipts before Byzantium (block 4,370,000) carry a state root, not a status: whether
+        // the transaction succeeded is not in them, so it is not guessed.
+        let Some(status) = r["status"].as_str() else {
+            return Err(ProviderError::Unavailable {
+                source_name: self.name.clone(),
+                detail: format!("{hash}: its receipt has no status (before Byzantium)"),
+            });
+        };
+        let success = status == "0x1";
         let gas = self.num(&r["gasUsed"], "gasUsed")?;
         let price = self.num(&r["effectiveGasPrice"], "effectiveGasPrice")?;
         let blob = match (r.get("blobGasUsed"), r.get("blobGasPrice")) {
@@ -669,7 +687,7 @@ impl FactSource for EthRpc {
             }
         }
         let internal = if success {
-            self.internal(&hash).await?
+            self.internal(&hash, height).await?
         } else {
             Some(Vec::new())
         };
@@ -692,7 +710,6 @@ impl FactSource for EthRpc {
     }
 
     async fn is_contract(&self, address: &str) -> Result<bool> {
-        self.lists_only("contract checks")?;
         let code = self.call("eth_getCode", json!([address, "latest"])).await?;
         let code = code.as_str().unwrap_or("0x");
         // An account delegating to code (EIP-7702) is still a key holder's account.
@@ -713,11 +730,15 @@ impl FactSource for EthRpc {
         token: Option<&str>,
         span: Span,
     ) -> Result<HistoryFacts> {
-        let Endpoint::Etherscan { base, key } = &self.endpoint else {
-            return Err(ProviderError::Unsupported(format!(
-                "{}: address histories",
-                self.name
-            )));
+        let (base, key) = match &self.endpoint {
+            Endpoint::Etherscan { base, key } => (base, key),
+            Endpoint::Alchemy { .. } => return self.alchemy_history(address, token, span).await,
+            Endpoint::Rpc { .. } => {
+                return Err(ProviderError::Unsupported(format!(
+                    "{}: address histories",
+                    self.name
+                )));
+            }
         };
         let address = check_address(address)?;
         let (from, to) = (span.from_block, span.to_block);
@@ -772,57 +793,9 @@ impl FactSource for EthRpc {
         let txs = self
             .list(base, key, "txlist", "", &address, from, to)
             .await?;
-        let internal = match self
+        let internal = self
             .list(base, key, "txlistinternal", "", &address, from, to)
-            .await
-        {
-            // Blockscout has not processed the internal transfers of 2015-2017 blocks: it
-            // refuses any range reaching into them. Like the trace's Blockscout reader, the
-            // history is then listed from its first transaction, if that is after them;
-            // otherwise Blockscout cannot list it (never a partial list).
-            Err(e) if self.lists_only && e.to_string().contains("not yet been processed") => {
-                let first = txs
-                    .iter()
-                    .filter_map(|r| self.row_block(r, "txlist").ok())
-                    .min();
-                match first {
-                    Some(f) if f >= BLOCKSCOUT_EARLY_END => match self
-                        .list(
-                            base,
-                            key,
-                            "txlistinternal",
-                            "",
-                            &address,
-                            from.max(BLOCKSCOUT_EARLY_END),
-                            to,
-                        )
-                        .await
-                    {
-                        // Single later blocks can be unprocessed too (block 23,397,594,
-                        // September 2025, still was in December 2026).
-                        Err(e) if e.to_string().contains("not yet been processed") => {
-                            return Err(ProviderError::Unsupported(format!(
-                                "{}: some internal transfers in blocks {}-{to} are not \
-                                 processed yet, so the native history of {address} cannot \
-                                 be listed whole",
-                                self.name,
-                                from.max(BLOCKSCOUT_EARLY_END)
-                            )));
-                        }
-                        r => r?,
-                    },
-                    _ => {
-                        return Err(ProviderError::Unsupported(format!(
-                            "{}: internal transfers of blocks before {BLOCKSCOUT_EARLY_END} \
-                             are not processed yet, so the native history of {address} \
-                             cannot be listed whole",
-                            self.name
-                        )));
-                    }
-                }
-            }
-            r => r?,
-        };
+            .await?;
         let mut moves = Vec::new();
         let mut fees = Vec::new();
         for r in &txs {
@@ -895,9 +868,6 @@ impl FactSource for EthRpc {
                 },
             });
         }
-        if self.lists_only {
-            fees.clear();
-        }
         Ok(HistoryFacts {
             moves,
             fees,
@@ -906,7 +876,7 @@ impl FactSource for EthRpc {
                 internal: true,
                 token: false,
             },
-            sees_fees: !self.lists_only,
+            sees_fees: true,
         })
     }
 
@@ -920,12 +890,19 @@ impl FactSource for EthRpc {
         n: u64,
         to_block: u64,
     ) -> Result<bool> {
-        self.lists_only("activity counts")?;
-        let Endpoint::Etherscan { base, key } = &self.endpoint else {
-            return Err(ProviderError::Unsupported(format!(
-                "{}: activity counts",
-                self.name
-            )));
+        let (base, key) = match &self.endpoint {
+            Endpoint::Etherscan { base, key } => (base, key),
+            Endpoint::Alchemy { .. } => {
+                return self
+                    .alchemy_activity_at_least(address, kind, n, to_block)
+                    .await;
+            }
+            Endpoint::Rpc { .. } => {
+                return Err(ProviderError::Unsupported(format!(
+                    "{}: activity counts",
+                    self.name
+                )));
+            }
         };
         let a = check_address(address)?;
         if n == 0 {

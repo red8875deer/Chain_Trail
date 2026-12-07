@@ -180,10 +180,12 @@ Dates are not committed; quality is.
       them out (no `Transfer` event), so a WETH balance replay misses wrapping; read the `Deposit` /
       `Withdrawal` events (receipt logs; `getLogs` by address for histories) as moves to and from the
       WETH contract, with a fixture
-- [ ] Facts Blockscout gets wrong (missing logs, wrong gas used) older than the public node's week cannot be
-      verified: a free archive node or second free-key source would close it (see below)
-- [ ] Optional second free-key source (e.g. Alchemy `alchemy_getAssetTransfers`, archive receipts):
-      independent history lists and old receipts; check its terms against ADR-0007/0008 first
+- [x] Alchemy replaces Blockscout as Ethereum's second source (ADR-0019): the user's free key in Settings
+      ("Alchemy key", `CT_ALCHEMY_KEY` in the CLI); archive receipts for the whole history, internal
+      transfers, whole histories and activity counts from `alchemy_getAssetTransfers`; a contradiction no
+      source agrees with is "wrong" again; pre-Byzantium success "unavailable", never guessed. Blockscout
+      removed everywhere (verifier source, old reader, fixtures, host limits, golden-case defect entries);
+      the four Exchange 10 transfers Blockscout lacked are now verified
 - [ ] Report the Blockscout defects upstream (block 23,397,594, missing logs in blocks 10081906 and
       10340642, wrong gas used): only with the owner's OK
 - [ ] Large set of short real traces checked against a reference implementation

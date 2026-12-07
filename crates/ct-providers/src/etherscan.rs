@@ -1,8 +1,6 @@
 //! Ethereum from Etherscan (API V2, the user's free key): the only source of the trace's
-//! Ethereum data (ADR-0018). eth.blockscout.com silently lacks the logs of some transactions,
-//! reports wrong gas used for others and has not processed the internal transfers of some
-//! blocks (found by "Verify facts", DATA_SOURCES.md); it stays only as a second index for
-//! "Verify facts". Without a key every call fails with [`ProviderError::KeyRequired`].
+//! Ethereum data (ADR-0018); "Verify facts" checks what it reads against Alchemy (ADR-0019).
+//! Without a key every call fails with [`ProviderError::KeyRequired`].
 //!
 //! Histories:
 //! - Token histories: `tokentx` for one token contract.

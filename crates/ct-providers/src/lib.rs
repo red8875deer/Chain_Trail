@@ -6,7 +6,6 @@
 
 pub mod account;
 pub mod bitcoin;
-pub mod blockscout;
 pub mod error;
 pub mod esplora;
 pub mod etherscan;
@@ -19,7 +18,6 @@ mod window;
 
 pub use account::{AccountProvider, FallbackAccount};
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
-pub use blockscout::Blockscout;
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
 pub use etherscan::{Etherscan, KEY_REQUIRED, KeySource};
@@ -27,11 +25,9 @@ pub use http::{HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
 
-/// Minimum gap between requests to each free public account-chain source. Conservative:
-/// eth.blockscout.com allowed 180 REST requests a minute without a key (Nov 2026);
+/// Minimum gap between requests to each free account-chain source. Conservative:
 /// api.trongrid.io and apilist.tronscanapi.com publish no keyless limit.
 pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
-    ("eth.blockscout.com", std::time::Duration::from_millis(400)),
     // About 2 requests a second: a long trace at 3-5 a second was refused so often that it
     // took three times as long (2026-11-29). The client also slows a host down by itself
     // when it refuses (see `http`).
@@ -43,13 +39,16 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
     // A free Etherscan key allows 3 calls a second ("Max calls per sec rate limit reached
     // (3/sec)", measured 2026-12-05; its documents say 5): a little under that.
     ("api.etherscan.io", std::time::Duration::from_millis(400)),
+    // Alchemy's free plan: 300 compute units a second; a Transfers API call costs 120.
+    (
+        "eth-mainnet.g.alchemy.com",
+        std::time::Duration::from_millis(400),
+    ),
 ];
 
-/// Hosts that compute some answers on demand and need longer than the default timeout:
-/// eth.blockscout.com took 50 s to list the internal transactions of a 2019 transaction it
-/// had not traced before (an empty list; Nov 2026), so every 30 s attempt timed out.
-pub const PUBLIC_HOST_TIMEOUTS: &[(&str, std::time::Duration)] =
-    &[("eth.blockscout.com", std::time::Duration::from_secs(120))];
+/// Hosts that need longer than the default timeout (none now: the one that did, the former
+/// Ethereum second index, is gone; ADR-0019).
+pub const PUBLIC_HOST_TIMEOUTS: &[(&str, std::time::Duration)] = &[];
 
 /// The shared HTTP settings with [`PUBLIC_HOST_INTERVALS`] and [`PUBLIC_HOST_TIMEOUTS`]
 /// applied.
@@ -122,11 +121,11 @@ mod tests {
         assert_eq!(tron.name(), "api.trongrid.io");
         let config = public_http_config();
         assert_eq!(
-            config.host_timeouts["eth.blockscout.com"],
-            std::time::Duration::from_secs(120)
+            config.host_intervals["api.etherscan.io"],
+            std::time::Duration::from_millis(400)
         );
         assert_eq!(
-            config.host_intervals["eth.blockscout.com"],
+            config.host_intervals["eth-mainnet.g.alchemy.com"],
             std::time::Duration::from_millis(400)
         );
         assert!(config.user_agent.starts_with("chaintrail/"));

@@ -1,15 +1,10 @@
 //! Accuracy gate (ADR-0015) for the Ethereum and Tron golden recordings, checked live.
 //! Needs the network: `cargo test -p ct-verify --test golden_account_live -- --ignored`.
 //!
-//! Tron: nothing wrong and nothing left unverified. Ethereum recordings read from Etherscan
-//! (ADR-0018) are checked against Blockscout and the public node (and Etherscan's lists with
-//! `CT_ETHERSCAN_KEY`, for histories it did not give): nothing wrong and nothing unverified but
-//! documented second-source defects. Older recordings without `CT_ETHERSCAN_KEY` only for
-//! nothing wrong (the free public node keeps receipts for about a week).
-//!
-//! A case's `[[known_second_source_defect]]` names transactions whose transfers a second
-//! source known to be wrong lacks (Blockscout's missing logs): each must come out "not
-//! verified" for exactly that reason, so a defect that disappears fails the gate too.
+//! Tron: nothing wrong and nothing left unverified. Ethereum: checked against Alchemy
+//! (`CT_ALCHEMY_KEY`, ADR-0019), Etherscan (`CT_ETHERSCAN_KEY`, for recordings it did not
+//! give) and the public node: nothing wrong and nothing left unverified. Without
+//! `CT_ALCHEMY_KEY` the Ethereum cases fail: nothing else checks their old facts.
 //!
 //! A case's `[[known_source_defect]]` names transfers the trace's own source is known to lack
 //! (each documented in the case file): the history finding for that subject must name exactly
@@ -18,7 +13,6 @@
 use std::path::PathBuf;
 
 use ct_trace::account::testing::AccountRecording;
-use ct_verify::account::blockscout::Blockscout;
 use ct_verify::account::eth::EthRpc;
 use ct_verify::account::tron::{TronNode, Tronscan};
 use ct_verify::account::{FactSource, verify_account_recording};
@@ -28,27 +22,6 @@ use ct_verify::{Finding, Severity};
 struct CaseFile {
     #[serde(default)]
     known_source_defect: Vec<KnownDefect>,
-    #[serde(default)]
-    known_second_source_defect: Vec<SecondSourceDefect>,
-}
-
-#[derive(serde::Deserialize)]
-struct SecondSourceDefect {
-    source: String,
-    txs: Vec<String>,
-}
-
-/// The finding is a documented second-source defect: a transaction it lists, left
-/// unverified only because that source lacks part of it.
-fn is_second_source_known(f: &Finding, defects: &[SecondSourceDefect]) -> bool {
-    defects.iter().any(|d| {
-        f.severity == Severity::Unverified
-            && d.txs.contains(&f.subject)
-            && f.detail.starts_with(
-                "only a source known to be wrong on some facts disagrees, and none confirms it",
-            )
-            && f.detail.contains(&format!("{}: has no ", d.source))
-    })
 }
 
 #[derive(serde::Deserialize)]
@@ -82,8 +55,11 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         .ok()
         .filter(|k| !k.is_empty());
     let etherscan = key.map(|k| EthRpc::etherscan(k, http.clone()));
-    let eth = EthRpc::publicnode(http.clone());
-    let blockscout = Blockscout::mainnet(http);
+    let alchemy = std::env::var("CT_ALCHEMY_KEY")
+        .ok()
+        .filter(|k| !k.is_empty())
+        .map(|k| EthRpc::alchemy(k, http.clone()));
+    let eth = EthRpc::publicnode(http);
     let mut failures = Vec::new();
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -96,12 +72,23 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         let rec: AccountRecording =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let tron = rec.chain == Some(ct_core::Chain::Tron);
-        let sources: Vec<&dyn FactSource> = match (&etherscan, tron) {
-            (_, true) => vec![&node, &scan],
-            (Some(es), false) => vec![es, &eth, &blockscout],
-            (None, false) => vec![&eth, &blockscout],
+        let sources: Vec<&dyn FactSource> = if tron {
+            vec![&node, &scan]
+        } else {
+            let Some(al) = &alchemy else {
+                failures.push(format!(
+                    "{}: set CT_ALCHEMY_KEY: Ethereum facts are checked against Alchemy",
+                    path.display()
+                ));
+                continue;
+            };
+            let mut v: Vec<&dyn FactSource> = vec![al];
+            if let Some(es) = &etherscan {
+                v.push(es);
+            }
+            v.push(&eth);
+            v
         };
-        let strict = tron || etherscan.is_some() || rec.tx_source.is_some();
         let case: CaseFile = std::fs::read_to_string(path.with_extension("toml"))
             .map(|t| toml::from_str(&t).unwrap())
             .unwrap_or_default();
@@ -111,22 +98,6 @@ async fn account_golden_recordings_have_no_wrong_facts() {
             .iter()
             .filter(|f| is_known(f, &case.known_source_defect))
             .count();
-        let second: usize = case
-            .known_second_source_defect
-            .iter()
-            .map(|d| d.txs.len())
-            .sum();
-        let second_found = v
-            .findings
-            .iter()
-            .filter(|f| is_second_source_known(f, &case.known_second_source_defect))
-            .count();
-        if second_found != second {
-            failures.push(format!(
-                "{}: {second} documented second-source defect(s), {second_found} found as documented",
-                path.display()
-            ));
-        }
         if known != case.known_source_defect.len() {
             failures.push(format!(
                 "{}: {} documented source defect(s), {known} found as documented",
@@ -134,21 +105,12 @@ async fn account_golden_recordings_have_no_wrong_facts() {
                 case.known_source_defect.len()
             ));
         }
-        let bad = v.count(Severity::Mismatch) - known
-            + if strict {
-                v.count(Severity::Unverified) - second_found
-            } else {
-                0
-            };
+        let bad = v.count(Severity::Mismatch) - known + v.count(Severity::Unverified);
         if bad > 0 {
             let shown: Vec<_> = v
                 .findings
                 .iter()
-                .filter(|f| {
-                    f.severity != Severity::Note
-                        && !is_known(f, &case.known_source_defect)
-                        && !is_second_source_known(f, &case.known_second_source_defect)
-                })
+                .filter(|f| f.severity != Severity::Note && !is_known(f, &case.known_source_defect))
                 .take(20)
                 .collect();
             failures.push(format!("{}: {shown:#?}", path.display()));

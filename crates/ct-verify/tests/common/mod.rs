@@ -157,4 +157,18 @@ impl Transport for Redacted {
             })
             .await
     }
+
+    async fn post_json_text(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+    ) -> ct_providers::Result<String> {
+        let key = format!("POST {} {body}", url.replace(self.secret.as_str(), "<key>"));
+        self.inner
+            .answer(&key, async |h: &HttpClient| {
+                h.post_json_text(source_name, url, body).await
+            })
+            .await
+    }
 }

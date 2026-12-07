@@ -30,8 +30,9 @@ next session can continue without re-deriving context.
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
 - `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
-  (`account/`; Ethereum's second index is Blockscout, `account/blockscout.rs`, "may be wrong": its
-  contradiction alone is "not verified"); own request/parsing code, never the cache; tests on saved real responses (`tests/fixtures`)
+  (`account/`; Ethereum's second source is Alchemy with the user's free key, `account/eth.rs` +
+  `eth/alchemy.rs`, ADR-0019; Blockscout is removed); own request/parsing code, never the cache; tests on
+  saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`
 - `data/labels` – built-in label packs + `SOURCES.md` (generated)
@@ -41,7 +42,7 @@ next session can continue without re-deriving context.
   their shared address checks (EIP-55, Base58Check)
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract; `cases.rs` keeps
   case files (ADR-0013) in `<app data>/cases`; `evidence.rs` keeps what each trace read and `verify.rs`
-  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Etherscan key (`<app data>/settings.json`,
+  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Etherscan and Alchemy keys (`<app data>/settings.json`,
   never sent to the UI, logs or exports)
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
   `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
@@ -61,22 +62,21 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's m
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
-cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min)
+CT_ALCHEMY_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min; Ethereum needs the key)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
 CT_ETHERSCAN_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key (Tron: none)
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
-cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: Blockscout + public node, ~1 week)
+cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: CT_ALCHEMY_KEY=… for Alchemy, else public node ~1 week)
 CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored   # Etherscan live, with a real key
-CT_RECORD_FIXTURES=1 CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test blockscout_verify -- --test-threads=1   # record Blockscout second-index fixtures
+CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test alchemy_verify -- --test-threads=1   # record Alchemy fixtures (filed without keys)
 # record an account golden case: … trace … --no-labels --record crates/ct-trace/tests/golden/account/<case>.json
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml
 # regenerate GraphSense packs: python3 -B tools/import_graphsense.py <graphsense-tagpacks checkout> data/labels
 # regenerate official packs: python3 -B tools/import_official.py <dir of source clones> data/labels --check-chain
 #   (prints the clone commands for missing sources; --check-chain needs network; add
-#   --eth-rpc https://eth.blockscout.com/api/eth-rpc where publicnode is not reachable, and
-#   --only ID,ID to check just new packs: Blockscout's endpoint is strict on rate)
+#   --eth-rpc URL where publicnode is not reachable, and --only ID,ID to check just new packs)
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)

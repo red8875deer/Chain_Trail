@@ -259,11 +259,22 @@ pub struct SettingsView {
     /// After a change: what Etherscan said when the key was tried.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub etherscan_check: Option<String>,
+    pub alchemy_key_set: bool,
+    pub alchemy_key_end: Option<String>,
+    /// After a change: what Alchemy said when the key was tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alchemy_check: Option<String>,
 }
 
 /// Save (or, empty, remove) the Etherscan key.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SetEtherscanKeyRequest {
+    pub key: String,
+}
+
+/// Save (or, empty, remove) the Alchemy key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetAlchemyKeyRequest {
     pub key: String,
 }
 

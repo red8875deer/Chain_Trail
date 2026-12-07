@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use super::*;
-use crate::Blockscout;
 use crate::fixtures::Fixtures;
 
-/// The small 2021-2024 account of the Blockscout tests: native in and out, a failed swap,
+/// A small 2021-2024 account: native in and out, a failed swap,
 /// EIP-1559 transactions, two internal receipts (one in someone else's transaction).
 const EOA: &str = "0x5e903981f9c8fce6c2c48214e3c8056de91c291b";
 const SWAP: &str = "0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf";
@@ -13,10 +12,10 @@ const FAILED: &str = "0x98b742ee9d";
 const USDC_HOLDER: &str = "0x0a847fbabc933a5aeb85f4debb38757a28b3fdf0";
 const USDC: &str = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT: &str = "0xdac17f958d2ee523a2206206994597c13d831ec7";
-/// A counterparty in the Exchange 10 golden case whose USDT history eth.blockscout.com
-/// lacks four transfers of (no logs at all for their transactions; DATA_SOURCES.md).
+/// A counterparty in the Exchange 10 golden case, and four of its USDT transfers that the
+/// former second index lacked (no logs at all for their transactions; ADR-0019).
 const DC58: &str = "0xdc58acf135dd118449e638412c7618253debf324";
-const BLOCKSCOUT_LACKS: [&str; 4] = [
+const DC58_USDT: [&str; 4] = [
     "0xc279e85196e741ca34032ce4f23473def7d3ddec3b30f24ca0b055a418337668",
     "0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793",
     "0x71f33035f2b6044d45858ab830622799aaf40d39befc2343627b65324b091a5e",
@@ -47,14 +46,6 @@ fn api(set: &str) -> Etherscan {
         "https://api.etherscan.io/v2/api",
         key_source(Some(key)),
         f,
-    )
-}
-
-fn blockscout(set: &str) -> Blockscout {
-    Blockscout::with_transport(
-        "eth.blockscout.com",
-        "https://eth.blockscout.com",
-        Arc::new(Fixtures::new("blockscout", set)),
     )
 }
 
@@ -117,7 +108,7 @@ fn fees(page: &HistoryPage, upto: u64) -> Vec<(String, u64, u32, u128)> {
 }
 
 #[tokio::test]
-async fn native_history_matches_the_explorer_and_blockscout() {
+async fn native_history_has_exact_positions_fees_and_internal_transfers() {
     let es = api("native_history");
     let me = eth(EOA);
     let page = joined(all_pages(&es, &me, None).await);
@@ -160,37 +151,23 @@ async fn native_history_matches_the_explorer_and_blockscout() {
     let swap_fee = page.fees.iter().find(|f| f.tx_hash == SWAP).unwrap();
     assert_eq!(swap_fee.amount, 170_087 * 12_037_855_994);
 
-    // The same history, movement for movement and fee for fee, as Blockscout's (recorded
-    // in Nov 2026, so compared up to its last block).
-    let bs = joined(all_pages(&blockscout("native_history"), &me, None).await);
-    let upto = bs
-        .transfers
-        .iter()
-        .map(|t| t.block_height)
-        .chain(bs.fees.iter().map(|f| f.block_height))
-        .max()
-        .unwrap();
-    assert_eq!(moves(&page, upto), moves(&bs, upto));
-    // Fee for fee too, except where Blockscout's gas used is wrong: there the fee is the
-    // node's receipt (gasUsed × effectiveGasPrice through Etherscan's proxy, 2026-12-05).
-    let ours = fees(&page, upto);
-    assert_eq!(ours.len(), 26);
-    let theirs: BTreeMap<String, u128> = fees(&bs, upto)
+    // Up to the swap's block: 14 movements and 26 fees, each fee the receipt's.
+    let upto = 20_794_024;
+    assert_eq!(moves(&page, upto).len(), 14);
+    let ours: BTreeMap<String, u128> = fees(&page, upto)
         .into_iter()
         .map(|(h, _, _, a)| (h, a))
         .collect();
-    assert_eq!(theirs.len(), 26);
-    let differ: Vec<(&str, u128)> = ours
-        .iter()
-        .filter(|(h, _, _, a)| theirs.get(h) != Some(a))
-        .map(|(h, _, _, a)| (h.as_str(), *a))
-        .collect();
-    assert_eq!(differ, BLOCKSCOUT_FEES_WRONG.to_vec());
+    assert_eq!(ours.len(), 26);
+    for (h, fee) in RECEIPT_FEES {
+        assert_eq!(ours.get(h), Some(&fee), "{h}");
+    }
 }
 
-/// Fees of `EOA`'s transactions that eth.blockscout.com gets wrong (its gas used differs
-/// from the receipt's: 30,174 against 51,854 for the first), with the receipt's fee.
-const BLOCKSCOUT_FEES_WRONG: [(&str, u128); 8] = [
+/// Fees of `EOA`'s transactions as their receipts give them (gas used × effective gas price,
+/// read through Etherscan's proxy on 2026-12-05). An index that reads gas used wrongly gets
+/// these wrong (the former second index had 30,174 against 51,854 for the first; ADR-0019).
+const RECEIPT_FEES: [(&str, u128); 8] = [
     (
         "0x390b1a424cf27deb17dfc4bd0184a86d2b34589c6568b6252b858d36de30b5a8",
         12_833_865_000_000_000,
@@ -226,7 +203,7 @@ const BLOCKSCOUT_FEES_WRONG: [(&str, u128); 8] = [
 ];
 
 #[tokio::test]
-async fn token_history_has_exact_positions_and_matches_blockscout() {
+async fn token_history_has_exact_positions() {
     let es = api("usdc_history");
     let me = eth(USDC_HOLDER);
     let usdc = eth(USDC);
@@ -236,10 +213,8 @@ async fn token_history_has_exact_positions_and_matches_blockscout() {
         && t.asset.contract.as_ref() == Some(&usdc)
         && t.asset.symbol == "USDC"
         && t.asset.decimals == 6));
-    let bs = joined(all_pages(&blockscout("usdc_history"), &me, Some(&usdc)).await);
-    let upto = bs.transfers.iter().map(|t| t.block_height).max().unwrap();
-    assert_eq!(moves(&page, upto), moves(&bs, upto));
-    // Unlike Blockscout's token lists, every transfer has its transaction's real position.
+    assert_eq!(moves(&page, 15_022_457).len(), 9);
+    // Every transfer has its transaction's real position.
     let t = page
         .transfers
         .iter()
@@ -254,17 +229,17 @@ async fn token_history_has_exact_positions_and_matches_blockscout() {
 }
 
 #[tokio::test]
-async fn the_transfers_blockscout_lacks_are_listed() {
+async fn the_four_dc58_transfers_are_listed() {
     let es = api("usdt_dc58");
     let page = joined(all_pages(&es, &eth(DC58), Some(&eth(USDT))).await);
-    for h in BLOCKSCOUT_LACKS {
+    for h in DC58_USDT {
         assert!(page.transfers.iter().any(|t| t.tx_hash == h), "{h} missing");
     }
     // 182.649539 USDT out to 0x689c… in block 10081906 (the node's receipt has it).
     let t = page
         .transfers
         .iter()
-        .find(|t| t.tx_hash == BLOCKSCOUT_LACKS[1])
+        .find(|t| t.tx_hash == DC58_USDT[1])
         .unwrap();
     assert_eq!((t.block_height, t.amount.raw), (10_081_906, 182_649_539));
     assert_eq!(t.from, eth(DC58));
@@ -507,7 +482,7 @@ fn tx_moves(tx: &AccountTx) -> Vec<Moved> {
 }
 
 #[tokio::test]
-async fn swap_transaction_from_the_node_agrees_with_blockscout() {
+async fn swap_transaction_from_the_node() {
     let es = api("tx_swap");
     let tx = es.tx(SWAP).await.unwrap();
     let me = eth(EOA);
@@ -543,21 +518,17 @@ async fn swap_transaction_from_the_node_agrees_with_blockscout() {
     assert_eq!(back[0].kind, TransferKind::Internal);
     assert_eq!(back[0].amount.raw, 10_639_505_428_341_797);
 
-    // Every movement, and the fee, as Blockscout's saved answer has them, except the WETH
-    // unwrap: Blockscout lists the `Withdrawal` event as a burn (a transfer to the zero
-    // address); it is no `Transfer` event, and Etherscan's token lists leave it out too, so
-    // a transaction and the histories it is traced with agree.
-    let bs = blockscout("tx_swap").tx(SWAP).await.unwrap();
+    // 8 movements. The WETH unwrap's `Withdrawal` event is no `Transfer` event: no burn is
+    // listed for it (Etherscan's token lists leave it out too, so a transaction and the
+    // histories it is traced with agree).
+    let moved = tx_moves(&tx);
+    assert_eq!(moved.len(), 8);
     let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
     let zero = "0x0000000000000000000000000000000000000000";
-    let mut theirs = tx_moves(&bs);
-    let burns = theirs.len();
-    theirs.retain(|m| !(m.1 == zero && m.4.as_deref() == Some(weth)));
-    assert_eq!(burns - theirs.len(), 1);
-    assert_eq!(tx_moves(&tx), theirs);
-    assert_eq!(
-        (tx.fee, tx.tx_index, &tx.block),
-        (bs.fee, bs.tx_index, &bs.block)
+    assert!(
+        !moved
+            .iter()
+            .any(|m| m.1 == zero && m.4.as_deref() == Some(weth))
     );
 }
 
@@ -571,12 +542,12 @@ async fn failed_transaction_pays_its_fee_and_moves_nothing() {
     assert_eq!(tx.block.unwrap().height, 13_000_033);
 }
 
-/// The transaction Blockscout has no logs for (block 10,081,906): the node's receipt holds
-/// its USDT transfer.
+/// A transaction the former second index had no logs for (block 10,081,906): the node's
+/// receipt holds its USDT transfer.
 #[tokio::test]
-async fn transaction_blockscout_lacks_the_logs_of() {
+async fn transaction_with_one_usdt_log_in_block_10081906() {
     let es = api("tx_lacking_logs");
-    let tx = es.tx(BLOCKSCOUT_LACKS[1]).await.unwrap();
+    let tx = es.tx(DC58_USDT[1]).await.unwrap();
     assert!(tx.success);
     let usdt: Vec<_> = tx
         .transfers
@@ -628,7 +599,6 @@ async fn address_facts_from_code_balance_and_lists() {
     let eoa = es.account(&eth(EOA)).await.unwrap();
     assert!(!eoa.is_contract);
     assert_eq!(eoa.contract_name, None);
-    // The same count Blockscout gives (its tests: 34).
     assert_eq!(eoa.tx_count, 34);
     assert!(eoa.token_transfer_count > 0);
     // Its first movement: the ether received in block 11,934,581.

@@ -1,5 +1,6 @@
 //! The user's settings, kept on this computer (`settings.json` in the app's data folder): the
-//! Etherscan key for full-history Ethereum verification (ADR-0016). The key is never sent to
+//! Etherscan key Ethereum is read with (ADR-0018) and the Alchemy key its facts are verified
+//! with (ADR-0019). The key is never sent to
 //! the UI or written to a log; on Linux and macOS the file is readable by its owner only.
 
 use std::path::{Path, PathBuf};
@@ -12,6 +13,9 @@ use crate::error::{Result, ServiceError};
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etherscan_key: Option<String>,
+    /// Alchemy's key: Ethereum's second source in "Verify facts" (ADR-0019).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alchemy_key: Option<String>,
 }
 
 pub struct SettingsStore {
@@ -85,6 +89,7 @@ mod tests {
         store
             .save(&Settings {
                 etherscan_key: Some("K".repeat(34)),
+                ..Default::default()
             })
             .unwrap();
         assert_eq!(

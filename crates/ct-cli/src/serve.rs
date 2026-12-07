@@ -438,6 +438,10 @@ async fn api(
             Ok(r) => s.settings_set_etherscan_key(r).await.and_then(json),
             Err(e) => Err(e),
         },
+        "settings_set_alchemy_key" => match parse(&body) {
+            Ok(r) => s.settings_set_alchemy_key(r).await.and_then(json),
+            Err(e) => Err(e),
+        },
         "label_lookup" => match parse(&body) {
             Ok(r) => s.label_lookup(r).and_then(json),
             Err(e) => Err(e),

@@ -42,7 +42,7 @@ pub async fn verify(rec: &Recording, trace_tip: Option<u64>) -> Result<Verificat
 
 /// Check an Ethereum or Tron recording against the second sources for its chain, read live
 /// (never the cache): Tron against the TronGrid node API and Tronscan; Ethereum against a
-/// public node (recent history only), Blockscout's index, and Etherscan (with a key) for
+/// public node (recent history only), Alchemy (with a key), and Etherscan (with a key) for
 /// traces read before Ethereum came from Etherscan (each source is used only for facts it
 /// did not itself give the trace).
 pub async fn verify_account(
@@ -56,19 +56,22 @@ pub async fn verify_account(
             Box::new(tron::TronNode::trongrid(http.clone())),
             Box::new(tron::Tronscan::mainnet(http)),
         ],
-        // Etherscan first when a key is set (the app's Settings, or CT_ETHERSCAN_KEY): it holds
-        // the whole history; the free public node only the last week or so.
+        // Alchemy (CT_ALCHEMY_KEY or the app's Settings) for traces read from Etherscan
+        // (ADR-0019); Etherscan for those read before ADR-0018; the free public node (about
+        // a week of receipts). No source checks a fact it gave the trace itself.
         ct_core::Chain::Ethereum => {
             let mut v: Vec<Box<dyn FactSource>> = Vec::new();
+            match alchemy_key() {
+                Some(key) => v.push(Box::new(EthRpc::alchemy(key, http.clone()))),
+                None => eprintln!(
+                    "No Alchemy key (set CT_ALCHEMY_KEY or add it in the app's Settings): only \
+                     the free public node checks Ethereum facts, about a week of them."
+                ),
+            }
             if let Some(key) = etherscan_key() {
                 v.push(Box::new(EthRpc::etherscan(key, http.clone())));
             }
-            v.push(Box::new(EthRpc::publicnode(http.clone())));
-            // The second index for facts the trace read from Etherscan (never used for facts
-            // read from Blockscout itself, before ADR-0018).
-            v.push(Box::new(
-                ct_verify::account::blockscout::Blockscout::mainnet(http),
-            ));
+            v.push(Box::new(EthRpc::publicnode(http)));
             v
         }
         ct_core::Chain::Bitcoin => {
@@ -108,6 +111,20 @@ pub(crate) fn etherscan_key() -> Option<String> {
             ct_service::settings::SettingsStore::new(Some(path))
                 .load()
                 .etherscan_key
+        })
+}
+
+/// The Alchemy key: `CT_ALCHEMY_KEY`, else the one saved in the app's Settings.
+pub(crate) fn alchemy_key() -> Option<String> {
+    std::env::var("CT_ALCHEMY_KEY")
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .or_else(|| {
+            let path = ct_store::app_data_dir()?.join("settings.json");
+            ct_service::settings::SettingsStore::new(Some(path))
+                .load()
+                .alchemy_key
         })
 }
 

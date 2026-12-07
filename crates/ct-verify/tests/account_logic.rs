@@ -324,7 +324,7 @@ async fn a_history_is_never_checked_against_the_source_it_was_read_from() {
         "{:?}",
         v.gaps
     );
-    // Read elsewhere (and recordings that do not say: Blockscout's): checked.
+    // Read elsewhere: checked.
     rec.history_source = Some("api.etherscan.io".into());
     assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
     rec.history_source = None;
@@ -399,38 +399,6 @@ async fn a_transfer_numbered_differently_by_two_sources_is_one_transfer() {
     );
 }
 
-/// `Scripted` under another name, possibly known to be wrong on some facts.
-struct Named {
-    inner: Scripted,
-    name: &'static str,
-    may_be_wrong: bool,
-}
-
-#[async_trait]
-impl FactSource for Named {
-    fn name(&self) -> &str {
-        self.name
-    }
-    fn chain(&self) -> Chain {
-        Chain::Ethereum
-    }
-    fn may_be_wrong(&self) -> bool {
-        self.may_be_wrong
-    }
-    async fn tx(&self, hash: &str, b: Option<u64>) -> Result<Option<TxFacts>> {
-        self.inner.tx(hash, b).await
-    }
-    async fn is_contract(&self, a: &str) -> Result<bool> {
-        self.inner.is_contract(a).await
-    }
-    async fn history(&self, a: &str, t: Option<&str>, span: Span) -> Result<HistoryFacts> {
-        self.inner.history(a, t, span).await
-    }
-    async fn activity_at_least(&self, a: &str, k: Activity, n: u64, to: u64) -> Result<bool> {
-        self.inner.activity_at_least(a, k, n, to).await
-    }
-}
-
 #[tokio::test]
 async fn transactions_and_address_facts_are_never_checked_against_the_source_they_came_from() {
     let s = Scripted {
@@ -449,36 +417,4 @@ async fn transactions_and_address_facts_are_never_checked_against_the_source_the
     // Read elsewhere: checked.
     rec.tx_source = Some("api.etherscan.io".into());
     assert!(verify(&rec, &s).await.passed());
-}
-
-#[tokio::test]
-async fn a_source_known_to_be_wrong_cannot_alone_call_a_fact_wrong() {
-    let lacking = |may_be_wrong| Named {
-        // Knows the first transaction only.
-        inner: Scripted {
-            txs: vec![transfer(1, B, A, 500, 100)],
-            listed: Some(chain()),
-            activity: Some(12),
-        },
-        name: "index",
-        may_be_wrong,
-    };
-    let rec = recording(Some(200), 12);
-    let check = async |s: &Named| {
-        let sources: [&dyn FactSource; 1] = [s];
-        verify_account_recording(&rec, &sources, 0, &mut |_| {}).await
-    };
-    let v = check(&lacking(false)).await;
-    assert_eq!(v.transactions.mismatched, 1, "{:#?}", v.findings);
-    let v = check(&lacking(true)).await;
-    assert_eq!(v.transactions.mismatched, 0, "{:#?}", v.findings);
-    assert_eq!(v.transactions.unverified, 1);
-    assert!(!v.passed());
-    assert!(
-        v.findings
-            .iter()
-            .any(|f| f.severity == Severity::Unverified && f.detail.contains("known to be wrong")),
-        "{:#?}",
-        v.findings
-    );
 }

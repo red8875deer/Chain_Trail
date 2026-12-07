@@ -466,8 +466,8 @@ pub async fn verify_account_recording_stoppable(
             .or_else(|| claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)))
     };
     // Each source's answer for a few transactions at once: an index can take most of a minute
-    // to answer one old transaction (Blockscout computes internal transfers on demand), so one
-    // at a time a trace of 100 transactions took hours. Judged in order below, as before.
+    // to answer one old transaction (Blockscout, before ADR-0019, computed internal transfers on
+    // demand), so one at a time a trace of 100 transactions took hours. Judged in order below, as before.
     let claim_list: Vec<(&String, &Claim<'_>)> = claims.iter().collect();
     let mut answers: Vec<Vec<ct_providers::Result<Option<TxFacts>>>> = Vec::new();
     for (i, (hash, claim)) in claim_list.iter().enumerate() {
@@ -498,8 +498,6 @@ pub async fn verify_account_recording_stoppable(
         let mut contra: Vec<(String, Vec<String>)> = Vec::new();
         let mut unavailable: Vec<String> = Vec::new();
         let mut confirmed = vec![false; claim.transfers.len()];
-        // Whether every contradiction comes from a source known to be wrong on some facts.
-        let mut contra_trusted = false;
         for (s, a) in sources.iter().zip(answer) {
             match a {
                 Ok(Some(f)) => {
@@ -510,12 +508,10 @@ pub async fn verify_account_recording_stoppable(
                             *c |= o;
                         }
                     } else {
-                        contra_trusted |= !s.may_be_wrong();
                         contra.push((s.name().to_string(), wrong));
                     }
                 }
                 Ok(None) => {
-                    contra_trusted |= !s.may_be_wrong();
                     contra.push((s.name().to_string(), vec!["no such transaction".into()]));
                 }
                 Err(e) => unavailable.push(e.to_string()),
@@ -529,20 +525,9 @@ pub async fn verify_account_recording_stoppable(
                 .collect::<Vec<_>>()
                 .join(" | ")
         };
-        if !contra.is_empty() && agree.is_empty() && contra_trusted {
+        if !contra.is_empty() && agree.is_empty() {
             out.transactions.mismatched += 1;
             note(&mut out, Severity::Mismatch, hash, contra_text());
-        } else if !contra.is_empty() && agree.is_empty() {
-            out.transactions.unverified += 1;
-            note(
-                &mut out,
-                Severity::Unverified,
-                hash,
-                format!(
-                    "only a source known to be wrong on some facts disagrees, and none confirms it: {}",
-                    contra_text()
-                ),
-            );
         } else if !contra.is_empty() {
             out.transactions.unverified += 1;
             note(
@@ -602,12 +587,10 @@ pub async fn verify_account_recording_stoppable(
         let mut agree = 0;
         let mut contra = Vec::new();
         let mut unavailable = Vec::new();
-        let mut contra_trusted = false;
         for s in sources {
             match s.is_contract(address).await {
                 Ok(c) if c == a.is_contract => agree += 1,
                 Ok(c) => {
-                    contra_trusted |= !s.may_be_wrong();
                     contra.push(format!("{}: contract {c}", s.name()));
                 }
                 Err(ct_providers::ProviderError::Unsupported(_)) => {}
@@ -636,7 +619,7 @@ pub async fn verify_account_recording_stoppable(
             progress(Progress { done, total });
             continue;
         }
-        if !contra.is_empty() && agree == 0 && contra_trusted {
+        if !contra.is_empty() && agree == 0 {
             out.addresses.mismatched += 1;
             note(
                 &mut out,

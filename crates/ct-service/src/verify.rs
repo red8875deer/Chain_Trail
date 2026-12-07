@@ -6,19 +6,20 @@ use std::sync::atomic::AtomicBool;
 use ct_core::Chain;
 use ct_providers::ProviderError;
 use ct_trace::Progress;
-use ct_verify::account::blockscout::Blockscout;
-use ct_verify::account::eth::{EthRpc, is_etherscan_key};
+use ct_verify::account::eth::{EthRpc, is_alchemy_key, is_etherscan_key};
 use ct_verify::account::tron::{TronNode, Tronscan};
 use ct_verify::account::{FactSource, verify_account_recording_stoppable};
 use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording_stoppable};
 
 use crate::error::{ErrorKind, Result, ServiceError};
 use crate::evidence::Evidence;
-use crate::views::{SetEtherscanKeyRequest, SettingsView, VerificationView, VerifyRequest};
+use crate::views::{
+    SetAlchemyKeyRequest, SetEtherscanKeyRequest, SettingsView, VerificationView, VerifyRequest,
+};
 use crate::{AppService, now_secs};
 
-/// Shown with Ethereum results when no key is set: why older facts are not verified.
-pub const NO_ETHERSCAN_KEY: &str = "This trace was read from Blockscout (before ChainTrail read Ethereum from Etherscan): its facts older than about a week can only be checked with an Etherscan key (free; add it in Settings), as the free public node keeps receipts for about a week and sees no internal transfers";
+/// Shown with Ethereum results when no Alchemy key is set: why older facts are not verified.
+pub const NO_ALCHEMY_KEY: &str = "Ethereum facts are checked against Alchemy, which needs your free Alchemy key (add it in Settings): without it only the free public node checks them, which keeps receipts for about a week and sees no internal transfers or whole histories";
 
 impl AppService {
     /// Check every fact a trace read against independent sources. Progress counts facts
@@ -76,7 +77,7 @@ impl AppService {
             }
             Evidence::Account { recording } => {
                 let chain = recording.chain.unwrap_or(Chain::Ethereum);
-                let key = self.settings.load().etherscan_key;
+                let settings = self.settings.load();
                 let mut sources: Vec<Box<dyn FactSource>> = Vec::new();
                 match chain {
                     Chain::Tron => {
@@ -84,13 +85,15 @@ impl AppService {
                         sources.push(Box::new(Tronscan::mainnet(http)));
                     }
                     Chain::Ethereum => {
-                        if let Some(k) = &key {
+                        // Alchemy checks traces read from Etherscan (ADR-0019); Etherscan
+                        // checks those read before ADR-0018 (never facts it gave itself).
+                        if let Some(k) = &settings.alchemy_key {
+                            sources.push(Box::new(EthRpc::alchemy(k.clone(), http.clone())));
+                        }
+                        if let Some(k) = &settings.etherscan_key {
                             sources.push(Box::new(EthRpc::etherscan(k.clone(), http.clone())));
                         }
-                        sources.push(Box::new(EthRpc::publicnode(http.clone())));
-                        // The second index for facts the trace read from Etherscan (never
-                        // used for facts read from Blockscout itself, before ADR-0018).
-                        sources.push(Box::new(Blockscout::mainnet(http)));
+                        sources.push(Box::new(EthRpc::publicnode(http)));
                     }
                     Chain::Bitcoin => {
                         return Err(ServiceError::internal(
@@ -107,20 +110,15 @@ impl AppService {
                     stop,
                 )
                 .await;
-                // Traces read from Blockscout (before ADR-0018) are checked against Etherscan.
-                let read_from_blockscout = recording
-                    .tx_source
-                    .as_deref()
-                    .is_none_or(|s| s == "eth.blockscout.com");
-                if chain == Chain::Ethereum && key.is_none() && read_from_blockscout {
-                    v.gaps.push(NO_ETHERSCAN_KEY.into());
+                if chain == Chain::Ethereum && settings.alchemy_key.is_none() {
+                    v.gaps.push(NO_ALCHEMY_KEY.into());
                 }
                 v
             }
         })
     }
 
-    /// Ethereum histories read from Etherscan from now on (`None`: from Blockscout).
+    /// Ethereum histories read from Etherscan from now on (`None`: no key, so none).
     fn set_etherscan_key(&self, key: Option<String>) {
         *self
             .etherscan_key
@@ -135,7 +133,45 @@ impl AppService {
             etherscan_key_set: s.etherscan_key.is_some(),
             etherscan_key_end: s.etherscan_key.as_deref().map(key_end),
             etherscan_check: None,
+            alchemy_key_set: s.alchemy_key.is_some(),
+            alchemy_key_end: s.alchemy_key.as_deref().map(key_end),
+            alchemy_check: None,
         }
+    }
+
+    /// Save the Alchemy key after Alchemy accepts it (an empty key removes it), as with
+    /// Etherscan's: a refused key is not saved, one that cannot be tried now is.
+    pub async fn settings_set_alchemy_key(
+        &self,
+        req: SetAlchemyKeyRequest,
+    ) -> Result<SettingsView> {
+        let key = req.key.trim();
+        let mut s = self.settings.load();
+        if key.is_empty() {
+            s.alchemy_key = None;
+            self.settings.save(&s)?;
+            return Ok(self.settings_get());
+        }
+        if !is_alchemy_key(key) {
+            return Err(ServiceError::invalid(
+                "That does not look like an Alchemy API key (20 to 64 letters, digits, - or _). Copy it from dashboard.alchemy.com → your app → API Key.",
+            ));
+        }
+        let http = ct_providers::default_http_client()?;
+        let check = match EthRpc::alchemy(key.to_string(), http).check().await {
+            Ok(block) => format!("Alchemy accepted the key (latest block {block})."),
+            Err(ProviderError::Rejected { status, body, .. }) => {
+                return Err(ServiceError::invalid(format!(
+                    "Alchemy refused this key (HTTP {status}: {body}). Nothing was saved."
+                )));
+            }
+            Err(e) => format!("Saved, but the key could not be tried now: {e}"),
+        };
+        s.alchemy_key = Some(key.to_string());
+        self.settings.save(&s)?;
+        let mut v = self.settings_get();
+        v.alchemy_check = Some(check);
+        Ok(v)
     }
 
     /// Save the Etherscan key after Etherscan accepts it (an empty key removes it). A key
@@ -360,6 +396,7 @@ mod tests {
         s.settings
             .save(&crate::settings::Settings {
                 etherscan_key: Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678".into()),
+                alchemy_key: Some("alch_ABCDEFGHIJKLMNOPQRSTUVWXYZ9876".into()),
             })
             .unwrap();
         let v = s.settings_get();
@@ -371,5 +408,21 @@ mod tests {
             .await
             .unwrap();
         assert!(!v.etherscan_key_set);
+        // The Alchemy key likewise: its end only, removed by an empty one.
+        assert!(v.alchemy_key_set);
+        assert_eq!(v.alchemy_key_end.as_deref(), Some("9876"));
+        assert!(!serde_json::to_string(&v).unwrap().contains("alch_ABC"));
+        let e = s
+            .settings_set_alchemy_key(SetAlchemyKeyRequest {
+                key: "not a key".into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidInput);
+        let v = s
+            .settings_set_alchemy_key(SetAlchemyKeyRequest { key: "".into() })
+            .await
+            .unwrap();
+        assert!(!v.alchemy_key_set);
     }
 }

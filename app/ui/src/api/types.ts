@@ -507,6 +507,11 @@ export interface SettingsView {
   etherscan_key_end: string | null;
   /** After a change: what Etherscan said when the key was tried. */
   etherscan_check?: string;
+  alchemy_key_set: boolean;
+  /** Its last four characters. */
+  alchemy_key_end: string | null;
+  /** After a change: what Alchemy said when the key was tried. */
+  alchemy_check?: string;
 }
 
 export interface LabelData {
@@ -570,6 +575,7 @@ export interface Commands {
   verify_trace: [VerifyRequest, Verification];
   settings_get: [Record<string, never>, SettingsView];
   settings_set_etherscan_key: [{ key: string }, SettingsView];
+  settings_set_alchemy_key: [{ key: string }, SettingsView];
 }
 
 // ---- case files (crates/ct-service/src/cases.rs, ADR-0013) ----------------------------

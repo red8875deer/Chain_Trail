@@ -1,6 +1,7 @@
 # 0018: Ethereum from Etherscan only, with the user's free key
 
-**Status:** Accepted (2026-12-05). Replaces decisions 1 to 3 of ADR-0017 and the parts of its
+**Status:** Accepted (2026-12-05); decision 4 replaced by ADR-0019 (Alchemy, Blockscout
+removed). Replaces decisions 1 to 3 of ADR-0017 and the parts of its
 decision 5 about which source checks what; ADR-0017's decision 4 (lists read whole or not at
 all) stays.
 

@@ -12,7 +12,7 @@ export function VerifyPanel({ v }: { v: Verification }) {
   const [all, setAll] = useState(false);
   const d = verdict(v);
   const shown = all ? v.findings : v.findings.slice(0, SHOW);
-  const noKey = v.chain === "ethereum" && v.gaps.some((g) => g.includes("Etherscan key"));
+  const noKey = v.chain === "ethereum" && v.gaps.some((g) => g.includes("Alchemy key"));
   return (
     <section className={`verify-panel verify-${d.kind}`} aria-label="Verification of the facts" role="status">
       <h3>{d.title}</h3>
@@ -35,7 +35,7 @@ export function VerifyPanel({ v }: { v: Verification }) {
           </ul>
           {noKey && (
             <p className="small">
-              <a href={href({ page: "settings" })}>Add a free Etherscan key in Settings</a> to check Ethereum facts of any age.
+              <a href={href({ page: "settings" })}>Add a free Alchemy key in Settings</a> to check Ethereum facts of any age.
             </p>
           )}
         </div>

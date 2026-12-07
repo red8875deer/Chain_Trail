@@ -57,6 +57,16 @@ function withEvidence(view: unknown): unknown {
 
 /** Demo mode keeps a key only in memory, and never sends it anywhere. */
 let mockKey: string | null = null;
+let mockAlchemyKey: string | null = null;
+
+function mockSettings() {
+  return {
+    etherscan_key_set: mockKey !== null,
+    etherscan_key_end: mockKey?.slice(-4) ?? null,
+    alchemy_key_set: mockAlchemyKey !== null,
+    alchemy_key_end: mockAlchemyKey?.slice(-4) ?? null,
+  };
+}
 
 /** A verification in demo mode: no network, so nothing is really checked. */
 function mockVerification(req: { evidence?: string | null; case?: string | null }): Verification {
@@ -151,16 +161,28 @@ export async function mockCall<K extends keyof Commands>(
       await delay(500);
       return mockVerification(req as { evidence?: string | null; case?: string | null });
     case "settings_get":
-      return { etherscan_key_set: mockKey !== null, etherscan_key_end: mockKey?.slice(-4) ?? null };
+      return mockSettings();
     case "settings_set_etherscan_key": {
       const key = String((req as { key: string }).key).trim();
       if (key && !/^[0-9A-Za-z]{34}$/.test(key))
         throw { kind: "invalid_input", message: "That does not look like an Etherscan API key (34 letters and digits)." };
       mockKey = key || null;
       return {
-        etherscan_key_set: mockKey !== null,
-        etherscan_key_end: mockKey?.slice(-4) ?? null,
+        ...mockSettings(),
         ...(mockKey ? { etherscan_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
+      };
+    }
+    case "settings_set_alchemy_key": {
+      const key = String((req as { key: string }).key).trim();
+      if (key && !/^[0-9A-Za-z_-]{20,64}$/.test(key))
+        throw {
+          kind: "invalid_input",
+          message: "That does not look like an Alchemy API key (20 to 64 letters, digits, - or _).",
+        };
+      mockAlchemyKey = key || null;
+      return {
+        ...mockSettings(),
+        ...(mockAlchemyKey ? { alchemy_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
       };
     }
     case "label_lookup":
