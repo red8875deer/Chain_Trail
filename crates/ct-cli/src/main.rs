@@ -486,7 +486,13 @@ fn account_provider(
     if no_cache {
         return Ok(live);
     }
-    let store = open_store(path)?;
+    // Ethereum data read from Etherscan is never kept on disk (ADR-0022): cached in memory
+    // for this command only.
+    let store = if chain == ct_core::Chain::Ethereum {
+        ct_store::Store::open_in_memory().context("in-memory cache")?
+    } else {
+        open_store(path)?
+    };
     Ok(Box::new(ct_store::CachedAccount::new(
         live,
         store,

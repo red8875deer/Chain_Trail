@@ -26,7 +26,12 @@ public, and keeps a local cache, case files and test fixtures of real answers.
    working copy on the user's computer, not a dataset; (b) give Etherscan data in the cache an
    expiry (for example 30 days) and keep only what a saved case needs; (c) ask Etherscan
    (info@etherscan.io) what retention an investigator's local cache and case files may keep.
-   Proposed: (c), with (b) as the fallback.
+   Proposed: (c), with (b) as the fallback. Done so far (2026-12-07, owner's choice of a
+   session-only cache): Ethereum data read from Etherscan is cached in memory for the app
+   session only, never on disk, and cache migration 5 drops what earlier versions kept. Case
+   files and exports are still open: saving and exporting only after "Verify facts"
+   confirmed every fact against Alchemy, or reading Ethereum from Alchemy instead of
+   Etherscan (under evaluation).
 4. **Test fixtures in this public repository (decided: replace):** about 100 raw Etherscan answers
    (`crates/ct-providers/tests/fixtures/etherscan`, `crates/ct-verify/tests/fixtures/es_*`) and
    UI fixtures derived from Ethereum traces. Publishing them may count as redistribution.

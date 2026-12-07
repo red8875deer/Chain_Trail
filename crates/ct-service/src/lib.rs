@@ -108,8 +108,18 @@ impl AppService {
         let slot = service.etherscan_key.clone();
         let key: ct_providers::KeySource =
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
-        // Ethereum from Etherscan only, with the key saved in Settings (ADR-0018).
-        let ethereum = cached(Box::new(ct_providers::ethereum_provider(http.clone(), key)));
+        // Ethereum from Etherscan only, with the key saved in Settings (ADR-0018), cached in
+        // memory for this app session only, never on disk (Etherscan's terms, ADR-0022).
+        let live_eth: Box<dyn AccountProvider> =
+            Box::new(ct_providers::ethereum_provider(http.clone(), key));
+        let ethereum: Box<dyn AccountProvider> = match ct_store::Store::open_in_memory() {
+            Ok(m) => Box::new(ct_store::CachedAccount::new(
+                live_eth,
+                m,
+                ct_store::CachePolicy::default(),
+            )),
+            Err(_) => live_eth,
+        };
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
         service = service
             .with_account_provider(ethereum)

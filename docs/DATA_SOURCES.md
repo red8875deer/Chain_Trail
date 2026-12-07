@@ -80,8 +80,9 @@ what ChainTrail does:
   (its explorer, for example; the non-competition clause survives the subscription).
 - **Caching and retention:** "any caching, storage, or retention of API Data or Output beyond the
   retention period otherwise permitted" needs a separate licence, and the terms name no permitted
-  period. ChainTrail's local cache keeps final Ethereum data forever, and case files keep traces
-  and their evidence: **open (ADR-0022)**.
+  period. Ethereum data read from Etherscan is cached in memory for the app session (one
+  command in the CLI) only, never on disk; cache migration 5 dropped what earlier versions
+  kept. Case files keep traces and their evidence: **open (ADR-0022)**.
 - **AI use:** API data must not be used to train, fine-tune, benchmark or build datasets for AI
   models. ChainTrail uses none of it so.
 - **No accuracy warranty**: hence "Verify facts" against Alchemy (ADR-0019). The free plan may be
