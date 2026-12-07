@@ -59,13 +59,13 @@ pub const TRONSCAN_HOST: &str = "apilist.tronscanapi.com";
 /// `{"Error":"ApiKey not exists"}` from both, checked 2026-12-07).
 pub const TRON_KEY_HEADER: &str = "TRON-PRO-API-KEY";
 
-/// Gaps between requests while a key is set for a host (ADR-0020). Neither TronGrid nor
-/// Tronscan publishes fixed numbers ("do not hard-code fixed limits"; checked 2026-12-07):
-/// these were measured with real free keys (DATA_SOURCES.md), and a refusal still slows the
-/// client down by itself.
+/// Gaps between requests while a key is set for a host (ADR-0020), measured with real free
+/// keys on 2026-12-07 (DATA_SOURCES.md): neither publishes fixed numbers. Going over locks a
+/// key out for a while ("…suspended for 30 s" from TronGrid above about 3 a second;
+/// "frequency limit(5) … suspended for 17 s" from Tronscan), so these stay below.
 pub const KEYED_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
-    (TRONGRID_HOST, std::time::Duration::from_millis(200)),
-    (TRONSCAN_HOST, std::time::Duration::from_millis(400)),
+    (TRONGRID_HOST, std::time::Duration::from_millis(400)),
+    (TRONSCAN_HOST, std::time::Duration::from_millis(250)),
 ];
 
 /// Send the user's Tron keys from now on (`None`: no key for that host).
@@ -176,7 +176,7 @@ mod tests {
         assert!(config.user_agent.starts_with("chaintrail/"));
         assert_eq!(
             config.keyed_intervals[TRONGRID_HOST],
-            std::time::Duration::from_millis(200)
+            std::time::Duration::from_millis(400)
         );
         assert!(is_tron_key("0b2c4d6e-1a3b-4c5d-8e9f-0a1b2c3d4e5f"));
         assert!(!is_tron_key("short"));

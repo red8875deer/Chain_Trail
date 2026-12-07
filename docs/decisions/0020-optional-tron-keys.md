@@ -25,7 +25,10 @@ Alchemy keys.
    scrubbed of it all the same.
 3. **A keyed host has its own pace** (`KEYED_HOST_INTERVALS`), measured with real free keys
    (DATA_SOURCES.md), since neither service publishes fixed numbers ("do not hard-code fixed
-   limits"). A refusal still slows the client down by itself (HTTP 429), as without a key.
+   limits"): 400 ms for TronGrid, 250 ms for Tronscan. A key asked too fast is locked out for
+   a while (TronGrid 30 s above about 3 a second, Tronscan 17 s above 5), so the paces stay
+   below; a refusal still slows the client down by itself (HTTP 429), and its retries outlast
+   a lockout.
 4. **A key is tried before it is kept** (TronGrid: `/wallet/getnowblock`; Tronscan:
    `/api/block?limit=1`): a refused key is not saved; one that cannot be tried now is, and
    the result says so. A saved key the service later refuses fails the request with "the

@@ -15,7 +15,7 @@ error and never cached.
 |---|---|---|---|---|
 | Bitcoin | mempool.space (Esplora API) | blockstream.info (Esplora API) | No | Address stats, address txs (25/page), tx detail with prevouts, **outspends** (needed for forward tracing), historical BTC price in USD/CAD |
 | Ethereum | **api.etherscan.io** (API V2, the user's free key; ADR-0018) | — (no fallback: without a key Ethereum stops and says so) | **Yes**: a free Etherscan key, saved in Settings | Native, internal and ERC-20 transfers, transactions (the node's receipts through Etherscan's proxy), address details, token balances. "Verify facts" checks it against Alchemy, with a second free key (ADR-0019, below) |
-| Tron | api.trongrid.io | apilist.tronscanapi.com (account, tx, tip only) | No (an optional free key raises TronGrid's limits; not used) | TRX transfers with internal transfers and fees, TRC-20 transfers, transaction info with event logs |
+| Tron | api.trongrid.io | apilist.tronscanapi.com (account, tx, tip only) | No (optional free TronGrid and Tronscan keys in Settings; ADR-0020) | TRX transfers with internal transfers and fees, TRC-20 transfers, transaction info with event logs |
 
 ### Ethereum: api.etherscan.io (ADR-0018, checked 2026-12-05)
 
@@ -114,6 +114,17 @@ Observed:
 - **Limits:** TronGrid sends no rate-limit headers and did not refuse requests at about
   2 per second; the client waits 500 ms (Tronscan: 1 s). Tronscan's `/api/accountv2` needs
   a key (HTTP 401) and is not used.
+- **Keys (ADR-0020, measured 2026-12-07 with real free keys):** both read
+  `TRON-PRO-API-KEY` (a made-up key: HTTP 401 `{"Error":"ApiKey not exists"}`); the two
+  services' keys are separate (TronGrid's key is refused by Tronscan). Neither publishes fixed
+  limits. A keyed host that is asked too fast locks the key out for a while: TronGrid above
+  about 3 a second (`The user exceeds the frequency limit(500), and the query server is
+  suspended for 30 s`; 3 a second for 8 s passed, 4 a second did not), Tronscan above 5 a
+  second (`The key exceeds the frequency limit(5), and the query server is suspended for
+  17 s`). Without a key, short bursts passed at 3 a second (TronGrid, some refusals at 5)
+  and 8 a second (Tronscan), but long keyless traces were refused often (below 2 a second
+  is what held). With a key the client waits 400 ms (TronGrid) and 250 ms (Tronscan).
+  KEYED_TIMING_PLACEHOLDER
 - **Ordering:** both lists sort by block timestamp only; transactions of one block come in
   varying order, and no endpoint gives a transaction's position in its block without
   downloading the block. `min_timestamp`/`max_timestamp` compare by the second.
