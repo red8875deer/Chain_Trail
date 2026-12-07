@@ -4,7 +4,7 @@
 //! them free for everyone.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -32,6 +32,51 @@ pub struct HttpConfig {
     pub max_rate_limit_retries: u32,
     pub initial_backoff: Duration,
     pub user_agent: String,
+    /// API keys sent in a header to some hosts (the user's own, from Settings).
+    pub keys: HostKeys,
+    /// Per-host `min_interval` while a key is set for the host (a key raises its limits).
+    pub keyed_intervals: HashMap<String, Duration>,
+}
+
+/// API keys sent to some hosts in a request header, changeable while the app runs (a key
+/// saved in Settings applies at once). Clones share the keys. A key goes only to its own
+/// host, only in its header; it is never part of a URL, an error or a log.
+#[derive(Clone, Default)]
+pub struct HostKeys(Arc<RwLock<HashMap<String, (&'static str, String)>>>);
+
+impl std::fmt::Debug for HostKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hosts: Vec<String> = self.read().keys().cloned().collect();
+        f.debug_struct("HostKeys").field("hosts", &hosts).finish()
+    }
+}
+
+impl HostKeys {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, (&'static str, String)>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Send `key` in `header` to `host` from now on; `None` (or empty) stops sending one.
+    pub fn set(&self, host: &str, header: &'static str, key: Option<String>) {
+        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
+        match key.filter(|k| !k.trim().is_empty()) {
+            Some(k) => {
+                map.insert(host.to_string(), (header, k.trim().to_string()));
+            }
+            None => {
+                map.remove(host);
+            }
+        }
+    }
+
+    /// Whether a key is set for `host`.
+    pub fn has(&self, host: &str) -> bool {
+        self.read().contains_key(host)
+    }
+
+    fn get(&self, host: &str) -> Option<(&'static str, String)> {
+        self.read().get(host).cloned()
+    }
 }
 
 impl Default for HttpConfig {
@@ -45,6 +90,8 @@ impl Default for HttpConfig {
             max_rate_limit_retries: 6,
             initial_backoff: Duration::from_millis(750),
             user_agent: format!("chaintrail/{}", env!("CARGO_PKG_VERSION")),
+            keys: HostKeys::default(),
+            keyed_intervals: HashMap::new(),
         }
     }
 }
@@ -167,6 +214,7 @@ impl HttpClient {
         let mut backoff = self.config.initial_backoff;
         let mut attempt = 0;
         loop {
+            let key = self.config.keys.get(&host);
             self.wait_for_slot(&host).await;
             let mut request = match body {
                 Some(b) => self
@@ -178,6 +226,9 @@ impl HttpClient {
             };
             if let Some(t) = self.config.host_timeouts.get(&host) {
                 request = request.timeout(*t);
+            }
+            if let Some((header, value)) = &key {
+                request = request.header(*header, value.as_str());
             }
             let outcome = request.send().await;
             let retry_after = match outcome {
@@ -201,7 +252,13 @@ impl HttpClient {
                         self.config.max_retries
                     };
                     if !(limited || status.is_server_error()) || attempt >= retries {
-                        let body = resp.text().await.unwrap_or_default();
+                        let mut body = resp.text().await.unwrap_or_default();
+                        if let Some((_, k)) = &key {
+                            body = body.replace(k.as_str(), "<key>");
+                            if status == StatusCode::UNAUTHORIZED {
+                                body = format!("the saved API key was refused: {body}");
+                            }
+                        }
                         return Err(status_error(source_name, url, status, body));
                     }
                     tracing::debug!(%status, url, attempt, "retrying");
@@ -225,11 +282,21 @@ impl HttpClient {
     }
 
     fn interval(&self, host: &str) -> Duration {
+        if self.config.keys.has(host)
+            && let Some(d) = self.config.keyed_intervals.get(host)
+        {
+            return *d;
+        }
         self.config
             .host_intervals
             .get(host)
             .copied()
             .unwrap_or(self.config.min_interval)
+    }
+
+    /// The keys this client sends (shared with its clones and its config's other clients).
+    pub fn keys(&self) -> &HostKeys {
+        &self.config.keys
     }
 
     async fn pace(&self, host: &str, f: impl FnOnce(&mut HostPace, Duration)) {
@@ -293,6 +360,85 @@ fn status_error(source_name: &str, url: &str, status: StatusCode, body: String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-request HTTP server on localhost that answers with the request it got.
+    async fn echo_once(status: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let h = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let resp = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{req}",
+                req.len()
+            );
+            s.write_all(resp.as_bytes()).await.unwrap();
+        });
+        (format!("http://{addr}/x"), h)
+    }
+
+    #[tokio::test]
+    async fn a_key_goes_only_to_its_host_in_its_header() {
+        let config = HttpConfig {
+            max_retries: 0,
+            ..HttpConfig::default()
+        };
+        let keys = config.keys.clone();
+        let http = HttpClient::new(config).unwrap();
+        let (url, h) = echo_once("200 OK").await;
+        let seen = http.get_text("t", &url).await.unwrap();
+        h.await.unwrap();
+        assert!(
+            !seen.to_ascii_lowercase().contains("tron-pro-api-key"),
+            "{seen}"
+        );
+
+        keys.set("127.0.0.1", "TRON-PRO-API-KEY", Some("k-123".into()));
+        keys.set("example.invalid", "TRON-PRO-API-KEY", Some("other".into()));
+        let (url, h) = echo_once("200 OK").await;
+        let seen = http.get_text("t", &url).await.unwrap();
+        h.await.unwrap();
+        assert!(
+            seen.to_ascii_lowercase()
+                .contains("tron-pro-api-key: k-123"),
+            "{seen}"
+        );
+        assert!(!seen.contains("other"));
+        assert!(!url.contains("k-123"));
+
+        // Refused: the error says so and never holds the key.
+        let (url, h) = echo_once("401 Unauthorized").await;
+        let err = http.get_text("t", &url).await.unwrap_err().to_string();
+        h.await.unwrap();
+        assert!(err.contains("the saved API key was refused"), "{err}");
+        assert!(!err.contains("k-123"), "{err}");
+
+        keys.set("127.0.0.1", "TRON-PRO-API-KEY", None);
+        let (url, h) = echo_once("200 OK").await;
+        let seen = http.get_text("t", &url).await.unwrap();
+        h.await.unwrap();
+        assert!(!seen.contains("k-123"));
+    }
+
+    #[test]
+    fn a_keyed_host_has_its_own_pace() {
+        let mut config = HttpConfig::default();
+        config
+            .host_intervals
+            .insert("h".into(), Duration::from_millis(500));
+        config
+            .keyed_intervals
+            .insert("h".into(), Duration::from_millis(100));
+        let keys = config.keys.clone();
+        let http = HttpClient::new(config).unwrap();
+        assert_eq!(http.interval("h"), Duration::from_millis(500));
+        keys.set("h", "X-Key", Some("k".into()));
+        assert_eq!(http.interval("h"), Duration::from_millis(100));
+        assert!(!format!("{keys:?}").contains("\"k\""));
+    }
 
     #[test]
     fn a_refusing_host_is_slowed_down_then_recovers() {

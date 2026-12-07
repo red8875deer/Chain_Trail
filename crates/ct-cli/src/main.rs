@@ -478,7 +478,9 @@ fn account_provider(
                 std::sync::Arc::new(move || Some(key.clone())),
             ))
         }
-        ct_core::Chain::Tron => Box::new(ct_providers::default_tron_provider()?),
+        ct_core::Chain::Tron => {
+            Box::new(ct_providers::tron_provider(verify_cmd::keyed_http_client()?))
+        }
         ct_core::Chain::Bitcoin => anyhow::bail!("Bitcoin is not an account chain"),
     };
     if no_cache {

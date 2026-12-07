@@ -140,6 +140,8 @@ try {
   for (const k of [
     { id: "etherscan-key", label: "Etherscan API key", shape: "34 letters and digits", good: "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678", end: "5678", name: "Etherscan" },
     { id: "alchemy-key", label: "Alchemy API key", shape: "20 to 64 letters", good: "alch_ABCDEFGHIJKLMNOPQRSTUV9876", end: "9876", name: "Alchemy" },
+    { id: "trongrid-key", label: "TronGrid API key", shape: "20 to 64 letters", good: "0b2c4d6e-1a3b-4c5d-8e9f-0a1b2c3dAAAA", end: "AAAA", name: "TronGrid" },
+    { id: "tronscan-key", label: "Tronscan API key", shape: "20 to 64 letters", good: "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8dBBBB", end: "BBBB", name: "Tronscan" },
   ]) {
     const sec = page.locator(`section[aria-labelledby="${k.id}"]`);
     await sec.getByLabel(k.label).fill("not a key");

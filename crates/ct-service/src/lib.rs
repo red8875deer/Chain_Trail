@@ -57,6 +57,9 @@ pub struct AppService {
     /// The saved Etherscan key, read by the Ethereum source for every request (histories come
     /// from Etherscan while it is set, ADR-0017); updated when Settings saves or removes it.
     etherscan_key: Arc<RwLock<Option<String>>>,
+    /// Keys the HTTP clients send in a header (TronGrid's and Tronscan's, ADR-0020); every
+    /// client the service makes shares them, so a key saved in Settings applies at once.
+    host_keys: ct_providers::HostKeys,
 }
 
 impl AppService {
@@ -88,8 +91,6 @@ impl AppService {
                 None => (Box::new(live), None),
             }
         };
-        // Ethereum and Tron share one HTTP client (per-host request spacing) and the cache.
-        let http = ct_providers::default_http_client()?;
         let cached = |p: Box<dyn AccountProvider>| -> Box<dyn AccountProvider> {
             match &store {
                 Some(s) => Box::new(ct_store::CachedAccount::new(
@@ -101,6 +102,9 @@ impl AppService {
             }
         };
         let mut service = Self::with_provider(provider, config, cache_path)?;
+        // Ethereum and Tron share one HTTP client (per-host request spacing, the saved keys)
+        // and the cache.
+        let http = service.http()?;
         let slot = service.etherscan_key.clone();
         let key: ct_providers::KeySource =
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
@@ -136,9 +140,13 @@ impl AppService {
                 .clone()
                 .or_else(|| Some(ct_store::app_data_dir()?.join("settings.json"))),
         );
-        let etherscan_key = Arc::new(RwLock::new(settings.load().etherscan_key));
+        let saved = settings.load();
+        let etherscan_key = Arc::new(RwLock::new(saved.etherscan_key));
+        let host_keys = ct_providers::HostKeys::default();
+        ct_providers::set_tron_keys(&host_keys, saved.trongrid_key, saved.tronscan_key);
         Ok(AppService {
             etherscan_key,
+            host_keys,
             provider,
             accounts: Vec::new(),
             labels: RwLock::new(Arc::new(index)),
@@ -149,6 +157,12 @@ impl AppService {
             evidence: evidence::EvidenceStore::default(),
             settings,
         })
+    }
+
+    /// A client for the public sources that sends the keys saved in Settings (shared, so a
+    /// key saved later applies to it too).
+    pub(crate) fn http(&self) -> Result<ct_providers::HttpClient> {
+        Ok(ct_providers::http_client_with_keys(self.host_keys.clone())?)
     }
 
     /// Adds (or replaces) the source for an account chain (Ethereum, Tron).

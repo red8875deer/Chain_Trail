@@ -174,6 +174,10 @@ Dates are not committed; quality is.
       Blockscout only as "Verify facts"' second index (REST v2, its contradiction alone "not verified").
       Both 2019 Ethereum golden cases re-recorded with the new reader. (The keyless unprocessed-blocks
       check is no longer needed: traces never read Blockscout.)
+- [x] Optional TronGrid and Tronscan keys (ADR-0020): Settings sections and `CT_TRONGRID_KEY` /
+      `CT_TRONSCAN_KEY`; sent only to their host in `TRON-PRO-API-KEY` by the shared HTTP client; keyed paces
+      measured under the services' lockouts (TronGrid ~3/s, Tronscan 5/s); SDNY verification 2,019 s → 1,292 s
+- [ ] Re-read TronGrid's and Tronscan's API terms (Tronscan's site blocks the build environment) before a release
 - [ ] Re-read Etherscan's current API terms (attribution, free-tier use) and note them in DATA_SOURCES.md:
       could not be fetched from the build environment on 2026-12-05; before a release
 - [ ] WETH deposits and withdrawals in Ethereum histories: Etherscan's token lists and `Transfer` logs leave

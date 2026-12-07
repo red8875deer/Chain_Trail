@@ -3,11 +3,16 @@ import { call } from "../api/client";
 import type { SettingsView as Settings } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
 
-type KeyCommand = "settings_set_etherscan_key" | "settings_set_alchemy_key";
+type KeyCommand =
+  | "settings_set_etherscan_key"
+  | "settings_set_alchemy_key"
+  | "settings_set_trongrid_key"
+  | "settings_set_tronscan_key";
 
 /** Settings kept on this computer: the Etherscan key every Ethereum trace and lookup reads with
- * (ADR-0018) and the Alchemy key "Verify facts" checks Ethereum facts with (ADR-0019). A key is
- * never shown again once saved. */
+ * (ADR-0018), the Alchemy key "Verify facts" checks Ethereum facts with (ADR-0019), and the
+ * optional TronGrid and Tronscan keys that make Tron faster (ADR-0020). A key is never shown
+ * again once saved. */
 export function SettingsView() {
   const loaded = useLoad(() => call("settings_get", {}), []);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -115,6 +120,90 @@ export function SettingsView() {
               the address of the requests Verify facts makes, which is how Alchemy reads keys. It is never shown again,
               and never goes into reports, exports or logs. Alchemy's free plan allows 30 million compute units a month;
               verifying a trace of 100 transactions uses a few tens of thousands.
+            </>
+          }
+        />
+
+        <KeySection
+          id="trongrid-key"
+          title="TronGrid key (optional: faster Tron)"
+          command="settings_set_trongrid_key"
+          set={current?.trongrid_key_set}
+          end={current?.trongrid_key_end}
+          check={current?.trongrid_check}
+          onSaved={setSettings}
+          inputLabel="TronGrid API key"
+          placeholder="like 1a2b3c4d-…"
+          savedText="Tron traces and Verify facts send it to TronGrid, which allows them more requests."
+          missingText="No key saved: Tron works without one, at the slower pace TronGrid allows anyone."
+          intro={
+            <>
+              <p className="small" style={{ maxWidth: "75ch" }}>
+                Tron traces read from TronGrid, and <strong>Verify facts</strong> checks Tron facts against TronGrid's
+                node and Tronscan. Both work without a key, but limit requests without one, so long Tron traces are slow.
+                A free key raises the limit; nothing else changes.
+              </p>
+              <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
+                <li>
+                  Create a free account at{" "}
+                  <a href="https://www.trongrid.io/" target="_blank" rel="noreferrer noopener">
+                    trongrid.io
+                  </a>
+                  .
+                </li>
+                <li>
+                  In its dashboard, open <strong>API Keys</strong> and create one (any name will do).
+                </li>
+                <li>Copy the key, paste it below and press Save. It is tried once before it is kept.</li>
+              </ol>
+            </>
+          }
+          privacy={
+            <>
+              The key stays on this computer, like the others. It is sent only to api.trongrid.io, in the
+              TRON-PRO-API-KEY header of its requests, which is how TronGrid reads keys. It is never shown again, and
+              never goes into reports, exports or logs.
+            </>
+          }
+        />
+
+        <KeySection
+          id="tronscan-key"
+          title="Tronscan key (optional: faster Tron checks)"
+          command="settings_set_tronscan_key"
+          set={current?.tronscan_key_set}
+          end={current?.tronscan_key_end}
+          check={current?.tronscan_check}
+          onSaved={setSettings}
+          inputLabel="Tronscan API key"
+          placeholder="like 1a2b3c4d-…"
+          savedText="Tron traces and Verify facts send it to Tronscan, which allows them more requests."
+          missingText="No key saved: Tronscan works without one, at about one request a second."
+          intro={
+            <>
+              <p className="small" style={{ maxWidth: "75ch" }}>
+                Tronscan is a second, independent operator: Verify facts checks Tron transactions, whole histories
+                and activity counts against it, and traces ask it for address details and block heights. A free key
+                lets these go faster.
+              </p>
+              <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
+                <li>
+                  Sign in at{" "}
+                  <a href="https://tronscan.org/" target="_blank" rel="noreferrer noopener">
+                    tronscan.org
+                  </a>{" "}
+                  and open <strong>API Keys</strong> from your account menu.
+                </li>
+                <li>Create a key (any name will do).</li>
+                <li>Copy the key, paste it below and press Save. It is tried once before it is kept.</li>
+              </ol>
+            </>
+          }
+          privacy={
+            <>
+              The key stays on this computer, like the others. It is sent only to apilist.tronscanapi.com, in the
+              TRON-PRO-API-KEY header of its requests. It is never shown again, and never goes into reports, exports or
+              logs.
             </>
           }
         />

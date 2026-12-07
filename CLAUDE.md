@@ -42,8 +42,9 @@ next session can continue without re-deriving context.
   their shared address checks (EIP-55, Base58Check)
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract; `cases.rs` keeps
   case files (ADR-0013) in `<app data>/cases`; `evidence.rs` keeps what each trace read and `verify.rs`
-  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Etherscan and Alchemy keys (`<app data>/settings.json`,
-  never sent to the UI, logs or exports)
+  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Etherscan and Alchemy keys and the optional TronGrid
+  and Tronscan keys (ADR-0020; sent in a header by the shared HTTP client, `ct_providers::HostKeys`)
+  (`<app data>/settings.json`, never sent to the UI, logs or exports)
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
   `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
   by `crates/ct-service/examples/synthetic_ui_fixtures.rs` until real recordings replace them);
@@ -65,7 +66,8 @@ cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --recor
 CT_ALCHEMY_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min; Ethereum needs the key)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
-CT_ETHERSCAN_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key (Tron: none)
+CT_ETHERSCAN_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key
+CT_TRONGRID_KEY=… CT_TRONSCAN_KEY=… cargo run -p ct-cli -- tron …   # optional Tron keys: faster (ADR-0020)
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
 cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: CT_ALCHEMY_KEY=… for Alchemy, else public node ~1 week)
 CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored   # Etherscan live, with a real key
