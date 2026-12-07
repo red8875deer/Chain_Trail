@@ -14,9 +14,6 @@ pub struct Move {
     /// Token contract; `None` for the native coin.
     pub token: Option<String>,
     pub amount: u128,
-    /// Confirms a matching claim, but its absence from a history is not a gap (e.g. wrapped
-    /// ether deposits, which only some indexers list as transfers).
-    pub optional: bool,
 }
 
 /// Which kinds of movement a source can see in a transaction (a node without traces sees

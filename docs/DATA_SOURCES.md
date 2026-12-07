@@ -33,6 +33,7 @@ removed from every error).
 | Token symbol and decimals of a transaction's transfer | `tokentx` for that token, party and block (so they equal the history's); else `eth_call` `decimals()` / `symbol()` |
 | Contract flag, verified name, balance | `eth_getCode`, `module=contract&action=getsourcecode`, `module=account&action=balance` |
 | Activity counts | `txlist`, `tokentx` newest first (≤ 1,000 rows); above, row 10,000 alone (`page=10000&offset=1`) |
+| WETH histories (ADR-0021) | `module=logs&action=getLogs` on the WETH contract: `Transfer` (topic 1 or 2 the address), `Deposit` and `Withdrawal` (topic 1 the address), windows of ≤ 1,000 rows |
 | Token balances | `tokentx` (tokens the address moved, ≤ 5,000 transfers), then `tokenbalance` per token (≤ 50) |
 | Tip | `eth_blockNumber` |
 
@@ -42,11 +43,21 @@ rows silently (ADR-0017). Internal rows now carry a `transactionIndex` that is *
 transaction's position (15 for one at position 148, block 13,626,814): positions come from the
 `txlist` row or the node. Token symbols are Etherscan's spelling (`CCv2`, where another index
 says `CCV2`). Etherscan's token lists, like the `Transfer` logs, leave out WETH deposits and
-withdrawals (no `Transfer` event; some indexes list them as mints and burns).
+withdrawals (no `Transfer` event; some indexes list them as mints and burns): WETH histories
+are read from the contract's logs instead (ADR-0021; `getLogs` answers on the free plan, 1,000
+rows at most, hex block numbers, position and log index on every row; checked 2026-12-07).
+For the WETH contract's own busy token list, asked for 1,000 rows newest first, Etherscan
+answered 999 (34 of them repeated; 2026-12-07): activity counts therefore decide the band
+from its rows alone (row 1,000, row 10,000), never from a short answer that is not the end.
 
 **API terms:** re-reading Etherscan's current API terms (attribution, free-tier use) was asked
-for on 2026-12-05 but etherscan.io could not be fetched from the build environment; to do
-before a release (ROADMAP).
+for on 2026-12-05 but etherscan.io could not be fetched from the build environment (again on
+2026-12-07: etherscan.io refuses it; only docs.etherscan.io answers); to do before a release
+(ROADMAP). What the documentation says (docs.etherscan.io, read 2026-12-07): every request needs
+a key; the free plan allows 3 calls a second and 100,000 a day on most chains (Ethereum
+included), **counted across all the keys of one account**; since 2026-11-03 requests are blocked
+once the daily limit is reached until it resets (no overage on the free plan). The terms page
+itself (etherscan.io/apiterms) remains unread.
 
 ### Ethereum: eth-mainnet.g.alchemy.com (verification only; ADR-0019, checked 2026-12-07)
 

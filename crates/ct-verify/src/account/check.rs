@@ -241,14 +241,27 @@ fn compare(
             continue;
         }
         let token = t.asset.contract.as_ref().map(|c| c.as_str());
-        let hit = f.moves.iter().enumerate().position(|(j, m)| {
-            !used[j]
-                && m.kind == t.kind
-                && m.from == t.from.as_str()
-                && m.to == t.to.as_str()
+        let same = |m: &Move, from: &str, to: &str| {
+            m.kind == t.kind
+                && m.from == from
+                && m.to == to
                 && m.token.as_deref() == token
                 && m.amount == t.amount.raw
-        });
+        };
+        let hit = f
+            .moves
+            .iter()
+            .enumerate()
+            .position(|(j, m)| !used[j] && same(m, t.from.as_str(), t.to.as_str()))
+            .or_else(|| {
+                // A WETH wrap or unwrap that an older reader listed as a mint or burn (from or
+                // to the zero address; recordings read from Blockscout before ADR-0018).
+                let (from, to) = wrap_as_minted(token, t.from.as_str(), t.to.as_str())?;
+                f.moves
+                    .iter()
+                    .enumerate()
+                    .position(|(j, m)| !used[j] && same(m, &from, &to))
+            });
         match hit {
             Some(j) => {
                 used[j] = true;
@@ -263,7 +276,7 @@ fn compare(
     // A move touching a history the trace read, inside the blocks it read, must be in that
     // history itself.
     let mut need: BTreeMap<(usize, MoveKey), usize> = BTreeMap::new();
-    for m in f.moves.iter().filter(|m| !m.optional && m.amount > 0) {
+    for m in f.moves.iter().filter(|m| m.amount > 0) {
         for (k, h) in histories.iter().enumerate() {
             if (m.from == h.address || m.to == h.address)
                 && h.holds(&m.kind, m.token.as_deref())
@@ -938,11 +951,7 @@ async fn check_history(
         listed = true;
         // What the source lists that the history lacks.
         let mut need: BTreeMap<MoveKey, (usize, u64)> = BTreeMap::new();
-        for l in facts
-            .moves
-            .iter()
-            .filter(|l| !l.m.optional && l.m.amount > 0)
-        {
+        for l in facts.moves.iter().filter(|l| l.m.amount > 0) {
             if !facts.sees.kind(&l.m.kind) {
                 continue;
             }
@@ -1076,5 +1085,20 @@ async fn check_history(
         } else {
             None
         },
+    }
+}
+
+/// A claimed WETH move from or to the zero address, as the WETH contract's own move: wrapping
+/// is WETH from the contract, unwrapping WETH to it (`eth::WETH`); `None` for anything else.
+fn wrap_as_minted(token: Option<&str>, from: &str, to: &str) -> Option<(String, String)> {
+    const ZERO: &str = "0x0000000000000000000000000000000000000000";
+    let weth = super::eth::WETH;
+    if token != Some(weth) {
+        return None;
+    }
+    match (from == ZERO, to == ZERO) {
+        (true, false) => Some((weth.to_string(), to.to_string())),
+        (false, true) => Some((from.to_string(), weth.to_string())),
+        _ => None,
     }
 }

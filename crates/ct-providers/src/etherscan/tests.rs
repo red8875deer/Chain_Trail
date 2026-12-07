@@ -518,13 +518,36 @@ async fn swap_transaction_from_the_node() {
     assert_eq!(back[0].kind, TransferKind::Internal);
     assert_eq!(back[0].amount.raw, 10_639_505_428_341_797);
 
-    // 8 movements. The WETH unwrap's `Withdrawal` event is no `Transfer` event: no burn is
-    // listed for it (Etherscan's token lists leave it out too, so a transaction and the
-    // histories it is traced with agree).
+    // 9 movements. The WETH unwrap's `Withdrawal` event (no `Transfer` event) is a move of
+    // WETH from the router to the WETH contract, which pays the same amount of ether back to
+    // the router (an internal transfer): never a burn to the zero address.
     let moved = tx_moves(&tx);
-    assert_eq!(moved.len(), 8);
+    assert_eq!(moved.len(), 9);
     let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    let router = "0xe37e799d5077682fa0a244d46e5649f71457bd09";
     let zero = "0x0000000000000000000000000000000000000000";
+    let unwrap: Vec<_> = tx
+        .transfers
+        .iter()
+        .filter(|t| t.to.as_str() == weth)
+        .collect();
+    assert_eq!(unwrap.len(), 1);
+    assert_eq!(
+        (
+            unwrap[0].from.as_str(),
+            unwrap[0].amount.raw,
+            unwrap[0].kind
+        ),
+        (router, 10_639_505_428_341_797, TransferKind::Token)
+    );
+    assert_eq!(
+        (unwrap[0].asset.symbol.as_str(), unwrap[0].asset.decimals),
+        ("WETH", 18)
+    );
+    assert!(tx.transfers.iter().any(|t| t.from.as_str() == weth
+        && t.to.as_str() == router
+        && t.kind == TransferKind::Internal
+        && t.amount.raw == 10_639_505_428_341_797));
     assert!(
         !moved
             .iter()
@@ -655,4 +678,98 @@ async fn live_etherscan_history() {
     let page = joined(all_pages(&es, &eth(USDC_HOLDER), Some(&eth(USDC))).await);
     assert!(page.transfers.len() >= 9);
     assert!(es.tip_height().await.unwrap() > 20_000_000);
+}
+
+/// A small 2023-2024 account that wrapped ether twice, unwrapped three times and received
+/// WETH twice (from 0xf0f068…, blocks 18,986,861 and 18,986,864).
+const WRAPPER: &str = "0x6462149ea1322246a0a0d92cadcea01b36fb30f9";
+/// Its first wrap: 0.26 ether in, 0.26 WETH back (block 18,616,873).
+const WRAP: &str = "0xdc74af29f65fa1f39a760b480cfbee08a745ef712dbe0d582303245fd2bcf3c0";
+
+#[tokio::test]
+async fn weth_history_holds_wraps_and_unwraps() {
+    let es = api("weth_history");
+    let me = eth(WRAPPER);
+    let weth = eth(WETH);
+    let page = joined(all_pages(&es, &me, Some(&weth)).await);
+    assert!(page.fees.is_empty());
+    assert!(page.transfers.iter().all(|t| t.kind == TransferKind::Token
+        && t.asset.contract.as_ref() == Some(&weth)
+        && (t.asset.symbol.as_str(), t.asset.decimals) == ("WETH", 18)
+        && (t.from == me || t.to == me)
+        && t.tx_index > 0));
+    let upto = 19_000_008;
+    let wraps = |from: &Address, to: &Address| {
+        page.transfers
+            .iter()
+            .filter(|t| t.block_height <= upto && &t.from == from && &t.to == to)
+            .map(|t| t.amount.raw)
+            .collect::<Vec<_>>()
+    };
+    // Deposits come from the WETH contract, withdrawals go to it (never the zero address).
+    assert_eq!(
+        wraps(&weth, &me),
+        vec![260_000_000_000_000_000, 60_000_000_000_000_000]
+    );
+    assert_eq!(
+        wraps(&me, &weth),
+        vec![
+            260_000_000_000_000_000,
+            113_940_000_000_000_000,
+            60_000_000_000_000_000
+        ]
+    );
+    // Numbered as the transaction reader numbers them: by log index.
+    let t = page.transfers.iter().find(|t| t.tx_hash == WRAP).unwrap();
+    assert_eq!((t.block_height, t.tx_index, t.index), (18_616_873, 49, 105));
+    // The balance replay never goes below zero and ends where the moves leave it: every
+    // unwrap is covered by a wrap or a receipt (without the wraps it would not be).
+    let mut balance: i128 = 0;
+    for t in page.transfers.iter().filter(|t| t.block_height <= upto) {
+        balance += if t.to == me { 1 } else { -1 } * t.amount.raw as i128;
+        assert!(balance >= 0, "below zero at {}", t.tx_hash);
+    }
+    assert_eq!(balance, 0);
+}
+
+#[tokio::test]
+async fn wrap_transaction_moves_weth_from_the_contract() {
+    let es = api("tx_wrap");
+    let tx = es.tx(WRAP).await.unwrap();
+    let me = eth(WRAPPER);
+    let weth = eth(WETH);
+    let native: Vec<_> = tx
+        .transfers
+        .iter()
+        .filter(|t| t.kind == TransferKind::Native)
+        .collect();
+    assert_eq!(native.len(), 1);
+    assert_eq!(
+        (&native[0].from, &native[0].to, native[0].amount.raw),
+        (&me, &weth, 260_000_000_000_000_000)
+    );
+    let wrapped: Vec<_> = tx
+        .transfers
+        .iter()
+        .filter(|t| t.kind == TransferKind::Token)
+        .collect();
+    assert_eq!(wrapped.len(), 1);
+    let w = wrapped[0];
+    assert_eq!(
+        (&w.from, &w.to, w.amount.raw, w.index),
+        (&weth, &me, 260_000_000_000_000_000, 105)
+    );
+    assert_eq!((w.asset.symbol.as_str(), w.asset.decimals), ("WETH", 18));
+}
+
+/// The WETH contract: Etherscan answered 999 rows (34 repeated) when asked for 1,000 of its
+/// token transfers, newest first (2026-12-07). A short answer that is not the end is counted
+/// from the band's rows alone, never from the answer's length.
+#[tokio::test]
+async fn a_short_answer_that_is_not_the_end_counts_by_the_band() {
+    let es = api("weth_contract");
+    let s = es.account(&eth(WETH)).await.unwrap();
+    assert!(s.is_contract);
+    assert_eq!(s.contract_name.as_deref(), Some("WETH9"));
+    assert_eq!((s.tx_count, s.token_transfer_count), (10_000, 10_000));
 }

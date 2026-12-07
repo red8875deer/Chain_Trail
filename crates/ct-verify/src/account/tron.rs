@@ -398,7 +398,6 @@ impl FactSource for TronNode {
                             to,
                             token: None,
                             amount: a as u128,
-                            optional: false,
                         });
                     }
                 }
@@ -414,7 +413,6 @@ impl FactSource for TronNode {
                             to,
                             token: None,
                             amount: a as u128,
-                            optional: false,
                         });
                     }
                 }
@@ -452,7 +450,6 @@ impl FactSource for TronNode {
                     to: tron_address(&to),
                     token: Some(tron_address(&token)),
                     amount,
-                    optional: false,
                 });
             }
             for i in info.internal_transactions.iter().filter(|i| !i.rejected) {
@@ -471,7 +468,6 @@ impl FactSource for TronNode {
                             to: to.clone(),
                             token: None,
                             amount: a,
-                            optional: false,
                         });
                     }
                 }
@@ -816,7 +812,6 @@ impl Tronscan {
                             to: to.to_string(),
                             token: None,
                             amount,
-                            optional: false,
                         },
                     });
                 }
@@ -887,7 +882,6 @@ impl Tronscan {
                             to: to.to_string(),
                             token: None,
                             amount: a,
-                            optional: false,
                         },
                     });
                 }
@@ -977,7 +971,6 @@ impl Tronscan {
                         to: to.to_string(),
                         token: Some(token.to_string()),
                         amount,
-                        optional: false,
                     },
                 });
             }
@@ -1044,7 +1037,6 @@ impl FactSource for Tronscan {
                     to: to.to_string(),
                     token: None,
                     amount: a,
-                    optional: false,
                 });
             }
             for x in t["trc20TransferInfo"].as_array().into_iter().flatten() {
@@ -1062,7 +1054,6 @@ impl FactSource for Tronscan {
                     to: to.into(),
                     token: Some(c.into()),
                     amount: a,
-                    optional: false,
                 });
             }
         }

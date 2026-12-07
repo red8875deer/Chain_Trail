@@ -89,7 +89,6 @@ impl EthRpc {
                     .as_str()
                     .and_then(hex_u128)
                     .ok_or_else(bad)?,
-                optional: false,
             },
             hash,
         })

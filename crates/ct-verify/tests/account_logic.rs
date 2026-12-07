@@ -53,7 +53,6 @@ fn moved(t: &Transfer) -> Move {
         to: t.to.to_string(),
         token: t.asset.contract.as_ref().map(|c| c.to_string()),
         amount: t.amount.raw,
-        optional: false,
     }
 }
 

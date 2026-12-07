@@ -25,3 +25,4 @@ Supersede a decision with a new record instead of editing the old one.
 | [0018](0018-etherscan-only-ethereum.md) | Ethereum from Etherscan only, with the user's free key; Blockscout only as Verify facts' second index | Accepted; decision 4 replaced by 0019 |
 | [0019](0019-alchemy-second-source.md) | Alchemy (the user's free key) replaces Blockscout as Ethereum's second source; Blockscout removed | Accepted |
 | [0020](0020-optional-tron-keys.md) | Optional TronGrid and Tronscan keys (a header, sent only to their hosts) for faster Tron | Accepted |
+| [0021](0021-weth-wraps-as-moves.md) | WETH wrapping and unwrapping read as moves to and from the WETH contract (histories from its event logs) | Accepted |

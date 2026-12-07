@@ -28,10 +28,12 @@ use super::facts::{
 };
 
 const TRANSFER_TOPIC: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-/// Wrapped-ether deposit and withdrawal events, which some indexers list as token transfers.
+/// Wrapped ether (WETH9) and its `Deposit(dst, wad)` and `Withdrawal(src, wad)` events: no
+/// `Transfer` event, read as WETH moved from the contract to `dst` and from `src` to the
+/// contract, as the trace reads them (wrapping is ether to the contract, WETH back).
+pub(crate) const WETH: &str = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
 const DEPOSIT_TOPIC: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
 const WITHDRAWAL_TOPIC: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
-const ZERO: &str = "0x0000000000000000000000000000000000000000";
 
 /// Etherscan's multichain API (V2) for Ethereum mainnet.
 pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
@@ -329,7 +331,6 @@ impl EthRpc {
                     to,
                     token: None,
                     amount: value,
-                    optional: false,
                 });
             }
         }
@@ -643,7 +644,6 @@ impl FactSource for EthRpc {
                     to,
                     token: None,
                     amount: value,
-                    optional: false,
                 });
             }
         }
@@ -661,27 +661,26 @@ impl FactSource for EthRpc {
                 };
                 let amount = || hex_u128(data).filter(|_| data.len() == 66);
                 let a = |w: &str| word_address(w).map(|b| format!("0x{}", hex::encode(b)));
+                let is_weth = token == WETH;
                 let m = match topics.as_slice() {
-                    [TRANSFER_TOPIC, f, to] => a(f)
-                        .zip(a(to))
-                        .zip(amount())
-                        .map(|((f, to), x)| (f, to, x, false)),
-                    [DEPOSIT_TOPIC, to] => a(to)
-                        .zip(amount())
-                        .map(|(to, x)| (ZERO.to_string(), to, x, true)),
-                    [WITHDRAWAL_TOPIC, f] => a(f)
-                        .zip(amount())
-                        .map(|(f, x)| (f, ZERO.to_string(), x, true)),
+                    [TRANSFER_TOPIC, f, to] => {
+                        a(f).zip(a(to)).zip(amount()).map(|((f, to), x)| (f, to, x))
+                    }
+                    [DEPOSIT_TOPIC, to] if is_weth => {
+                        a(to).zip(amount()).map(|(to, x)| (WETH.to_string(), to, x))
+                    }
+                    [WITHDRAWAL_TOPIC, f] if is_weth => {
+                        a(f).zip(amount()).map(|(f, x)| (f, WETH.to_string(), x))
+                    }
                     _ => None,
                 };
-                if let Some((f, to, amount, optional)) = m {
+                if let Some((f, to, amount)) = m {
                     moves.push(Move {
                         kind: TransferKind::Token,
                         from: f,
                         to,
                         token: Some(token),
                         amount,
-                        optional,
                     });
                 }
             }
@@ -775,7 +774,6 @@ impl FactSource for EthRpc {
                         to: t,
                         token: Some(token.clone()),
                         amount: self.dec(r, "value", "tokentx")?,
-                        optional: false,
                     },
                 });
             }
@@ -824,7 +822,6 @@ impl FactSource for EthRpc {
                         to,
                         token: None,
                         amount: value,
-                        optional: false,
                     },
                 });
             }
@@ -864,7 +861,6 @@ impl FactSource for EthRpc {
                     to,
                     token: None,
                     amount: value,
-                    optional: false,
                 },
             });
         }

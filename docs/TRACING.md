@@ -373,7 +373,9 @@ graph shows the swap through the contract; the edge names it from labels or the 
 contract name; both sides of the swap carry the contract (`swap` on flows and graph
 edges). Backward, funds that came out of a swap are traced back through what the
 recipient gave in the same transaction. Swaps that pay a different address (swap and send)
-end at the contract.
+end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH
+contract: its `Deposit` and `Withdrawal` events are read as WETH from and to the contract
+(ADR-0021), never as a mint or a burn.
 
 ## 5. Allocation in mixed wallets
 

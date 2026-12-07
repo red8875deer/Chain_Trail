@@ -24,7 +24,7 @@ next session can continue without re-deriving context.
 - `crates/ct-core` – domain types, no I/O
 - `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum from
   Etherscan only, the user's free key required (`etherscan.rs` lists, `etherscan/reads.rs` transactions,
-  address facts, balances; ADR-0017/0018); without a key Ethereum fails with `KeyRequired`
+  address facts, balances; `etherscan/weth.rs` WETH wraps as moves, ADR-0021; ADR-0017/0018); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)

@@ -58,7 +58,9 @@ const RETRIES: u32 = 5;
 pub type KeySource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 mod reads;
+mod weth;
 pub use reads::{MAX_BALANCE_TOKENS, MAX_TOKEN_ROWS};
+pub use weth::WETH;
 
 /// What a missing key says, wherever Ethereum data is asked for.
 pub const KEY_REQUIRED: &str = "Ethereum data comes from Etherscan and needs your free Etherscan API key: add it in Settings (create one at etherscan.io, API Keys). Bitcoin and Tron need no key.";
@@ -222,8 +224,37 @@ impl Etherscan {
         let q = format!(
             "module=account&action={action}&address={address}{filter}&startblock={start}&endblock={end}"
         );
+        self.window_rows(
+            action,
+            address,
+            &q,
+            &format!("&sort={sort}"),
+            dir,
+            start,
+            end,
+            to,
+        )
+        .await
+    }
+
+    /// One window of the list query `q` (`suffix` after the paging parameters) covering blocks
+    /// `start` to `end` in listing order `dir`, `to` as asked, and how far it is complete:
+    /// 1,000 rows asked; a shorter answer must be the end (confirmed by asking for the row
+    /// after it alone); a full one is used up to the block before its last row.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn window_rows(
+        &self,
+        action: &str,
+        address: &Address,
+        q: &str,
+        suffix: &str,
+        dir: Dir,
+        start: u64,
+        end: u64,
+        to: Option<u64>,
+    ) -> Result<(Vec<Value>, Reach)> {
         let rows = self
-            .rows(&format!("{q}&page=1&offset={LIST_ROWS}&sort={sort}"))
+            .rows(&format!("{q}&page=1&offset={LIST_ROWS}{suffix}"))
             .await?;
         if rows.len() > LIST_ROWS {
             return Err(self.bad(format!(
@@ -245,7 +276,7 @@ impl Etherscan {
         if rows.len() < LIST_ROWS {
             if !rows.is_empty() {
                 let after = self
-                    .rows(&format!("{q}&page={}&offset=1&sort={sort}", rows.len() + 1))
+                    .rows(&format!("{q}&page={}&offset=1{suffix}", rows.len() + 1))
                     .await?;
                 if !after.is_empty() {
                     return Err(self.bad(format!(
@@ -331,6 +362,7 @@ impl Etherscan {
         let from = window::decode_cursor(&self.name, CURSOR_TAG, dir, cursor)?;
         let b = from.unwrap_or(0);
         let page = match token {
+            Some(t) if weth::is_weth(t) => self.weth_page(address, from).await?,
             Some(t) => {
                 let (rows, h) = self
                     .list_from(
@@ -608,8 +640,13 @@ impl Etherscan {
     }
 }
 
+/// A row's block: decimal in the account lists, hex (`0x…`) in log rows.
 fn block_of(r: &Value) -> Option<u64> {
-    r["blockNumber"].as_str()?.parse().ok()
+    let b = r["blockNumber"].as_str()?;
+    match b.strip_prefix("0x") {
+        Some(h) => u64::from_str_radix(h, 16).ok(),
+        None => b.parse().ok(),
+    }
 }
 
 fn token_asset(contract: &Address, symbol: &str, decimals: &str) -> Option<Asset> {
@@ -630,9 +667,15 @@ fn token_asset(contract: &Address, symbol: &str, decimals: &str) -> Option<Asset
 /// The next page's cursor: after the last block that had a row on the page (rows that move
 /// nothing included, so a run of them cannot hold the cursor in place), or after its horizon.
 fn next(dir: Dir, from: Option<u64>, rows: &[Value], h: Reach) -> Option<String> {
-    let most = rows
+    let blocks: Vec<u64> = rows.iter().filter_map(block_of).collect();
+    next_of_blocks(dir, from, &blocks, h)
+}
+
+/// [`next`] from the rows' blocks.
+fn next_of_blocks(dir: Dir, from: Option<u64>, blocks: &[u64], h: Reach) -> Option<String> {
+    let most = blocks
         .iter()
-        .filter_map(block_of)
+        .copied()
         .filter(|b| window::on_page(dir, *b, h))
         .max();
     window::next_key(dir, from, most, h).map(|k| window::encode_cursor(CURSOR_TAG, dir, k))

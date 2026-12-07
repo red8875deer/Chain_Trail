@@ -11,6 +11,7 @@ use ct_core::{
 };
 use serde_json::Value;
 
+use super::weth::{is_weth, weth_asset, wrap_move};
 use super::{
     CURSOR_TAG, END_BLOCK, Etherscan, LIST_ROWS, MIN_TX_GAS, NOT_TRANSFERS, block_of, sort,
     token_asset,
@@ -38,12 +39,12 @@ pub const MAX_BALANCE_TOKENS: usize = 50;
 const DECIMALS_CALL: &str = "0x313ce567";
 const SYMBOL_CALL: &str = "0x95d89b41";
 
-fn hex_u64(v: &Value) -> Option<u64> {
+pub(super) fn hex_u64(v: &Value) -> Option<u64> {
     let s = v.as_str()?.strip_prefix("0x")?;
     u64::from_str_radix(s, 16).ok()
 }
 
-fn hex_u128(v: &Value) -> Option<u128> {
+pub(super) fn hex_u128(v: &Value) -> Option<u128> {
     let s = v.as_str()?.strip_prefix("0x")?;
     let s = s.trim_start_matches('0');
     if s.is_empty() {
@@ -56,7 +57,7 @@ fn hex_u128(v: &Value) -> Option<u128> {
 }
 
 /// The address in the last 20 bytes of a 32-byte topic word.
-fn word_address(word: &str) -> Option<Address> {
+pub(super) fn word_address(word: &str) -> Option<Address> {
     let w = word.strip_prefix("0x")?;
     if w.len() != 64 || !w[..24].bytes().all(|b| b == b'0') {
         return None;
@@ -101,7 +102,8 @@ impl Etherscan {
     }
 
     /// A transaction with every movement in it: the node's transaction and receipt (status,
-    /// gas used and price, `Transfer` logs), the block's time, the transaction's internal
+    /// gas used and price, `Transfer` logs, WETH `Deposit` and `Withdrawal` logs as moves from
+    /// and to the WETH contract), the block's time, the transaction's internal
     /// transfers (`txlistinternal&txhash=`) and each token's symbol and decimals as
     /// Etherscan's token lists show them (so they equal the history's).
     pub(super) async fn read_tx(&self, hash: &str) -> Result<AccountTx> {
@@ -284,6 +286,25 @@ impl Etherscan {
                     .as_array()
                     .map(|t| t.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
+                // WETH wrapping and unwrapping: moves from and to the WETH contract.
+                if let Some((sender, recipient, raw)) = wrap_move(l) {
+                    if raw > 0 {
+                        let index = hex_u64(&l["logIndex"])
+                            .and_then(|i| u32::try_from(i).ok())
+                            .ok_or_else(|| {
+                                self.bad(format!("{hash}: log index {}", l["logIndex"]))
+                            })?;
+                        transfers.push(at(
+                            index,
+                            sender,
+                            recipient,
+                            weth_asset(),
+                            raw,
+                            TransferKind::Token,
+                        ));
+                    }
+                    continue;
+                }
                 // ERC-20 only: ERC-721 transfers index the token id too (four topics).
                 if topics.len() != 3
                     || !topics[0].eq_ignore_ascii_case(TRANSFER_TOPIC)
@@ -314,10 +335,14 @@ impl Etherscan {
                 let index = hex_u64(&l["logIndex"])
                     .and_then(|i| u32::try_from(i).ok())
                     .ok_or_else(|| self.bad(format!("{hash}: log index {}", l["logIndex"])))?;
-                let Some(asset) = self
-                    .token_meta(&contract, &sender, &recipient, height, &hash)
-                    .await?
-                else {
+                // WETH as Etherscan's token lists name it, as its history does.
+                let asset = if is_weth(&contract) {
+                    Some(weth_asset())
+                } else {
+                    self.token_meta(&contract, &sender, &recipient, height, &hash)
+                        .await?
+                };
+                let Some(asset) = asset else {
                     skipped += 1;
                     continue;
                 };
@@ -549,6 +574,27 @@ impl Etherscan {
             .await?;
         let time = |r: &Value| r["timeStamp"].as_str().and_then(|s| s.parse::<u64>().ok());
         let last = rows.first().and_then(time);
+        // Rows `n` (1-based) alone, oldest first: whether the list holds that many.
+        let holds = |n: u64| {
+            let q = &q;
+            async move {
+                Ok::<bool, ProviderError>(
+                    !self
+                        .rows(&format!("{q}&page={n}&offset=1&sort=asc"))
+                        .await?
+                        .is_empty(),
+                )
+            }
+        };
+        // At least 1,000 rows: the band, from the 10,000th row alone (Etherscan pages only
+        // within its first 10,000 rows).
+        let busy = || async {
+            Ok::<u64, ProviderError>(if holds(COUNT_HIGH).await? {
+                COUNT_HIGH
+            } else {
+                COUNT_MEDIUM
+            })
+        };
         match rows.len() {
             0 => Ok((0, None, None)),
             n if n < LIST_ROWS => {
@@ -556,24 +602,19 @@ impl Etherscan {
                     .rows(&format!("{q}&page={}&offset=1&sort=desc", n + 1))
                     .await?;
                 if !after.is_empty() {
+                    // A short answer that is not the end: Etherscan answered 999 rows (34 of
+                    // them repeated) for the WETH contract's busy token list (2026-12-07).
+                    // Whether it holds the band's first row decides, never the short answer.
+                    if holds(COUNT_MEDIUM).await? {
+                        return Ok((busy().await?, None, last));
+                    }
                     return Err(self.bad(format!(
                         "{action} for {address}: {n} rows listed, but there are more"
                     )));
                 }
                 Ok((n as u64, rows.last().and_then(time), last))
             }
-            LIST_ROWS => {
-                // Etherscan pages within its first 10,000 rows: the 10,000th alone.
-                let high = self
-                    .rows(&format!("{q}&page={COUNT_HIGH}&offset=1&sort=asc"))
-                    .await?;
-                let n = if high.is_empty() {
-                    COUNT_MEDIUM
-                } else {
-                    COUNT_HIGH
-                };
-                Ok((n, None, last))
-            }
+            LIST_ROWS => Ok((busy().await?, None, last)),
             n => Err(self.bad(format!(
                 "{action} for {address}: {n} rows, asked for {LIST_ROWS}"
             ))),

@@ -65,7 +65,8 @@ with a key required.
   traces. A free archive node or a second free-key source would close this (ROADMAP).
 - Etherscan's token lists, and so its histories and transactions, leave out WETH deposits and
   withdrawals (no `Transfer` event); a WETH history's balance replay does not see wrapping and
-  unwrapping (ROADMAP item).
+  unwrapping (ROADMAP item). Done in ADR-0021: they are read as moves to and from the WETH
+  contract.
 - Etherscan's internal rows carry a `transactionIndex` that is not the transaction's position
   (15 for one at position 148): positions come from `txlist` or the node, as before.
 - A trace uses more Etherscan calls than with ADR-0017 (about 5 a transaction, 5 to 9 an

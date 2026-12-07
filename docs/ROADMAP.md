@@ -181,11 +181,20 @@ Dates are not committed; quality is.
       blocks the build environment); recorded in DATA_SOURCES.md and ADR-0020; Settings gives Tronscan's real
       key steps (Developer → API → Create API Key), its excluded places, and TronGrid's allowlist/JWT hint
 - [ ] Re-read Etherscan's current API terms (attribution, free-tier use) and note them in DATA_SOURCES.md:
-      could not be fetched from the build environment on 2026-12-05; before a release
-- [ ] WETH deposits and withdrawals in Ethereum histories: Etherscan's token lists and `Transfer` logs leave
-      them out (no `Transfer` event), so a WETH balance replay misses wrapping; read the `Deposit` /
-      `Withdrawal` events (receipt logs; `getLogs` by address for histories) as moves to and from the
-      WETH contract, with a fixture
+      etherscan.io refuses the build environment (2026-12-05, 2026-12-07); its documentation's limits are
+      recorded (3/s, 100,000 a day across an account's keys, blocked at the daily limit since 2026-11-03);
+      the terms page itself needs the owner to supply it, as for Tron; before a release
+- [x] WETH deposits and withdrawals (ADR-0021): read as WETH from and to the WETH contract (its `Deposit` /
+      `Withdrawal` events), so ether into WETH and back is followed as a swap; WETH histories from the
+      contract's event logs (`getLogs`, numbered by log index like transactions), transactions from receipts;
+      "Verify facts" reads them the same way (a Blockscout-era burn still agrees); cache migration 4 drops
+      WETH pages and transactions cached without them. Real fixtures: an account that wrapped and unwrapped
+      (balance replay never below zero, ends at zero), a wrap transaction. Checked live: WETH received by
+      that account traced through its unwrap into ether (3 swaps, accounting exact), and "Verify facts"
+      against Alchemy passed (82 transactions, 6 addresses, 4 histories agreed, none wrong)
+- [x] Activity counts of very busy addresses: Etherscan answered 999 rows (34 repeated) for the WETH
+      contract's token list, which failed the address check (so the swap rule, so an unwrap ended at the
+      contract); a short answer that is not the end is now banded from its rows alone (fixture)
 - [x] Alchemy replaces Blockscout as Ethereum's second source (ADR-0019): the user's free key in Settings
       ("Alchemy key", `CT_ALCHEMY_KEY` in the CLI); archive receipts for the whole history, internal
       transfers, whole histories and activity counts from `alchemy_getAssetTransfers`; a contradiction no

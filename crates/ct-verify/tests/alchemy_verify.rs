@@ -9,12 +9,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ct_core::{Chain, TransferKind};
+use ct_core::{Address, Chain, TransferKind};
 use ct_providers::{AccountProvider, Etherscan, ProviderError};
 use ct_trace::account::testing::AccountRecording;
-use ct_verify::Verification;
 use ct_verify::account::eth::{ALCHEMY_API, ETHERSCAN_API, EthRpc};
 use ct_verify::account::{Activity, FactSource, Span, verify_account_recording};
+use ct_verify::{Severity, Verification};
 
 mod common;
 use common::{Fixtures, Redacted};
@@ -108,6 +108,37 @@ async fn a_swap_read_from_etherscan_agrees_with_alchemy() {
     let v = verify(&rec, &al).await;
     assert_eq!(v.transactions.agreed, 1, "{:#?}", v.findings);
     assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+
+    // The WETH unwrap (a `Withdrawal` event, no `Transfer`) is read by both as WETH from the
+    // router to the WETH contract, and checked like any transfer.
+    let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    let unwrap = |rec: &AccountRecording| {
+        rec.txs[SWAP]
+            .transfers
+            .iter()
+            .position(|t| t.to.as_str() == weth && t.kind == TransferKind::Token)
+            .unwrap()
+    };
+    let k = unwrap(&rec);
+    assert!(
+        f.moves
+            .iter()
+            .any(|m| m.to == weth && m.token.as_deref() == Some(weth))
+    );
+    // Listed as a burn (to the zero address, as Blockscout listed it before ADR-0018) it
+    // still agrees; sent anywhere else it is wrong.
+    let mut burned = rec.clone();
+    burned.txs.get_mut(SWAP).unwrap().transfers[k].to = Address::parse(
+        Chain::Ethereum,
+        "0x0000000000000000000000000000000000000000",
+    )
+    .unwrap();
+    assert!(verify(&burned, &al).await.passed());
+    let mut elsewhere = rec.clone();
+    elsewhere.txs.get_mut(SWAP).unwrap().transfers[k].to =
+        Address::parse(Chain::Ethereum, EOA).unwrap();
+    let v = verify(&elsewhere, &al).await;
+    assert_eq!(v.count(Severity::Mismatch), 1, "{:#?}", v.findings);
 }
 
 /// Blockscout lacks this transaction's USDT transfer; Alchemy's archive receipt has it.
@@ -167,7 +198,7 @@ type Key = (String, String, String, String, Option<String>, u128);
 
 fn keyed(f: &ct_verify::account::HistoryFacts) -> BTreeMap<Key, usize> {
     let mut m = BTreeMap::new();
-    for l in f.moves.iter().filter(|l| l.m.amount > 0 && !l.m.optional) {
+    for l in f.moves.iter().filter(|l| l.m.amount > 0) {
         let k = (
             l.tx_hash.clone(),
             format!("{:?}", l.m.kind),
