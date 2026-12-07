@@ -58,6 +58,8 @@ function withEvidence(view: unknown): unknown {
 /** Demo mode keeps a key only in memory, and never sends it anywhere. */
 let mockKey: string | null = null;
 let mockAlchemyKey: string | null = null;
+let mockTronGridKey: string | null = null;
+let mockTronscanKey: string | null = null;
 
 function mockSettings() {
   return {
@@ -65,6 +67,10 @@ function mockSettings() {
     etherscan_key_end: mockKey?.slice(-4) ?? null,
     alchemy_key_set: mockAlchemyKey !== null,
     alchemy_key_end: mockAlchemyKey?.slice(-4) ?? null,
+    trongrid_key_set: mockTronGridKey !== null,
+    trongrid_key_end: mockTronGridKey?.slice(-4) ?? null,
+    tronscan_key_set: mockTronscanKey !== null,
+    tronscan_key_end: mockTronscanKey?.slice(-4) ?? null,
   };
 }
 
@@ -183,6 +189,24 @@ export async function mockCall<K extends keyof Commands>(
       return {
         ...mockSettings(),
         ...(mockAlchemyKey ? { alchemy_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
+      };
+    }
+    case "settings_set_trongrid_key":
+    case "settings_set_tronscan_key": {
+      const grid = name === "settings_set_trongrid_key";
+      const label = grid ? "TronGrid" : "Tronscan";
+      const key = String((req as { key: string }).key).trim();
+      if (key && !/^[0-9A-Za-z_-]{20,64}$/.test(key))
+        throw {
+          kind: "invalid_input",
+          message: `That does not look like a ${label} API key (20 to 64 letters, digits, - or _).`,
+        };
+      if (grid) mockTronGridKey = key || null;
+      else mockTronscanKey = key || null;
+      const note = key ? "Demo mode: the key was kept in this page only and not tried." : undefined;
+      return {
+        ...mockSettings(),
+        ...(note ? (grid ? { trongrid_check: note } : { tronscan_check: note }) : {}),
       };
     }
     case "label_lookup":

@@ -1,0 +1,42 @@
+# 0020: Optional TronGrid and Tronscan keys
+
+**Status:** Accepted (2026-12-07).
+
+## Context
+Tron traces read from api.trongrid.io and ask apilist.tronscanapi.com for address facts and
+block heights; "Verify facts" checks Tron against TronGrid's node API and Tronscan
+(ADR-0015). All of it works without a key, but without one both services limit requests by
+IP address, so the client paces itself to about 2 requests a second (TronGrid) and 1
+(Tronscan), and long Tron traces and their checks are slow. Both offer free keys. The owner
+decided (2026-12-07) to add both, as part of setting the program up, like the Etherscan and
+Alchemy keys.
+
+## Decision
+1. **Both keys are optional.** Tron keeps working without them, exactly as before; a key
+   only raises the services' limits. Settings has two sections, "TronGrid key (optional:
+   faster Tron)" and "Tronscan key (optional: faster Tron checks)"; the CLI reads
+   `CT_TRONGRID_KEY` and `CT_TRONSCAN_KEY`, else the keys saved in the app.
+2. **A key goes only to its own host, in a header**: `TRON-PRO-API-KEY`, which both read
+   (a made-up key: HTTP 401 `{"Error":"ApiKey not exists"}` from both, checked 2026-12-07).
+   The shared HTTP client holds the keys by host (`ct_providers::HostKeys`), so every reader
+   (the trace's TronGrid and Tronscan readers, the verifier's own Tron code) sends them
+   without each being told, and a key saved in Settings applies at once. A key is never in
+   a URL, so it cannot reach a cache key, a recording, an error or a log; an error body is
+   scrubbed of it all the same.
+3. **A keyed host has its own pace** (`KEYED_HOST_INTERVALS`), measured with real free keys
+   (DATA_SOURCES.md), since neither service publishes fixed numbers ("do not hard-code fixed
+   limits"). A refusal still slows the client down by itself (HTTP 429), as without a key.
+4. **A key is tried before it is kept** (TronGrid: `/wallet/getnowblock`; Tronscan:
+   `/api/block?limit=1`): a refused key is not saved; one that cannot be tried now is, and
+   the result says so. A saved key the service later refuses fails the request with "the
+   saved API key was refused", never silently.
+5. **Sources and checks are unchanged**: the same endpoints, the same independence (TronGrid's
+   node API and lists are one operator, Tronscan another; the keys change neither).
+
+## Consequences
+- Tron traces and their verification are faster for users who add the keys; nothing changes
+  for those who do not.
+- Settings now offers four keys: two needed for Ethereum (Etherscan; Alchemy to verify) and
+  two optional for Tron.
+- The keys are stored like the others (`settings.json`, readable by its owner only, never
+  sent to the UI, reports, exports or logs).

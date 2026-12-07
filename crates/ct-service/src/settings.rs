@@ -1,7 +1,7 @@
 //! The user's settings, kept on this computer (`settings.json` in the app's data folder): the
 //! Etherscan key Ethereum is read with (ADR-0018) and the Alchemy key its facts are verified
-//! with (ADR-0019). The key is never sent to
-//! the UI or written to a log; on Linux and macOS the file is readable by its owner only.
+//! with (ADR-0019), and the optional TronGrid and Tronscan keys that raise their limits
+//! (ADR-0020). A key is never sent to the UI or written to a log; on Linux and macOS the file is readable by its owner only.
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,12 @@ pub struct Settings {
     /// Alchemy's key: Ethereum's second source in "Verify facts" (ADR-0019).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alchemy_key: Option<String>,
+    /// TronGrid's key (optional): sent to api.trongrid.io in a header (ADR-0020).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trongrid_key: Option<String>,
+    /// Tronscan's key (optional): sent to apilist.tronscanapi.com in a header (ADR-0020).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tronscan_key: Option<String>,
 }
 
 pub struct SettingsStore {

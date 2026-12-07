@@ -21,7 +21,7 @@ pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
 pub use etherscan::{Etherscan, KEY_REQUIRED, KeySource};
-pub use http::{HttpClient, HttpConfig, Transport};
+pub use http::{HostKeys, HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
 
@@ -50,10 +50,46 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
 /// Ethereum second index, is gone; ADR-0019).
 pub const PUBLIC_HOST_TIMEOUTS: &[(&str, std::time::Duration)] = &[];
 
+/// TronGrid's host: the user's optional free key (ADR-0020) goes to it in [`TRON_KEY_HEADER`].
+pub const TRONGRID_HOST: &str = "api.trongrid.io";
+/// Tronscan's API host: the user's optional free key (ADR-0020) goes to it in
+/// [`TRON_KEY_HEADER`].
+pub const TRONSCAN_HOST: &str = "apilist.tronscanapi.com";
+/// The header both TronGrid and Tronscan read a key from (a made-up key: HTTP 401
+/// `{"Error":"ApiKey not exists"}` from both, checked 2026-12-07).
+pub const TRON_KEY_HEADER: &str = "TRON-PRO-API-KEY";
+
+/// Gaps between requests while a key is set for a host (ADR-0020). Neither TronGrid nor
+/// Tronscan publishes fixed numbers ("do not hard-code fixed limits"; checked 2026-12-07):
+/// these were measured with real free keys (DATA_SOURCES.md), and a refusal still slows the
+/// client down by itself.
+pub const KEYED_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
+    (TRONGRID_HOST, std::time::Duration::from_millis(200)),
+    (TRONSCAN_HOST, std::time::Duration::from_millis(400)),
+];
+
+/// Send the user's Tron keys from now on (`None`: no key for that host).
+pub fn set_tron_keys(keys: &HostKeys, trongrid: Option<String>, tronscan: Option<String>) {
+    keys.set(TRONGRID_HOST, TRON_KEY_HEADER, trongrid);
+    keys.set(TRONSCAN_HOST, TRON_KEY_HEADER, tronscan);
+}
+
+/// Whether `key` has the shape of a TronGrid or Tronscan key (both are UUIDs today; a
+/// little looser, so a format change does not lock users out).
+pub fn is_tron_key(key: &str) -> bool {
+    (20..=64).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// The shared HTTP settings with [`PUBLIC_HOST_INTERVALS`] and [`PUBLIC_HOST_TIMEOUTS`]
 /// applied.
 pub fn public_http_config() -> HttpConfig {
     let mut config = HttpConfig::default();
+    for (host, gap) in KEYED_HOST_INTERVALS {
+        config.keyed_intervals.insert((*host).to_string(), *gap);
+    }
     for (host, gap) in PUBLIC_HOST_INTERVALS {
         config.host_intervals.insert((*host).to_string(), *gap);
     }
@@ -67,6 +103,15 @@ pub fn public_http_config() -> HttpConfig {
 /// of one client to every provider of the app.
 pub fn default_http_client() -> Result<HttpClient> {
     HttpClient::new(public_http_config())
+}
+
+/// [`default_http_client`] sending the keys in `keys` (shared: a key set there later applies
+/// to this client too).
+pub fn http_client_with_keys(keys: HostKeys) -> Result<HttpClient> {
+    HttpClient::new(HttpConfig {
+        keys,
+        ..public_http_config()
+    })
 }
 
 /// Ethereum from Etherscan with the key `key` gives (ADR-0018): without one, every call
@@ -129,5 +174,12 @@ mod tests {
             std::time::Duration::from_millis(400)
         );
         assert!(config.user_agent.starts_with("chaintrail/"));
+        assert_eq!(
+            config.keyed_intervals[TRONGRID_HOST],
+            std::time::Duration::from_millis(200)
+        );
+        assert!(is_tron_key("0b2c4d6e-1a3b-4c5d-8e9f-0a1b2c3d4e5f"));
+        assert!(!is_tron_key("short"));
+        assert!(!is_tron_key("0b2c4d6e 1a3b 4c5d 8e9f 0a1b2c3d4e5f"));
     }
 }

@@ -50,7 +50,7 @@ pub async fn verify_account(
     rec: &ct_trace::account::testing::AccountRecording,
 ) -> Result<Verification> {
     use ct_verify::account::{FactSource, eth::EthRpc, tron};
-    let http = ct_providers::default_http_client()?;
+    let http = keyed_http_client()?;
     let sources: Vec<Box<dyn FactSource>> = match chain {
         ct_core::Chain::Tron => vec![
             Box::new(tron::TronNode::trongrid(http.clone())),
@@ -112,6 +112,29 @@ pub(crate) fn etherscan_key() -> Option<String> {
                 .load()
                 .etherscan_key
         })
+}
+
+/// A client for the public sources that sends the optional Tron keys (ADR-0020):
+/// `CT_TRONGRID_KEY` and `CT_TRONSCAN_KEY`, else those saved in the app's Settings.
+pub(crate) fn keyed_http_client() -> Result<ct_providers::HttpClient> {
+    let saved = || {
+        ct_store::app_data_dir()
+            .map(|d| ct_service::settings::SettingsStore::new(Some(d.join("settings.json"))).load())
+            .unwrap_or_default()
+    };
+    let env = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+    };
+    let keys = ct_providers::HostKeys::default();
+    ct_providers::set_tron_keys(
+        &keys,
+        env("CT_TRONGRID_KEY").or_else(|| saved().trongrid_key),
+        env("CT_TRONSCAN_KEY").or_else(|| saved().tronscan_key),
+    );
+    Ok(ct_providers::http_client_with_keys(keys)?)
 }
 
 /// The Alchemy key: `CT_ALCHEMY_KEY`, else the one saved in the app's Settings.

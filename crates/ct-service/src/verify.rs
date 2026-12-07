@@ -14,7 +14,8 @@ use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording_stoppable};
 use crate::error::{ErrorKind, Result, ServiceError};
 use crate::evidence::Evidence;
 use crate::views::{
-    SetAlchemyKeyRequest, SetEtherscanKeyRequest, SettingsView, VerificationView, VerifyRequest,
+    SetAlchemyKeyRequest, SetEtherscanKeyRequest, SetTronKeyRequest, SettingsView,
+    VerificationView, VerifyRequest,
 };
 use crate::{AppService, now_secs};
 
@@ -51,7 +52,7 @@ impl AppService {
             })?,
             _ => return Err(ServiceError::invalid("say which trace to verify")),
         };
-        let http = ct_providers::default_http_client()?;
+        let http = self.http()?;
         let mut on_progress = |p: ct_verify::Progress| {
             progress(Progress {
                 txs_examined: p.done as u32,
@@ -136,7 +137,79 @@ impl AppService {
             alchemy_key_set: s.alchemy_key.is_some(),
             alchemy_key_end: s.alchemy_key.as_deref().map(key_end),
             alchemy_check: None,
+            trongrid_key_set: s.trongrid_key.is_some(),
+            trongrid_key_end: s.trongrid_key.as_deref().map(key_end),
+            trongrid_check: None,
+            tronscan_key_set: s.tronscan_key.is_some(),
+            tronscan_key_end: s.tronscan_key.as_deref().map(key_end),
+            tronscan_check: None,
         }
+    }
+
+    /// Save the TronGrid key (optional, ADR-0020) after TronGrid accepts it; an empty key
+    /// removes it. Traces and Verify facts send it from then on.
+    pub async fn settings_set_trongrid_key(&self, req: SetTronKeyRequest) -> Result<SettingsView> {
+        self.set_tron_key(TronKey::TronGrid, req.key.trim()).await
+    }
+
+    /// Save the Tronscan key (optional, ADR-0020) likewise.
+    pub async fn settings_set_tronscan_key(&self, req: SetTronKeyRequest) -> Result<SettingsView> {
+        self.set_tron_key(TronKey::Tronscan, req.key.trim()).await
+    }
+
+    async fn set_tron_key(&self, which: TronKey, key: &str) -> Result<SettingsView> {
+        let mut s = self.settings.load();
+        let (name, host, try_url) = match which {
+            TronKey::TronGrid => (
+                "TronGrid",
+                ct_providers::TRONGRID_HOST,
+                "https://api.trongrid.io/wallet/getnowblock",
+            ),
+            TronKey::Tronscan => (
+                "Tronscan",
+                ct_providers::TRONSCAN_HOST,
+                "https://apilist.tronscanapi.com/api/block?limit=1",
+            ),
+        };
+        let check = if key.is_empty() {
+            None
+        } else {
+            if !ct_providers::is_tron_key(key) {
+                return Err(ServiceError::invalid(format!(
+                    "That does not look like a {name} API key (20 to 64 letters, digits, - or _; usually like 1a2b3c4d-…). Copy it from your {name} account's API keys page."
+                )));
+            }
+            // Tried with a client of its own, so a refused key is never sent by the app's.
+            let keys = ct_providers::HostKeys::default();
+            keys.set(host, ct_providers::TRON_KEY_HEADER, Some(key.to_string()));
+            let http = ct_providers::http_client_with_keys(keys)?;
+            Some(match http.get_text(name, try_url).await {
+                Ok(_) => format!("{name} accepted the key."),
+                Err(ProviderError::Rejected { status, body, .. }) => {
+                    return Err(ServiceError::invalid(format!(
+                        "{name} refused this key (HTTP {status}: {body}). Nothing was saved."
+                    )));
+                }
+                Err(e) => format!("Saved, but the key could not be tried now: {e}"),
+            })
+        };
+        let value = (!key.is_empty()).then(|| key.to_string());
+        match which {
+            TronKey::TronGrid => s.trongrid_key = value,
+            TronKey::Tronscan => s.tronscan_key = value,
+        }
+        self.settings.save(&s)?;
+        ct_providers::set_tron_keys(
+            &self.host_keys,
+            s.trongrid_key.clone(),
+            s.tronscan_key.clone(),
+        );
+        let mut v = self.settings_get();
+        match which {
+            TronKey::TronGrid => v.trongrid_check = check,
+            TronKey::Tronscan => v.tronscan_check = check,
+        }
+        Ok(v)
     }
 
     /// Save the Alchemy key after Alchemy accepts it (an empty key removes it), as with
@@ -211,6 +284,12 @@ impl AppService {
         v.etherscan_check = Some(check);
         Ok(v)
     }
+}
+
+#[derive(Clone, Copy)]
+enum TronKey {
+    TronGrid,
+    Tronscan,
 }
 
 /// The last four characters of a key, as a reminder of which one is saved.
@@ -397,6 +476,8 @@ mod tests {
             .save(&crate::settings::Settings {
                 etherscan_key: Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678".into()),
                 alchemy_key: Some("alch_ABCDEFGHIJKLMNOPQRSTUVWXYZ9876".into()),
+                trongrid_key: Some("0b2c4d6e-1a3b-4c5d-8e9f-0a1b2c3dAAAA".into()),
+                tronscan_key: Some("9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8dBBBB".into()),
             })
             .unwrap();
         let v = s.settings_get();
@@ -424,5 +505,25 @@ mod tests {
             .await
             .unwrap();
         assert!(!v.alchemy_key_set);
+        // The Tron keys: their ends only; a saved one is sent, a removed one no longer.
+        assert!(v.trongrid_key_set && v.tronscan_key_set);
+        assert_eq!(v.trongrid_key_end.as_deref(), Some("AAAA"));
+        assert_eq!(v.tronscan_key_end.as_deref(), Some("BBBB"));
+        assert!(!serde_json::to_string(&v).unwrap().contains("0b2c4d6e"));
+        let e = s
+            .settings_set_trongrid_key(SetTronKeyRequest {
+                key: "not a key".into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidInput);
+        let v = s
+            .settings_set_tronscan_key(SetTronKeyRequest { key: "".into() })
+            .await
+            .unwrap();
+        assert!(!v.tronscan_key_set);
+        assert!(v.trongrid_key_set);
+        assert!(!s.host_keys.has(ct_providers::TRONSCAN_HOST));
+        assert!(s.host_keys.has(ct_providers::TRONGRID_HOST));
     }
 }

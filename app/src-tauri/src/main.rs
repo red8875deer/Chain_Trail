@@ -316,6 +316,22 @@ async fn settings_set_alchemy_key(
     service.settings_set_alchemy_key(req).await
 }
 
+#[tauri::command]
+async fn settings_set_trongrid_key(
+    service: State<'_, AppService>,
+    req: ct_service::views::SetTronKeyRequest,
+) -> Res<ct_service::views::SettingsView> {
+    service.settings_set_trongrid_key(req).await
+}
+
+#[tauri::command]
+async fn settings_set_tronscan_key(
+    service: State<'_, AppService>,
+    req: ct_service::views::SetTronKeyRequest,
+) -> Res<ct_service::views::SettingsView> {
+    service.settings_set_tronscan_key(req).await
+}
+
 /// Stop a running trace: it ends early with what it found.
 #[tauri::command]
 fn trace_stop(runs: State<'_, TraceRuns>, req: TraceIdRequest) {
@@ -578,6 +594,8 @@ fn main() {
             settings_get,
             settings_set_etherscan_key,
             settings_set_alchemy_key,
+            settings_set_trongrid_key,
+            settings_set_tronscan_key,
             label_lookup,
             label_packs,
             label_add,

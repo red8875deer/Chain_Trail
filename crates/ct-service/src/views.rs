@@ -264,6 +264,16 @@ pub struct SettingsView {
     /// After a change: what Alchemy said when the key was tried.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alchemy_check: Option<String>,
+    pub trongrid_key_set: bool,
+    pub trongrid_key_end: Option<String>,
+    /// After a change: what TronGrid said when the key was tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trongrid_check: Option<String>,
+    pub tronscan_key_set: bool,
+    pub tronscan_key_end: Option<String>,
+    /// After a change: what Tronscan said when the key was tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tronscan_check: Option<String>,
 }
 
 /// Save (or, empty, remove) the Etherscan key.
@@ -275,6 +285,13 @@ pub struct SetEtherscanKeyRequest {
 /// Save (or, empty, remove) the Alchemy key.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SetAlchemyKeyRequest {
+    pub key: String,
+}
+
+/// Save (or, empty, remove) the TronGrid or the Tronscan key (one request type, two
+/// commands).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetTronKeyRequest {
     pub key: String,
 }
 

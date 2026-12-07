@@ -512,6 +512,14 @@ export interface SettingsView {
   alchemy_key_end: string | null;
   /** After a change: what Alchemy said when the key was tried. */
   alchemy_check?: string;
+  /** Optional TronGrid key (ADR-0020): faster Tron traces and checks. */
+  trongrid_key_set: boolean;
+  trongrid_key_end: string | null;
+  trongrid_check?: string;
+  /** Optional Tronscan key (ADR-0020). */
+  tronscan_key_set: boolean;
+  tronscan_key_end: string | null;
+  tronscan_check?: string;
 }
 
 export interface LabelData {
@@ -576,6 +584,8 @@ export interface Commands {
   settings_get: [Record<string, never>, SettingsView];
   settings_set_etherscan_key: [{ key: string }, SettingsView];
   settings_set_alchemy_key: [{ key: string }, SettingsView];
+  settings_set_trongrid_key: [{ key: string }, SettingsView];
+  settings_set_tronscan_key: [{ key: string }, SettingsView];
 }
 
 // ---- case files (crates/ct-service/src/cases.rs, ADR-0013) ----------------------------
