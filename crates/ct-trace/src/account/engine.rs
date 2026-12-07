@@ -7,7 +7,7 @@
 //! followed. Backward: every inflow of an address is its own colour; the replay tells which
 //! inflows funded the traced outflow, and each is followed back to its sender.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ct_core::{
     AccountSummary, AccountTx, Address, Asset, ChainPosition, Claim, Confidence, EntityCategory,
@@ -208,6 +208,9 @@ pub struct AccountTracer<'a> {
     small: Vec<AccountSmallBranch>,
     stats: AccountTraceStats,
     replays: u32,
+    /// Swaps counted in `stats.swaps`: (transaction, address that swapped, contract). Funds
+    /// that come back and are replayed through the same swap are not a second swap.
+    swapped: HashSet<(String, Address, Address)>,
 }
 
 /// Trace an account-chain transfer forward or backward.
@@ -309,6 +312,7 @@ pub async fn trace_account(
         flows: Vec::new(),
         labels_seen: Vec::new(),
         small: Vec::new(),
+        swapped: HashSet::new(),
         stats: AccountTraceStats::default(),
         replays: 0,
     };
@@ -1436,7 +1440,7 @@ impl<'a> AccountTracer<'a> {
                 .cloned()
                 .collect();
             if !received.is_empty() {
-                self.stats.swaps += 1;
+                self.count_swap(&event.tx_hash, &key.0, to);
                 let via = self
                     .labels
                     .lookup(to)
@@ -1758,6 +1762,16 @@ impl<'a> AccountTracer<'a> {
         }
     }
 
+    /// Counts a swap once, however many replays pass through it.
+    fn count_swap(&mut self, tx_hash: &str, address: &Address, contract: &Address) {
+        if self
+            .swapped
+            .insert((tx_hash.to_string(), address.clone(), contract.clone()))
+        {
+            self.stats.swaps += 1;
+        }
+    }
+
     /// Backward through a swap: the contract paid the recipient, who gave another asset to
     /// a contract in the same transaction. Returns whether any traced payment was a swap
     /// (those are marked as traced back; the others are left to end at the key).
@@ -1790,7 +1804,7 @@ impl<'a> AccountTracer<'a> {
                 continue;
             }
             handled = true;
-            self.stats.swaps += 1;
+            self.count_swap(&target.tx_hash, &recipient, &key.0);
             self.keys
                 .get_mut(key)
                 .expect("known")

@@ -122,7 +122,10 @@ Dates are not committed; quality is.
       "100.00%"; golden cases re-read against the documents
 - [x] Real backward account trace as a UI fixture (SDNY Tether seizure, Tron); the Ethereum/Tron court cases are on
       the home page's documented cases (live, and recorded in mock mode)
-- [ ] Real swap and Poison account traces as UI fixtures (synthetic fixtures cover them today)
+- [x] Real swap and Poison account traces as UI fixtures: WETH received by 0x6462…30f9 and unwrapped into ether
+      (pro-rata and Poison; transaction and address too) in mock mode and the browser checks. They found the
+      swap count off under Poison (funds coming back through the same swap were counted again: 5 swaps, 3
+      drawn); swaps are now counted once per transaction, address and contract
 - [x] Token balances on the address page (official tokens first, look-alikes flagged, others folded); the freeze
       block re-checks the token's balance too
 - [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
