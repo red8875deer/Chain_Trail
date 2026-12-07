@@ -124,7 +124,6 @@ Observed:
   17 s`). Without a key, short bursts passed at 3 a second (TronGrid, some refusals at 5)
   and 8 a second (Tronscan), but long keyless traces were refused often (below 2 a second
   is what held). With a key the client waits 400 ms (TronGrid) and 250 ms (Tronscan).
-  KEYED_TIMING_PLACEHOLDER
 - **Ordering:** both lists sort by block timestamp only; transactions of one block come in
   varying order, and no endpoint gives a transaction's position in its block without
   downloading the block. `min_timestamp`/`max_timestamp` compare by the second.
