@@ -37,8 +37,10 @@ Alchemy keys.
    node API and lists are one operator, Tronscan another; the keys change neither).
 
 ## Consequences
-- Tron traces and their verification are faster for users who add the keys; nothing changes
-  for those who do not.
+- Tron traces and their verification are faster for users who add the keys (verifying the
+  SDNY golden case, 1,170 transactions: 2,019 s without keys, 1,292 s with both, 2026-12-07;
+  all facts agreed either way); nothing changes for those who do not. The gain is mostly
+  Tronscan's: TronGrid's free key allows little more than keyless use (about 3 a second).
 - Settings now offers four keys: two needed for Ethereum (Etherscan; Alchemy to verify) and
   two optional for Tron.
 - The keys are stored like the others (`settings.json`, readable by its owner only, never
