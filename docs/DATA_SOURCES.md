@@ -144,6 +144,40 @@ Observed:
 - **Not in the history:** TRC-10 assets (ignored), staking (freeze/unfreeze), voting
   rewards and other balance changes that are not transfers between addresses.
 
+**TronGrid's terms** (supplied by the owner, 2026-12-07):
+
+- The API is meant for this use: the ban on automated scraping covers the website's
+  content, not the API.
+- Do not get around limits or overload the service: the app paces itself under the key's
+  limit (`KEYED_HOST_INTERVALS`) and slows down when refused.
+- API keys are confidential; access to them must not be resold or shared. ChainTrail never
+  ships a built-in or shared key: each user adds their own, and keys never go in fixtures,
+  tests or commits.
+- No attribution is required.
+- Data may be incomplete or inaccurate: hence "Verify facts" cross-checks it against
+  Tronscan.
+- Fees apply to paid plans only. Limits and plans may change at any time, so
+  `KEYED_HOST_INTERVALS` may need updating.
+- Governed by Singapore law; disputes are settled by SIAC arbitration.
+- No countries are excluded.
+- **Key setup:** each key has its own settings page, where its rate limit and quota may be
+  adjustable. Its User-Agent, request-API and contract-address allowlists and JWT must stay
+  off, or the app's requests are refused: the app identifies itself as
+  `chaintrail/<version>`, uses several endpoints and reads any address.
+
+**Tronscan's terms** (supplied by the owner, 2026-12-07; last revised 2018-09-21; general
+site terms that say nothing about API keys):
+
+- No ban on API or automated use, no rate rules, no attribution requirement.
+- Section 2.d excludes citizens and residents of mainland China, Taiwan, Hong Kong, the
+  United States and Singapore, sanctioned parties, and anyone under 18. Settings tells users
+  to check that they may use it, with or without a key.
+- Section 3.b: its name and logo are trademarks. Naming it as a source in plain text is
+  fine; the app does not use the logo.
+- Section 7: no accuracy warranty. It is used as a cross-check, never trusted alone.
+- It may suspend or change the service without notice.
+- Governed by California law.
+
 ### Verification sources (ADR-0015, checked 2026-11-30)
 
 The fact checker (`crates/ct-verify`) reads the chain itself, live and never through the
