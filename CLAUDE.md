@@ -67,7 +67,7 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's m
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
-CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min; Ethereum needs the keys)
+CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~55 min, ~45 of it Infura; Ethereum needs the keys)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
 CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key

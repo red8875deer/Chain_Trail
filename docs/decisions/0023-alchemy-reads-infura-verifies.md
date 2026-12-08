@@ -1,6 +1,6 @@
 # 0023: Ethereum from Alchemy; Infura verifies; Etherscan removed
 
-**Status:** Proposed (2026-12-08); Accepted once the live accuracy gate passes (build plan
+**Status:** Accepted (2026-12-08): the live accuracy gate passed (build plan
 `docs/plans/alchemy-switch.md`, Phase 6). Replaces ADR-0018 (Ethereum from Etherscan only) and
 makes ADR-0022 (living with Etherscan's terms) moot; changes ADR-0019 (Alchemy moves from
 second source to reader), ADR-0021 (where WETH wraps are read from) and the key notes of

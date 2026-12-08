@@ -1,5 +1,7 @@
 # Build plan: Ethereum from Alchemy, verified against Infura (Etherscan removed)
 
+**Done (2026-12-08):** all phases complete, the live gate passed, ADR-0023 Accepted (ROADMAP.md).
+
 Owner's decision (2026-12-08): replace Etherscan entirely. Ethereum is read from Alchemy with
 the user's free key; "Verify facts" checks it against Infura's node with the user's free key.
 Facts from 2016–2017 matter less to the owner (the trial shows they are covered anyway).

@@ -189,7 +189,7 @@ Dates are not committed; quality is.
 - [x] Etherscan terms, owner's decisions (ADR-0022): Settings and the README say a free key is personal and
       research use only (organisations need a paid plan, the user's responsibility); trace-only tool, no
       general explorer features
-- [ ] Ethereum from Alchemy, verified against Infura; Etherscan removed entirely (owner's decision
+- [x] Ethereum from Alchemy, verified against Infura; Etherscan removed entirely (owner's decision
       2026-12-08; build plan `docs/plans/alchemy-switch.md`; replaces the two items below)
   - [x] Phase 0: Infura's terms and free plan read and tested (DATA_SOURCES.md); owner's answers in the plan
   - [x] Phase 1: ADR-0023 (Proposed until the gate passes)
@@ -208,7 +208,11 @@ Dates are not committed; quality is.
         (`eth_*.json`) recaptured through `serve`, traces pinned to their earlier blocks: same leads and
         amounts; what changed is only that contract names and decoded method names are gone (ADR-0023)
         and address views now give first/last seen
-  - [ ] Phase 6: checks and the live accuracy gate; ADR-0023 Accepted
+  - [x] Phase 6: checks and the live accuracy gate; ADR-0023 Accepted (2026-12-08): workspace and UI tests,
+        clippy (workspace and desktop), browser checks; gate `golden_account_live` (Ethereum checked by
+        Infura, Tron by its second sources) passed in 44 min, `golden_live` (Bitcoin) in 9 min
+  - [x] Capped activity counts (Alchemy's bands, TronGrid's one page, Tronscan's `total`) said "at least"
+        in evidence, the verifier, the CLI and the address view; Tronscan's token count from `rangeTotal`
 - [x] Etherscan cache and case-file retention (ADR-0022 decision 3): moot, no Etherscan data is read or
       cached any more (ADR-0023); Ethereum data cached before was in memory only
 - [x] Raw Etherscan fixtures (ADR-0022 decision 4): removed from the tree with the provider (ADR-0023); they
