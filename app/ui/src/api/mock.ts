@@ -140,7 +140,9 @@ export async function mockCall<K extends keyof Commands>(
     case "account_trace": {
       // Loaded only when asked for.
       const r = req as { chain: string; hash: string; direction: string; rule?: string | null };
-      const real = REAL_TRACES[`${r.hash.trim().toLowerCase()}|${r.direction}|${r.rule ?? "pro_rata"}`];
+      const key = `${r.hash.trim().toLowerCase()}|${r.direction}|${r.rule ?? "pro_rata"}`;
+      // Only the recorded traces themselves, never an inherited property of the object.
+      const real = Object.hasOwn(REAL_TRACES, key) ? REAL_TRACES[key] : undefined;
       if (real) return withEvidence((await real()).default);
       const back = r.direction === "backward";
       const file =
