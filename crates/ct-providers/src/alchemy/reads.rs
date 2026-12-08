@@ -73,7 +73,7 @@ impl Alchemy {
                 fee: 0,
                 method,
                 transfers: Vec::new(),
-                bridge_deposits: Vec::new(),
+                bridge_deposits: Some(Vec::new()),
             });
         };
         let tx_index = hex_u64(&t["transactionIndex"])
@@ -229,7 +229,7 @@ impl Alchemy {
             fee,
             method,
             transfers,
-            bridge_deposits,
+            bridge_deposits: Some(bridge_deposits),
         })
     }
 

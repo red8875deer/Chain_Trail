@@ -15,7 +15,7 @@ use ct_core::{AccountTx, FeePayment, Transfer, TransferKind};
 use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM};
 use ct_trace::account::testing::AccountRecording;
 
-use super::facts::{Activity, FactSource, HistoryFacts, Move, Span, TxFacts};
+use super::facts::{Activity, DepositFact, FactSource, HistoryFacts, Move, Span, TxFacts};
 use crate::report::{Finding, Progress, Severity, Tally, Verification};
 
 /// What the trace's data says about one transaction.
@@ -155,6 +155,36 @@ fn describe(
     )
 }
 
+/// A deposit the trace read, in the form a source gives it.
+fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
+    let lower = |a: &ct_core::Address| a.as_str().to_ascii_lowercase();
+    DepositFact {
+        index: d.index,
+        contract: lower(&d.contract),
+        relay: d.relay.as_ref().map(lower),
+        depositor: lower(&d.depositor),
+        recipient: d.recipient.to_ascii_lowercase(),
+        token: d.token.as_ref().map(lower),
+        remote_token: d.remote_token.as_ref().map(|t| t.to_ascii_lowercase()),
+        amount: d.amount,
+    }
+}
+
+fn describe_deposit(d: &DepositFact) -> String {
+    format!(
+        "a bridge deposit (log {}, contract {}) of {}{} by {} for {}",
+        d.index,
+        d.contract,
+        d.amount,
+        d.token
+            .as_ref()
+            .map(|t| format!(" of {t}"))
+            .unwrap_or_default(),
+        d.depositor,
+        d.recipient
+    )
+}
+
 /// How one source's view compares with the claim: contradictions, and which claimed
 /// transfers it confirmed.
 fn compare(
@@ -220,6 +250,30 @@ fn compare(
                 t.fee,
                 f.fee.unwrap_or_default()
             ));
+        }
+    }
+    // The bridge deposits the trace read for the transaction (ADR-0025): exactly those the
+    // source reads from the receipt, none missing (a deposit not seen would make another
+    // look like the only one) and none extra.
+    if let (Some(t), Some(source)) = (claim.tx, &f.deposits)
+        && let Some(read) = &t.bridge_deposits
+    {
+        let ours: Vec<DepositFact> = read.iter().map(deposit_fact).collect();
+        for d in &ours {
+            if !source.contains(d) {
+                wrong.push(format!(
+                    "records {} (source: no such deposit)",
+                    describe_deposit(d)
+                ));
+            }
+        }
+        for d in source {
+            if !ours.contains(d) {
+                wrong.push(format!(
+                    "the trace's reading lacks {} that the receipt records",
+                    describe_deposit(d)
+                ));
+            }
         }
     }
     if !claim.transfers.is_empty() && !f.success {

@@ -48,6 +48,22 @@ pub struct TxFacts {
     pub fee: Option<u128>,
     pub moves: Vec<Move>,
     pub sees: Sees,
+    /// Bridge deposits the receipt records (ADR-0025), when this source reads them.
+    pub deposits: Option<Vec<DepositFact>>,
+}
+
+/// A bridge deposit as a source reads it from the receipt's events (ADR-0025). Addresses are
+/// lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DepositFact {
+    pub index: u32,
+    pub contract: String,
+    pub relay: Option<String>,
+    pub depositor: String,
+    pub recipient: String,
+    pub token: Option<String>,
+    pub remote_token: Option<String>,
+    pub amount: u128,
 }
 
 /// A range of blocks, both ends included. The times (Unix seconds) are those of the two end

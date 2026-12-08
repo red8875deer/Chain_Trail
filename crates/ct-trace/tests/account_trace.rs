@@ -1749,7 +1749,7 @@ fn into_bridge(deposits: Vec<ct_core::BridgeDeposit>) -> MemoryAccount {
         0,
         &[(eth(2), eth(3), tok(), 60_000_000)],
     );
-    t.bridge_deposits = deposits;
+    t.bridge_deposits = Some(deposits);
     MemoryAccount::new([victim_pays(), t]).with_contract(&eth(3), Some("L1ERC20Gateway"))
 }
 

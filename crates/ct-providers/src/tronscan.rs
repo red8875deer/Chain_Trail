@@ -228,7 +228,7 @@ impl Tronscan {
             fee,
             method,
             transfers,
-            bridge_deposits: Vec::new(),
+            bridge_deposits: None,
         })
     }
 }

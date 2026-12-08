@@ -41,9 +41,13 @@ pub fn match_deposit(
     let Some(target) = bridge_label(labels, bridge) else {
         return not(format!("{bridge} is not a labelled bridge"));
     };
+    let Some(deposits) = &tx.bridge_deposits else {
+        return not(
+            "the transaction was read without its deposit records (read again to see them)".into(),
+        );
+    };
     let same = |a: &Address| bridge_label(labels, a).is_some_and(|l| l.entity == target.entity);
-    let of_bridge: Vec<&BridgeDeposit> = tx
-        .bridge_deposits
+    let of_bridge: Vec<&BridgeDeposit> = deposits
         .iter()
         .filter(|d| same(&d.contract) && d.relay.as_ref().is_none_or(same))
         .collect();
@@ -53,7 +57,7 @@ pub fn match_deposit(
         .filter(|d| d.token == asset.contract && d.amount == transfer_amount && by(d, from))
         .collect();
     let Some(first) = matching.first() else {
-        return not(match (tx.bridge_deposits.len(), of_bridge.len()) {
+        return not(match (deposits.len(), of_bridge.len()) {
             (0, _) => "the transaction has no deposit record this app reads (a bridge or \
                        method it does not decode, or not a deposit)"
                 .into(),
@@ -151,7 +155,7 @@ mod tests {
             fee: 0,
             method: None,
             transfers: Vec::new(),
-            bridge_deposits: deposits,
+            bridge_deposits: Some(deposits),
         }
     }
 
@@ -267,6 +271,16 @@ mod tests {
             outcome(&t, USER, 100),
             BridgeOutcome::Recorded { identical: 1, .. }
         ));
+    }
+
+    #[test]
+    fn a_transaction_read_without_its_records_says_so() {
+        let mut t = tx(vec![deposit(GATEWAY, USER, USER, 100)]);
+        t.bridge_deposits = None;
+        let BridgeOutcome::NotRecorded { reason } = outcome(&t, USER, 100) else {
+            panic!()
+        };
+        assert!(reason.contains("read without"), "{reason}");
     }
 
     #[test]

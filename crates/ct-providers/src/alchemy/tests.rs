@@ -1066,7 +1066,7 @@ async fn bridge_deposits_from_receipts() {
     {
         let tx = al.tx(hash).await.unwrap();
         assert_eq!(
-            tx.bridge_deposits,
+            tx.bridge_deposits.unwrap(),
             vec![BridgeDeposit {
                 index,
                 protocol,
@@ -1104,7 +1104,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
         .await
         .unwrap();
     assert_eq!(
-        tx.bridge_deposits,
+        tx.bridge_deposits.unwrap(),
         vec![BridgeDeposit {
             index: 657,
             protocol: BridgeProtocol::Arbitrum,

@@ -8,4 +8,6 @@ pub mod facts;
 pub mod tron;
 
 pub use check::{verify_account_recording, verify_account_recording_stoppable};
-pub use facts::{Activity, FactSource, HistoryFacts, Listed, ListedFee, Move, Sees, Span, TxFacts};
+pub use facts::{
+    Activity, DepositFact, FactSource, HistoryFacts, Listed, ListedFee, Move, Sees, Span, TxFacts,
+};

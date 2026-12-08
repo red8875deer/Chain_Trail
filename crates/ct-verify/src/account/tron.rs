@@ -486,6 +486,7 @@ impl FactSource for TronNode {
                 internal: true,
                 token: true,
             },
+            deposits: None,
         }))
     }
 
@@ -1076,6 +1077,7 @@ impl FactSource for Tronscan {
                 internal: false,
                 token: true,
             },
+            deposits: None,
         }))
     }
 

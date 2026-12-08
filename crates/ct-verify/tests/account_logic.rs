@@ -130,6 +130,7 @@ impl FactSource for Scripted {
                 internal: false,
                 token: true,
             },
+            deposits: None,
         }))
     }
     async fn is_contract(&self, _: &str) -> Result<bool> {

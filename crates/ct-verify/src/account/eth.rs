@@ -38,6 +38,7 @@ const DEPOSIT_TOPIC: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c
 const WITHDRAWAL_TOPIC: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
 
 mod alchemy;
+mod bridges;
 mod infura;
 
 pub use infura::INFURA_API;
@@ -421,6 +422,11 @@ impl FactSource for EthRpc {
             Some(Vec::new())
         };
         let sees_internal = internal.is_some();
+        let deposits = if success {
+            bridges::deposits(r["logs"].as_array().map(Vec::as_slice).unwrap_or_default())
+        } else {
+            Vec::new()
+        };
         moves.extend(internal.into_iter().flatten());
         Ok(Some(TxFacts {
             block_height: height,
@@ -435,6 +441,7 @@ impl FactSource for EthRpc {
                 internal: sees_internal,
                 token: true,
             },
+            deposits: Some(deposits),
         }))
     }
 

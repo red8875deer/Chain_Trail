@@ -370,3 +370,114 @@ async fn a_wrong_name_is_wrong_and_unchecked_counts_are_gaps() {
         );
     }
 }
+
+/// One real deposit into each kind of canonical bridge the trace's reader decodes (the same
+/// as `ct-providers`' reader tests; ADR-0025).
+const BRIDGE_DEPOSITS: [&str; 7] = [
+    "0x1663b720bfc6f4ea87c68b69c4b6e899ebfb586a9ff91126fe69283b6359cddd",
+    "0x274dd9d7e37dd2954df57f2a3ddf7a5f124f28ab5369cdc53367afb30c252095",
+    "0x97650793dc509a9049061aaaf2fcb7133a8f12007cad2011f6f1d00bb9462fd2",
+    "0x6ee7309de9a4a500abaf63fde963c23362ab6bc8f419776e4c0f4d3d48e78ec1",
+    "0x251b89116ae0b27d984118dd9d5b5510db8cb7ade80c9bf8576e95d57b008cb4",
+    "0x6774b5269eea0e011770f766d5289e5c4945ab971db3f5c85611f6fced57eb91",
+    "0x0592ad1f875171d05b69bff9aa253f59048df4646da59dd508aadf9b5bd6166b",
+];
+
+fn about_deposits(v: &Verification) -> Vec<&ct_verify::Finding> {
+    v.findings
+        .iter()
+        .filter(|f| f.detail.contains("bridge deposit"))
+        .collect()
+}
+
+#[tokio::test]
+async fn bridge_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges", &BRIDGE_DEPOSITS, &[]).await;
+    let inf = infura("inf_bridges");
+    for h in BRIDGE_DEPOSITS {
+        // Each read by both, each by its own code: one deposit, the same.
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!((ours.len(), theirs.len()), (1, 1), "{h}");
+        let (a, b) = (&ours[0], &theirs[0]);
+        assert_eq!(
+            (
+                a.index,
+                a.contract.as_str(),
+                a.relay.as_ref().map(|r| r.as_str()),
+                a.depositor.as_str(),
+                a.recipient.as_str(),
+                a.token.as_ref().map(|t| t.as_str()),
+                a.remote_token.as_deref(),
+                a.amount
+            ),
+            (
+                b.index,
+                b.contract.as_str(),
+                b.relay.as_deref(),
+                b.depositor.as_str(),
+                b.recipient.as_str(),
+                b.token.as_deref(),
+                b.remote_token.as_deref(),
+                b.amount
+            ),
+            "{h}"
+        );
+    }
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+}
+
+#[tokio::test]
+async fn a_bridge_deposit_changed_missing_or_added_is_wrong() {
+    let base = read_by_alchemy("al_read_bridges", &BRIDGE_DEPOSITS, &[]).await;
+    let inf = infura("inf_bridges");
+    let h = BRIDGE_DEPOSITS[3];
+    let deposits = |rec: &mut AccountRecording| {
+        rec.txs
+            .get_mut(h)
+            .unwrap()
+            .bridge_deposits
+            .as_mut()
+            .unwrap()
+            .clone()
+    };
+    let check = |rec: AccountRecording, want: &'static str| {
+        let inf = &inf;
+        async move {
+            let v = verify(&rec, inf).await;
+            let f = about_deposits(&v);
+            assert!(
+                !f.is_empty()
+                    && f.iter()
+                        .all(|f| f.severity == Severity::Mismatch && f.subject == h),
+                "{:#?}",
+                v.findings
+            );
+            assert!(f.iter().any(|f| f.detail.contains(want)), "{f:#?}");
+        }
+    };
+    // Another recipient.
+    let mut rec = base.clone();
+    let mut d = deposits(&mut rec);
+    d[0].recipient = EOA.into();
+    rec.txs.get_mut(h).unwrap().bridge_deposits = Some(d);
+    check(rec, "no such deposit").await;
+    // None read: the receipt's deposit is missing.
+    let mut rec = base.clone();
+    rec.txs.get_mut(h).unwrap().bridge_deposits = Some(Vec::new());
+    check(rec, "lacks").await;
+    // One more than the receipt records.
+    let mut rec = base.clone();
+    let mut d = deposits(&mut rec);
+    let mut extra = d[0].clone();
+    extra.index += 1;
+    d.push(extra);
+    rec.txs.get_mut(h).unwrap().bridge_deposits = Some(d);
+    check(rec, "no such deposit").await;
+    // Read before deposits were (older recordings): nothing to check, nothing wrong.
+    let mut rec = base.clone();
+    rec.txs.get_mut(h).unwrap().bridge_deposits = None;
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+}
