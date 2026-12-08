@@ -9,6 +9,9 @@
 //! A case's `[[known_source_defect]]` names transfers the trace's own source is known to lack
 //! (each documented in the case file): the history finding for that subject must name exactly
 //! those transactions, so a new wrong fact or a defect that disappears still fails the gate.
+//!
+//! Each case prints what was confirmed (tallies), its notes and its stated gaps (run with
+//! `--nocapture` to see them): a gap does not fail the gate, but it must stay visible.
 
 use std::path::PathBuf;
 
@@ -95,6 +98,7 @@ async fn account_golden_recordings_have_no_wrong_facts() {
             .map(|t| toml::from_str(&t).unwrap())
             .unwrap_or_default();
         let v = verify_account_recording(&rec, &sources, 0, &mut |_| {}).await;
+        print_summary(&path, &v);
         let known = v
             .findings
             .iter()
@@ -119,4 +123,25 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What one case's verification confirmed, noted and left as stated gaps.
+fn print_summary(path: &std::path::Path, v: &ct_verify::Verification) {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let tally = |t: &ct_verify::Tally| {
+        format!(
+            "{} checked, {} proved, {} agreed, {} wrong, {} unverified",
+            t.checked, t.proved, t.agreed, t.mismatched, t.unverified
+        )
+    };
+    println!("== {name} (sources: {})", v.sources.join(", "));
+    println!("   transactions: {}", tally(&v.transactions));
+    println!("   addresses:    {}", tally(&v.addresses));
+    println!("   histories:    {}", tally(&v.histories));
+    for f in &v.findings {
+        println!("   {:?} {}: {}", f.severity, f.subject, f.detail);
+    }
+    for g in &v.gaps {
+        println!("   gap: {g}");
+    }
 }
