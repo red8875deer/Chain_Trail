@@ -17,9 +17,10 @@ use ct_heuristics::account::{Move, contract_wallet, deposit_pattern, service_fro
 use ct_providers::{AccountProvider, ProviderError};
 
 use super::allocate::{AllocationRule, Bound, Event, allocate, apportion, lower_bounds, mul_div};
+use super::bridge;
 use super::report::{
     AccountFlow, AccountFlowRole, AccountLead, AccountSeed, AccountSmallBranch, AccountTraceConfig,
-    AccountTraceReport, AccountTraceStats, SwapVia,
+    AccountTraceReport, AccountTraceStats, BridgeExit, BridgeOutcome, SwapVia,
 };
 use crate::btc::{label_evidence, label_title, sanctioned_individual};
 use crate::labels::LabelLookup;
@@ -360,6 +361,9 @@ pub async fn trace_account(
     }
     t.run(progress).await;
     t.finish();
+    if t.config.direction == Direction::Forward {
+        t.bridge_exits().await;
+    }
     let seed_text = format!("{} → {} ({})", seed.tx_hash, seed.to, seed_asset.symbol);
     Ok(AccountTraceReport {
         chain,
@@ -721,6 +725,7 @@ impl<'a> AccountTracer<'a> {
             claim,
             path: main.path.clone(),
             mixed_in,
+            bridge_exits: Vec::new(),
         });
         let lead = self.leads.len() - 1;
         let st = self.keys.get_mut(key).expect("known");
@@ -950,6 +955,7 @@ impl<'a> AccountTracer<'a> {
                     claim: amount_claim(&mixed_in, self.config.rule),
                     path: main.path,
                     mixed_in,
+                    bridge_exits: Vec::new(),
                 });
                 let i = self.leads.len() - 1;
                 self.keys.get_mut(key).expect("known").parked_lead = Some((i, amount, equiv));
@@ -1377,6 +1383,7 @@ impl<'a> AccountTracer<'a> {
             claim,
             path: main.path.clone(),
             mixed_in,
+            bridge_exits: Vec::new(),
         });
         let i = self.leads.len() - 1;
         self.keys.get_mut(key).expect("known").rest_lead = Some(i);
@@ -1909,11 +1916,71 @@ impl<'a> AccountTracer<'a> {
             },
             path: target.path.clone(),
             mixed_in: target.mixed_at.clone(),
+            bridge_exits: Vec::new(),
         });
     }
 
     /// Sums leads that stand for the same thing (one per key already) and drops swaps' lead
     /// placeholders.
+    /// Forward: for each lead at a labelled bridge, the deposit the bridge recorded for each
+    /// transfer into it that carried traced funds (ADR-0025). Reads each deposit transaction
+    /// once (usually already read).
+    async fn bridge_exits(&mut self) {
+        for i in 0..self.leads.len() {
+            let lead = &self.leads[i];
+            let Some(bridge) = lead.address.clone() else {
+                continue;
+            };
+            if lead.kind != LeadKind::Endpoint || lead.category != Some(EntityCategory::Bridge) {
+                continue;
+            }
+            let asset = lead.asset.clone();
+            let mut into: Vec<(String, Address, u128, u128)> = Vec::new();
+            for f in &self.flows {
+                if f.to != bridge || f.asset.contract != asset.contract || f.amount == 0 {
+                    continue;
+                }
+                match into.iter_mut().find(|(h, from, total, _)| {
+                    *h == f.tx_hash && *from == f.from && *total == f.transfer_amount
+                }) {
+                    Some(e) => e.3 += f.amount,
+                    None => into.push((
+                        f.tx_hash.clone(),
+                        f.from.clone(),
+                        f.transfer_amount,
+                        f.amount,
+                    )),
+                }
+            }
+            let mut exits = Vec::new();
+            for (tx_hash, from, transfer_amount, amount) in into {
+                let outcome = match self.tx(&tx_hash).await {
+                    Ok(tx) => bridge::match_deposit(
+                        &tx,
+                        &from,
+                        &bridge,
+                        &asset,
+                        transfer_amount,
+                        self.labels,
+                    ),
+                    Err(e) => BridgeOutcome::NotRecorded {
+                        reason: format!("could not read the transaction: {e}"),
+                    },
+                };
+                exits.push(BridgeExit {
+                    tx_hash,
+                    from,
+                    bridge: bridge.clone(),
+                    asset: asset.clone(),
+                    amount,
+                    transfer_amount,
+                    outcome,
+                });
+            }
+            self.leads[i].bridge_exits = exits;
+        }
+    }
+
     fn finish(&mut self) {
         let max_hops = self.config.max_hops;
         if self.config.direction == Direction::Backward {
@@ -1963,6 +2030,7 @@ impl<'a> AccountTracer<'a> {
                     claim,
                     path: main.path.clone(),
                     mixed_in,
+                    bridge_exits: Vec::new(),
                 });
             }
         }

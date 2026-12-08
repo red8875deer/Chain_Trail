@@ -6,7 +6,7 @@
 //! lead also says how much of the seed amount it stands for (`seed_equivalent`): those add
 //! up to the seed amount with fees and small branches.
 
-use ct_core::{Address, Asset, Chain, Claim, Confidence, EntityCategory};
+use ct_core::{Address, Asset, BridgeDeposit, Chain, Claim, Confidence, EntityCategory};
 use serde::{Deserialize, Serialize};
 
 use super::allocate::AllocationRule;
@@ -151,6 +151,53 @@ pub struct AccountLead {
     /// swapped): from there on amounts are allocations under the trace's rule.
     #[serde(default)]
     pub mixed_in: Option<String>,
+    /// Forward, at a labelled bridge: each transfer into it on the way here and the deposit
+    /// the bridge recorded for it (ADR-0025). Empty elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridge_exits: Vec<BridgeExit>,
+}
+
+/// A transfer into a bridge that carried traced funds, and what the bridge recorded for it
+/// on this chain (ADR-0025).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BridgeExit {
+    pub tx_hash: String,
+    /// Who sent the transfer into the bridge.
+    pub from: Address,
+    /// The bridge address the transfer reached (the lead's address).
+    pub bridge: Address,
+    pub asset: Asset,
+    /// Traced part of the transfer (base units of `asset`).
+    #[serde(with = "units")]
+    pub amount: u128,
+    /// The whole transfer as on chain.
+    #[serde(with = "units")]
+    pub transfer_amount: u128,
+    pub outcome: BridgeOutcome,
+}
+
+/// What the deposit transaction's receipt says about a transfer into a bridge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BridgeOutcome {
+    /// Exactly one recipient: the deposit record of this transfer (a fact about what the
+    /// contract recorded). `destination` and `destination_claim` are the label of the
+    /// contract that recorded it: which chain the bridge leads to is an attribution. The
+    /// arrival on that chain is not checked here.
+    Recorded {
+        destination: String,
+        destination_claim: Claim,
+        deposit: Box<BridgeDeposit>,
+        /// Other deposit records in the transaction that match this transfer equally, to the
+        /// same recipient (identical deposits).
+        #[serde(default)]
+        identical: u32,
+    },
+    /// Several deposit records match the transfer, to different recipients: which one is
+    /// this transfer's is not known.
+    Ambiguous { recipients: Vec<String> },
+    /// No deposit record matches the transfer.
+    NotRecorded { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

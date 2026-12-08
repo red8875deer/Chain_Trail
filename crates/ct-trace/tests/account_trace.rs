@@ -1737,3 +1737,93 @@ async fn certain_amounts_hold_under_every_rule() {
         }
     }
 }
+
+/// The scammer (2) sends 60 of the 100 tokens into a labelled bridge contract (3) in tx 2
+/// and keeps 40; the bridge records the deposit in tx 2's receipt (ADR-0025).
+fn into_bridge(deposits: Vec<ct_core::BridgeDeposit>) -> MemoryAccount {
+    let mut t = atx(
+        2,
+        101,
+        0,
+        &eth(2),
+        0,
+        &[(eth(2), eth(3), tok(), 60_000_000)],
+    );
+    t.bridge_deposits = deposits;
+    MemoryAccount::new([victim_pays(), t]).with_contract(&eth(3), Some("L1ERC20Gateway"))
+}
+
+fn bridge_deposit(depositor: u16, amount: u128) -> ct_core::BridgeDeposit {
+    ct_core::BridgeDeposit {
+        index: 7,
+        protocol: ct_core::BridgeProtocol::Arbitrum,
+        contract: eth(3),
+        relay: None,
+        depositor: eth(depositor),
+        recipient: "0x00000000000000000000000000000000000000aa".into(),
+        token: Some(eth(500)),
+        remote_token: None,
+        amount,
+    }
+}
+
+#[tokio::test]
+async fn a_bridge_lead_says_where_the_bridge_recorded_the_funds_going() {
+    use ct_trace::account::BridgeOutcome;
+    let labels = MemoryLabels::new([label(
+        3,
+        "Arbitrum One (canonical bridge)",
+        EntityCategory::Bridge,
+    )]);
+    let p = into_bridge(vec![bridge_deposit(2, 60_000_000)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let lead = r
+        .leads
+        .iter()
+        .find(|l| l.address == Some(eth(3)))
+        .expect("bridge lead");
+    assert_eq!(lead.kind, LeadKind::Endpoint);
+    assert_eq!(lead.category, Some(EntityCategory::Bridge));
+    assert_eq!(lead.bridge_exits.len(), 1);
+    let x = &lead.bridge_exits[0];
+    assert_eq!(
+        (x.tx_hash.as_str(), x.amount, x.transfer_amount),
+        (hash(2).as_str(), 60_000_000, 60_000_000)
+    );
+    match &x.outcome {
+        BridgeOutcome::Recorded {
+            destination,
+            deposit,
+            identical,
+            ..
+        } => {
+            assert_eq!(destination, "Arbitrum One (canonical bridge)");
+            assert_eq!(
+                deposit.recipient,
+                "0x00000000000000000000000000000000000000aa"
+            );
+            assert_eq!(*identical, 0);
+        }
+        o => panic!("{o:?}"),
+    }
+    // Other leads carry none.
+    assert!(
+        r.leads
+            .iter()
+            .filter(|l| l.address != Some(eth(3)))
+            .all(|l| l.bridge_exits.is_empty())
+    );
+
+    // A record by someone else is not this transfer's: said, not guessed.
+    let p = into_bridge(vec![bridge_deposit(9, 60_000_000)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(matches!(
+        lead.bridge_exits[0].outcome,
+        BridgeOutcome::NotRecorded { .. }
+    ));
+
+    // Backward traces do not read deposits.
+    let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
+    assert!(r.leads.iter().all(|l| l.bridge_exits.is_empty()));
+}

@@ -9,7 +9,8 @@ use ct_core::{Address, Amount, Asset, Chain, Claim};
 use ct_providers::AccountProvider;
 use ct_trace::account::testing::AccountRecorder;
 use ct_trace::account::{
-    AccountLead, AccountSeed, AccountTraceConfig, AccountTraceReport, AllocationRule, trace_account,
+    AccountLead, AccountSeed, AccountTraceConfig, AccountTraceReport, AllocationRule, BridgeExit,
+    BridgeOutcome, trace_account,
 };
 use ct_trace::{Direction, LeadKind};
 
@@ -305,6 +306,72 @@ fn render_lead(out: &mut String, n: usize, l: &AccountLead, r: &AccountTraceRepo
                 "      amount  an allocation under the {} rule: the funds were mixed with others (or swapped) in {m}",
                 r.allocation
             )?;
+        }
+    }
+    for x in &l.bridge_exits {
+        render_bridge_exit(out, x)?;
+    }
+    Ok(())
+}
+
+/// What the bridge recorded for a transfer into it (ADR-0025).
+fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
+    let part = if x.amount < x.transfer_amount {
+        format!(
+            "{} of {} traced",
+            units(&x.asset, x.amount),
+            units(&x.asset, x.transfer_amount)
+        )
+    } else {
+        units(&x.asset, x.amount)
+    };
+    writeln!(
+        out,
+        "      bridge  {part} sent by {} in {}",
+        x.from, x.tx_hash
+    )?;
+    match &x.outcome {
+        BridgeOutcome::Recorded {
+            destination,
+            destination_claim,
+            deposit,
+            identical,
+        } => {
+            let source = match destination_claim {
+                Claim::Attribution { source, .. } => format!("label from {source}"),
+                _ => "label".into(),
+            };
+            writeln!(
+                out,
+                "              deposit recorded on Ethereum for recipient {} (on-chain fact: {} event, log {}, contract {})",
+                deposit.recipient,
+                deposit.protocol.as_str(),
+                deposit.index,
+                deposit.contract
+            )?;
+            writeln!(
+                out,
+                "              to {destination} ({source}, {} confidence); arrival there not checked",
+                destination_claim.confidence()
+            )?;
+            if let Some(t) = &deposit.remote_token {
+                writeln!(out, "              token there {t}")?;
+            }
+            if *identical > 0 {
+                writeln!(
+                    out,
+                    "              {identical} identical deposit(s) to the same recipient in the transaction"
+                )?;
+            }
+        }
+        BridgeOutcome::Ambiguous { recipients } => writeln!(
+            out,
+            "              not known which deposit: {} records match it, to {}",
+            recipients.len(),
+            recipients.join(", ")
+        )?,
+        BridgeOutcome::NotRecorded { reason } => {
+            writeln!(out, "              no deposit record read: {reason}")?
         }
     }
     Ok(())
