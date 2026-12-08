@@ -4,8 +4,9 @@
 // Ethereum and Tron: real recordings (fixtures/eth_*.json, tron_*.json; the court cases of
 // docs/TRACING.md §7) answer requests for their own transaction or address; everything else
 // gets the *synthetic* answers (fixtures/synthetic-*.json: the real service and trace engine
-// on made-up chain data, crates/ct-service/examples/synthetic_ui_fixtures.rs), which cover
-// swaps, Poison and backward cases the recordings do not.
+// on made-up chain data, crates/ct-service/examples/synthetic_ui_fixtures.rs). Real swaps
+// and the Poison rule: WETH received by 0x6462…30f9 and unwrapped into ether
+// (fixtures/eth_*weth*.json, pro-rata and Poison, ADR-0021).
 
 import type { Commands, Verification } from "./types";
 import status from "../../fixtures/status.json";
@@ -26,18 +27,24 @@ import ethAddressPage2 from "../../fixtures/synthetic-eth_address_page2.json";
 import tronAddress from "../../fixtures/synthetic-tron_address.json";
 import ethTxExchange10 from "../../fixtures/eth_tx_exchange10.json";
 import ethAddressDp171 from "../../fixtures/eth_address_dp171.json";
+import ethTxWeth from "../../fixtures/eth_tx_weth.json";
+import ethAddressWeth from "../../fixtures/eth_address_weth.json";
 import tronTxHamas from "../../fixtures/tron_tx_hamas.json";
 import tronAddressTp36 from "../../fixtures/tron_address_tp36.json";
 import tronTxSdny from "../../fixtures/tron_tx_sdny.json";
 
-/** Real account traces, by seed transaction and direction (loaded only when asked for). */
+/** Real account traces, by seed transaction, direction and rule (loaded only when asked for). */
 const REAL_TRACES: Record<string, () => Promise<{ default: unknown }>> = {
-  "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b|forward": () =>
+  "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b|forward|pro_rata": () =>
     import("../../fixtures/eth_trace_exchange10.json"),
-  "06c0bbde913f3e24d5ccdf4698c5ed04d6c2949c62badf0eae45523e7c820e23|forward": () =>
+  "06c0bbde913f3e24d5ccdf4698c5ed04d6c2949c62badf0eae45523e7c820e23|forward|pro_rata": () =>
     import("../../fixtures/tron_trace_hamas.json"),
-  "80505904047bb62bcb555ae37dcf70c897661346d36a75c25e1abadcad2d0ec6|backward": () =>
+  "80505904047bb62bcb555ae37dcf70c897661346d36a75c25e1abadcad2d0ec6|backward|pro_rata": () =>
     import("../../fixtures/tron_trace_sdny.json"),
+  "0xd767154f10f230c65ed4e4d1816322867a182215ac2d24bc19be1a5a3ff052e3|forward|pro_rata": () =>
+    import("../../fixtures/eth_trace_weth.json"),
+  "0xd767154f10f230c65ed4e4d1816322867a182215ac2d24bc19be1a5a3ff052e3|forward|poison": () =>
+    import("../../fixtures/eth_trace_weth_poison.json"),
 };
 
 /** Real Tron transactions (ids look like Bitcoin ones: these are answered as Tron). */
@@ -56,17 +63,17 @@ function withEvidence(view: unknown): unknown {
 }
 
 /** Demo mode keeps a key only in memory, and never sends it anywhere. */
-let mockKey: string | null = null;
 let mockAlchemyKey: string | null = null;
+let mockInfuraKey: string | null = null;
 let mockTronGridKey: string | null = null;
 let mockTronscanKey: string | null = null;
 
 function mockSettings() {
   return {
-    etherscan_key_set: mockKey !== null,
-    etherscan_key_end: mockKey?.slice(-4) ?? null,
     alchemy_key_set: mockAlchemyKey !== null,
     alchemy_key_end: mockAlchemyKey?.slice(-4) ?? null,
+    infura_key_set: mockInfuraKey !== null,
+    infura_key_end: mockInfuraKey?.slice(-4) ?? null,
     trongrid_key_set: mockTronGridKey !== null,
     trongrid_key_end: mockTronGridKey?.slice(-4) ?? null,
     tronscan_key_set: mockTronscanKey !== null,
@@ -119,11 +126,13 @@ export async function mockCall<K extends keyof Commands>(
       if (r.chain === "tron") return REAL_TRON_TXS.get(r.hash.trim().toLowerCase()) ?? tronTxPayment;
       const h = r.hash.toLowerCase();
       if (h === ethTxExchange10.hash) return ethTxExchange10;
+      if (h === ethTxWeth.hash) return ethTxWeth;
       return h === ethTxSwap.hash ? ethTxSwap : h === ethTxFailed.hash ? ethTxFailed : ethTxPayment;
     }
     case "account_address": {
       const r = req as { chain: string; address: string; cursor?: string | null };
       if (r.address.toLowerCase() === ethAddressDp171.address) return ethAddressDp171;
+      if (r.address.toLowerCase() === ethAddressWeth.address) return ethAddressWeth;
       if (r.address === tronAddressTp36.address) return tronAddressTp36;
       if (r.chain === "tron") return tronAddress;
       return r.cursor ? ethAddressPage2 : ethAddress;
@@ -131,8 +140,10 @@ export async function mockCall<K extends keyof Commands>(
     case "account_trace": {
       // Loaded only when asked for.
       const r = req as { chain: string; hash: string; direction: string; rule?: string | null };
-      const real = REAL_TRACES[`${r.hash.trim().toLowerCase()}|${r.direction}`];
-      if (real && (r.rule ?? "pro_rata") === "pro_rata") return withEvidence((await real()).default);
+      const key = `${r.hash.trim().toLowerCase()}|${r.direction}|${r.rule ?? "pro_rata"}`;
+      // Only the recorded traces themselves, never an inherited property of the object.
+      const real = Object.hasOwn(REAL_TRACES, key) ? REAL_TRACES[key] : undefined;
+      if (real) return withEvidence((await real()).default);
       const back = r.direction === "backward";
       const file =
         r.chain === "tron"
@@ -168,14 +179,17 @@ export async function mockCall<K extends keyof Commands>(
       return mockVerification(req as { evidence?: string | null; case?: string | null });
     case "settings_get":
       return mockSettings();
-    case "settings_set_etherscan_key": {
+    case "settings_set_infura_key": {
       const key = String((req as { key: string }).key).trim();
-      if (key && !/^[0-9A-Za-z]{34}$/.test(key))
-        throw { kind: "invalid_input", message: "That does not look like an Etherscan API key (34 letters and digits)." };
-      mockKey = key || null;
+      if (key && !/^[0-9A-Fa-f]{32}$/.test(key))
+        throw {
+          kind: "invalid_input",
+          message: "That does not look like an Infura API key (32 letters a-f and digits).",
+        };
+      mockInfuraKey = key || null;
       return {
         ...mockSettings(),
-        ...(mockKey ? { etherscan_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
+        ...(mockInfuraKey ? { infura_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
       };
     }
     case "settings_set_alchemy_key": {

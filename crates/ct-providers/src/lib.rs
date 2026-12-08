@@ -5,23 +5,26 @@
 //! every adapter takes a base URL so a self-hosted node can be used instead.
 
 pub mod account;
+pub mod alchemy;
 pub mod bitcoin;
 pub mod error;
 pub mod esplora;
-pub mod etherscan;
+pub mod evm;
 #[cfg(test)]
 mod fixtures;
 pub mod http;
+pub mod sourcify;
 pub mod trongrid;
 pub mod tronscan;
 mod window;
 
-pub use account::{AccountProvider, FallbackAccount};
+pub use account::{AccountProvider, FallbackAccount, KeySource};
+pub use alchemy::{ALCHEMY_HOST, ALCHEMY_URL, Alchemy, KEY_REQUIRED};
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
-pub use etherscan::{Etherscan, KEY_REQUIRED, KeySource};
 pub use http::{HostKeys, HttpClient, HttpConfig, Transport};
+pub use sourcify::{SIGNATURES_HOST, SOURCIFY_HOST, Sourcify};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
 
@@ -36,13 +39,21 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
         "apilist.tronscanapi.com",
         std::time::Duration::from_millis(1000),
     ),
-    // A free Etherscan key allows 3 calls a second ("Max calls per sec rate limit reached
-    // (3/sec)", measured 2026-12-05; its documents say 5): a little under that.
-    ("api.etherscan.io", std::time::Duration::from_millis(400)),
-    // Alchemy's free plan: 300 compute units a second; a Transfers API call costs 120.
+    // Infura's free plan (the Ethereum verifier, ADR-0023): 500 credits a second; a log
+    // search costs 255, a node call 80. About two requests a second stays under it.
+    ("mainnet.infura.io", std::time::Duration::from_millis(520)),
+    // Sourcify (contract and method names, ADR-0024): no published limit; a few requests a
+    // second at most.
+    ("sourcify.dev", std::time::Duration::from_millis(250)),
+    (
+        "api.4byte.sourcify.dev",
+        std::time::Duration::from_millis(250),
+    ),
+    // Alchemy's free plan: 300 compute units a second. The reader paces itself by compute
+    // units (a Transfers API call costs 120, a node call 20); this only spaces requests.
     (
         "eth-mainnet.g.alchemy.com",
-        std::time::Duration::from_millis(400),
+        std::time::Duration::from_millis(50),
     ),
 ];
 
@@ -114,10 +125,10 @@ pub fn http_client_with_keys(keys: HostKeys) -> Result<HttpClient> {
     })
 }
 
-/// Ethereum from Etherscan with the key `key` gives (ADR-0018): without one, every call
-/// fails with [`ProviderError::KeyRequired`]. The key is read for every request.
-pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Etherscan {
-    Etherscan::mainnet(key, http)
+/// Ethereum from Alchemy with the key `key` gives (ADR-0023): without one, every call fails
+/// with [`ProviderError::KeyRequired`]. The key is read for every request.
+pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Alchemy {
+    Alchemy::mainnet(key, http.clone()).with_names(std::sync::Arc::new(Sourcify::new(http)))
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
@@ -160,18 +171,18 @@ mod tests {
     fn default_providers() {
         let eth = ethereum_provider(default_http_client().unwrap(), std::sync::Arc::new(|| None));
         assert_eq!(eth.chain(), ct_core::Chain::Ethereum);
-        assert_eq!(eth.name(), "api.etherscan.io");
+        assert_eq!(eth.name(), "eth-mainnet.g.alchemy.com");
         let tron = default_tron_provider().unwrap();
         assert_eq!(tron.chain(), ct_core::Chain::Tron);
         assert_eq!(tron.name(), "api.trongrid.io");
         let config = public_http_config();
         assert_eq!(
-            config.host_intervals["api.etherscan.io"],
-            std::time::Duration::from_millis(400)
+            config.host_intervals["eth-mainnet.g.alchemy.com"],
+            std::time::Duration::from_millis(50)
         );
         assert_eq!(
-            config.host_intervals["eth-mainnet.g.alchemy.com"],
-            std::time::Duration::from_millis(400)
+            config.host_intervals["mainnet.infura.io"],
+            std::time::Duration::from_millis(520)
         );
         assert!(config.user_agent.starts_with("chaintrail/"));
         assert_eq!(

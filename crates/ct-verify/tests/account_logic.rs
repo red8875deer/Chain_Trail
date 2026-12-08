@@ -53,7 +53,6 @@ fn moved(t: &Transfer) -> Move {
         to: t.to.to_string(),
         token: t.asset.contract.as_ref().map(|c| c.to_string()),
         amount: t.amount.raw,
-        optional: false,
     }
 }
 
@@ -78,8 +77,12 @@ fn recording(tip: Option<u64>, tx_count: u64) -> AccountRecording {
             address: addr(A),
             is_contract: false,
             contract_name: None,
+            contract_name_source: None,
+            code_hash: None,
             tx_count,
             token_transfer_count: 2,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,
@@ -325,7 +328,7 @@ async fn a_history_is_never_checked_against_the_source_it_was_read_from() {
         v.gaps
     );
     // Read elsewhere: checked.
-    rec.history_source = Some("api.etherscan.io".into());
+    rec.history_source = Some("eth-mainnet.g.alchemy.com".into());
     assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
     rec.history_source = None;
     assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
@@ -415,6 +418,6 @@ async fn transactions_and_address_facts_are_never_checked_against_the_source_the
     // Histories come from elsewhere here: still checked against it.
     assert_eq!(v.histories.agreed, 1);
     // Read elsewhere: checked.
-    rec.tx_source = Some("api.etherscan.io".into());
+    rec.tx_source = Some("eth-mainnet.g.alchemy.com".into());
     assert!(verify(&rec, &s).await.passed());
 }

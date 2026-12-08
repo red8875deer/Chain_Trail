@@ -23,16 +23,22 @@ next session can continue without re-deriving context.
 ## Layout
 - `crates/ct-core` – domain types, no I/O
 - `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum from
-  Etherscan only, the user's free key required (`etherscan.rs` lists, `etherscan/reads.rs` transactions,
-  address facts, balances; ADR-0017/0018); without a key Ethereum fails with `KeyRequired`
+  Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
+  `alchemy/reads.rs` transactions, address facts, balances; contract and method names from Sourcify,
+  `sourcify.rs`, ADR-0024; `alchemy/weth.rs` WETH wraps from ether
+  moves + receipts, ADR-0021; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
+  allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
 - `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
-  (`account/`; Ethereum's second source is Alchemy with the user's free key, `account/eth.rs` +
-  `eth/alchemy.rs`, ADR-0019; Blockscout is removed); own request/parsing code, never the cache; tests on
-  saved real responses (`tests/fixtures`)
+  (`account/`; Ethereum's second source is Infura with the user's free key, `account/eth.rs` +
+  `eth/infura.rs`, ADR-0023: transactions from its own node, internal transfers and native histories by
+  balance/nonce arithmetic in `check.rs`, token histories by `eth_getLogs` or token balance; activity
+  bands by Infura's nonce, Sourcify names by its own request + Infura's code hash, ADR-0024; Alchemy,
+  `eth/alchemy.rs`, checks traces read before ADR-0023); own request/parsing code, never the cache; tests
+  on saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`
 - `data/labels` – built-in label packs + `SOURCES.md` (generated)
@@ -42,7 +48,7 @@ next session can continue without re-deriving context.
   their shared address checks (EIP-55, Base58Check)
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract; `cases.rs` keeps
   case files (ADR-0013) in `<app data>/cases`; `evidence.rs` keeps what each trace read and `verify.rs`
-  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Etherscan and Alchemy keys and the optional TronGrid
+  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Alchemy and Infura keys and the optional TronGrid
   and Tronscan keys (ADR-0020; sent in a header by the shared HTTP client, `ct_providers::HostKeys`)
   (`<app data>/settings.json`, never sent to the UI, logs or exports)
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
@@ -63,15 +69,14 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's m
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
-CT_ALCHEMY_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min; Ethereum needs the key)
+CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~55 min, ~45 of it Infura; Ethereum needs the keys)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
-CT_ETHERSCAN_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key
+CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key
 CT_TRONGRID_KEY=… CT_TRONSCAN_KEY=… cargo run -p ct-cli -- tron …   # optional Tron keys: faster (ADR-0020)
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
-cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: CT_ALCHEMY_KEY=… for Alchemy, else public node ~1 week)
-CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test etherscan_verify -- --ignored   # Etherscan live, with a real key
-CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… CT_ETHERSCAN_KEY=… cargo test -p ct-verify --test alchemy_verify -- --test-threads=1   # record Alchemy fixtures (filed without keys)
+cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: CT_INFURA_KEY=… for Infura, else public node ~1 week)
+CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify --test <infura_verify|alchemy_verify> -- --test-threads=1   # record Ethereum verifier fixtures (filed without keys)
 # record an account golden case: … trace … --no-labels --record crates/ct-trace/tests/golden/account/<case>.json
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml
@@ -81,6 +86,7 @@ cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | la
 #   --eth-rpc URL where publicnode is not reachable, and --only ID,ID to check just new packs)
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
+CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… cargo test -p ct-providers alchemy   # record the reader's fixtures (filed without keys)
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
 (cd app/ui && npm run e2e)            # graph, case-file and PDF browser checks on recorded traces (after build)
 #   CT_E2E_PDF_DIR=<folder> keeps the PDFs the checks make; read them with pdftotext / pdftoppm

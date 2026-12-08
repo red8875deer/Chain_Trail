@@ -720,7 +720,8 @@ impl TronGrid {
         Ok(out)
     }
 
-    async fn counts(&self, address: &Address, list: List) -> Result<u64> {
+    /// Rows of one newest page, and whether the page was full (so the count is a lower bound).
+    async fn counts(&self, address: &Address, list: List) -> Result<(u64, bool)> {
         let q = ListQuery {
             address,
             list,
@@ -730,7 +731,7 @@ impl TronGrid {
         let (rows, _) = self
             .list_page::<serde_json::Value>(&q, (None, None), self.limit, None)
             .await?;
-        Ok(rows.len() as u64)
+        Ok((rows.len() as u64, rows.len() >= self.limit))
     }
 }
 
@@ -1097,8 +1098,12 @@ impl AccountProvider for TronGrid {
             address: address.clone(),
             is_contract: false,
             contract_name: None,
+            contract_name_source: None,
+            code_hash: None,
             tx_count: 0,
             token_transfer_count: 0,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,
@@ -1117,8 +1122,11 @@ impl AccountProvider for TronGrid {
                 .await?;
             summary.contract_name = c.name.filter(|n| !n.trim().is_empty());
         }
-        summary.tx_count = self.counts(address, List::Txs).await?;
-        summary.token_transfer_count = self.counts(address, List::Trc20).await?;
+        (summary.tx_count, summary.tx_count_at_least) = self.counts(address, List::Txs).await?;
+        (
+            summary.token_transfer_count,
+            summary.token_transfer_count_at_least,
+        ) = self.counts(address, List::Trc20).await?;
         Ok(summary)
     }
 

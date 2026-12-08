@@ -22,6 +22,10 @@ Supersede a decision with a new record instead of editing the old one.
 | [0015](0015-accuracy-standard.md) | Accuracy standard: facts verified independently, inferences measured, releases gated | Accepted |
 | [0016](0016-verification-in-the-app.md) | Verifying a trace's facts from the app; evidence kept with saved traces; Etherscan key in Settings | Accepted |
 | [0017](0017-etherscan-histories.md) | Ethereum histories from Etherscan when a key is saved (Blockscout lacks some logs, has wrong fees) | Partly replaced by 0018 |
-| [0018](0018-etherscan-only-ethereum.md) | Ethereum from Etherscan only, with the user's free key; Blockscout only as Verify facts' second index | Accepted; decision 4 replaced by 0019 |
+| [0018](0018-etherscan-only-ethereum.md) | Ethereum from Etherscan only, with the user's free key; Blockscout only as Verify facts' second index | Accepted; decision 4 replaced by 0019; replaced by 0023 |
 | [0019](0019-alchemy-second-source.md) | Alchemy (the user's free key) replaces Blockscout as Ethereum's second source; Blockscout removed | Accepted |
 | [0020](0020-optional-tron-keys.md) | Optional TronGrid and Tronscan keys (a header, sent only to their hosts) for faster Tron | Accepted |
+| [0021](0021-weth-wraps-as-moves.md) | WETH wrapping and unwrapping read as moves to and from the WETH contract (histories from its event logs) | Accepted |
+| [0022](0022-etherscan-terms.md) | Living with Etherscan's API terms: attribution everywhere; free-plan use, cache retention and public fixtures to decide | Accepted in part; moot once 0023 is accepted |
+| [0023](0023-alchemy-reads-infura-verifies.md) | Ethereum read from Alchemy, verified against Infura (both the user's free keys); Etherscan removed | Accepted |
+| [0024](0024-sourcify-names-infura-counts.md) | Contract and method names from Sourcify (verified source; signature database as an inference); Safe wallets by code hash; activity counts checked by Infura's nonce | Accepted |

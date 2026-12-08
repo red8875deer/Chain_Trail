@@ -253,7 +253,7 @@ async fn first_pages_are_kept_apart_by_the_source_that_starts_histories() {
     c.history(&a, None, None).await.unwrap();
     assert_eq!(count(&c.inner.calls.history), 1);
     // A key is saved: histories now start at another source, whose pages are not cached.
-    *c.inner.starts.lock().unwrap() = "api.etherscan.io".into();
+    *c.inner.starts.lock().unwrap() = "eth-mainnet.g.alchemy.com".into();
     c.history(&a, None, None).await.unwrap();
     assert_eq!(count(&c.inner.calls.history), 2);
     // Removed again: the first source's page is still kept.
@@ -320,8 +320,12 @@ async fn account_and_recent_expire() {
         address: addr(ADDR),
         is_contract: false,
         contract_name: None,
+        contract_name_source: None,
+        code_hash: None,
         tx_count: 3,
         token_transfer_count: 1,
+        tx_count_at_least: false,
+        token_transfer_count_at_least: false,
         balance: 7,
         first_seen: None,
         last_seen: None,
@@ -403,7 +407,7 @@ fn safe_depths() {
 }
 
 /// Transactions and address facts belong to the source that read them: once another source
-/// answers the chain (Ethereum moved from Blockscout to Etherscan), they are read again.
+/// answers the chain (Ethereum moved from Blockscout to Alchemy), they are read again.
 #[tokio::test]
 async fn cached_facts_are_kept_apart_by_source() {
     let mut fake = Fake {
@@ -411,8 +415,12 @@ async fn cached_facts_are_kept_apart_by_source() {
             address: addr(ADDR),
             is_contract: false,
             contract_name: None,
+            contract_name_source: None,
+            code_hash: None,
             tx_count: 3,
             token_transfer_count: 1,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 7,
             first_seen: None,
             last_seen: None,
@@ -431,7 +439,7 @@ async fn cached_facts_are_kept_apart_by_source() {
         c.recent(&a, None).await.unwrap();
     }
     assert_eq!(count(&c.inner.calls.tx), 1);
-    *c.inner.starts.lock().unwrap() = "api.etherscan.io".into();
+    *c.inner.starts.lock().unwrap() = "eth-mainnet.g.alchemy.com".into();
     c.tx(&hash(1)).await.unwrap();
     c.account(&a).await.unwrap();
     c.recent(&a, None).await.unwrap();

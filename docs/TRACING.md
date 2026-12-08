@@ -235,7 +235,10 @@ high-confidence link.
 
 The busy-address counts are the address's whole history to date (the free API gives no
 counts as of a date); the evidence says so. An address that became busy only after the
-traced transfer can therefore be over-reported: check the dates for older cases.
+traced transfer can therefore be over-reported: check the dates for older cases. Some sources
+count only so far (Alchemy in bands: exact below 1,000, then "at least 1,000" or "at least
+10,000"; TronGrid one page of rows); such a count is a lower bound and the evidence and address
+view say "at least".
 
 **Dormancy rule:** before a consolidation is treated as a service, the five largest inputs
 are checked. If most had been unspent for more than 90 days, it is an owner consolidating
@@ -310,8 +313,10 @@ How account traces work is decided in ADR-0012; in short (implemented in
 - **Endpoints.** Labels that stop (§2); contracts (funds sent to a contract are pooled:
   "Sent to a contract", named from labels or the verified contract name), except
   smart-contract wallets, which hold their owners' funds like a plain address and are
-  followed through (Safe multisigs, by their verified name `GnosisSafeProxy` or
-  `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
+  followed through (Safe multisigs: on Ethereum by the hash of their code, identical for
+  every proxy a Safe factory creates, `SAFE_PROXY_CODE_HASHES`, ADR-0024; a name alone
+  from verified source is not enough, a v1.1.1 proxy's source calls it `Proxy`; on Tron by the
+  explorer's contract name `GnosisSafeProxy` or `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
   (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
   history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
   and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
@@ -373,7 +378,9 @@ graph shows the swap through the contract; the edge names it from labels or the 
 contract name; both sides of the swap carry the contract (`swap` on flows and graph
 edges). Backward, funds that came out of a swap are traced back through what the
 recipient gave in the same transaction. Swaps that pay a different address (swap and send)
-end at the contract.
+end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH
+contract: its `Deposit` and `Withdrawal` events are read as WETH from and to the contract
+(ADR-0021), never as a mint or a burn.
 
 ## 5. Allocation in mixed wallets
 

@@ -101,10 +101,23 @@ pub struct AccountSummary {
     /// Name in the contract's verified source code, when the source has it. A fact about
     /// the code, not an attribution of who runs it.
     pub contract_name: Option<String>,
+    /// Where `contract_name` came from (`sourcify.dev`, ADR-0024); `None` in recordings made
+    /// before, whose names came with the data source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_name_source: Option<String>,
+    /// Keccak-256 of the contract's code (`0x` + 64 hex digits), when the source reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_hash: Option<String>,
     /// Transactions sent by or to the address (native and contract calls), all time.
     pub tx_count: u64,
     /// Token transfers in or out, all time.
     pub token_transfer_count: u64,
+    /// `tx_count` is a lower bound: the source counted only this far (busy-wallet bands).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tx_count_at_least: bool,
+    /// `token_transfer_count` is a lower bound, as for `tx_count_at_least`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub token_transfer_count_at_least: bool,
     /// Current native balance in base units.
     pub balance: u128,
     /// First and latest activity (Unix seconds), when the source says.
@@ -153,4 +166,113 @@ pub struct HistoryPage {
     pub fees: Vec<FeePayment>,
     /// Opaque cursor for the next page; `None` when this is the last page.
     pub next: Option<String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The function a transaction called, decoded from its 4-byte selector (ADR-0024).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MethodName {
+    /// The selector (`0x` + 8 hex digits).
+    pub selector: String,
+    /// Full signature, e.g. `transfer(address,uint256)`.
+    pub signature: String,
+    pub basis: MethodBasis,
+}
+
+impl MethodName {
+    /// How the name is shown in text: a fact as the name; an inference as "probably …"
+    /// with its basis.
+    pub fn describe(&self) -> String {
+        match &self.basis {
+            MethodBasis::VerifiedAbi => format!(
+                "{} ({}; in the called contract's verified source)",
+                self.name(),
+                self.signature
+            ),
+            MethodBasis::ProxyImplementation { implementation } => format!(
+                "probably {} ({}; in the verified source of the proxy's current implementation {implementation}, which may not be the one it had then)",
+                self.name(),
+                self.signature
+            ),
+            MethodBasis::SignatureDatabase { others } => format!(
+                "probably {} ({}; a signature database's name for {}{})",
+                self.name(),
+                self.signature,
+                self.selector,
+                match others {
+                    0 => String::new(),
+                    1 => "; 1 other name shares it".to_string(),
+                    n => format!("; {n} other names share it"),
+                }
+            ),
+        }
+    }
+
+    /// The function's name without its parameters.
+    pub fn name(&self) -> &str {
+        self.signature
+            .split_once('(')
+            .map_or(self.signature.as_str(), |(n, _)| n)
+    }
+}
+
+/// Why a method name is believed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum MethodBasis {
+    /// The called contract's verified ABI has this selector: a fact about its code.
+    VerifiedAbi,
+    /// The verified ABI of the proxy's current implementation has it (the implementation at
+    /// the time of the transaction may have been another): an inference.
+    ProxyImplementation { implementation: String },
+    /// A signature database knows this name for the selector (`others`: how many other names
+    /// share it): an inference.
+    SignatureDatabase { others: u32 },
+}
+
+impl MethodBasis {
+    /// The name is a fact about the called code, not an inference.
+    pub fn is_fact(&self) -> bool {
+        matches!(self, MethodBasis::VerifiedAbi)
+    }
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::*;
+
+    fn m(basis: MethodBasis) -> MethodName {
+        MethodName {
+            selector: "0xa9059cbb".into(),
+            signature: "transfer(address,uint256)".into(),
+            basis,
+        }
+    }
+
+    #[test]
+    fn method_names_say_what_they_rest_on() {
+        let fact = m(MethodBasis::VerifiedAbi);
+        assert_eq!(fact.name(), "transfer");
+        assert!(fact.basis.is_fact());
+        assert!(
+            fact.describe()
+                .starts_with("transfer (transfer(address,uint256)")
+        );
+        let proxy = m(MethodBasis::ProxyImplementation {
+            implementation: "0x43506849d7c04f9138d1a2050bbf3a0c054402dd".into(),
+        });
+        assert!(proxy.describe().starts_with("probably transfer"));
+        assert!(!proxy.basis.is_fact());
+        let db = m(MethodBasis::SignatureDatabase { others: 2 });
+        assert!(
+            db.describe().contains("2 other names share it"),
+            "{}",
+            db.describe()
+        );
+        let json = serde_json::to_string(&db.basis).unwrap();
+        assert_eq!(json, r#"{"kind":"signature_database","others":2}"#);
+    }
 }

@@ -1,6 +1,7 @@
 # 0019: Alchemy replaces Blockscout as Ethereum's second source
 
-**Status:** Accepted (2026-12-07). Replaces decision 4 of ADR-0018.
+**Status:** Accepted (2026-12-07). Replaces decision 4 of ADR-0018. Changed by ADR-0023
+(2026-12-08): Alchemy becomes the reader and Infura the second source.
 
 ## Context
 ADR-0018 kept eth.blockscout.com as the second index "Verify facts" checks Etherscan-read

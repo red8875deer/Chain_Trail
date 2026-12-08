@@ -434,8 +434,8 @@ async fn api(
             Err(e) => Err(e),
         },
         "settings_get" => json(s.settings_get()),
-        "settings_set_etherscan_key" => match parse(&body) {
-            Ok(r) => s.settings_set_etherscan_key(r).await.and_then(json),
+        "settings_set_infura_key" => match parse(&body) {
+            Ok(r) => s.settings_set_infura_key(r).await.and_then(json),
             Err(e) => Err(e),
         },
         "settings_set_alchemy_key" => match parse(&body) {

@@ -14,41 +14,29 @@ error and never cached.
 | Chain | Primary | Fallback | Key needed | Notes |
 |---|---|---|---|---|
 | Bitcoin | mempool.space (Esplora API) | blockstream.info (Esplora API) | No | Address stats, address txs (25/page), tx detail with prevouts, **outspends** (needed for forward tracing), historical BTC price in USD/CAD |
-| Ethereum | **api.etherscan.io** (API V2, the user's free key; ADR-0018) | — (no fallback: without a key Ethereum stops and says so) | **Yes**: a free Etherscan key, saved in Settings | Native, internal and ERC-20 transfers, transactions (the node's receipts through Etherscan's proxy), address details, token balances. "Verify facts" checks it against Alchemy, with a second free key (ADR-0019, below) |
+| Ethereum | **eth-mainnet.g.alchemy.com** (the user's free key; ADR-0023) | — (no fallback: without a key Ethereum stops and says so) | **Yes**: a free Alchemy key, saved in Settings | Native, internal and ERC-20 transfers, transactions (node receipts), address details, token balances. "Verify facts" checks it against Infura, with a second free key (below) |
 | Tron | api.trongrid.io | apilist.tronscanapi.com (account, tx, tip only) | No (optional free TronGrid and Tronscan keys in Settings; ADR-0020) | TRX transfers with internal transfers and fees, TRC-20 transfers, transaction info with event logs |
 
-### Ethereum: api.etherscan.io (ADR-0018, checked 2026-12-05)
+### Ethereum: api.etherscan.io (removed, ADR-0023)
 
-Code: `ct_providers::Etherscan` (`crates/ct-providers/src/etherscan.rs`, `etherscan/reads.rs`),
-fixtures in `crates/ct-providers/tests/fixtures/etherscan` (saved without the key). Every
-call needs the user's free key (`chainid=1&…&apikey=`; the key goes only in the URL and is
-removed from every error).
+Ethereum was read from Etherscan with the user's key from 2026-12-05 (ADR-0017, ADR-0018) to
+2026-12-08. Its terms (personal and research use only on the free plan, attribution, no retention)
+and its free plan's limits did not suit the project; the owner replaced it with Alchemy (reader) and
+Infura (verifier), ADR-0023. Its provider, verifier, key setting, attribution and fixtures are gone;
+its record is in git history and ADRs 0017, 0018 and 0022.
 
-| Need | Endpoint |
-|---|---|
-| Address histories (oldest first, block windows of ≤ 1,000 rows, ADR-0017) | `module=account&action=txlist`, `txlistinternal`, `tokentx[&contractaddress=]` |
-| Recent activity (newest first) | the same three lists, `sort=desc` |
-| Transaction | `module=proxy&action=eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber` (hash, time); `module=account&action=txlistinternal&txhash=` |
-| Success before Byzantium (no receipt status) | `module=transaction&action=getstatus` (answers "no error" for any hash, even made up: asked only once the node has the transaction) |
-| Token symbol and decimals of a transaction's transfer | `tokentx` for that token, party and block (so they equal the history's); else `eth_call` `decimals()` / `symbol()` |
-| Contract flag, verified name, balance | `eth_getCode`, `module=contract&action=getsourcecode`, `module=account&action=balance` |
-| Activity counts | `txlist`, `tokentx` newest first (≤ 1,000 rows); above, row 10,000 alone (`page=10000&offset=1`) |
-| Token balances | `tokentx` (tokens the address moved, ≤ 5,000 transfers), then `tokenbalance` per token (≤ 50) |
-| Tip | `eth_blockNumber` |
+### Ethereum: eth-mainnet.g.alchemy.com (the reader since ADR-0023; checked 2026-12-07/08)
 
-Observed (2026-12-05, free key): all of these answer on the free plan;
-`addresstokenbalance` (all tokens at once) answers "API Pro endpoint". Lists are cut at 1,000
-rows silently (ADR-0017). Internal rows now carry a `transactionIndex` that is **not** the
-transaction's position (15 for one at position 148, block 13,626,814): positions come from the
-`txlist` row or the node. Token symbols are Etherscan's spelling (`CCv2`, where another index
-says `CCV2`). Etherscan's token lists, like the `Transfer` logs, leave out WETH deposits and
-withdrawals (no `Transfer` event; some indexes list them as mints and burns).
-
-**API terms:** re-reading Etherscan's current API terms (attribution, free-tier use) was asked
-for on 2026-12-05 but etherscan.io could not be fetched from the build environment; to do
-before a release (ROADMAP).
-
-### Ethereum: eth-mainnet.g.alchemy.com (verification only; ADR-0019, checked 2026-12-07)
+> **Now also the reader (ADR-0023, Phase 2, 2026-12-08):** `ct_providers::Alchemy` reads every
+> Ethereum fact traces use, with the same key, sent as `Authorization: Bearer` (never in a URL).
+> It paces itself at 250 compute units a second (the free plan allows 300): a Transfers API page
+> 120, a node call 20, token balances and metadata 30; node calls go in batches of 10. Histories
+> come from `alchemy_getAssetTransfers` (1,000 rows a page, page keys live 10 minutes; pages end at
+> block boundaries, cursors are block numbers); native histories add receipts (position, status,
+> fee) and a nonce check that finds failed sent transactions the list leaves out. Token histories
+> carry the block-wide log index (`tx_index` 0). Recent activity has no positions or fees. Busy-wallet
+> counts stop at 10,000 rows. What follows describes it as a verifier: it now checks only traces read
+> before ADR-0023 (never facts it gave itself); Infura checks those read from it.
 
 "Verify facts"' second source for Ethereum, with the user's free key (Settings, or
 `CT_ALCHEMY_KEY` in the CLI); never read by traces. Code:
@@ -79,12 +67,104 @@ Observed:
 - **Agreement:** the Exchange 10 swap and the transaction whose logs Blockscout lacked
   (block 10,081,906: 182.649539 USDT in the archive receipt) agree with Etherscan; histories
   of the 2021 test account (native) and of a busy wallet's USDT (blocks 10,081,000 to
-  10,082,000) equal Etherscan's (`tests/alchemy_verify.rs`).
+  10,082,000) equalled Etherscan's (2026-12-07). Since ADR-0023 the verifier's own history of
+  the test account is compared with what the reader reads (`tests/alchemy_verify.rs`).
 - **Before Byzantium** (block 4,370,000) receipts have no `status`: success is unavailable
   there, never guessed.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
-  attribution requirement found. Each user uses their own key.
+  attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)
+  for ADR-0022: the restrictions are on the *Services* (internal purposes, no selling, framing or
+  mirroring the service, no scraping, no circumventing limits, no competing service, no
+  benchmarking Alchemy against competitors); nothing limits keeping or publishing the chain data
+  returned, so recorded node answers may be test fixtures here.
+
+**Trial: Ethereum from Alchemy alone (2026-12-07, for ADR-0022).** Ten addresses (the
+Exchange 10 and Exchange 3 golden addresses, the WETH test wrapper, the 2021 test account,
+two 2016 accounts with failed transactions, a busy exchange wallet over blocks
+10,000,000–10,200,000, a bot sending 7,557 transactions over blocks 18,000,000–18,010,000),
+the Transfers API (`external`, `internal`, `erc20`, zero values kept) against Etherscan's
+`txlist` and `txlistinternal`:
+- Internal transfers equal Etherscan's on all ten. Every successful sent transaction is
+  listed, zero-value ones included; failed ones are never listed as moving value (2016 ones
+  included, so the Transfers API knows failure before Byzantium where receipts do not).
+- Missing: only failed sent transactions (9 in all: 2, 2, 1, 1 and 3 on five addresses), whose
+  fees the list lacks. The sent count (nonce at the window's ends) found exactly that many on
+  every address; each was found from node data alone (binary search of the nonce between its
+  listed neighbours, then the block) and matched Etherscan's hash: 160–420 compute units each.
+- Cost: lists 120 a page (the busy wallet: 63 pages, 7,580); the fee of every sent transaction
+  needs its receipt or transaction (20 each: the bot's 7,557 cost 151,140). 30 million a month.
+- `eth_getLogs` is limited to **10 blocks** a request on the free plan, so WETH histories cannot
+  come from logs (ADR-0021's Etherscan way). WETH wraps and unwraps are the address's ether
+  moves to and from the WETH contract (value above zero; Deposit credits and Withdrawal pays
+  the caller): for the wrapper both equal Etherscan's Deposit and Withdrawal logs (2 and 3);
+  receipts then confirm each.
+
+### Ethereum: mainnet.infura.io (the verifier, ADR-0023, checked 2026-12-08)
+
+"Verify facts"' second source for Ethereum traces read from Alchemy, with the user's free key
+(Settings, or `CT_INFURA_KEY` in the CLI). Code: `ct_verify::account::eth::EthRpc::infura`
+(`crates/ct-verify/src/account/eth.rs`, `eth/infura.rs`) and the balance checks in
+`account/check.rs`; tests on saved real answers (`crates/ct-verify/tests/infura_verify.rs`,
+fixtures `inf_*`, the key replaced by `<key>`). Requests are spaced 520 ms apart (under 500
+credits a second even for log searches).
+
+| Fact | How Infura checks it |
+|---|---|
+| Transaction: block, time, position, sender, success, fee, value, ERC-20 `Transfer` and WETH `Deposit`/`Withdrawal` logs | Its own `eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber` |
+| Internal transfers (no traces on the free plan) | `eth_getBalance` of the receiver or sender at the block and the one before must equal what the trace knows the address moved in the block (its native history there, else the transaction). One equation per address: a transfer is confirmed only as the address's one unconfirmed internal transfer, repeated until nothing more is confirmed (so two wrong amounts passed through a contract cannot cancel out). Otherwise a stated gap: other activity in the block can explain a difference. |
+| Whole native histories | Balance at the window's end minus before its start = listed in − listed out − fees, and the nonce rose by the number of sent transactions. Otherwise a stated gap (mining rewards, staking withdrawals, a self-destruct's refund or a contract's own nonce are in no list). |
+| Whole token histories | `eth_getLogs` (`Transfer` from and to the address, WETH `Deposit`/`Withdrawal` too) in windows of 10,000 blocks from the token's first block (its code found by halving `eth_getCode`), at most 800 queries; a wider window by `balanceOf` at both ends (`eth_call`), reported as a note saying so. A difference is a stated gap. |
+| Contract flag | `eth_getCode` |
+| Activity counts (busy-wallet band) | Not checked (no lists): a stated gap |
+
+Measured (2026-12-08, real answers): the 2024 1inch swap agrees in full, its three internal
+transfers confirmed by balance through the sender, the router and the executor in turn once the
+sender's native history explains its second transaction in that block (a token approval; without
+that history the transfers stay a stated gap, as they should); the sender's whole native history
+(34 transactions) agrees by balance and nonce; a token history read to the tip is confirmed by
+balance at both ends.
+
+Terms and pricing (read 2026-12-08):
+- **Terms:** the MetaMask Terms of Use (metamask.com/terms-of-use, "last updated June 2026")
+  cover Infura ("Offerings … include Infura, MetaMask"). Credentials are "for your use only"
+  and may not be sold, transferred or sublicensed (3.3); no scraping "except as permitted by a
+  Plan", no reselling or sublicensing, no use "intended to avoid incurring fees or exceeding
+  usage limits or quotas" (7.3); no circumventing thresholds or limits (Acceptable Use
+  Policy); "excessive API requests" may lead to suspension (5.3); their marks only with
+  consent, no implied endorsement (7.3). Nothing restricts keeping, caching or publishing the
+  chain data returned (it is not "Our Content": that is their software and documentation) and
+  no attribution is required. Each user uses their own key, as with Alchemy.
+- **Free (Core) plan** (infura.io/pricing; docs.infura.io "Pricing", last updated 2026-10-22):
+  3,000,000 credits a day, 500 credits a second, one API key, full archive data at the same
+  cost as recent data; the Debug and Trace APIs are paid plans only ("available to paying
+  Infura customers"). Over the daily quota: HTTP 402, over the rate: HTTP 429 (neither
+  charged); other 4xx cost 5 credits.
+- **Credit costs** (docs.infura.io "Credit costs", last updated 2026-10-26): 80 each for
+  `eth_blockNumber`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`,
+  `eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`; 255 for
+  `eth_getLogs`; 1,000 for `eth_getBlockReceipts`; 300 for `trace_*`, 1,000 for
+  `debug_traceTransaction` (paid plans).
+- **Key:** in the URL path only (`https://mainnet.infura.io/v3/<key>`); an optional "API key
+  secret" adds HTTP basic auth but never replaces the path key. The key must be removed from
+  every error, as Alchemy's is.
+
+Observed with a free key (2026-12-08; tip 26,582,015):
+- Archive answers: the Exchange 10 transaction's receipt (block 8,621,070: status, one log,
+  `effectiveGasPrice`), the transaction, its block with transactions, `eth_getBlockReceipts`
+  (140 receipts), the sender's nonce before and after the block (1 → 2), its balance and
+  USDT's code at that block. A 2016 receipt (block 2,000,000) has `root`, no `status`, as
+  expected before Byzantium. 0.2–0.5 s an answer.
+- **No traces:** `trace_transaction`, `trace_filter`, `trace_block` and
+  `debug_traceTransaction` answer `-32601 … does not exist/is not available`. Internal
+  transfers cannot be read from Infura on the free plan.
+- **`eth_getLogs`: at most 10,000 blocks a request** (`-32602 range 99999 exceeds limit of
+  10000`), even with an address and topics, plus the documented 10,000 results and 10 seconds
+  a query. 1,000 blocks of every USDT `Transfer` (4,576 logs) took 1.5 s. A token history
+  since USDT's first block (about 1,900 windows of 10,000 blocks) would cost about 485,000
+  credits: a sixth of a day's quota for one address; a trace's own block window is much less.
+- ethereum-rpc.publicnode.com (rechecked): archive requests need a personal token, no
+  `debug_traceTransaction`; it cannot replace Infura for old facts.
 
 ### Ethereum: eth.blockscout.com (removed, ADR-0019)
 
@@ -214,7 +294,7 @@ read; the last, possibly unfinished block is left out).
 | Tron | apilist.tronscanapi.com (`/api/transaction-info`) | Block, time, success, fee (sum of its cost fields), TRX and TRC-20 transfers (not internal) | Full history; another operator's index |
 | Ethereum | ethereum-rpc.publicnode.com (JSON-RPC) | Block, time, position, sender, success, fee (gas × price + blob gas), top-level value, ERC-20 `Transfer` and WETH deposit/withdrawal events; contract flag (`eth_getCode`; EIP-7702 delegated accounts are not contracts) | **Receipts only for about the last week** (null beyond ~7,000 blocks back), blocks only from 15,500,000 (2022), `eth_getLogs` beyond recent blocks refused ("archive requests require a personal token"), no traces: older data is "not verified" (never "wrong": an unknown transaction is wrong only if the node holds the named block and it lacks it); internal transfers are never seen |
 
-| Ethereum | api.etherscan.io V2 (`chainid=1`) with the user's free key: `module=proxy` (`eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`, `eth_getCode`, `eth_blockNumber`) and `module=account&action=txlistinternal&txhash=` | The node's answers for the whole history (parsed as for the public node), plus internal transfers (failed calls and zero values left out) | Free plan: **3 calls a second** ("Max calls per sec rate limit reached (3/sec)", measured 2026-12-05; its documents say 5), 100,000 a day: paced at 400 ms, and a rate-limit answer (HTTP 200) is waited out and retried up to 5 times. Checked live with a real key: both Ethereum golden cases (2019) agree in full. The key goes only in the URL (a header is ignored: checked 2026-12-04, "Missing/Invalid API Key"); a refusal (`status 0, NOTOK`) is "rejected", "rate limit" texts are rate limiting; the key is removed from every error. Asked before the public node when a key is set |
+| Ethereum | mainnet.infura.io (JSON-RPC archive node) with the user's free key (ADR-0023) | As the public node, for the whole history; internal transfers by balance; whole histories by balance, nonce and logs (section above) | Free plan: 500 credits a second, 3,000,000 a day; requests spaced 520 ms apart; no traces |
 
 Whole histories and activity counts (checked 2026-12-05):
 
@@ -222,9 +302,9 @@ Whole histories and activity counts (checked 2026-12-05):
 |---|---|---|---|
 | Tron | Whole histories (every transfer a read history lacks, up to the trace's tip) | Tronscan `/api/token_trc20/transfers` (TRC-20), `/api/transaction` (TRX transfers, TRX sent with contract calls, fees) and `/api/internal-transaction` | Another operator's index (the trace reads TronGrid's `/v1` lists). Pages of 50 by offset, only the first 10,000 rows of a listing, rows of one block in any order: every request restarts at a block boundary; a block with more rows than a page is read by offset and refused if rows repeat. Never a short list: what cannot be read whole is an error |
 | Tron | Activity counts (busy-wallet bands, 1,000 and 10,000) | TronGrid `/v1/accounts/…/transactions` and `/transactions/trc20`, counted as Tronscan's account view (the recorded counts) counts | Pages reused between the two thresholds |
-| Ethereum (key) | Whole histories, for traces whose histories came from Blockscout | Etherscan `module=account`: `tokentx` (one token's contract), `txlist` (ether of successful transactions; fee of every transaction the address sent, failed ones too), `txlistinternal` (successful internal transfers; delegatecall, staticcall, callcode left out) | **Etherscan cuts long answers to 1,000 rows without saying so** (asked for 2,000 or 10,000, status "OK"): lists are read in block windows of at most 1,000 rows, and the end of a shorter answer is confirmed by asking for the next row alone; a cut answer is an error, a block of 1,000+ rows "cannot be listed". `txlist` fees (gas used × price) equal the receipt's for types 0 and 2; for blob transactions (type 3) they leave out the blob fee |
-| Ethereum (key) | Activity counts | Etherscan `txlist`, and `tokentx` + `tokennfttx` + `token1155tx` (the recorded count holds all three), each asked for row *n* alone (`page=n&offset=1`, up to 10,000) | Exact at the edge: checked on a busy wallet's 10,000th transaction |
-| Ethereum (Alchemy key) | Transactions, internal transfers, contract flags, activity counts, whole histories (ADR-0019) | Alchemy: archive receipts and `alchemy_getAssetTransfers` (above) | Another operator's index; asked first. Histories are transfers only (each transaction's fee is checked from its receipt). Counts are taken up to the trace's tip block and stop once the threshold is reached (a busy wallet's 10,000 transactions: its nonce alone). Checked live 2026-12-07: both 2019 golden cases agree in full, nothing unverified (Exchange 10: 127 transactions, 6 addresses, 5 histories in about 4 minutes; Exchange 3 in 12 s) |
+| Ethereum (Infura key) | Whole histories of traces read from Alchemy | Native: balance and nonce at the window's ends; tokens: `eth_getLogs` within the window, or `balanceOf` at its ends when too wide (section above) | A difference is a stated gap, never "wrong" on that alone |
+| Ethereum (Infura key) | Activity counts | — | Infura cannot list or count: a stated gap |
+| Ethereum (Alchemy key) | Transactions, internal transfers, contract flags, activity counts, whole histories for traces read before ADR-0023 (ADR-0019) | Alchemy: archive receipts and `alchemy_getAssetTransfers` (above) | Another operator's index; asked first. Histories are transfers only (each transaction's fee is checked from its receipt). Counts are taken up to the trace's tip block and stop once the threshold is reached (a busy wallet's 10,000 transactions: its nonce alone). Checked live 2026-12-07: both 2019 golden cases agree in full, nothing unverified (Exchange 10: 127 transactions, 6 addresses, 5 histories in about 4 minutes; Exchange 3 in 12 s) |
 | Any | — | A history is never checked against the source it was read from (recordings keep it) | A history no other source can list is a gap in the result |
 | Ethereum (no key) | Neither | ethereum-rpc.publicnode.com cannot list histories (`eth_getLogs` beyond recent blocks needs a paid token) | Listed as a gap pointing to Settings |
 
@@ -242,8 +322,8 @@ to the highest block they hold, and the result lists that as a gap.
   missing). Silent: only the whole-history check catches them.
 - **Wrong gas used, so wrong fees:** 8 of the 26 transactions of a small 2021 test account
   (`0x5e90…291b`) have a gas used that differs from the receipt's (`0x390b…`: 30,174 against
-  51,854), in both directions; Etherscan's `txlist` matches the receipts on all 8 (test
-  `etherscan::tests::native_history_has_exact_positions_fees_and_internal_transfers`). Impossible values
+  51,854), in both directions; Etherscan's `txlist` matched the receipts on all 8 (2026-12-05); the Alchemy reader takes
+  fees from receipts (`alchemy::tests`). Impossible values
   (`0xb559…`, block 8807424: 0 against 21,000) were already refused by the trace.
 - **An unprocessed later block:** the internal transfers of block 23,397,594 (September 2025)
   were still "not yet processed" in December 2026, for every address; it is the only such
@@ -255,7 +335,44 @@ Hence ADR-0017: with a saved key, traces read Ethereum histories from Etherscan.
 Exchange 10 recording (histories from Blockscout) failed verification on the missing logs;
 it was re-recorded with a key. Then ADR-0018: Ethereum traces read everything from Etherscan,
 and need a key. Then ADR-0019: Alchemy replaced Blockscout as the second source, and
-Blockscout was removed.
+Blockscout was removed. Then ADR-0023: Alchemy reads, Infura verifies, Etherscan was removed.
+
+### Candidates for Ethereum activity counts and contract names (checked 2026-12-08)
+
+Since ADR-0023 no second source counts Ethereum activity (the busy-wallet check is a stated
+gap in every Ethereum "Verify facts") and contract names (Etherscan's) are gone. Checked live:
+
+| Candidate | What it gives | Result |
+|---|---|---|
+| Infura `eth_getTransactionCount` at the trace's tip (already the verifier) | Transactions the address sent (its nonce) | Confirms "at least N transactions" when N ≤ nonce: all three busy wallets of the golden cases (nonces 86,586, 100,381, 1,981,850 at block 26,567,000). Not for contracts or wallets that mostly receive |
+| Infura `eth_getLogs` counting | Token transfers | Impractical: 10,000 blocks a query; 40 queries back from the tip found none for two busy wallets dormant since |
+| eth.blockscout.com `/api/v2/addresses/{a}/counters` (no key) | Transaction and token-transfer counts | Removed by the owner (ADR-0019); counts unreliable: 59,708 transactions for 0x4670…, which had sent 1,981,850 |
+| Ethplorer (`freekey`) | Address info | No counts in the free answer |
+| Ankr Advanced API | Address transactions | Needs a key (not tried) |
+| Moralis wallet stats | Counts | No free plan (from $149 a month; trials on request) |
+| sourcify.dev `/server/v2/contract/1/{a}` (no key) | Name from verified source (recompiled and matched), ABI, bytecode | Named all 12 contracts tried (USDT, WETH, USDC, YEE, Uniswap V2/V3/Universal routers, 1inch v5, Tornado Cash, Seaport 1.5/1.6, a bridge proxy). Code MIT; whole database exported daily (export.sourcify.dev); no stated data licence or rate limit. Gives the source's own name: a Safe 1.1.1 proxy is `Proxy`, not `GnosisSafeProxy` |
+| api.4byte.sourcify.dev (openchain, taken over by Sourcify; includes 4byte.directory) | Method names from selectors | Both selectors tried decoded. A selector can match several names (collisions, some deliberate): a guess unless the called contract's verified ABI has it |
+| Blockscout `/api/v2/smart-contracts/{a}` | Verified names | Same names as Sourcify (many verified through it); removed source (ADR-0019) |
+
+### Ethereum: sourcify.dev and api.4byte.sourcify.dev (since ADR-0024, checked 2026-12-08)
+
+No key; 250 ms between requests (the services state no limit). Only contract addresses
+and 4-byte selectors are sent, never a key.
+
+- **Contract names** (`/server/v2/contract/1/{address}?fields=compilation.name`): the name
+  in the contract's verified source, read when an address view or trace reads a contract.
+  A 404 or no match leaves the contract unnamed. Shown as "name in its verified source
+  code: X (sourcify.dev)". "Verify facts" asks Sourcify again with its own code and checks
+  that Sourcify's on-chain code hash equals Infura's `eth_getCode`: a Note (one source for
+  the name, the binding to the code checked independently), different code → not verified.
+- **Method names** (transaction view only): the called contract's verified ABI (a fact);
+  else up to three implementations Sourcify resolved for a proxy (its *current*
+  implementation: "probably"); else the signature database (`/signature-database/v1/lookup`),
+  keeping only names whose Keccak selector matches and preferring names seen in a verified
+  contract: "probably", with how many other names share the selector.
+- Licences: code MIT; the verified-contract database is exported daily (export.sourcify.dev)
+  with no stated data licence. We store only a name and a code hash per contract, as facts
+  about public code, not a copy of the database.
 
 ### Not supported (yet), and why
 
@@ -302,6 +419,9 @@ Every public API sees the addresses you query. Self-hosting removes this:
 - Bitcoin: Bitcoin Core + electrs/Esplora (~0.7 TB disk)
 - Ethereum: an archive node with traces (multi-TB)
 - Tron: java-tron full node (multi-TB)
+
+Contract names and method names (Ethereum) are asked of Sourcify, which sees the contract
+addresses and selectors of what you open, not the wallets you trace.
 
 All are free software. The Esplora adapter takes a base URL in code, but the app does not
 yet offer a setting for it (planned); until then every query goes to the public services

@@ -181,6 +181,11 @@ export function formatInt(n: number | bigint): string {
   return s.startsWith("-") ? "-" + groupThousands(s.slice(1)) : groupThousands(s);
 }
 
+/** A count as the source gave it: "at least N" when the source counted only that far. */
+export function formatCount(n: number, atLeast?: boolean): string {
+  return atLeast ? `at least ${formatInt(n)}` : formatInt(n);
+}
+
 function pad2(n: number): string {
   return n.toString().padStart(2, "0");
 }
@@ -272,10 +277,44 @@ export function formatBtcShort(value: number | bigint | string): string {
  * ("https://mempool.space/tx/<txid>", ".../address/<addr>"). Plain ids pass through. */
 export function extractId(input: string): string {
   const s = input.trim();
-  // Ethereum hashes keep their 0x (etherscan.io/tx/0x…); Bitcoin and Tron ids have none.
+  // Ethereum hashes keep their 0x (explorer links: /tx/0x…); Bitcoin and Tron ids have none.
   const tx = /(?:^|[^0-9a-zA-Z])((?:0[xX])?[0-9a-fA-F]{64})(?:$|[^0-9a-fA-F])/.exec(s);
   if (tx) return tx[1]!;
   const addr = /\/address\/([A-Za-z0-9]{25,90})/.exec(s);
   if (addr) return addr[1]!;
   return s;
+}
+
+/** How a decoded method is shown: the name when its basis is a fact (the called contract's
+ * verified source), "probably …" otherwise, with why (ADR-0024). */
+export function describeMethod(m: {
+  name: string;
+  signature: string;
+  selector: string;
+  basis:
+    | { kind: "verified_abi" }
+    | { kind: "proxy_implementation"; implementation: string }
+    | { kind: "signature_database"; others: number };
+}): { text: string; signature: string; why: string; fact: boolean } {
+  switch (m.basis.kind) {
+    case "verified_abi":
+      return { text: m.name, signature: m.signature, why: "in the called contract's verified source code", fact: true };
+    case "proxy_implementation":
+      return {
+        text: `probably ${m.name}`,
+        signature: m.signature,
+        why: `in the verified source of the proxy's current implementation ${m.basis.implementation}, which may not be the one it had then`,
+        fact: false,
+      };
+    case "signature_database": {
+      const n = m.basis.others;
+      const shared = n === 0 ? "" : n === 1 ? "; 1 other name shares it" : `; ${n} other names share it`;
+      return {
+        text: `probably ${m.name}`,
+        signature: m.signature,
+        why: `a signature database's name for ${m.selector}${shared}`,
+        fact: false,
+      };
+    }
+  }
 }

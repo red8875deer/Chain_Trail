@@ -382,6 +382,27 @@ fn cli_opts(cli: &Cli) -> Opts {
 }
 
 async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Result<String> {
+    // Verifying uses only the second sources, never the reader: no reader key needed.
+    if let AccountCommand::Verify { recording } = cmd {
+        let rec: ct_trace::account::testing::AccountRecording = serde_json::from_str(
+            &std::fs::read_to_string(&recording)
+                .with_context(|| format!("reading {}", recording.display()))?,
+        )
+        .with_context(|| format!("{} is not an account recording", recording.display()))?;
+        if rec.chain.is_some_and(|c| c != chain) {
+            anyhow::bail!("{} is a recording of another chain", recording.display());
+        }
+        let v = verify_cmd::verify_account(chain, &rec).await?;
+        emit(&if o.json {
+            serde_json::to_string_pretty(&v)? + "\n"
+        } else {
+            verify_cmd::render(&v)?
+        })?;
+        if !v.passed() {
+            anyhow::bail!("verification did not pass");
+        }
+        return Ok(String::new());
+    }
     let provider = account_provider(chain, o.no_cache, o.cache.as_deref())?;
     let p: &dyn ct_providers::AccountProvider = provider.as_ref();
     Ok(match cmd {
@@ -392,7 +413,11 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
         }
         AccountCommand::Tx { hash } => {
             let labels = labels_cmd::load_index(o.labels.as_deref())?;
-            account_lookup::account_tx(p, &labels, chain, &hash, o.json).await?
+            // Method names from Sourcify (ADR-0024), Ethereum only.
+            let names = (chain == ct_core::Chain::Ethereum)
+                .then(|| ct_providers::default_http_client().map(ct_providers::Sourcify::new))
+                .transpose()?;
+            account_lookup::account_tx(p, &labels, chain, &hash, o.json, names.as_ref()).await?
         }
         AccountCommand::Trace {
             hash,
@@ -433,26 +458,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
                 account_trace_cmd::account_trace(p, &labels, args, o.json).await?
             }
         }
-        AccountCommand::Verify { recording } => {
-            let rec: ct_trace::account::testing::AccountRecording = serde_json::from_str(
-                &std::fs::read_to_string(&recording)
-                    .with_context(|| format!("reading {}", recording.display()))?,
-            )
-            .with_context(|| format!("{} is not an account recording", recording.display()))?;
-            if rec.chain.is_some_and(|c| c != chain) {
-                anyhow::bail!("{} is a recording of another chain", recording.display());
-            }
-            let v = verify_cmd::verify_account(chain, &rec).await?;
-            emit(&if o.json {
-                serde_json::to_string_pretty(&v)? + "\n"
-            } else {
-                verify_cmd::render(&v)?
-            })?;
-            if !v.passed() {
-                anyhow::bail!("verification did not pass");
-            }
-            String::new()
-        }
+        AccountCommand::Verify { .. } => unreachable!("handled above"),
     })
 }
 
@@ -463,14 +469,13 @@ fn account_provider(
     path: Option<&std::path::Path>,
 ) -> Result<Box<dyn ct_providers::AccountProvider>> {
     let live: Box<dyn ct_providers::AccountProvider> = match chain {
-        // Etherscan only, with the key from CT_ETHERSCAN_KEY or the app's Settings
-        // (ADR-0018).
+        // Alchemy, with the key from CT_ALCHEMY_KEY or the app's Settings (ADR-0023).
         ct_core::Chain::Ethereum => {
-            let Some(key) = crate::verify_cmd::etherscan_key() else {
+            let Some(key) = crate::verify_cmd::alchemy_key() else {
                 anyhow::bail!(
-                    "Ethereum data comes from Etherscan and needs your free Etherscan API key: \
-                     set CT_ETHERSCAN_KEY, or add it in the app's Settings (create one at \
-                     etherscan.io, API Keys). Bitcoin and Tron need no key."
+                    "Ethereum data comes from Alchemy and needs your free Alchemy API key: \
+                     set CT_ALCHEMY_KEY, or add it in the app's Settings (create one at \
+                     alchemy.com, Apps → Create new app). Bitcoin and Tron need no key."
                 );
             };
             Box::new(ct_providers::ethereum_provider(

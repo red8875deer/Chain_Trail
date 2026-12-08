@@ -31,8 +31,8 @@ const CASES = [
   ["Batch payout, all outputs", "txid=628fb3f0cac80a37f14d54ffc7ab9e6c4e531cd58f87b8f8cb32b65d8e92f06a&dir=forward"],
 ];
 
-/** Ethereum and Tron traces (real recordings of court cases, and synthetic fixtures for the
- * swap, Poison and backward shapes they lack): the link for each, and what must be on the
+/** Ethereum and Tron traces (real recordings of court cases and of a WETH unwrap with swaps
+ * and the Poison rule, and synthetic fixtures for the shapes they lack): the link for each, and what must be on the
  * page. */
 function accountCase(name, file, extra = "") {
   const r = JSON.parse(readFileSync(join(root, "fixtures", file), "utf8")).report;
@@ -45,6 +45,8 @@ const ACCOUNT = [
   accountCase("Ethereum USDT, Exchange 10 hack (real)", "eth_trace_exchange10.json"),
   accountCase("Tron USDT, Hamas donations to Binance deposits (real)", "tron_trace_hamas.json"),
   accountCase("Tron USDT, SDNY Tether seizure traced backward (real)", "tron_trace_sdny.json"),
+  accountCase("Ethereum WETH unwrapped into ether: swaps (real)", "eth_trace_weth.json"),
+  accountCase("Ethereum WETH unwrapped, Poison rule (real)", "eth_trace_weth_poison.json", "&rule=poison"),
   accountCase("Ethereum forward through a swap and a deposit address", "synthetic-eth_trace_forward.json"),
   accountCase("Ethereum forward, Poison rule (upper bound)", "synthetic-eth_trace_forward_poison.json", "&rule=poison"),
   accountCase("Ethereum backward through a swap", "synthetic-eth_trace_backward.json"),

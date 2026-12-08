@@ -54,9 +54,11 @@ pub struct AppService {
     /// What this run's traces read, for "Verify facts".
     evidence: evidence::EvidenceStore,
     settings: settings::SettingsStore,
-    /// The saved Etherscan key, read by the Ethereum source for every request (histories come
-    /// from Etherscan while it is set, ADR-0017); updated when Settings saves or removes it.
-    etherscan_key: Arc<RwLock<Option<String>>>,
+    /// The saved Alchemy key, read by the Ethereum source for every request (Ethereum comes
+    /// from Alchemy, ADR-0023); updated when Settings saves or removes it.
+    alchemy_key: Arc<RwLock<Option<String>>>,
+    /// Method names for Ethereum transactions (Sourcify, ADR-0024); `None` in tests.
+    method_names: Option<Arc<ct_providers::Sourcify>>,
     /// Keys the HTTP clients send in a header (TronGrid's and Tronscan's, ADR-0020); every
     /// client the service makes shares them, so a key saved in Settings applies at once.
     host_keys: ct_providers::HostKeys,
@@ -105,11 +107,13 @@ impl AppService {
         // Ethereum and Tron share one HTTP client (per-host request spacing, the saved keys)
         // and the cache.
         let http = service.http()?;
-        let slot = service.etherscan_key.clone();
+        let slot = service.alchemy_key.clone();
         let key: ct_providers::KeySource =
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
-        // Ethereum from Etherscan only, with the key saved in Settings (ADR-0018).
+        // Ethereum from Alchemy, with the key saved in Settings, in the disk cache like Tron
+        // (Alchemy's terms allow it, ADR-0023).
         let ethereum = cached(Box::new(ct_providers::ethereum_provider(http.clone(), key)));
+        service.method_names = Some(Arc::new(ct_providers::Sourcify::new(http.clone())));
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
         service = service
             .with_account_provider(ethereum)
@@ -141,11 +145,12 @@ impl AppService {
                 .or_else(|| Some(ct_store::app_data_dir()?.join("settings.json"))),
         );
         let saved = settings.load();
-        let etherscan_key = Arc::new(RwLock::new(saved.etherscan_key));
+        let alchemy_key = Arc::new(RwLock::new(saved.alchemy_key));
         let host_keys = ct_providers::HostKeys::default();
         ct_providers::set_tron_keys(&host_keys, saved.trongrid_key, saved.tronscan_key);
         Ok(AppService {
-            etherscan_key,
+            alchemy_key,
+            method_names: None,
             host_keys,
             provider,
             accounts: Vec::new(),
@@ -477,6 +482,23 @@ impl AppService {
         let p = self.account_provider(req.chain)?;
         let hash = normalize_tx_hash(req.chain, &req.hash)?;
         let tx = p.tx(&hash).await?;
+        let method_name = match (&self.method_names, &tx.to, &tx.method) {
+            (Some(n), Some(to), Some(m)) if req.chain == ct_core::Chain::Ethereum => {
+                match n.method(to, m).await {
+                    Ok(found) => found.map(|m| MethodNameView {
+                        name: m.name().to_string(),
+                        selector: m.selector,
+                        signature: m.signature,
+                        basis: m.basis,
+                    }),
+                    Err(e) => {
+                        tracing::warn!("method name of {}: {e}", tx.hash);
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         let labels = self.labels();
         let label_of = |a: &Address| labels.all(a).into_iter().next().map(label_view);
         Ok(AccountTxView {
@@ -491,6 +513,7 @@ impl AppService {
             fee: tx.fee,
             fee_asset: AssetView::from(&ct_core::Asset::native(tx.chain)),
             method: tx.method.clone(),
+            method_name,
             transfers: tx
                 .transfers
                 .iter()
@@ -570,8 +593,11 @@ impl AppService {
             summary: AccountSummaryView {
                 is_contract: summary.is_contract,
                 contract_name: summary.contract_name,
+                contract_name_source: summary.contract_name_source,
                 tx_count: summary.tx_count,
                 token_transfer_count: summary.token_transfer_count,
+                tx_count_at_least: summary.tx_count_at_least,
+                token_transfer_count_at_least: summary.token_transfer_count_at_least,
                 balance: summary.balance,
                 first_seen: summary.first_seen,
                 last_seen: summary.last_seen,
@@ -678,7 +704,7 @@ impl AppService {
         }
         let labels = self.labels();
         // Everything the trace reads is kept, so its facts can be verified (ADR-0016).
-        // The source it reads (Etherscan for Ethereum): verification checks its facts
+        // The source it reads (Alchemy for Ethereum): verification checks its facts
         // against other sources only.
         let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);

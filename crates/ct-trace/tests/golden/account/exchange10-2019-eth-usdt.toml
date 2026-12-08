@@ -35,10 +35,7 @@ address = "0x742b115424ccda93d9228ca9aa56ec2442b94ca9"
 min_units = "194491330000"
 why = "¶59: then the stolen USDT was sent to Defendant Property 171"
 
-# Recorded 2026-12-05 with an Etherscan key: histories from api.etherscan.io (ADR-0017). The first
-# recording (histories from eth.blockscout.com) lacked four USDT transfers of 0xdc58… whose logs
-# Blockscout does not have (DATA_SOURCES.md, "Found by these checks"); this one holds them.
-
-# Recorded again 2026-12-06 with every Ethereum read from Etherscan (ADR-0018). Blockscout lacks
-# the logs of four USDT transfers of 0xdc58… (DATA_SOURCES.md, "Found by these checks"); Alchemy's
-# archive receipts have them, so they are verified (ADR-0019).
+# Recorded 2026-12-08 with every Ethereum read from Alchemy (ADR-0023), as of block 26,567,000;
+# the leads, amounts and accounting are the same as in the earlier recordings. The recording holds
+# the four USDT transfers of 0xdc58… whose logs Blockscout lacks (DATA_SOURCES.md, "Found by these
+# checks"); Infura verifies it (ADR-0023).

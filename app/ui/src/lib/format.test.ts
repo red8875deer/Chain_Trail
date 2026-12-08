@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { btcParts, formatBtc, formatBtcShort, formatShare, looksLikeAddress, parseBtc, shortId, shortSeed, csvCell } from "./format";
+import { btcParts, formatBtc, formatBtcShort, formatShare, looksLikeAddress, parseBtc, shortId, shortSeed, csvCell, formatCount, describeMethod } from "./format";
 
 describe("BTC formatting (integer maths only)", () => {
   it("formats sats exactly", () => {
@@ -163,9 +163,9 @@ describe("account-chain ids", async () => {
   const { extractId, isAccountTxHash, looksLikeAccountAddress, shortSeed } = await import("./format");
   const H = `0x${"ab".repeat(32)}`;
   it("keeps the 0x of Ethereum hashes in explorer links", () => {
-    expect(extractId(`https://etherscan.io/tx/${H}`)).toBe(H);
+    expect(extractId(`https://explorer.example/tx/${H}`)).toBe(H);
     expect(extractId(`https://tronscan.org/#/transaction/${"cd".repeat(32)}`)).toBe("cd".repeat(32));
-    expect(extractId("https://etherscan.io/address/0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(
+    expect(extractId("https://explorer.example/address/0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(
       "0xdac17f958d2ee523a2206206994597c13d831ec7",
     );
   });
@@ -181,5 +181,39 @@ describe("account-chain ids", async () => {
     expect(shortSeed(`${H} → 0xdac17f958d2ee523a2206206994597c13d831ec7 (USDT)`)).toBe(
       "0xababab…ababab → 0xdac17f…831ec7 (USDT)",
     );
+  });
+});
+
+describe("formatCount", () => {
+  it("says at least for a count the source capped", () => {
+    expect(formatCount(10000, true)).toBe("at least 10,000");
+    expect(formatCount(11)).toBe("11");
+    expect(formatCount(1234, false)).toBe("1,234");
+  });
+});
+
+describe("method names", () => {
+  const base = { name: "transfer", signature: "transfer(address,uint256)", selector: "0xa9059cbb" };
+  it("states a verified ABI's name as a fact", () => {
+    const m = describeMethod({ ...base, basis: { kind: "verified_abi" } });
+    expect(m).toEqual({
+      text: "transfer",
+      signature: "transfer(address,uint256)",
+      why: "in the called contract's verified source code",
+      fact: true,
+    });
+  });
+  it("hedges a proxy implementation's name", () => {
+    const m = describeMethod({ ...base, basis: { kind: "proxy_implementation", implementation: "0xabc" } });
+    expect(m.fact).toBe(false);
+    expect(m.text).toBe("probably transfer");
+    expect(m.why).toContain("0xabc, which may not be the one it had then");
+  });
+  it("hedges a signature database's name and counts the others", () => {
+    expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 0 } }).why).toBe(
+      "a signature database's name for 0xa9059cbb",
+    );
+    expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 1 } }).why).toContain("; 1 other name shares it");
+    expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 3 } }).text).toBe("probably transfer");
   });
 });

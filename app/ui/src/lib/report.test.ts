@@ -113,6 +113,11 @@ describe("a trace report", () => {
     expect(text(traceBlocks(btc))).toContain("did not yet record");
   });
 
+  it("adds no data credit: no source in use asks for one", () => {
+    const eth2 = text(traceBlocks({ ...eth, data: { ...record, chain: "ethereum", source: "eth-mainnet.g.alchemy.com" } }));
+    expect(eth2).not.toContain("Attribution:");
+  });
+
   it("says whether the facts were verified, and how", () => {
     // Not run: the report says so, never implying a check.
     expect(text(traceBlocks(btc))).toContain("Not verified: the facts this trace read were not checked");

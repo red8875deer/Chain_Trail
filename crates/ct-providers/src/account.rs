@@ -10,10 +10,14 @@ use ct_core::{AccountSummary, AccountTx, Address, Chain, HistoryPage, TokenBalan
 
 use crate::error::{ProviderError, Result};
 
+/// Where an API key comes from: called for every request (saving or removing it in Settings
+/// applies at once); `None` (or empty) means no key.
+pub type KeySource = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Everything the account-chain tracer needs from a data source.
 #[async_trait]
 pub trait AccountProvider: Send + Sync {
-    /// Short name for messages and provenance, e.g. "api.etherscan.io".
+    /// Short name for messages and provenance, e.g. "eth-mainnet.g.alchemy.com".
     fn name(&self) -> &str;
 
     /// The chain this source serves.
@@ -21,7 +25,7 @@ pub trait AccountProvider: Send + Sync {
 
     /// The source that answers a history started now (no cursor). Caches keep first pages
     /// apart by it, so a page of one source is never served where another now reads
-    /// histories (Ethereum histories move to Etherscan when a key is saved, ADR-0017).
+    /// histories (Ethereum has moved between sources: Blockscout, then Alchemy, ADR-0023).
     fn history_source(&self) -> String {
         self.name().to_string()
     }

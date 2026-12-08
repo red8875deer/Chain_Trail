@@ -87,6 +87,20 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE btc_tx ADD COLUMN finality INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE btc_outspends ADD COLUMN finality INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE btc_address_txs ADD COLUMN finality INTEGER NOT NULL DEFAULT 0;",
+    // 4: WETH wrapping and unwrapping are read as moves (Deposit/Withdrawal events): cached
+    // Ethereum WETH histories and transactions involving the WETH contract lack them (every
+    // wrap or unwrap moves ether to or from the contract, so its address is in the row).
+    "DELETE FROM acct_history WHERE chain LIKE 'ethereum%'
+        AND asset = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+    DELETE FROM acct_tx WHERE chain LIKE 'ethereum%'
+        AND json LIKE '%0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2%';",
+    // 5: Ethereum data of the source used then was kept for the app session only, in memory
+    // (ADR-0022, replaced by ADR-0023): drop what earlier versions kept on disk. Ethereum
+    // data read from Alchemy is kept on disk again.
+    "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';
+    DELETE FROM acct_summary WHERE chain LIKE 'ethereum%';
+    DELETE FROM acct_history WHERE chain LIKE 'ethereum%';
+    DELETE FROM acct_recent WHERE chain LIKE 'ethereum%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
@@ -650,6 +664,93 @@ mod tests {
         assert_eq!(n, 1);
         conn.execute_batch("SELECT * FROM acct_history; SELECT * FROM acct_tx;")
             .unwrap();
+    }
+
+    #[test]
+    fn version_4_drops_every_cached_ethereum_row() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..4] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        for chain in ["ethereum@eth-mainnet.g.alchemy.com", "ethereum", "tron"] {
+            conn.execute(
+                "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, '0x1', '{}', 1)",
+                params![chain],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO acct_summary (chain, address, json, fetched_at) VALUES (?1, '0xa', '{}', 1)",
+                params![chain],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO acct_history (chain, address, asset, cursor, json, final, fetched_at)
+                 VALUES (?1, '0xa', '', '', '{}', 1, 1)",
+                params![chain],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO acct_recent (chain, address, cursor, json, fetched_at) VALUES (?1, '0xa', '', '{}', 1)",
+                params![chain],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        for table in ["acct_tx", "acct_summary", "acct_history", "acct_recent"] {
+            let chains: Vec<String> = conn
+                .prepare(&format!("SELECT chain FROM {table}"))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(chains, vec!["tron".to_string()], "{table}");
+        }
+    }
+
+    #[test]
+    fn version_3_drops_cached_weth_histories_and_transactions() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..3] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+        let usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+        let keyed = "ethereum@eth-mainnet.g.alchemy.com";
+        for (chain, asset) in [("ethereum", weth), ("ethereum", usdt), ("tron", weth)] {
+            conn.execute(
+                "INSERT INTO acct_history (chain, address, asset, cursor, json, final, fetched_at)
+                 VALUES (?1, '0xa', ?2, '', '{}', 1, 1)",
+                params![chain, asset],
+            )
+            .unwrap();
+        }
+        for (hash, json) in [
+            ("0x1", format!("{{\"to\":\"{weth}\"}}")),
+            ("0x2", format!("{{\"to\":\"{usdt}\"}}")),
+        ] {
+            conn.execute(
+                "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, ?2, ?3, 1)",
+                params![keyed, hash, json],
+            )
+            .unwrap();
+        }
+        // Migration 4 alone (5 drops every Ethereum row).
+        conn.execute_batch(MIGRATIONS[3]).unwrap();
+        let left = |sql: &str| -> Vec<String> {
+            let mut st = conn.prepare(sql).unwrap();
+            st.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(
+            left("SELECT chain || ' ' || asset FROM acct_history ORDER BY 1"),
+            vec![format!("ethereum {usdt}"), format!("tron {weth}")]
+        );
+        assert_eq!(left("SELECT hash FROM acct_tx"), vec!["0x2".to_string()]);
     }
 
     #[test]

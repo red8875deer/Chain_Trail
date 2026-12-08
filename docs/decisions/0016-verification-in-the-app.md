@@ -1,6 +1,6 @@
 # 0016: Verifying a trace's facts from the app
 
-**Status:** Accepted (2026-12-04)
+**Status:** Accepted (2026-12-04); decision 6 (the Etherscan key) replaced by ADR-0023 (Alchemy reads, Infura verifies)
 
 ## Context
 ADR-0015 checks every fact a trace read against independent sources (`crates/ct-verify`).

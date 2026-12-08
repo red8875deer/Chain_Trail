@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { StatusView, TraceView } from "../api/types";
+import type { AccountTraceView, StatusView, TraceView } from "../api/types";
 import forward from "../../fixtures/btc_trace_forward.json";
+import weth from "../../fixtures/eth_trace_weth.json";
 import status from "../../fixtures/status.json";
 import { groupLeads } from "../components/LeadsPanel";
 import { leadsCsv, leadsCsvWithProvenance, partialNotes, plainBtc, plainShare, provenance } from "./export";
@@ -132,5 +133,15 @@ describe("partial and labelled results are never lost in exports", () => {
     expect(groups).toHaveLength(2);
     expect(groups[0]!.members).toHaveLength(3);
     expect(groups[0]!.amount).toBe(33);
+  });
+});
+
+describe("exports carry no data credit", () => {
+  it("no source in use asks for one", () => {
+    const view = weth as unknown as AccountTraceView;
+    const meta = provenance(view, status as unknown as StatusView);
+    expect("attribution" in meta).toBe(false);
+    const rows = leadsCsvWithProvenance(view, meta).trim().split("\r\n").slice(1);
+    for (const row of rows) expect(row).not.toContain("Powered by");
   });
 });

@@ -14,9 +14,6 @@ pub struct Move {
     /// Token contract; `None` for the native coin.
     pub token: Option<String>,
     pub amount: u128,
-    /// Confirms a matching claim, but its absence from a history is not a gap (e.g. wrapped
-    /// ether deposits, which only some indexers list as transfers).
-    pub optional: bool,
 }
 
 /// Which kinds of movement a source can see in a transaction (a node without traces sees
@@ -100,6 +97,17 @@ pub enum Activity {
     TokenTransfers,
 }
 
+/// A contract's verified source as a name source keeps it (Sourcify, ADR-0024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedName {
+    /// The name in the verified source.
+    pub name: String,
+    /// Keccak-256 of the chain code the source was matched to (`0x` + 64 hex digits).
+    pub code_hash: String,
+    /// Where the name comes from (`sourcify.dev`).
+    pub source: String,
+}
+
 #[async_trait]
 pub trait FactSource: Send + Sync {
     fn name(&self) -> &str;
@@ -122,6 +130,50 @@ pub trait FactSource: Send + Sync {
         let _ = (address, token, span);
         Err(ProviderError::Unsupported(format!(
             "{}: address histories",
+            self.name()
+        )))
+    }
+    /// The native balance of `address` at the end of block `block` (archive state).
+    /// `Unsupported` from a source that cannot read past balances.
+    async fn balance_at(&self, address: &str, block: u64) -> Result<u128> {
+        let _ = (address, block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: balances",
+            self.name()
+        )))
+    }
+    /// The balance of `address` in `token` at the end of block `block` (its contract's
+    /// `balanceOf`, archive state).
+    async fn token_balance_at(&self, address: &str, token: &str, block: u64) -> Result<u128> {
+        let _ = (address, token, block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: token balances",
+            self.name()
+        )))
+    }
+    /// How many transactions `address` had sent by the end of block `block` (its nonce).
+    async fn nonce_at(&self, address: &str, block: u64) -> Result<u64> {
+        let _ = (address, block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: nonces",
+            self.name()
+        )))
+    }
+    /// Keccak-256 of the address's code now (`None`: no contract code). `Unsupported` from a
+    /// source that cannot read code.
+    async fn code_hash(&self, address: &str) -> Result<Option<String>> {
+        let _ = address;
+        Err(ProviderError::Unsupported(format!(
+            "{}: contract code",
+            self.name()
+        )))
+    }
+    /// The verified source of the contract at `address`, when this source can look names up
+    /// (`None`: no verified source for it).
+    async fn verified_name(&self, address: &str) -> Result<Option<VerifiedName>> {
+        let _ = address;
+        Err(ProviderError::Unsupported(format!(
+            "{}: contract names",
             self.name()
         )))
     }

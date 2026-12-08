@@ -253,17 +253,17 @@ pub type VerificationView = ct_verify::Verification;
 /// The settings as the app shows them: never the key itself.
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingsView {
-    pub etherscan_key_set: bool,
-    /// Its last four characters, to tell keys apart.
-    pub etherscan_key_end: Option<String>,
-    /// After a change: what Etherscan said when the key was tried.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub etherscan_check: Option<String>,
     pub alchemy_key_set: bool,
+    /// Its last four characters, to tell keys apart.
     pub alchemy_key_end: Option<String>,
     /// After a change: what Alchemy said when the key was tried.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alchemy_check: Option<String>,
+    pub infura_key_set: bool,
+    pub infura_key_end: Option<String>,
+    /// After a change: what Infura said when the key was tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub infura_check: Option<String>,
     pub trongrid_key_set: bool,
     pub trongrid_key_end: Option<String>,
     /// After a change: what TronGrid said when the key was tried.
@@ -276,9 +276,9 @@ pub struct SettingsView {
     pub tronscan_check: Option<String>,
 }
 
-/// Save (or, empty, remove) the Etherscan key.
+/// Save (or, empty, remove) the Infura key.
 #[derive(Debug, Clone, Deserialize)]
-pub struct SetEtherscanKeyRequest {
+pub struct SetInfuraKeyRequest {
     pub key: String,
 }
 
@@ -419,8 +419,21 @@ pub struct AccountTxView {
     #[serde(with = "ct_trace::account::report::units")]
     pub fee: u128,
     pub fee_asset: AssetView,
+    /// The selector or the name the source gave.
     pub method: Option<String>,
+    /// The method decoded (Ethereum, ADR-0024): a fact only when `basis` is `verified_abi`.
+    pub method_name: Option<MethodNameView>,
     pub transfers: Vec<TransferView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MethodNameView {
+    pub selector: String,
+    /// The function's name, e.g. `transfer`.
+    pub name: String,
+    /// Its full signature, e.g. `transfer(address,uint256)`.
+    pub signature: String,
+    pub basis: ct_core::MethodBasis,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -483,8 +496,13 @@ pub struct AccountAddressRequest {
 pub struct AccountSummaryView {
     pub is_contract: bool,
     pub contract_name: Option<String>,
+    /// Where the name comes from (`sourcify.dev`); `None`: the data source gave it.
+    pub contract_name_source: Option<String>,
     pub tx_count: u64,
     pub token_transfer_count: u64,
+    /// The counts are lower bounds: the source counted only this far.
+    pub tx_count_at_least: bool,
+    pub token_transfer_count_at_least: bool,
     /// Native balance in base units.
     #[serde(with = "ct_trace::account::report::units")]
     pub balance: u128,

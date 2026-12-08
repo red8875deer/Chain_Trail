@@ -122,7 +122,11 @@ Dates are not committed; quality is.
       "100.00%"; golden cases re-read against the documents
 - [x] Real backward account trace as a UI fixture (SDNY Tether seizure, Tron); the Ethereum/Tron court cases are on
       the home page's documented cases (live, and recorded in mock mode)
-- [ ] Real swap and Poison account traces as UI fixtures (synthetic fixtures cover them today)
+- [x] Real swap and Poison account traces as UI fixtures: WETH received by 0x6462…30f9 and unwrapped into ether
+      (pro-rata and Poison; transaction and address too) in mock mode and the browser checks. They found the
+      swap count off under Poison (funds coming back through the same swap were counted again: 5 swaps, 3
+      drawn); swaps are now counted once per transaction, address and contract. The synthetic fixtures were
+      regenerated (they predated `certain` amounts, trace provenance `data` and `tokens_error`)
 - [x] Token balances on the address page (official tokens first, look-alikes flagged, others folded); the freeze
       block re-checks the token's balance too
 - [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
@@ -180,12 +184,55 @@ Dates are not committed; quality is.
 - [x] Re-read TronGrid's and Tronscan's API terms: the owner supplied both on 2026-12-07 (Tronscan's site
       blocks the build environment); recorded in DATA_SOURCES.md and ADR-0020; Settings gives Tronscan's real
       key steps (Developer → API → Create API Key), its excluded places, and TronGrid's allowlist/JWT hint
-- [ ] Re-read Etherscan's current API terms (attribution, free-tier use) and note them in DATA_SOURCES.md:
-      could not be fetched from the build environment on 2026-12-05; before a release
-- [ ] WETH deposits and withdrawals in Ethereum histories: Etherscan's token lists and `Transfer` logs leave
-      them out (no `Transfer` event), so a WETH balance replay misses wrapping; read the `Deposit` /
-      `Withdrawal` events (receipt logs; `getLogs` by address for histories) as moves to and from the
-      WETH contract, with a fixture
+- [x] Etherscan's API terms read (supplied by the owner 2026-12-07; DATA_SOURCES.md): "Powered by
+      Etherscan.io APIs" with a link on every Ethereum screen, PDF record, JSON/CSV provenance and PNG header
+- [x] Etherscan terms, owner's decisions (ADR-0022): Settings and the README say a free key is personal and
+      research use only (organisations need a paid plan, the user's responsibility); trace-only tool, no
+      general explorer features
+- [x] Ethereum from Alchemy, verified against Infura; Etherscan removed entirely (owner's decision
+      2026-12-08; build plan `docs/plans/alchemy-switch.md`; replaces the two items below)
+  - [x] Phase 0: Infura's terms and free plan read and tested (DATA_SOURCES.md); owner's answers in the plan
+  - [x] Phase 1: ADR-0023 (Proposed until the gate passes)
+  - [x] Phase 2: Alchemy reader (`ct-providers`), wired into ct-service and the CLI
+  - [x] Phase 3: Infura verifier (`ct-verify`, `EthRpc::infura`, `CT_INFURA_KEY`, Settings): transactions from
+        Infura's own node; internal transfers by balance (one unknown per address at a time, so amounts passed
+        through a contract cannot cancel out; other activity in the block is a stated gap); native histories by
+        balance and nonce at the window's ends; token histories by `eth_getLogs` (≤ 10,000 blocks a query,
+        from the token's first block, at most 800 queries), wider windows by token balance at both ends,
+        stated as such; tests on real answers (`tests/infura_verify.rs`)
+  - [x] Phase 4: Etherscan removed (provider, verifier, fixtures, key setting, CLI variable, Tauri command,
+        UI Settings, attribution in screens/exports/PDF/PNG, docs); Ethereum back in the disk cache; an old
+        key left in `settings.json` is dropped from the file when it is next read
+  - [x] Phase 5: golden cases and fixtures re-recorded (same leads, amounts and accounting): both 2019
+        golden cases from Alchemy at their earlier blocks give identical reports; the real UI fixtures
+        (`eth_*.json`) recaptured through `serve`, traces pinned to their earlier blocks: same leads and
+        amounts; what changed is only that contract names and decoded method names are gone (ADR-0023)
+        and address views now give first/last seen
+  - [x] Phase 6: checks and the live accuracy gate; ADR-0023 Accepted (2026-12-08): workspace and UI tests,
+        clippy (workspace and desktop), browser checks; gate `golden_account_live` (Ethereum checked by
+        Infura, Tron by its second sources) passed in 44 min, `golden_live` (Bitcoin) in 9 min
+  - [x] Capped activity counts (Alchemy's bands, TronGrid's one page, Tronscan's `total`) said "at least"
+        in evidence, the verifier, the CLI and the address view; Tronscan's token count from `rangeTotal`
+- [x] Contract names, method names and activity counts back (ADR-0024): names from Sourcify's verified
+      source (`ct_providers::Sourcify`), Safe wallets by code hash, method names in the transaction view
+      (verified ABI a fact; proxy implementation or signature database "probably"); "Verify facts" checks
+      activity bands by Infura's nonce (sent transactions; wallets that mostly receive and busy contracts stay
+      stated gaps) and each Sourcify name and code hash against Infura's code; tests on real answers
+- [x] Etherscan cache and case-file retention (ADR-0022 decision 3): moot, no Etherscan data is read or
+      cached any more (ADR-0023); Ethereum data cached before was in memory only
+- [x] Raw Etherscan fixtures (ADR-0022 decision 4): removed from the tree with the provider (ADR-0023); they
+      remain in git history unless the owner decides to rewrite it
+- [x] WETH deposits and withdrawals (ADR-0021): read as WETH from and to the WETH contract (its `Deposit` /
+      `Withdrawal` events), so ether into WETH and back is followed as a swap; WETH histories from the
+      contract's event logs (`getLogs`, numbered by log index like transactions), transactions from receipts;
+      "Verify facts" reads them the same way (a Blockscout-era burn still agrees); cache migration 4 drops
+      WETH pages and transactions cached without them. Real fixtures: an account that wrapped and unwrapped
+      (balance replay never below zero, ends at zero), a wrap transaction. Checked live: WETH received by
+      that account traced through its unwrap into ether (3 swaps, accounting exact), and "Verify facts"
+      against Alchemy passed (82 transactions, 6 addresses, 4 histories agreed, none wrong)
+- [x] Activity counts of very busy addresses: Etherscan answered 999 rows (34 repeated) for the WETH
+      contract's token list, which failed the address check (so the swap rule, so an unwrap ended at the
+      contract); a short answer that is not the end is now banded from its rows alone (fixture)
 - [x] Alchemy replaces Blockscout as Ethereum's second source (ADR-0019): the user's free key in Settings
       ("Alchemy key", `CT_ALCHEMY_KEY` in the CLI); archive receipts for the whole history, internal
       transfers, whole histories and activity counts from `alchemy_getAssetTransfers`; a contradiction no

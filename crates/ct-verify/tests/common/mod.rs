@@ -62,8 +62,8 @@ impl Fixtures {
                     Err(ProviderError::NotFound(_)) => NOT_FOUND.to_string(),
                     Err(e) => return Err(e),
                 };
-                // A "slow down" answer (Etherscan's comes as HTTP 200) is not data: never
-                // saved, so the next attempt asks again.
+                // A "slow down" answer that comes as HTTP 200 is not data: never saved, so
+                // the next attempt asks again.
                 if body.contains("rate limit reached") {
                     return Ok(body);
                 }
@@ -108,6 +108,21 @@ impl Transport for Fixtures {
         let key = format!("POST {url} {body}");
         self.answer(&key, async |h: &HttpClient| {
             h.post_json_text(source_name, url, body).await
+        })
+        .await
+    }
+
+    /// The key travels in a header, so it is never part of what is saved.
+    async fn post_json_text_bearer(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+        key: &str,
+    ) -> ct_providers::Result<String> {
+        let k = format!("POST {url} {body}");
+        self.answer(&k, async |h: &HttpClient| {
+            h.post_json_text_bearer(source_name, url, body, key).await
         })
         .await
     }
@@ -171,4 +186,71 @@ impl Transport for Redacted {
             })
             .await
     }
+}
+
+/// Not a real key: the right shape, so a leak would be visible.
+pub const AL_TEST_KEY: &str = "alch_TESTKEYTESTKEYTESTK";
+/// Not a real key: the right shape (32 hexadecimal digits).
+pub const INFURA_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
+
+/// `var` when set (recording), else `fallback`.
+pub fn env_or(var: &str, fallback: &str) -> String {
+    std::env::var(var)
+        .ok()
+        .filter(|k| !k.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+/// What a trace reads from Ethereum: the app's Alchemy reader on saved answers in `set`
+/// (the key goes in a header, so it is never in them).
+pub fn alchemy_reader(set: &str) -> ct_providers::Alchemy {
+    let key = env_or("CT_ALCHEMY_KEY", AL_TEST_KEY);
+    let reader = ct_providers::Alchemy::with_transport(
+        ct_providers::ALCHEMY_HOST,
+        ct_providers::ALCHEMY_URL,
+        Arc::new(move || Some(key.clone())),
+        Fixtures::open(set),
+    );
+    if Fixtures::recording() {
+        reader
+    } else {
+        reader.unpaced()
+    }
+}
+
+/// A recording of what a trace reads from Alchemy: these transactions, and these whole
+/// histories (address, token), each to its end.
+pub async fn read_by_alchemy(
+    set: &str,
+    hashes: &[&str],
+    histories: &[(&str, Option<&str>)],
+) -> ct_trace::account::testing::AccountRecording {
+    use ct_core::{Address, Chain};
+    use ct_providers::AccountProvider;
+    let reader = alchemy_reader(set);
+    let rec = ct_trace::account::testing::AccountRecorder::new(&reader);
+    for h in hashes {
+        rec.tx(h).await.unwrap();
+    }
+    for (a, t) in histories {
+        let a = Address::parse(Chain::Ethereum, a).unwrap();
+        let t = t.map(|t| Address::parse(Chain::Ethereum, t).unwrap());
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = rec
+                .history(&a, t.as_ref(), cursor.as_deref())
+                .await
+                .unwrap();
+            match page.next {
+                Some(n) => cursor = Some(n),
+                None => break,
+            }
+        }
+    }
+    let tip = reader.tip_height().await.unwrap();
+    let mut out = rec.into_recording();
+    out.tx_source = Some(reader.name().to_string());
+    out.history_source = Some(reader.history_source());
+    out.tip_height = Some(tip);
+    out
 }

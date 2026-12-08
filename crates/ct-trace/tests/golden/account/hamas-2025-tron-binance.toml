@@ -42,3 +42,6 @@ address = "TBqMnLpeUFNMtHvxRXfWnmejTUHGVjtQia"
 min_units = "20000000000"
 min_certain_units = "20005464435"
 why = "¶76: about 20,000 USDT to Binance User 128863638 (matched on chain by amount and time)"
+
+# Edited 2026-12-08: the token transfer counts of TDqS… and TPwez… are Tronscan's capped `total`
+# (10,000), so they are marked as lower bounds (token_transfer_count_at_least); nothing else changed.

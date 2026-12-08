@@ -1,3 +1,0 @@
-{
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionByHash&txhash=0x1212121212121212121212121212121212121212121212121212121212121212&apikey=<key>": "tx_unknown-000.json"
-}

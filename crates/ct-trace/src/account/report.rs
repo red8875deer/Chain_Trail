@@ -223,6 +223,8 @@ pub struct AccountTraceStats {
     #[serde(with = "units")]
     pub over_allocated: u128,
     pub budget_exhausted: bool,
+    /// Swaps decoded: distinct (transaction, address, contract), however many traced parts
+    /// passed through each.
     pub swaps: u32,
 }
 

@@ -292,20 +292,20 @@ async fn verify_trace(
         .await
 }
 
-/// The settings, without the Etherscan key itself.
+/// The settings, without the keys themselves.
 #[tauri::command]
 fn settings_get(service: State<'_, AppService>, req: Empty) -> ct_service::views::SettingsView {
     let _ = req;
     service.settings_get()
 }
 
-/// Save (after Etherscan accepts it) or remove the Etherscan key.
+/// Save (after Infura accepts it) or remove the Infura key.
 #[tauri::command]
-async fn settings_set_etherscan_key(
+async fn settings_set_infura_key(
     service: State<'_, AppService>,
-    req: ct_service::views::SetEtherscanKeyRequest,
+    req: ct_service::views::SetInfuraKeyRequest,
 ) -> Res<ct_service::views::SettingsView> {
-    service.settings_set_etherscan_key(req).await
+    service.settings_set_infura_key(req).await
 }
 
 #[tauri::command]
@@ -592,7 +592,7 @@ fn main() {
             account_trace,
             verify_trace,
             settings_get,
-            settings_set_etherscan_key,
+            settings_set_infura_key,
             settings_set_alchemy_key,
             settings_set_trongrid_key,
             settings_set_tronscan_key,

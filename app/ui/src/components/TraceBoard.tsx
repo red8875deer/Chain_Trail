@@ -572,3 +572,4 @@ function Board({
     </div>
   );
 }
+
