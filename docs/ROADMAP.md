@@ -142,7 +142,8 @@ Dates are not committed; quality is.
         native histories checked against the balance (Arbitrum and OP Mainnet list no internal
         transfers: unlisted ether stops the branch with the reason); OP Stack deposit mints; L1 fees;
         CLI `arb|op|base`, app chain choice
-  - [ ] Rollup traces verified against Infura per network
+  - [x] Rollup traces verified against Infura per network (ADR-0026 point 7): fees with L1 data
+        fees, OP Stack mints, native histories by balance and nonce with the recorded unlisted ether
   - [ ] The trace continues at the recorded recipient (arrival matched by the protocol's own ids)
   - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
         retryable tickets carrying ether

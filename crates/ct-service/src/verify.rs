@@ -99,11 +99,19 @@ impl AppService {
                         }
                         sources.push(Box::new(EthRpc::publicnode(http)));
                     }
+                    // Rollups: Infura's node for the chain, the only second source (ADR-0026).
                     Chain::Arbitrum | Chain::Optimism | Chain::Base => {
-                        return Err(ServiceError::invalid(format!(
-                            "Verify facts does not check {} traces yet",
-                            chain.display_name()
-                        )));
+                        let Some(k) = &settings.infura_key else {
+                            return Err(ServiceError::invalid(format!(
+                                "Verify facts checks {} traces against Infura, which needs your free Infura key: add it in Settings",
+                                chain.display_name()
+                            )));
+                        };
+                        let infura =
+                            EthRpc::infura_on(chain, k.clone(), http.clone()).ok_or_else(|| {
+                                ServiceError::internal("no Infura node for the chain")
+                            })?;
+                        sources.push(Box::new(infura.with_names(std::sync::Arc::new(http))));
                     }
                     Chain::Bitcoin => {
                         return Err(ServiceError::internal(

@@ -510,7 +510,7 @@ export interface SettingsView {
   alchemy_key_end: string | null;
   /** After a change: what Alchemy said when the key was tried. */
   alchemy_check?: string;
-  /** Infura key: Ethereum's second source in "Verify facts" (ADR-0023). */
+  /** Infura key: the second source of Ethereum and the rollups in "Verify facts" (ADR-0023, ADR-0026). */
   infura_key_set: boolean;
   /** Its last four characters. */
   infura_key_end: string | null;

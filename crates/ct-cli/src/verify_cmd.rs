@@ -40,8 +40,9 @@ pub async fn verify(rec: &Recording, trace_tip: Option<u64>) -> Result<Verificat
     Ok(v)
 }
 
-/// Check an Ethereum or Tron recording against the second sources for its chain, read live
-/// (never the cache): Tron against the TronGrid node API and Tronscan; Ethereum against a
+/// Check an Ethereum, rollup or Tron recording against the second sources for its chain, read
+/// live (never the cache): Tron against the TronGrid node API and Tronscan; Arbitrum, OP
+/// Mainnet and Base against Infura's node for the chain (a key needed); Ethereum against a
 /// public node (recent history only), Infura (with a key) for traces read from Alchemy, and
 /// Alchemy (with a key) for traces read before Ethereum came from it (each source is used
 /// only for facts it did not itself give the trace).
@@ -77,8 +78,17 @@ pub async fn verify_account(
             v.push(Box::new(EthRpc::publicnode(http)));
             v
         }
+        // Rollups: Infura's node for the chain, the only second source (ADR-0026).
         c @ (ct_core::Chain::Arbitrum | ct_core::Chain::Optimism | ct_core::Chain::Base) => {
-            anyhow::bail!("{} recordings cannot be checked yet", c.display_name())
+            let Some(key) = infura_key() else {
+                anyhow::bail!(
+                    "{} recordings are checked against Infura: set CT_INFURA_KEY or add the key in the app's Settings",
+                    c.display_name()
+                )
+            };
+            let infura = EthRpc::infura_on(c, key, http.clone())
+                .ok_or_else(|| anyhow::anyhow!("no Infura node for {}", c.display_name()))?;
+            vec![Box::new(infura.with_names(std::sync::Arc::new(http)))]
         }
         ct_core::Chain::Bitcoin => {
             anyhow::bail!("Bitcoin recordings are checked with `btc verify`")

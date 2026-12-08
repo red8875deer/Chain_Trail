@@ -204,13 +204,19 @@ pub fn env_or(var: &str, fallback: &str) -> String {
 /// What a trace reads from Ethereum: the app's Alchemy reader on saved answers in `set`
 /// (the key goes in a header, so it is never in them).
 pub fn alchemy_reader(set: &str) -> ct_providers::Alchemy {
+    alchemy_reader_on(ct_providers::network::ETHEREUM, set)
+}
+
+/// The reader of `net` (Ethereum or a rollup, ADR-0026) on the saved answers of `set`.
+pub fn alchemy_reader_on(net: ct_providers::Network, set: &str) -> ct_providers::Alchemy {
     let key = env_or("CT_ALCHEMY_KEY", AL_TEST_KEY);
     let reader = ct_providers::Alchemy::with_transport(
-        ct_providers::ALCHEMY_HOST,
-        ct_providers::ALCHEMY_URL,
+        net.alchemy_host,
+        net.alchemy_url(),
         Arc::new(move || Some(key.clone())),
         Fixtures::open(set),
-    );
+    )
+    .network(net);
     if Fixtures::recording() {
         reader
     } else {
@@ -225,16 +231,27 @@ pub async fn read_by_alchemy(
     hashes: &[&str],
     histories: &[(&str, Option<&str>)],
 ) -> ct_trace::account::testing::AccountRecording {
-    use ct_core::{Address, Chain};
+    read_by_alchemy_on(ct_providers::network::ETHEREUM, set, hashes, histories).await
+}
+
+/// [`read_by_alchemy`] on `net`'s chain.
+pub async fn read_by_alchemy_on(
+    net: ct_providers::Network,
+    set: &str,
+    hashes: &[&str],
+    histories: &[(&str, Option<&str>)],
+) -> ct_trace::account::testing::AccountRecording {
+    use ct_core::Address;
     use ct_providers::AccountProvider;
-    let reader = alchemy_reader(set);
+    let chain = net.chain;
+    let reader = alchemy_reader_on(net, set);
     let rec = ct_trace::account::testing::AccountRecorder::new(&reader);
     for h in hashes {
         rec.tx(h).await.unwrap();
     }
     for (a, t) in histories {
-        let a = Address::parse(Chain::Ethereum, a).unwrap();
-        let t = t.map(|t| Address::parse(Chain::Ethereum, t).unwrap());
+        let a = Address::parse(chain, a).unwrap();
+        let t = t.map(|t| Address::parse(chain, t).unwrap());
         let mut cursor: Option<String> = None;
         loop {
             let page = rec
@@ -249,6 +266,7 @@ pub async fn read_by_alchemy(
     }
     let tip = reader.tip_height().await.unwrap();
     let mut out = rec.into_recording();
+    out.chain = Some(chain);
     out.tx_source = Some(reader.name().to_string());
     out.history_source = Some(reader.history_source());
     out.tip_height = Some(tip);

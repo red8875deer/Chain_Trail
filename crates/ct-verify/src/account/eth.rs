@@ -29,6 +29,8 @@ use super::facts::{
     word_address,
 };
 
+const ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
+
 const TRANSFER_TOPIC: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 /// Wrapped ether (WETH9) and its `Deposit(dst, wad)` and `Withdrawal(src, wad)` events: no
 /// `Transfer` event, read as WETH moved from the contract to `dst` and from `src` to the
@@ -63,6 +65,8 @@ enum Endpoint {
 }
 
 pub struct EthRpc {
+    /// Ethereum or one of its rollups (ADR-0026).
+    chain: Chain,
     name: String,
     endpoint: Endpoint,
     transport: Arc<dyn Transport>,
@@ -72,6 +76,8 @@ pub struct EthRpc {
 
 /// Sourcify's API for a contract on Ethereum mainnet (ADR-0024): the verifier's own request.
 pub const SOURCIFY_API: &str = "https://sourcify.dev/server/v2/contract/1/";
+/// The same for any chain: the chain id and the address follow.
+const SOURCIFY_BASE: &str = "https://sourcify.dev/server/v2/contract/";
 pub const SOURCIFY_HOST: &str = "sourcify.dev";
 
 /// Whether a string looks like an Infura API key (32 hexadecimal digits, seen 2026-12-08).
@@ -95,6 +101,7 @@ impl EthRpc {
         transport: Arc<dyn Transport>,
     ) -> Self {
         EthRpc {
+            chain: Chain::Ethereum,
             name: name.into(),
             endpoint: Endpoint::Rpc { url: url.into() },
             transport,
@@ -119,6 +126,7 @@ impl EthRpc {
         transport: Arc<dyn Transport>,
     ) -> Self {
         EthRpc {
+            chain: Chain::Ethereum,
             name: "eth-mainnet.g.alchemy.com".into(),
             endpoint: Endpoint::Alchemy {
                 base: base.into(),
@@ -141,6 +149,7 @@ impl EthRpc {
         transport: Arc<dyn Transport>,
     ) -> Self {
         EthRpc {
+            chain: Chain::Ethereum,
             name: "mainnet.infura.io".into(),
             endpoint: Endpoint::Infura {
                 base: base.into(),
@@ -153,6 +162,27 @@ impl EthRpc {
 
     pub fn infura(key: impl Into<String>, http: HttpClient) -> Self {
         Self::infura_with(INFURA_API, key, Arc::new(http))
+    }
+
+    /// Infura's node for `chain` (Ethereum or a rollup, ADR-0026) with the user's key;
+    /// `None` for Bitcoin and Tron.
+    pub fn infura_on(chain: Chain, key: impl Into<String>, http: HttpClient) -> Option<Self> {
+        let host = infura_host(chain)?;
+        Some(Self::infura_with(format!("https://{host}/v3/"), key, Arc::new(http)).on_chain(chain))
+    }
+
+    /// Answers are `chain`'s (Ethereum or a rollup): its name becomes the chain's Infura host.
+    pub fn on_chain(mut self, chain: Chain) -> Self {
+        self.chain = chain;
+        if let (Endpoint::Infura { .. }, Some(host)) = (&self.endpoint, infura_host(chain)) {
+            self.name = host.to_string();
+        }
+        self
+    }
+
+    /// The chain's WETH9-like contract (`Deposit`/`Withdrawal` logs, no `Transfer`).
+    fn weth(&self) -> Option<&'static str> {
+        weth9(self.chain)
     }
 
     /// Look contract names up on Sourcify (its verified sources) through `transport`.
@@ -261,9 +291,64 @@ impl EthRpc {
     }
 }
 
-/// A token movement a log shows: an ERC-20 `Transfer`, or a WETH `Deposit` (WETH from the
-/// contract to `dst`) or `Withdrawal` (from `src` to the contract).
-pub(crate) fn log_move(l: &Value) -> Option<Move> {
+/// Infura's host for an EVM chain (the verifier's own list, ADR-0026).
+pub fn infura_host(chain: Chain) -> Option<&'static str> {
+    match chain {
+        Chain::Ethereum => Some("mainnet.infura.io"),
+        Chain::Arbitrum => Some("arbitrum-mainnet.infura.io"),
+        Chain::Optimism => Some("optimism-mainnet.infura.io"),
+        Chain::Base => Some("base-mainnet.infura.io"),
+        Chain::Bitcoin | Chain::Tron => None,
+    }
+}
+
+/// The chain's WETH9-like wrapped ether: Ethereum's WETH9, the OP Stack predeploy. Arbitrum's
+/// wrapped ether mints and burns with `Transfer` logs (an ordinary token).
+pub(crate) fn weth9(chain: Chain) -> Option<&'static str> {
+    match chain {
+        Chain::Ethereum => Some(WETH),
+        Chain::Optimism | Chain::Base => Some("0x4200000000000000000000000000000000000006"),
+        _ => None,
+    }
+}
+
+/// The fee a receipt shows on `chain`, by the verifier's own reading: gas used × effective
+/// price, plus the blob fee; on OP Stack chains plus the L1 data fee. Transactions from
+/// Ethereum (OP Stack deposits `0x7e`, Arbitrum ether deposits `0x64`) pay none. `None` where
+/// it is not worked out here (Arbitrum's retryables, an OP Stack operator fee): not compared.
+fn receipt_fee(chain: Chain, r: &Value, num: impl Fn(&Value) -> Option<u128>) -> Option<u128> {
+    let kind = r["type"].as_str().unwrap_or("0x0");
+    let op = matches!(chain, Chain::Optimism | Chain::Base);
+    if (op && kind == "0x7e") || (chain == Chain::Arbitrum && kind == "0x64") {
+        return Some(0);
+    }
+    if chain == Chain::Arbitrum && ["0x65", "0x66", "0x68", "0x69", "0x6a"].contains(&kind) {
+        return None;
+    }
+    let gas = num(&r["gasUsed"])?;
+    let price = num(&r["effectiveGasPrice"])?;
+    let blob = match (num(&r["blobGasUsed"]), num(&r["blobGasPrice"])) {
+        (Some(u), Some(p)) => u.checked_mul(p)?,
+        _ => 0,
+    };
+    let l1 = if op {
+        if ["operatorFeeScalar", "operatorFeeConstant"]
+            .iter()
+            .any(|f| num(&r[*f]).is_some_and(|v| v > 0))
+        {
+            return None;
+        }
+        num(&r["l1Fee"]).unwrap_or(0)
+    } else {
+        0
+    };
+    gas.checked_mul(price)?.checked_add(blob)?.checked_add(l1)
+}
+
+/// A token movement a log shows: an ERC-20 `Transfer`, or a `Deposit` (WETH from the
+/// contract to `dst`) or `Withdrawal` (from `src` to the contract) of `weth`, the chain's
+/// WETH9-like contract.
+pub(crate) fn log_move(weth: Option<&str>, l: &Value) -> Option<Move> {
     let topics: Vec<&str> = l["topics"]
         .as_array()
         .into_iter()
@@ -274,15 +359,11 @@ pub(crate) fn log_move(l: &Value) -> Option<Move> {
     let data = l["data"].as_str()?;
     let amount = || hex_u128(data).filter(|_| data.len() == 66);
     let a = |w: &str| word_address(w).map(|b| format!("0x{}", hex::encode(b)));
-    let is_weth = token == WETH;
+    let is_weth = weth == Some(token.as_str());
     let (from, to, amount) = match topics.as_slice() {
         [TRANSFER_TOPIC, f, to] => a(f).zip(a(to)).zip(amount()).map(|((f, to), x)| (f, to, x)),
-        [DEPOSIT_TOPIC, to] if is_weth => {
-            a(to).zip(amount()).map(|(to, x)| (WETH.to_string(), to, x))
-        }
-        [WITHDRAWAL_TOPIC, f] if is_weth => {
-            a(f).zip(amount()).map(|(f, x)| (f, WETH.to_string(), x))
-        }
+        [DEPOSIT_TOPIC, to] if is_weth => a(to).zip(amount()).map(|(to, x)| (token.clone(), to, x)),
+        [WITHDRAWAL_TOPIC, f] if is_weth => a(f).zip(amount()).map(|(f, x)| (f, token.clone(), x)),
         _ => None,
     }?;
     Some(Move {
@@ -323,7 +404,7 @@ impl FactSource for EthRpc {
     }
 
     fn chain(&self) -> Chain {
-        Chain::Ethereum
+        self.chain
     }
 
     async fn tx(&self, hash: &str, block: Option<u64>) -> Result<Option<TxFacts>> {
@@ -384,16 +465,31 @@ impl FactSource for EthRpc {
             });
         };
         let success = status == "0x1";
-        let gas = self.num(&r["gasUsed"], "gasUsed")?;
-        let price = self.num(&r["effectiveGasPrice"], "effectiveGasPrice")?;
-        let blob = match (r.get("blobGasUsed"), r.get("blobGasPrice")) {
-            (Some(u), Some(p)) if !u.is_null() && !p.is_null() => {
-                self.num(u, "blobGasUsed")? * self.num(p, "blobGasPrice")?
-            }
-            _ => 0,
-        };
+        let fee = receipt_fee(self.chain, &r, |v| v.as_str().and_then(hex_u128));
+        // On Ethereum every fee is worked out here; on a rollup one that is not (a retryable,
+        // an operator fee) is not compared.
+        if fee.is_none() && self.chain == Chain::Ethereum {
+            return Err(self.bad(format!("{hash}: fee not readable from the receipt")));
+        }
         let from = Self::addr(&t["from"]);
         let mut moves = Vec::new();
+        // An OP Stack deposit mints `mint` wei to its sender before its call runs, whether
+        // the call succeeds or not (the portal took the ether on Ethereum; ADR-0026).
+        if self.chain.is_op_stack() && t["type"].as_str() == Some("0x7e") {
+            let mint = match &t["mint"] {
+                Value::Null => 0,
+                v => self.num(v, "mint")?,
+            };
+            if let (Some(f), true) = (from.clone(), mint > 0) {
+                moves.push(Move {
+                    kind: TransferKind::Internal,
+                    from: ZERO_ADDRESS.into(),
+                    to: f,
+                    token: None,
+                    amount: mint,
+                });
+            }
+        }
         let value = self.num(&t["value"], "value")?;
         if success && value > 0 {
             let to = Self::addr(&t["to"]).or_else(|| Self::addr(&r["contractAddress"]));
@@ -413,7 +509,7 @@ impl FactSource for EthRpc {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(log_move),
+                    .filter_map(|l| log_move(self.weth(), l)),
             );
         }
         let internal = if success {
@@ -422,10 +518,13 @@ impl FactSource for EthRpc {
             Some(Vec::new())
         };
         let sees_internal = internal.is_some();
-        let deposits = if success {
-            bridges::deposits(r["logs"].as_array().map(Vec::as_slice).unwrap_or_default())
-        } else {
-            Vec::new()
+        // Bridge deposits are records of Ethereum's side (ADR-0025).
+        let deposits = match (self.chain, success) {
+            (Chain::Ethereum, true) => Some(bridges::deposits(
+                r["logs"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            )),
+            (Chain::Ethereum, false) => Some(Vec::new()),
+            _ => None,
         };
         moves.extend(internal.into_iter().flatten());
         Ok(Some(TxFacts {
@@ -434,14 +533,14 @@ impl FactSource for EthRpc {
             tx_index: Some(self.num(&r["transactionIndex"], "transactionIndex")? as u32),
             success,
             from,
-            fee: Some(gas * price + blob),
+            fee,
             moves,
             sees: Sees {
                 native: true,
                 internal: sees_internal,
                 token: true,
             },
-            deposits: Some(deposits),
+            deposits,
         }))
     }
 
@@ -477,8 +576,10 @@ impl FactSource for EthRpc {
             )));
         };
         let a = check_address(address)?;
-        let url =
-            format!("{SOURCIFY_API}{a}?fields=compilation.name,runtimeBytecode.onchainBytecode");
+        let id = self.chain.evm_chain_id().unwrap_or(1);
+        let url = format!(
+            "{SOURCIFY_BASE}{id}/{a}?fields=compilation.name,runtimeBytecode.onchainBytecode"
+        );
         let text = match names.get_text(SOURCIFY_HOST, &url).await {
             Ok(t) => t,
             Err(ProviderError::NotFound(_)) => return Ok(None),

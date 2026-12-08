@@ -50,8 +50,18 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
    there carry `internal_unlisted`; the app says so on the transaction page.
 6. **Finality.** Cached data counts as final 30 minutes behind the tip (batches on Ethereum
    and final there): 7,200 Arbitrum blocks, 900 OP Stack blocks.
-7. **Verification** follows ADR-0023 per network: Infura's own node for each rollup (next
-   step; until then "Verify facts" says it does not check rollup traces yet).
+7. **Verification** follows ADR-0023 per network: Infura's own node for the rollup
+   (`arbitrum-mainnet`, `optimism-mainnet`, `base-mainnet.infura.io`, the user's Infura key;
+   there is no public fallback, so without the key "Verify facts" says it needs one). The
+   verifier works out fees itself (deposits none, OP Stack plus `l1Fee`; a fee it cannot
+   work out, such as an operator fee or an Arbitrum retryable, is not compared), adds an OP
+   Stack deposit's mint to its sender as the transaction's first move (also when the call
+   failed), and checks native histories by balance and nonce with the unlisted ether the
+   reader recorded counted in: the check confirms what was recorded, unlisted part included,
+   so ether the reader missed and did not report still shows as a gap. OP Stack deposits the
+   address sent raise its nonce without a fee; they are counted as sent. Checked live on
+   2026-12-08: an OP Mainnet trace of 146 transactions, an Arbitrum deposit trace and a Base
+   backward trace through deposits all passed (`tests/rollup_verify.rs` on saved answers).
 
 ## Consequences
 - Ether traces on Arbitrum One and OP Mainnet run through ordinary wallets (sent and received

@@ -61,6 +61,9 @@ struct History {
     fees: HashSet<String>,
     /// The fees it holds, by transaction (native histories).
     fee_amounts: HashMap<String, u128>,
+    /// Ether the reader found by the balance but no list showed (rollups, ADR-0026), net:
+    /// in, less out.
+    unlisted: i128,
 }
 
 impl History {
@@ -85,6 +88,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
     let mut items: HashMap<(String, String), HashMap<MoveKey, usize>> = HashMap::new();
     let mut fees: HashMap<(String, String), HashSet<String>> = HashMap::new();
     let mut fee_amounts: HashMap<(String, String), HashMap<String, u128>> = HashMap::new();
+    let mut unlisted: HashMap<(String, String), i128> = HashMap::new();
     for (key, page) in &rec.history {
         let mut parts = key.splitn(3, '|');
         let (Some(a), Some(t), Some(cursor)) = (parts.next(), parts.next(), parts.next()) else {
@@ -102,6 +106,10 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
             .entry(id.clone())
             .or_default()
             .extend(page.fees.iter().map(|f| (f.tx_hash.clone(), f.amount)));
+        for u in &page.unlisted {
+            let x = u.amount as i128;
+            *unlisted.entry(id.clone()).or_default() += if u.inflow { x } else { -x };
+        }
         let e = by.entry(id).or_insert((None, None, false, false));
         if cursor.is_empty() {
             e.2 = true;
@@ -110,7 +118,12 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
             .transfers
             .iter()
             .map(|t| t.block_height)
-            .chain(page.fees.iter().map(|f| f.block_height));
+            .chain(page.fees.iter().map(|f| f.block_height))
+            .chain(
+                page.unlisted
+                    .iter()
+                    .flat_map(|u| [u.from_block, u.to_block]),
+            );
         for h in heights {
             e.0 = Some(e.0.map_or(h, |x: u64| x.min(h)));
             e.1 = Some(e.1.map_or(h, |x: u64| x.max(h)));
@@ -126,6 +139,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
                 items: items.remove(&id).unwrap_or_default(),
                 fees: fees.remove(&id).unwrap_or_default(),
                 fee_amounts: fee_amounts.remove(&id).unwrap_or_default(),
+                unlisted: unlisted.remove(&id).unwrap_or_default(),
                 address: a,
                 token: (!t.is_empty()).then_some(t),
                 // Read from the address's first movement: it covers everything before.
@@ -276,7 +290,18 @@ fn compare(
             }
         }
     }
-    if !claim.transfers.is_empty() && !f.success {
+    // A failed transaction moves nothing, but an OP Stack deposit's mint (which the source
+    // lists as a move of the transaction).
+    let minted = |t: &Transfer| {
+        t.kind == TransferKind::Internal
+            && f.moves.iter().any(|m| {
+                m.kind == TransferKind::Internal
+                    && m.from == t.from.as_str()
+                    && m.to == t.to.as_str()
+                    && m.amount == t.amount.raw
+            })
+    };
+    if !f.success && claim.transfers.iter().any(|t| !minted(t)) {
         wrong.push("moved value, but the transaction failed".into());
     }
     for x in &claim.fees {
@@ -1414,19 +1439,38 @@ async fn balance_check_history(
         )));
     }
     let fees: i128 = h.fee_amounts.values().map(|f| *f as i128).sum();
-    let sent = h.fee_amounts.len() as u64;
+    // Transactions it sent: those that paid a fee, its own transfers, and OP Stack deposits
+    // it sent (they raise its nonce but pay no fee here; each mints to its sender, ADR-0026).
+    const ZERO: &str = "0x0000000000000000000000000000000000000000";
+    let mut sent_txs: HashSet<&str> = h.fee_amounts.keys().map(String::as_str).collect();
+    sent_txs.extend(
+        h.items
+            .keys()
+            .filter(|k| {
+                (k.1 == "native" && k.2 == a) || (k.1 == "internal" && k.2 == ZERO && k.3 == a)
+            })
+            .map(|k| k.0.as_str()),
+    );
+    let sent = sent_txs.len() as u64;
     let nonce_before = match h.first.checked_sub(1) {
         Some(b) => s.nonce_at(a, b).await?,
         None => 0,
     };
     let nonce_after = s.nonce_at(a, to_block).await?;
-    let listed = moved_in - moved_out - fees;
+    // Ether the reader reported unlisted (found by the balance, ADR-0026) counts as moved: it
+    // was recorded as such, never as a listed transfer.
+    let listed = moved_in - moved_out - fees + h.unlisted;
     let rose = nonce_after.saturating_sub(nonce_before);
     if changed == listed && rose == sent {
         return Ok(None);
     }
+    let unlisted = if h.unlisted == 0 {
+        String::new()
+    } else {
+        format!(", unlisted {}", h.unlisted)
+    };
     Ok(Some(format!(
-        "its native history (blocks {} to {to_block}) is not confirmed by {}: the balance changed by {changed} and the nonce rose by {rose}; the history moved {listed} (in {moved_in}, out {moved_out}, fees {fees}) in {sent} sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)",
+        "its native history (blocks {} to {to_block}) is not confirmed by {}: the balance changed by {changed} and the nonce rose by {rose}; the history moved {listed} (in {moved_in}, out {moved_out}, fees {fees}{unlisted}) in {sent} sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)",
         h.first,
         s.name()
     )))

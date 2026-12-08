@@ -10,7 +10,7 @@ type KeyCommand =
   | "settings_set_tronscan_key";
 
 /** Settings kept on this computer: the Alchemy key every Ethereum trace and lookup reads with,
- * the Infura key "Verify facts" checks Ethereum facts with (ADR-0023), and the optional TronGrid
+ * the Infura key "Verify facts" checks Ethereum and rollup facts with (ADR-0023, ADR-0026), and the optional TronGrid
  * and Tronscan keys that make Tron faster (ADR-0020). A key is never shown again once saved. */
 export function SettingsView() {
   const loaded = useLoad(() => call("settings_get", {}), []);
@@ -81,7 +81,7 @@ export function SettingsView() {
 
         <KeySection
           id="infura-key"
-          title="Infura key (needed to verify Ethereum facts)"
+          title="Infura key (needed to verify Ethereum, Arbitrum, OP Mainnet and Base facts)"
           command="settings_set_infura_key"
           set={current?.infura_key_set}
           end={current?.infura_key_end}
@@ -89,8 +89,8 @@ export function SettingsView() {
           onSaved={setSettings}
           inputLabel="Infura API key"
           placeholder="32 letters a-f and digits"
-          savedText="Verify facts checks Ethereum facts against Infura."
-          missingText="No key saved: Verify facts can check only about the last week of Ethereum facts, so older traces stay not verified."
+          savedText="Verify facts checks Ethereum, Arbitrum, OP Mainnet and Base facts against Infura."
+          missingText="No key saved: Verify facts can check only about the last week of Ethereum facts, so older traces stay not verified, and cannot check Arbitrum, OP Mainnet or Base traces at all."
           intro={
             <>
               <p className="small" style={{ maxWidth: "75ch" }}>
@@ -111,7 +111,8 @@ export function SettingsView() {
                 </li>
                 <li>
                   Open <strong>API Keys</strong>; the first key is made for you (it must allow{" "}
-                  <strong>Ethereum Mainnet</strong>).
+                  <strong>Ethereum Mainnet</strong>, and to verify those traces <strong>Arbitrum</strong>,{" "}
+                  <strong>Optimism</strong> and <strong>Base</strong> mainnets).
                 </li>
                 <li>Copy the key (32 letters a-f and digits), paste it below and press Save. It is tried once before it is kept.</li>
               </ol>
@@ -119,8 +120,8 @@ export function SettingsView() {
           }
           privacy={
             <>
-              The key stays on this computer, like the others. It is sent only to mainnet.infura.io, in the address of
-              the requests Verify facts makes, which is the only way Infura reads keys. It is never shown again, and
+              The key stays on this computer, like the others. It is sent only to Infura (mainnet.infura.io, and the
+              arbitrum-, optimism- and base-mainnet.infura.io nodes for those traces), in the address of the requests Verify facts makes, which is the only way Infura reads keys. It is never shown again, and
               never goes into reports, exports or logs. Infura's free plan allows 3 million credits a day; ChainTrail
               keeps under its per-second limit, and verifying a trace of 100 transactions uses a few tens of thousands.
             </>
