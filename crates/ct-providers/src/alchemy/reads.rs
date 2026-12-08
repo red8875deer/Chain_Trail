@@ -73,6 +73,7 @@ impl Alchemy {
                 fee: 0,
                 method,
                 transfers: Vec::new(),
+                bridge_deposits: Vec::new(),
             });
         };
         let tx_index = hex_u64(&t["transactionIndex"])
@@ -114,6 +115,7 @@ impl Alchemy {
             .ok_or_else(|| self.bad(format!("block {height}: time {}", b["timestamp"])))?;
         let native = Asset::native(chain);
         let mut transfers = Vec::new();
+        let mut bridge_deposits = Vec::new();
         let at = |index: u32, from: Address, to: Address, asset: Asset, raw: u128, kind| Transfer {
             tx_hash: hash.clone(),
             index,
@@ -156,6 +158,7 @@ impl Alchemy {
             let logs = r["logs"]
                 .as_array()
                 .ok_or_else(|| self.bad(format!("{hash}: receipt without logs")))?;
+            bridge_deposits = crate::bridges::bridge_deposits(logs);
             let mut skipped = 0usize;
             for l in logs {
                 let index = || {
@@ -226,6 +229,7 @@ impl Alchemy {
             fee,
             method,
             transfers,
+            bridge_deposits,
         })
     }
 

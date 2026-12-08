@@ -84,6 +84,7 @@ pub fn atx(
         fee,
         method: None,
         transfers,
+        bridge_deposits: Vec::new(),
     }
 }
 

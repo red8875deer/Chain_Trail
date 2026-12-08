@@ -6,6 +6,7 @@
 pub mod address;
 pub mod amount;
 pub mod asset;
+pub mod bridge;
 pub mod chain;
 pub mod claim;
 pub mod entity;
@@ -16,6 +17,7 @@ pub mod utxo;
 pub use address::{Address, AddressError};
 pub use amount::Amount;
 pub use asset::Asset;
+pub use bridge::{BridgeDeposit, BridgeProtocol, l1_to_l2_alias};
 pub use chain::Chain;
 pub use claim::{Claim, Confidence};
 pub use entity::{EntityCategory, Label, LabelLookup};

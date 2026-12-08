@@ -154,6 +154,10 @@ pub struct AccountTx {
     pub method: Option<String>,
     /// Every value movement of the transaction: native, internal and token transfers.
     pub transfers: Vec<Transfer>,
+    /// Deposits into canonical bridges recorded by the bridge contracts' events (Ethereum
+    /// only, ADR-0025; empty for failed transactions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridge_deposits: Vec<crate::bridge::BridgeDeposit>,
 }
 
 /// One page of an address's history of one asset, oldest first.

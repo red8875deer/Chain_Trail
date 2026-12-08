@@ -101,6 +101,9 @@ const MIGRATIONS: &[&str] = &[
     DELETE FROM acct_summary WHERE chain LIKE 'ethereum%';
     DELETE FROM acct_history WHERE chain LIKE 'ethereum%';
     DELETE FROM acct_recent WHERE chain LIKE 'ethereum%';",
+    // 6: Ethereum transactions carry the bridge deposits their receipts record (ADR-0025):
+    // cached ones lack them.
+    "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).

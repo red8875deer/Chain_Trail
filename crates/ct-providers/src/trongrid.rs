@@ -1352,6 +1352,7 @@ impl AccountProvider for TronGrid {
             fee: u128::from(info.fee.unwrap_or(0)),
             method,
             transfers,
+            bridge_deposits: Vec::new(),
         })
     }
 

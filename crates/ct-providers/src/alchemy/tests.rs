@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use ct_core::{BridgeDeposit, BridgeProtocol};
+
 use crate::evm::WETH;
 use crate::fixtures::Fixtures;
 
@@ -943,4 +945,176 @@ async fn live_alchemy_history() {
     let page = joined(all_pages(&al, &eth(USDC_HOLDER), Some(&eth(USDC))).await);
     assert!(page.transfers.len() >= 9);
     assert!(al.tip_height().await.unwrap() > 20_000_000);
+}
+
+/// One real deposit into each kind of canonical bridge the reader decodes (ADR-0025), with
+/// what the bridge contract's event records: (transaction, log index, protocol, contract,
+/// relay, depositor, recipient, token, remote token, amount). Values read from the receipts
+/// by hand (2026-12-08).
+#[allow(clippy::type_complexity)]
+const BRIDGE_DEPOSITS: [(
+    &str,
+    u32,
+    BridgeProtocol,
+    &str,
+    Option<&str>,
+    &str,
+    &str,
+    Option<&str>,
+    Option<&str>,
+    u128,
+); 7] = [
+    // OP Mainnet: ether through the L1 standard bridge (the portal's relay of the message to
+    // the L2 messenger is not a second deposit).
+    (
+        "0x1663b720bfc6f4ea87c68b69c4b6e899ebfb586a9ff91126fe69283b6359cddd",
+        581,
+        BridgeProtocol::OpStack,
+        "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1",
+        None,
+        "0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e",
+        "0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e",
+        None,
+        None,
+        6_700_000_000_000_000,
+    ),
+    // OP Mainnet: USDT sent by a contract for another recipient.
+    (
+        "0x274dd9d7e37dd2954df57f2a3ddf7a5f124f28ab5369cdc53367afb30c252095",
+        55,
+        BridgeProtocol::OpStack,
+        "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1",
+        None,
+        "0xf4e147db314947fc1275a8cbb6cde48c510cd8cf",
+        "0x3a6a724595184dda4be69db1ce726f2ac3d66b87",
+        Some(USDT),
+        Some("0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"),
+        6_000_000_000,
+    ),
+    // Base: ether sent to the portal itself.
+    (
+        "0x97650793dc509a9049061aaaf2fcb7133a8f12007cad2011f6f1d00bb9462fd2",
+        633,
+        BridgeProtocol::OpStack,
+        "0x49048044d57e1c92a77f79988d21fa8faf74e97e",
+        None,
+        "0x25fae81c1808d6db9a2c3377da110c85e4a04999",
+        "0x25fae81c1808d6db9a2c3377da110c85e4a04999",
+        None,
+        None,
+        500_000_000_000_000,
+    ),
+    // Arbitrum One: ether at the delayed inbox; the bridge names the sender as aliased.
+    (
+        "0x6ee7309de9a4a500abaf63fde963c23362ab6bc8f419776e4c0f4d3d48e78ec1",
+        481,
+        BridgeProtocol::Arbitrum,
+        "0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f",
+        Some("0x8315177ab297ba92a06054ce80a67ed4dbd7ed3a"),
+        "0x60115478cc52b5f7c07502867d3c1c3ef808ccec",
+        "0x4f005478cc52b5f7c07502867d3c1c3ef808bbdb",
+        None,
+        None,
+        46_290_803_879_705_747_747,
+    ),
+    // Arbitrum One: PENDLE through the gateway router to the standard ERC-20 gateway.
+    (
+        "0x251b89116ae0b27d984118dd9d5b5510db8cb7ade80c9bf8576e95d57b008cb4",
+        83,
+        BridgeProtocol::Arbitrum,
+        "0xa3a7b6f88361f48403514059f1f16c8e78d60eec",
+        None,
+        "0x6df5c685568bd5ddb77644803b147d3122a5ad5e",
+        "0x6df5c685568bd5ddb77644803b147d3122a5ad5e",
+        Some("0x808507121b80c02388fad14726482e061b8da827"),
+        None,
+        0x00c2_b195_dd13_199d_4400,
+    ),
+    // Polygon PoS: ether through the root chain manager, locked by the ether predicate.
+    (
+        "0x6774b5269eea0e011770f766d5289e5c4945ab971db3f5c85611f6fced57eb91",
+        585,
+        BridgeProtocol::PolygonPos,
+        "0x8484ef722627bf18ca5ae6bcf031c23e6e922b30",
+        None,
+        "0x85b893365f37ce0f4e11119b316b76430d813222",
+        "0x85b893365f37ce0f4e11119b316b76430d813222",
+        None,
+        None,
+        200_000_000_000_000,
+    ),
+    // Polygon PoS: APE locked by the ERC-20 predicate.
+    (
+        "0x0592ad1f875171d05b69bff9aa253f59048df4646da59dd508aadf9b5bd6166b",
+        10,
+        BridgeProtocol::PolygonPos,
+        "0x40ec5b33f54e0e8a33a975908c5ba1c14e5bbbdf",
+        None,
+        "0x8b8f3ceebbf3181f99b8818c58872b05c0ab89d1",
+        "0x8b8f3ceebbf3181f99b8818c58872b05c0ab89d1",
+        Some("0x4d224452801aced8b2f0aebe155379bb5d594381"),
+        None,
+        0x00e9_bfe5_2416_5040_9230,
+    ),
+];
+
+#[tokio::test]
+async fn bridge_deposits_from_receipts() {
+    let al = api("bridges");
+    for (hash, index, protocol, contract, relay, depositor, recipient, token, remote, amount) in
+        BRIDGE_DEPOSITS
+    {
+        let tx = al.tx(hash).await.unwrap();
+        assert_eq!(
+            tx.bridge_deposits,
+            vec![BridgeDeposit {
+                index,
+                protocol,
+                contract: eth(contract),
+                relay: relay.map(eth),
+                depositor: eth(depositor),
+                recipient: recipient.to_string(),
+                token: token.map(eth),
+                remote_token: remote.map(str::to_string),
+                amount,
+            }],
+            "{hash}"
+        );
+        // The deposit's asset and amount are those of a transfer into the bridge.
+        let into: Vec<_> = tx
+            .transfers
+            .iter()
+            .filter(|t| {
+                t.asset.contract.as_ref().map(|c| c.as_str()) == token && t.amount.raw == amount
+            })
+            .collect();
+        assert!(!into.is_empty(), "{hash}: no transfer of the deposit");
+    }
+}
+
+#[tokio::test]
+async fn bridge_deposits_of_an_aggregator_batch() {
+    // One transaction of a bridge aggregator (block 26,587,335) that sends funds to many
+    // bridges at once. Only one of them is a standard-bridge deposit: WBTC to Arbitrum One for
+    // 0xe35e…5f2a. The rest are messages to the OP Stack chains' L2 messengers (the portal's
+    // relay to the messenger is not a deposit), an Across fill and zkSync, not decoded.
+    let al = api("bridges-batch");
+    let tx = al
+        .tx("0x65827c4383c6001ad1edd02566168d48efacdd886b22e4a882e2ce5fe7519d7b")
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.bridge_deposits,
+        vec![BridgeDeposit {
+            index: 657,
+            protocol: BridgeProtocol::Arbitrum,
+            contract: eth("0xa3a7b6f88361f48403514059f1f16c8e78d60eec"),
+            relay: None,
+            depositor: eth("0xc186fa914353c44b2e33ebe05f21846f1048beda"),
+            recipient: "0xe35e9842fceaca96570b734083f4a58e8f7c5f2a".into(),
+            token: Some(eth("0x2260fac5e5542a773aa44fbcfedf7c193bc2c599")),
+            remote_token: None,
+            amount: 4_385_310,
+        }]
+    );
 }

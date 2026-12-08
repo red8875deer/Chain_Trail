@@ -7,6 +7,7 @@
 pub mod account;
 pub mod alchemy;
 pub mod bitcoin;
+pub mod bridges;
 pub mod error;
 pub mod esplora;
 pub mod evm;

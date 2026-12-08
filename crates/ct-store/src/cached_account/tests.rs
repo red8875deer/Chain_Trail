@@ -151,6 +151,7 @@ fn tx(n: u8, height: Option<u64>) -> AccountTx {
         fee: 21_000,
         method: None,
         transfers: vec![transfer(n, height.unwrap_or(0))],
+        bridge_deposits: Vec::new(),
     }
 }
 

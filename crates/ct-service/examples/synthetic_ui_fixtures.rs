@@ -149,6 +149,7 @@ impl Chainer {
             fee,
             method: method.map(str::to_string),
             transfers,
+            bridge_deposits: Vec::new(),
         }
     }
 
