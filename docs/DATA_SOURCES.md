@@ -337,6 +337,23 @@ it was re-recorded with a key. Then ADR-0018: Ethereum traces read everything fr
 and need a key. Then ADR-0019: Alchemy replaced Blockscout as the second source, and
 Blockscout was removed. Then ADR-0023: Alchemy reads, Infura verifies, Etherscan was removed.
 
+### Candidates for Ethereum activity counts and contract names (checked 2026-12-08)
+
+Since ADR-0023 no second source counts Ethereum activity (the busy-wallet check is a stated
+gap in every Ethereum "Verify facts") and contract names (Etherscan's) are gone. Checked live:
+
+| Candidate | What it gives | Result |
+|---|---|---|
+| Infura `eth_getTransactionCount` at the trace's tip (already the verifier) | Transactions the address sent (its nonce) | Confirms "at least N transactions" when N ≤ nonce: all three busy wallets of the golden cases (nonces 86,586, 100,381, 1,981,850 at block 26,567,000). Not for contracts or wallets that mostly receive |
+| Infura `eth_getLogs` counting | Token transfers | Impractical: 10,000 blocks a query; 40 queries back from the tip found none for two busy wallets dormant since |
+| eth.blockscout.com `/api/v2/addresses/{a}/counters` (no key) | Transaction and token-transfer counts | Removed by the owner (ADR-0019); counts unreliable: 59,708 transactions for 0x4670…, which had sent 1,981,850 |
+| Ethplorer (`freekey`) | Address info | No counts in the free answer |
+| Ankr Advanced API | Address transactions | Needs a key (not tried) |
+| Moralis wallet stats | Counts | No free plan (from $149 a month; trials on request) |
+| sourcify.dev `/server/v2/contract/1/{a}` (no key) | Name from verified source (recompiled and matched), ABI, bytecode | Named all 12 contracts tried (USDT, WETH, USDC, YEE, Uniswap V2/V3/Universal routers, 1inch v5, Tornado Cash, Seaport 1.5/1.6, a bridge proxy). Code MIT; whole database exported daily (export.sourcify.dev); no stated data licence or rate limit. Gives the source's own name: a Safe 1.1.1 proxy is `Proxy`, not `GnosisSafeProxy` |
+| api.4byte.sourcify.dev (openchain, taken over by Sourcify; includes 4byte.directory) | Method names from selectors | Both selectors tried decoded. A selector can match several names (collisions, some deliberate): a guess unless the called contract's verified ABI has it |
+| Blockscout `/api/v2/smart-contracts/{a}` | Verified names | Same names as Sourcify (many verified through it); removed source (ADR-0019) |
+
 ### Not supported (yet), and why
 
 - **BNB Smart Chain:** no free address-history source found. Etherscan v2 returns
