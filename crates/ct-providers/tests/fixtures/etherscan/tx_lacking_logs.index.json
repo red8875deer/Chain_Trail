@@ -1,7 +1,0 @@
-{
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&contractaddress=0xdac17f958d2ee523a2206206994597c13d831ec7&address=0xdc58acf135dd118449e638412c7618253debf324&startblock=10081906&endblock=10081906&page=1&offset=100&sort=asc&apikey=<key>": "tx_lacking_logs-004.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlistinternal&txhash=0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793&apikey=<key>": "tx_lacking_logs-003.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getBlockByNumber&tag=0x99d672&boolean=false&apikey=<key>": "tx_lacking_logs-002.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionByHash&txhash=0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793&apikey=<key>": "tx_lacking_logs-000.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionReceipt&txhash=0x06dede7eac60a0a12fd90b958dc9d810821e3cfe8ebe9019f59994188eb31793&apikey=<key>": "tx_lacking_logs-001.json"
-}

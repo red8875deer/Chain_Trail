@@ -113,10 +113,9 @@ describe("a trace report", () => {
     expect(text(traceBlocks(btc))).toContain("did not yet record");
   });
 
-  it("credits Etherscan where Ethereum data read from it is reported (its API terms)", () => {
-    const fromEtherscan = text(traceBlocks({ ...eth, data: { ...record, chain: "ethereum", source: "api.etherscan.io" } }));
-    expect(fromEtherscan).toContain("Attribution: Powered by Etherscan.io APIs (https://etherscan.io)");
-    expect(text(traceBlocks({ ...btc, data: record }))).not.toContain("Etherscan");
+  it("adds no data credit: no source in use asks for one", () => {
+    const eth2 = text(traceBlocks({ ...eth, data: { ...record, chain: "ethereum", source: "eth-mainnet.g.alchemy.com" } }));
+    expect(eth2).not.toContain("Attribution:");
   });
 
   it("says whether the facts were verified, and how", () => {

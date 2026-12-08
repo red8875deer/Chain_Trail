@@ -1,3 +1,0 @@
-{
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionByHash&txhash=0x0e079ea1b34168f377025ffefd47361e21a2f8af50eb66665057612fec0103d9&apikey=TESTKEYTESTKEYTESTKEYTESTKEYTESTKE": "{\"status\":\"0\",\"message\":\"NOTOK\",\"result\":\"Invalid API Key (#err2)\",\"agent_help\":{\"code\":\"API_KEY_INVALID\",\"message\":\"The API key provided is not valid. Check or get your key at https://docs.etherscan.io/set-up-your-api-key.md. AI agents using MCP can connect without a key: https://mcp-keyless.etherscan.io/mcp (rate limited, no PRO tools).\",\"get_key\":\"https://docs.etherscan.io/set-up-your-api-key.md\",\"keyless_mcp\":\"https://mcp-keyless.etherscan.io/mcp\",\"docs\":\"https://docs.etherscan.io/build-with-ai/mcp.md\"}}"
-}

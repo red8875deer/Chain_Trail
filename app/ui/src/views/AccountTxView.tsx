@@ -4,7 +4,7 @@
 import { call } from "../api/client";
 import type { AccountChain, AccountTxView as View, TransferView } from "../api/types";
 import { AccountWho, AssetTag, transferKindHelp, transferKindName } from "../components/account";
-import { Amount, ErrorBox, EtherscanAttribution, Id, Loading, useLoad } from "../components/bits";
+import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CHAIN_NAMES, sameAsset } from "../lib/assets";
 import { formatAmount, formatInt, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
@@ -217,7 +217,6 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
             <p className="small muted">
               <Id value={tx.hash} copy /> {tx.block && <span>· block hash {shortId(tx.block.hash)}</span>}
             </p>
-            {chain === "ethereum" && <EtherscanAttribution />}
           </>
         )}
       </div>

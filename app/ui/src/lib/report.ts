@@ -10,7 +10,7 @@
 import type { Annotation, CaseFile, CaseTraceView, Verification } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
 import { amountBasis, exactAmount, partialNotes, settingsText } from "./export";
-import { dataAttribution, formatInt, formatShare, formatUnits, formatUtc } from "./format";
+import { formatInt, formatShare, formatUnits, formatUtc } from "./format";
 import type { AnyTrace } from "./graph";
 import { CONFIDENCE_MEANING, CONFIDENCE_NAMES, categoryName, describeClaim, leadKindName } from "./meaning";
 import { type MLead, type Trace, RULE_HELP, RULE_NAMES, assetKey, certainPart, isAllocated, toTrace } from "./model";
@@ -161,7 +161,6 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
         ...(ctx.savedAt ? [{ label: "Saved into the case", value: formatUtc(ctx.savedAt) }] : []),
         { label: "ChainTrail", value: `version ${d.app_version}` },
         { label: "Data source", value: `${d.source}${d.cached ? " (through the local cache)" : ""}` },
-        ...(dataAttribution(d.source) ? [{ label: "Attribution", value: dataAttribution(d.source) as string }] : []),
         {
           label: "Chain tip",
           value:

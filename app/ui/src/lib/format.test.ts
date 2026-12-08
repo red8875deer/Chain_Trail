@@ -163,9 +163,9 @@ describe("account-chain ids", async () => {
   const { extractId, isAccountTxHash, looksLikeAccountAddress, shortSeed } = await import("./format");
   const H = `0x${"ab".repeat(32)}`;
   it("keeps the 0x of Ethereum hashes in explorer links", () => {
-    expect(extractId(`https://etherscan.io/tx/${H}`)).toBe(H);
+    expect(extractId(`https://explorer.example/tx/${H}`)).toBe(H);
     expect(extractId(`https://tronscan.org/#/transaction/${"cd".repeat(32)}`)).toBe("cd".repeat(32));
-    expect(extractId("https://etherscan.io/address/0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(
+    expect(extractId("https://explorer.example/address/0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(
       "0xdac17f958d2ee523a2206206994597c13d831ec7",
     );
   });

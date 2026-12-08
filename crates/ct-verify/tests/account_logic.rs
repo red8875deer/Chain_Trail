@@ -324,7 +324,7 @@ async fn a_history_is_never_checked_against_the_source_it_was_read_from() {
         v.gaps
     );
     // Read elsewhere: checked.
-    rec.history_source = Some("api.etherscan.io".into());
+    rec.history_source = Some("eth-mainnet.g.alchemy.com".into());
     assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
     rec.history_source = None;
     assert_eq!(verify(&rec, &s).await.histories.agreed, 1);
@@ -414,6 +414,6 @@ async fn transactions_and_address_facts_are_never_checked_against_the_source_the
     // Histories come from elsewhere here: still checked against it.
     assert_eq!(v.histories.agreed, 1);
     // Read elsewhere: checked.
-    rec.tx_source = Some("api.etherscan.io".into());
+    rec.tx_source = Some("eth-mainnet.g.alchemy.com".into());
     assert!(verify(&rec, &s).await.passed());
 }

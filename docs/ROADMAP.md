@@ -194,13 +194,21 @@ Dates are not committed; quality is.
   - [x] Phase 0: Infura's terms and free plan read and tested (DATA_SOURCES.md); owner's answers in the plan
   - [x] Phase 1: ADR-0023 (Proposed until the gate passes)
   - [x] Phase 2: Alchemy reader (`ct-providers`), wired into ct-service and the CLI
-  - [ ] Phase 3: Infura verifier (`ct-verify`): transactions, balance checks, nonce + balance sums, logs in the trace's window
-  - [ ] Phase 4: Etherscan removed (code, settings, UI, attribution, docs)
+  - [x] Phase 3: Infura verifier (`ct-verify`, `EthRpc::infura`, `CT_INFURA_KEY`, Settings): transactions from
+        Infura's own node; internal transfers by balance (one unknown per address at a time, so amounts passed
+        through a contract cannot cancel out; other activity in the block is a stated gap); native histories by
+        balance and nonce at the window's ends; token histories by `eth_getLogs` (≤ 10,000 blocks a query,
+        from the token's first block, at most 800 queries), wider windows by token balance at both ends,
+        stated as such; tests on real answers (`tests/infura_verify.rs`)
+  - [x] Phase 4: Etherscan removed (provider, verifier, fixtures, key setting, CLI variable, Tauri command,
+        UI Settings, attribution in screens/exports/PDF/PNG, docs); Ethereum back in the disk cache; an old
+        key left in `settings.json` is dropped from the file when it is next read
   - [ ] Phase 5: golden cases and fixtures re-recorded (same leads, amounts and accounting)
   - [ ] Phase 6: checks and the live accuracy gate; ADR-0023 Accepted
-- [ ] Etherscan cache and case-file retention (ADR-0022 decision 3, before a release)
-- [ ] Replace the raw Etherscan fixtures in this public repository with Alchemy node answers, Etherscan's
-      list formats as samples built from node data (ADR-0022 decision 4, before a release)
+- [x] Etherscan cache and case-file retention (ADR-0022 decision 3): moot, no Etherscan data is read or
+      cached any more (ADR-0023); Ethereum data cached before was in memory only
+- [x] Raw Etherscan fixtures (ADR-0022 decision 4): removed from the tree with the provider (ADR-0023); they
+      remain in git history unless the owner decides to rewrite it
 - [x] WETH deposits and withdrawals (ADR-0021): read as WETH from and to the WETH contract (its `Deposit` /
       `Withdrawal` events), so ether into WETH and back is followed as a swap; WETH histories from the
       contract's event logs (`getLogs`, numbered by log index like transactions), transactions from receipts;

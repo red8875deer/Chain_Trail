@@ -56,7 +56,7 @@ export interface BlockRef {
 export interface ServiceError {
   /** `conflict`: changed in another window since it was opened; nothing was written.
    * `key_required`: the chain's source needs an API key not saved yet (Ethereum: a free
-   * Etherscan key, in Settings). */
+   * Alchemy key, in Settings). */
   kind: "invalid_input" | "not_found" | "unavailable" | "cancelled" | "conflict" | "key_required" | "internal";
   message: string;
 }
@@ -502,16 +502,18 @@ export interface VerifyRequest {
 
 /** The settings as the app shows them: never the key itself. */
 export interface SettingsView {
-  etherscan_key_set: boolean;
-  /** Its last four characters. */
-  etherscan_key_end: string | null;
-  /** After a change: what Etherscan said when the key was tried. */
-  etherscan_check?: string;
+  /** Alchemy key: where Ethereum is read from (ADR-0023). */
   alchemy_key_set: boolean;
   /** Its last four characters. */
   alchemy_key_end: string | null;
   /** After a change: what Alchemy said when the key was tried. */
   alchemy_check?: string;
+  /** Infura key: Ethereum's second source in "Verify facts" (ADR-0023). */
+  infura_key_set: boolean;
+  /** Its last four characters. */
+  infura_key_end: string | null;
+  /** After a change: what Infura said when the key was tried. */
+  infura_check?: string;
   /** Optional TronGrid key (ADR-0020): faster Tron traces and checks. */
   trongrid_key_set: boolean;
   trongrid_key_end: string | null;
@@ -582,8 +584,8 @@ export interface Commands {
   case_import: [{ bundle: unknown }, CaseFile];
   verify_trace: [VerifyRequest, Verification];
   settings_get: [Record<string, never>, SettingsView];
-  settings_set_etherscan_key: [{ key: string }, SettingsView];
   settings_set_alchemy_key: [{ key: string }, SettingsView];
+  settings_set_infura_key: [{ key: string }, SettingsView];
   settings_set_trongrid_key: [{ key: string }, SettingsView];
   settings_set_tronscan_key: [{ key: string }, SettingsView];
 }

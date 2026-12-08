@@ -9,7 +9,6 @@ pub mod alchemy;
 pub mod bitcoin;
 pub mod error;
 pub mod esplora;
-pub mod etherscan;
 pub mod evm;
 #[cfg(test)]
 mod fixtures;
@@ -19,11 +18,10 @@ pub mod tronscan;
 mod window;
 
 pub use account::{AccountProvider, FallbackAccount, KeySource};
-pub use alchemy::{ALCHEMY_HOST, Alchemy};
+pub use alchemy::{ALCHEMY_HOST, ALCHEMY_URL, Alchemy, KEY_REQUIRED};
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
-pub use etherscan::{Etherscan, KEY_REQUIRED};
 pub use http::{HostKeys, HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
@@ -39,9 +37,9 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
         "apilist.tronscanapi.com",
         std::time::Duration::from_millis(1000),
     ),
-    // A free Etherscan key allows 3 calls a second ("Max calls per sec rate limit reached
-    // (3/sec)", measured 2026-12-05; its documents say 5): a little under that.
-    ("api.etherscan.io", std::time::Duration::from_millis(400)),
+    // Infura's free plan (the Ethereum verifier, ADR-0023): 500 credits a second; a log
+    // search costs 255, a node call 80. About two requests a second stays under it.
+    ("mainnet.infura.io", std::time::Duration::from_millis(520)),
     // Alchemy's free plan: 300 compute units a second. The reader paces itself by compute
     // units (a Transfers API call costs 120, a node call 20); this only spaces requests.
     (
@@ -170,12 +168,12 @@ mod tests {
         assert_eq!(tron.name(), "api.trongrid.io");
         let config = public_http_config();
         assert_eq!(
-            config.host_intervals["api.etherscan.io"],
-            std::time::Duration::from_millis(400)
-        );
-        assert_eq!(
             config.host_intervals["eth-mainnet.g.alchemy.com"],
             std::time::Duration::from_millis(50)
+        );
+        assert_eq!(
+            config.host_intervals["mainnet.infura.io"],
+            std::time::Duration::from_millis(520)
         );
         assert!(config.user_agent.starts_with("chaintrail/"));
         assert_eq!(

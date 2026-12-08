@@ -1,6 +1,0 @@
-{
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlistinternal&txhash=0xdc74af29f65fa1f39a760b480cfbee08a745ef712dbe0d582303245fd2bcf3c0&apikey=<key>": "tx_wrap-003.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getBlockByNumber&tag=0x11c1229&boolean=false&apikey=<key>": "tx_wrap-002.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionByHash&txhash=0xdc74af29f65fa1f39a760b480cfbee08a745ef712dbe0d582303245fd2bcf3c0&apikey=<key>": "tx_wrap-000.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionReceipt&txhash=0xdc74af29f65fa1f39a760b480cfbee08a745ef712dbe0d582303245fd2bcf3c0&apikey=<key>": "tx_wrap-001.json"
-}

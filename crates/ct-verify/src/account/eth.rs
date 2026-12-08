@@ -1,19 +1,21 @@
-//! Ethereum: a node's view of each transaction, from one of three endpoints. None checks a
+//! Ethereum: a node's view of each transaction, from one of these endpoints. None checks a
 //! fact it gave the trace itself (`check.rs`):
 //!
-//! - **Alchemy** with the user's free key (ADR-0019), the second source for traces read from
-//!   Etherscan: an archive node (every receipt) plus its Transfers API for internal
-//!   transfers, whole address histories and activity counts (`eth/alchemy.rs`). The key ends
-//!   the request URL and is removed from every error message.
+//! - **Alchemy** with the user's free key: an archive node (every receipt) plus its Transfers
+//!   API for internal transfers, whole address histories and activity counts
+//!   (`eth/alchemy.rs`); it checks traces read before Ethereum came from Alchemy (ADR-0023).
+//!   The key ends the request URL and is removed from every error message.
+//! - **Infura** with the user's free key (ADR-0023), the second source for traces read from
+//!   Alchemy: an archive node without traces (`eth/infura.rs`). Transactions from its own
+//!   transaction, receipt and block; internal transfers by balance arithmetic, native
+//!   histories by nonce and balance at the window's ends (both in `check.rs`, from
+//!   [`FactSource::balance_at`] and [`FactSource::nonce_at`]); token histories by `eth_getLogs`
+//!   within the trace's block window. The key ends the request URL (the only way Infura takes
+//!   it) and is removed from every error message.
 //! - **A public JSON-RPC node** (free, no key): top-level transfers, token events and fees,
 //!   not internal transfers (public nodes do not serve traces). Free public nodes keep only
 //!   recent history: a transaction they cannot find is "not available", never "not on the
 //!   chain", unless the block the trace names is available and lacks it.
-//! - **Etherscan** with the user's free key, for traces read before Ethereum came from
-//!   Etherscan (ADR-0018): its proxy module for the whole history, plus internal transfers
-//!   (`txlistinternal`), whole address histories (`txlist`, `txlistinternal`, `tokentx`) and
-//!   "at least n movements" (one row asked for alone). The key goes in the request URL and is
-//!   removed from every error message.
 
 use std::sync::Arc;
 
@@ -23,8 +25,7 @@ use ct_providers::{HttpClient, ProviderError, Result, Transport};
 use serde_json::{Value, json};
 
 use super::facts::{
-    Activity, FactSource, HistoryFacts, Listed, ListedFee, Move, Sees, Span, TxFacts, hex_u128,
-    word_address,
+    Activity, FactSource, HistoryFacts, Move, Sees, Span, TxFacts, hex_u128, word_address,
 };
 
 const TRANSFER_TOPIC: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -35,24 +36,10 @@ pub(crate) const WETH: &str = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
 const DEPOSIT_TOPIC: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
 const WITHDRAWAL_TOPIC: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
 
-/// Etherscan's multichain API (V2) for Ethereum mainnet.
-pub const ETHERSCAN_API: &str = "https://api.etherscan.io/v2/api";
-/// Retries after Etherscan's "rate limit reached" (a daily limit is not waited out: the
-/// last retry waits about 10 s).
-const ETHERSCAN_RETRIES: u32 = 5;
-/// The most rows one Etherscan list call returns: asked for 2,000 or 10,000, it answered
-/// 1,000 with status "OK" and nothing saying the rest was cut (2026-12-05). Lists are read
-/// in windows of blocks of at most this many rows, and the end of each list is confirmed.
-const LIST_ROWS: usize = 1000;
-/// Etherscan pages only within the first 10,000 rows of a query (page × offset ≤ 10,000:
-/// "Result window is too large" beyond).
-const LIST_WINDOW: u64 = 10_000;
-/// Internal calls that move no ether of their own (Alchemy leaves them out of histories too):
-/// `delegatecall` and `callcode` run another contract's code in the caller's account,
-/// `staticcall` cannot carry value.
-const NOT_TRANSFERS: [&str; 3] = ["delegatecall", "staticcall", "callcode"];
-
 mod alchemy;
+mod infura;
+
+pub use infura::INFURA_API;
 
 /// Alchemy's Ethereum mainnet endpoint; the user's key follows the last slash.
 pub const ALCHEMY_API: &str = "https://eth-mainnet.g.alchemy.com/v2/";
@@ -61,12 +48,13 @@ enum Endpoint {
     Rpc {
         url: String,
     },
-    Etherscan {
+    /// A JSON-RPC archive node at `base` + key, with the Transfers API.
+    Alchemy {
         base: String,
         key: String,
     },
-    /// A JSON-RPC archive node at `base` + key, with the Transfers API.
-    Alchemy {
+    /// A JSON-RPC archive node at `base` + key, without traces (Infura).
+    Infura {
         base: String,
         key: String,
     },
@@ -78,9 +66,9 @@ pub struct EthRpc {
     transport: Arc<dyn Transport>,
 }
 
-/// Whether a string looks like an Etherscan API key (34 letters and digits).
-pub fn is_etherscan_key(key: &str) -> bool {
-    key.len() == 34 && key.bytes().all(|b| b.is_ascii_alphanumeric())
+/// Whether a string looks like an Infura API key (32 hexadecimal digits, seen 2026-12-08).
+pub fn is_infura_key(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Whether a string looks like an Alchemy API key: 20 to 64 letters, digits, `-` or `_`
@@ -135,15 +123,16 @@ impl EthRpc {
         Self::alchemy_with(ALCHEMY_API, key, Arc::new(http))
     }
 
-    /// Etherscan with the user's key: full history and internal transfers.
-    pub fn etherscan_with(
+    /// Infura with the user's key: an archive node (receipts, balances, nonces, code at any
+    /// block, `eth_getLogs` over at most 10,000 blocks a query), no traces.
+    pub fn infura_with(
         base: impl Into<String>,
         key: impl Into<String>,
         transport: Arc<dyn Transport>,
     ) -> Self {
         EthRpc {
-            name: "api.etherscan.io".into(),
-            endpoint: Endpoint::Etherscan {
+            name: "mainnet.infura.io".into(),
+            endpoint: Endpoint::Infura {
                 base: base.into(),
                 key: key.into(),
             },
@@ -151,8 +140,8 @@ impl EthRpc {
         }
     }
 
-    pub fn etherscan(key: impl Into<String>, http: HttpClient) -> Self {
-        Self::etherscan_with(ETHERSCAN_API, key, Arc::new(http))
+    pub fn infura(key: impl Into<String>, http: HttpClient) -> Self {
+        Self::infura_with(INFURA_API, key, Arc::new(http))
     }
 
     fn bad(&self, detail: impl Into<String>) -> ProviderError {
@@ -165,118 +154,16 @@ impl EthRpc {
     /// Text with the key (if any) removed.
     fn redact(&self, text: &str) -> String {
         match &self.endpoint {
-            Endpoint::Etherscan { key, .. } | Endpoint::Alchemy { key, .. } if !key.is_empty() => {
+            Endpoint::Alchemy { key, .. } | Endpoint::Infura { key, .. } if !key.is_empty() => {
                 text.replace(key.as_str(), "<key>")
             }
             _ => text.to_string(),
         }
     }
 
-    /// GET an Etherscan query (key added) and decode its answer; the key never leaves in an
-    /// error. Etherscan says "rate limit reached" in an ordinary answer (HTTP 200), so that
-    /// is waited out and retried here.
-    async fn etherscan_get(&self, base: &str, key: &str, query: &str) -> Result<Value> {
-        let url = format!("{base}?chainid=1&{query}&apikey={key}");
-        let mut wait = std::time::Duration::from_millis(1100);
-        let mut attempt = 0;
-        loop {
-            let text = match self.transport.get_text(&self.name, &url).await {
-                Ok(t) => t,
-                Err(ProviderError::RateLimited(_)) if attempt < ETHERSCAN_RETRIES => {
-                    attempt += 1;
-                    tokio::time::sleep(wait).await;
-                    wait = (wait * 2).min(std::time::Duration::from_secs(10));
-                    continue;
-                }
-                Err(ProviderError::RateLimited(_)) => {
-                    return Err(ProviderError::RateLimited(self.name.clone()));
-                }
-                Err(e) => {
-                    return Err(ProviderError::Unavailable {
-                        source_name: self.name.clone(),
-                        detail: self.redact(&e.to_string()),
-                    });
-                }
-            };
-            let v: Value =
-                serde_json::from_str(&text).map_err(|e| self.bad(format!("{query}: {e}")))?;
-            if v["status"] == "0" && v["message"] == "NOTOK" {
-                let why = v["result"].as_str().unwrap_or("refused").to_string();
-                if why.to_ascii_lowercase().contains("rate limit") {
-                    if attempt < ETHERSCAN_RETRIES {
-                        attempt += 1;
-                        tokio::time::sleep(wait).await;
-                        wait = (wait * 2).min(std::time::Duration::from_secs(10));
-                        continue;
-                    }
-                    return Err(ProviderError::RateLimited(self.name.clone()));
-                }
-                return Err(ProviderError::Rejected {
-                    source_name: self.name.clone(),
-                    status: 200,
-                    body: self.redact(&why),
-                });
-            }
-            return Ok(v);
-        }
-    }
-
-    /// A JSON-RPC call, to the node or through Etherscan's proxy module.
+    /// A JSON-RPC call: its result, or an error.
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        let v = match &self.endpoint {
-            Endpoint::Rpc { .. } | Endpoint::Alchemy { .. } => {
-                let url = match &self.endpoint {
-                    Endpoint::Alchemy { base, key } => format!("{base}{key}"),
-                    Endpoint::Rpc { url } => url.clone(),
-                    Endpoint::Etherscan { .. } => unreachable!(),
-                };
-                let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-                    .to_string();
-                // Errors name the URL, which holds Alchemy's key: removed.
-                let text = self
-                    .transport
-                    .post_json_text(&self.name, &url, &body)
-                    .await
-                    .map_err(|e| match e {
-                        ProviderError::RateLimited(_) => {
-                            ProviderError::RateLimited(self.name.clone())
-                        }
-                        ProviderError::Rejected { status, body, .. } => ProviderError::Rejected {
-                            source_name: self.name.clone(),
-                            status,
-                            body: self.redact(&body),
-                        },
-                        e => ProviderError::Unavailable {
-                            source_name: self.name.clone(),
-                            detail: self.redact(&e.to_string()),
-                        },
-                    })?;
-                serde_json::from_str::<Value>(&text)
-                    .map_err(|e| self.bad(format!("{method}: {e}")))?
-            }
-            Endpoint::Etherscan { base, key } => {
-                let p = |i: usize| params[i].as_str().unwrap_or_default().to_string();
-                let query = match method {
-                    "eth_getTransactionByHash" | "eth_getTransactionReceipt" => {
-                        format!("module=proxy&action={method}&txhash={}", p(0))
-                    }
-                    "eth_getBlockByNumber" => {
-                        format!("module=proxy&action={method}&tag={}&boolean=false", p(0))
-                    }
-                    "eth_blockNumber" => format!("module=proxy&action={method}"),
-                    "eth_getCode" => {
-                        format!("module=proxy&action={method}&address={}&tag={}", p(0), p(1))
-                    }
-                    other => {
-                        return Err(ProviderError::Unsupported(format!(
-                            "{}: {other}",
-                            self.name
-                        )));
-                    }
-                };
-                self.etherscan_get(base, key, &query).await?
-            }
-        };
+        let v = self.rpc(method, params).await?;
         if let Some(e) = v.get("error") {
             // Pruned or archive-only history is unavailable here, not absent from the chain.
             return Err(ProviderError::Unavailable {
@@ -290,57 +177,59 @@ impl EthRpc {
         Ok(v["result"].clone())
     }
 
+    /// A JSON-RPC call's whole answer (`result` or `error`).
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+        let url = match &self.endpoint {
+            Endpoint::Alchemy { base, key } | Endpoint::Infura { base, key } => {
+                format!("{base}{key}")
+            }
+            Endpoint::Rpc { url } => url.clone(),
+        };
+        let body =
+            json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+        // Errors name the URL, which holds Alchemy's key: removed.
+        let text = self
+            .transport
+            .post_json_text(&self.name, &url, &body)
+            .await
+            .map_err(|e| match e {
+                ProviderError::RateLimited(_) => ProviderError::RateLimited(self.name.clone()),
+                ProviderError::Rejected { status, body, .. } => ProviderError::Rejected {
+                    source_name: self.name.clone(),
+                    status,
+                    body: self.redact(&body),
+                },
+                e => ProviderError::Unavailable {
+                    source_name: self.name.clone(),
+                    detail: self.redact(&e.to_string()),
+                },
+            })?;
+        serde_json::from_str::<Value>(&text).map_err(|e| self.bad(format!("{method}: {e}")))
+    }
+
+    /// Past state (balances, nonces) only from archive nodes: a free public node keeps about a
+    /// week of it, so it is not asked.
+    fn archive(&self, what: &str) -> Result<()> {
+        match self.endpoint {
+            Endpoint::Alchemy { .. } | Endpoint::Infura { .. } => Ok(()),
+            Endpoint::Rpc { .. } => {
+                Err(ProviderError::Unsupported(format!("{}: {what}", self.name)))
+            }
+        }
+    }
+
     /// The latest block, as a check that the source (and its key) works.
     pub async fn check(&self) -> Result<u64> {
         let v = self.call("eth_blockNumber", json!([])).await?;
         Ok(self.num(&v, "eth_blockNumber")? as u64)
     }
 
-    /// Internal transfers of a transaction (Etherscan, Alchemy): `None` from a plain node.
+    /// Internal transfers of a transaction (Alchemy): `None` from a plain node.
     async fn internal(&self, hash: &str, block: u64) -> Result<Option<Vec<Move>>> {
-        let (base, key) = match &self.endpoint {
-            Endpoint::Etherscan { base, key } => (base, key),
-            Endpoint::Alchemy { .. } => return self.alchemy_internal(hash, block).await.map(Some),
-            Endpoint::Rpc { .. } => return Ok(None),
-        };
-        let v = self
-            .etherscan_get(
-                base,
-                key,
-                &format!("module=account&action=txlistinternal&txhash={hash}"),
-            )
-            .await?;
-        let mut moves = Vec::new();
-        // "No transactions found" comes as status 0 with an empty list.
-        for x in v["result"].as_array().into_iter().flatten() {
-            if x["isError"].as_str() != Some("0") {
-                continue;
-            }
-            let Some(value) = x["value"].as_str().and_then(|s| s.parse::<u128>().ok()) else {
-                return Err(self.bad(format!("{hash}: internal transfer value {}", x["value"])));
-            };
-            if value == 0 {
-                continue;
-            }
-            let from = Self::addr(&x["from"]);
-            let to = Self::addr(&x["to"]).or_else(|| Self::addr(&x["contractAddress"]));
-            if let (Some(from), Some(to)) = (from, to) {
-                moves.push(Move {
-                    kind: TransferKind::Internal,
-                    from,
-                    to,
-                    token: None,
-                    amount: value,
-                });
-            }
+        match &self.endpoint {
+            Endpoint::Alchemy { .. } => self.alchemy_internal(hash, block).await.map(Some),
+            Endpoint::Rpc { .. } | Endpoint::Infura { .. } => Ok(None),
         }
-        if v["status"] != "1" && !moves.is_empty() {
-            return Err(self.bad(format!(
-                "{hash}: internal transfers with status {}",
-                v["status"]
-            )));
-        }
-        Ok(Some(moves))
     }
 
     fn num(&self, v: &Value, what: &str) -> Result<u128> {
@@ -353,185 +242,39 @@ impl EthRpc {
         let s = v.as_str()?.to_ascii_lowercase();
         (s.len() == 42 && s.starts_with("0x")).then_some(s)
     }
+}
 
-    /// The rows of an Etherscan account list (`txlist`, `tokentx`, …). "No transactions
-    /// found" is an empty list; any other answer without rows is an error, never empty.
-    async fn rows(&self, base: &str, key: &str, query: &str) -> Result<Vec<Value>> {
-        let mut v = self.etherscan_get(base, key, query).await?;
-        let message = v["message"].as_str().unwrap_or_default().to_string();
-        let status = v["status"].as_str().unwrap_or_default().to_string();
-        match (status.as_str(), v["result"].take()) {
-            ("1", Value::Array(rows)) => Ok(rows),
-            ("0", Value::Array(rows))
-                if rows.is_empty() && message.starts_with("No ") && message.ends_with(" found") =>
-            {
-                Ok(rows)
-            }
-            (_, result) => {
-                let result: String = result.to_string().chars().take(200).collect();
-                Err(self.bad(format!("{query}: {message}: {result}")))
-            }
+/// A token movement a log shows: an ERC-20 `Transfer`, or a WETH `Deposit` (WETH from the
+/// contract to `dst`) or `Withdrawal` (from `src` to the contract).
+pub(crate) fn log_move(l: &Value) -> Option<Move> {
+    let topics: Vec<&str> = l["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let token = EthRpc::addr(&l["address"])?;
+    let data = l["data"].as_str()?;
+    let amount = || hex_u128(data).filter(|_| data.len() == 66);
+    let a = |w: &str| word_address(w).map(|b| format!("0x{}", hex::encode(b)));
+    let is_weth = token == WETH;
+    let (from, to, amount) = match topics.as_slice() {
+        [TRANSFER_TOPIC, f, to] => a(f).zip(a(to)).zip(amount()).map(|((f, to), x)| (f, to, x)),
+        [DEPOSIT_TOPIC, to] if is_weth => {
+            a(to).zip(amount()).map(|(to, x)| (WETH.to_string(), to, x))
         }
-    }
-
-    /// A decimal field of a list row.
-    fn dec(&self, r: &Value, field: &str, action: &str) -> Result<u128> {
-        r[field]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|s| s.parse::<u128>().ok())
-            .ok_or_else(|| self.bad(format!("{action}: {field} is not a number: {}", r[field])))
-    }
-
-    fn row_block(&self, r: &Value, action: &str) -> Result<u64> {
-        u64::try_from(self.dec(r, "blockNumber", action)?)
-            .map_err(|_| self.bad(format!("{action}: block {}", r["blockNumber"])))
-    }
-
-    fn row_hash(&self, r: &Value, action: &str) -> Result<String> {
-        check_hash(r["hash"].as_str().unwrap_or_default())
-            .map_err(|_| self.bad(format!("{action}: transaction hash {}", r["hash"])))
-    }
-
-    /// Every row of an Etherscan list for `address` from block `from` to block `to`, oldest
-    /// first. One call returns at most [`LIST_ROWS`] rows and cuts the rest without saying
-    /// so, so the list is read in windows: a full answer is kept up to (not including) its
-    /// last block, and the next window starts at that block. Where an answer is shorter, the
-    /// row after its last must not exist (asked for alone, one row cannot be cut): if it
-    /// does, the answer was cut and this is an error, never a short list.
-    #[allow(clippy::too_many_arguments)]
-    async fn list(
-        &self,
-        base: &str,
-        key: &str,
-        action: &str,
-        filter: &str,
-        address: &str,
-        from: u64,
-        to: u64,
-    ) -> Result<Vec<Value>> {
-        let mut out = Vec::new();
-        let mut start = from;
-        loop {
-            let q = format!(
-                "module=account&action={action}&address={address}{filter}&startblock={start}&endblock={to}"
-            );
-            let rows = self
-                .rows(
-                    base,
-                    key,
-                    &format!("{q}&page=1&offset={LIST_ROWS}&sort=asc"),
-                )
-                .await?;
-            if rows.len() > LIST_ROWS {
-                return Err(self.bad(format!(
-                    "{action} for {address}: {} rows, asked for {LIST_ROWS}",
-                    rows.len()
-                )));
-            }
-            let mut blocks = Vec::with_capacity(rows.len());
-            for r in &rows {
-                let b = self.row_block(r, action)?;
-                if b < blocks.last().copied().unwrap_or(start) || b > to {
-                    return Err(self.bad(format!(
-                        "{action} for {address}: block {b} out of order, or outside blocks {start} to {to}"
-                    )));
-                }
-                blocks.push(b);
-            }
-            if rows.len() < LIST_ROWS {
-                if !rows.is_empty() {
-                    let after = self
-                        .rows(
-                            base,
-                            key,
-                            &format!("{q}&page={}&offset=1&sort=asc", rows.len() + 1),
-                        )
-                        .await?;
-                    if !after.is_empty() {
-                        return Err(self.bad(format!(
-                            "{action} for {address}: Etherscan listed {} rows from block {start}, but has more",
-                            rows.len()
-                        )));
-                    }
-                }
-                out.extend(rows);
-                return Ok(out);
-            }
-            let last = blocks[blocks.len() - 1];
-            if last == start {
-                return Err(ProviderError::Unavailable {
-                    source_name: self.name.clone(),
-                    detail: format!(
-                        "{action} for {address}: {LIST_ROWS} or more rows in block {last}, more than Etherscan lists at once"
-                    ),
-                });
-            }
-            out.extend(
-                rows.into_iter()
-                    .zip(blocks)
-                    .filter(|(_, b)| *b < last)
-                    .map(|(r, _)| r),
-            );
-            start = last;
+        [WITHDRAWAL_TOPIC, f] if is_weth => {
+            a(f).zip(amount()).map(|(f, x)| (f, WETH.to_string(), x))
         }
-    }
-
-    /// Whether an Etherscan list holds at least `n` rows (1 ≤ n ≤ 10,000) up to block `to`:
-    /// row `n` is asked for alone.
-    async fn has_rows(
-        &self,
-        base: &str,
-        key: &str,
-        action: &str,
-        address: &str,
-        n: u64,
-        to: u64,
-    ) -> Result<bool> {
-        let rows = self
-            .rows(
-                base,
-                key,
-                &format!(
-                    "module=account&action={action}&address={address}&startblock=0&endblock={to}&page={n}&offset=1&sort=asc"
-                ),
-            )
-            .await?;
-        if rows.len() > 1
-            || rows
-                .iter()
-                .any(|r| self.row_block(r, action).is_ok_and(|b| b > to))
-        {
-            return Err(self.bad(format!(
-                "{action} for {address}: row {n} up to block {to}: {} rows, or a later block",
-                rows.len()
-            )));
-        }
-        Ok(rows.len() == 1)
-    }
-
-    /// The number of rows of an Etherscan list up to block `to`, known to be under `n`:
-    /// found by halving (row `lo` exists, row `hi` does not).
-    async fn rows_under(
-        &self,
-        base: &str,
-        key: &str,
-        action: &str,
-        address: &str,
-        n: u64,
-        to: u64,
-    ) -> Result<u64> {
-        let (mut lo, mut hi) = (0, n);
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if self.has_rows(base, key, action, address, mid, to).await? {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Ok(lo)
-    }
+        _ => None,
+    }?;
+    Some(Move {
+        kind: TransferKind::Token,
+        from,
+        to,
+        token: Some(token),
+        amount,
+    })
 }
 
 fn check_address(a: &str) -> Result<String> {
@@ -648,42 +391,13 @@ impl FactSource for EthRpc {
             }
         }
         if success {
-            for l in r["logs"].as_array().into_iter().flatten() {
-                let topics: Vec<&str> = l["topics"]
+            moves.extend(
+                r["logs"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(Value::as_str)
-                    .collect();
-                let (Some(token), Some(data)) = (Self::addr(&l["address"]), l["data"].as_str())
-                else {
-                    continue;
-                };
-                let amount = || hex_u128(data).filter(|_| data.len() == 66);
-                let a = |w: &str| word_address(w).map(|b| format!("0x{}", hex::encode(b)));
-                let is_weth = token == WETH;
-                let m = match topics.as_slice() {
-                    [TRANSFER_TOPIC, f, to] => {
-                        a(f).zip(a(to)).zip(amount()).map(|((f, to), x)| (f, to, x))
-                    }
-                    [DEPOSIT_TOPIC, to] if is_weth => {
-                        a(to).zip(amount()).map(|(to, x)| (WETH.to_string(), to, x))
-                    }
-                    [WITHDRAWAL_TOPIC, f] if is_weth => {
-                        a(f).zip(amount()).map(|(f, x)| (f, WETH.to_string(), x))
-                    }
-                    _ => None,
-                };
-                if let Some((f, to, amount)) = m {
-                    moves.push(Move {
-                        kind: TransferKind::Token,
-                        from: f,
-                        to,
-                        token: Some(token),
-                        amount,
-                    });
-                }
-            }
+                    .filter_map(log_move),
+            );
         }
         let internal = if success {
             self.internal(&hash, height).await?
@@ -716,169 +430,69 @@ impl FactSource for EthRpc {
         Ok(code != "0x" && !delegated)
     }
 
-    /// Etherscan only. A token's history is `tokentx` for that contract. The native history
-    /// is `txlist` (ether sent in successful transactions; the fee of every transaction the
-    /// address sent, failed ones too) and `txlistinternal` (successful internal transfers,
-    /// calls that move no ether left out), as the trace's index records them. A listed fee
-    /// is gas used × gas price: Etherscan's price is the price paid (EIP-1559 included), so
-    /// this is the receipt's fee without the blob fee of a blob transaction, which the trace's
-    /// index leaves out too (checked on real transactions of types 0, 2 and 3, 2026-12-05).
+    async fn balance_at(&self, address: &str, block: u64) -> Result<u128> {
+        self.archive("balances")?;
+        let a = check_address(address)?;
+        let v = self
+            .call("eth_getBalance", json!([a, format!("0x{block:x}")]))
+            .await?;
+        self.num(&v, "eth_getBalance")
+    }
+
+    async fn token_balance_at(&self, address: &str, token: &str, block: u64) -> Result<u128> {
+        self.archive("token balances")?;
+        let a = check_address(address)?;
+        let t = check_address(token)?;
+        // balanceOf(address)
+        let data = format!("0x70a08231{:0>64}", a.trim_start_matches("0x"));
+        let v = self
+            .call(
+                "eth_call",
+                json!([{"to": t, "data": data}, format!("0x{block:x}")]),
+            )
+            .await?;
+        let s = v.as_str().unwrap_or_default();
+        if s.len() != 66 {
+            return Err(self.bad(format!("{t}: balanceOf of {a} answered {v}")));
+        }
+        hex_u128(s).ok_or_else(|| self.bad(format!("{t}: balance of {a} too large: {s}")))
+    }
+
+    async fn nonce_at(&self, address: &str, block: u64) -> Result<u64> {
+        self.archive("nonces")?;
+        let a = check_address(address)?;
+        let v = self
+            .call(
+                "eth_getTransactionCount",
+                json!([a, format!("0x{block:x}")]),
+            )
+            .await?;
+        u64::try_from(self.num(&v, "eth_getTransactionCount")?)
+            .map_err(|_| self.bad(format!("{a}: nonce {v}")))
+    }
+
+    /// Alchemy: its Transfers API (`eth/alchemy.rs`); Infura: token histories from logs
+    /// (`eth/infura.rs`). A plain node cannot list an address's history.
     async fn history(
         &self,
         address: &str,
         token: Option<&str>,
         span: Span,
     ) -> Result<HistoryFacts> {
-        let (base, key) = match &self.endpoint {
-            Endpoint::Etherscan { base, key } => (base, key),
-            Endpoint::Alchemy { .. } => return self.alchemy_history(address, token, span).await,
-            Endpoint::Rpc { .. } => {
-                return Err(ProviderError::Unsupported(format!(
-                    "{}: address histories",
-                    self.name
-                )));
+        match &self.endpoint {
+            Endpoint::Alchemy { .. } => self.alchemy_history(address, token, span).await,
+            // Token histories from its logs; native ones by balance and nonce (`check.rs`).
+            Endpoint::Infura { .. } if token.is_some() => {
+                self.log_history(address, token.unwrap_or_default(), span)
+                    .await
             }
-        };
-        let address = check_address(address)?;
-        let (from, to) = (span.from_block, span.to_block);
-        if let Some(token) = token {
-            let token = check_address(token)?;
-            let rows = self
-                .list(
-                    base,
-                    key,
-                    "tokentx",
-                    &format!("&contractaddress={token}"),
-                    &address,
-                    from,
-                    to,
-                )
-                .await?;
-            let mut moves = Vec::with_capacity(rows.len());
-            for r in &rows {
-                let (Some(f), Some(t)) = (Self::addr(&r["from"]), Self::addr(&r["to"])) else {
-                    return Err(self.bad(format!("tokentx for {address}: {r}")));
-                };
-                if Self::addr(&r["contractAddress"]).as_deref() != Some(token.as_str()) {
-                    return Err(self.bad(format!(
-                        "tokentx for {address}: a transfer of {} listed for {token}",
-                        r["contractAddress"]
-                    )));
-                }
-                moves.push(Listed {
-                    tx_hash: self.row_hash(r, "tokentx")?,
-                    block: self.row_block(r, "tokentx")?,
-                    m: Move {
-                        kind: TransferKind::Token,
-                        from: f,
-                        to: t,
-                        token: Some(token.clone()),
-                        amount: self.dec(r, "value", "tokentx")?,
-                    },
-                });
-            }
-            return Ok(HistoryFacts {
-                moves,
-                fees: Vec::new(),
-                sees: Sees {
-                    native: false,
-                    internal: false,
-                    token: true,
-                },
-                sees_fees: false,
-            });
+            Endpoint::Rpc { .. } | Endpoint::Infura { .. } => Err(ProviderError::Unsupported(
+                format!("{}: address histories", self.name),
+            )),
         }
-        let txs = self
-            .list(base, key, "txlist", "", &address, from, to)
-            .await?;
-        let internal = self
-            .list(base, key, "txlistinternal", "", &address, from, to)
-            .await?;
-        let mut moves = Vec::new();
-        let mut fees = Vec::new();
-        for r in &txs {
-            let hash = self.row_hash(r, "txlist")?;
-            let block = self.row_block(r, "txlist")?;
-            let success = match r["isError"].as_str() {
-                Some("0") => true,
-                Some("1") => false,
-                _ => return Err(self.bad(format!("txlist: {hash}: isError {}", r["isError"]))),
-            };
-            let Some(sender) = Self::addr(&r["from"]) else {
-                return Err(self.bad(format!("txlist: {hash}: sender {}", r["from"])));
-            };
-            let value = self.dec(r, "value", "txlist")?;
-            if success && value > 0 {
-                let Some(to) = Self::addr(&r["to"]).or_else(|| Self::addr(&r["contractAddress"]))
-                else {
-                    return Err(self.bad(format!("txlist: {hash}: no recipient")));
-                };
-                moves.push(Listed {
-                    tx_hash: hash.clone(),
-                    block,
-                    m: Move {
-                        kind: TransferKind::Native,
-                        from: sender.clone(),
-                        to,
-                        token: None,
-                        amount: value,
-                    },
-                });
-            }
-            if sender == address {
-                let fee = self
-                    .dec(r, "gasUsed", "txlist")?
-                    .checked_mul(self.dec(r, "gasPrice", "txlist")?)
-                    .ok_or_else(|| self.bad(format!("txlist: {hash}: fee overflows")))?;
-                fees.push(ListedFee {
-                    tx_hash: hash,
-                    block,
-                    amount: fee,
-                });
-            }
-        }
-        for r in &internal {
-            let hash = self.row_hash(r, "txlistinternal")?;
-            let kind = r["type"].as_str().unwrap_or_default().to_ascii_lowercase();
-            if r["isError"].as_str() != Some("0") || NOT_TRANSFERS.contains(&kind.as_str()) {
-                continue;
-            }
-            let value = self.dec(r, "value", "txlistinternal")?;
-            if value == 0 {
-                continue;
-            }
-            let from = Self::addr(&r["from"]);
-            let to = Self::addr(&r["to"]).or_else(|| Self::addr(&r["contractAddress"]));
-            let (Some(from), Some(to)) = (from, to) else {
-                return Err(self.bad(format!("txlistinternal: {hash}: {r}")));
-            };
-            moves.push(Listed {
-                tx_hash: hash,
-                block: self.row_block(r, "txlistinternal")?,
-                m: Move {
-                    kind: TransferKind::Internal,
-                    from,
-                    to,
-                    token: None,
-                    amount: value,
-                },
-            });
-        }
-        Ok(HistoryFacts {
-            moves,
-            fees,
-            sees: Sees {
-                native: true,
-                internal: true,
-                token: false,
-            },
-            sees_fees: true,
-        })
     }
 
-    /// Etherscan only. Transactions: `txlist` (sent, received, or creating the address).
-    /// Token transfers: Etherscan lists ERC-20, ERC-721 and ERC-1155 transfers apart; the
-    /// count the trace recorded holds all of them, so they are added up.
+    /// Alchemy only (`eth/alchemy.rs`): a plain node cannot count an address's activity.
     async fn activity_at_least(
         &self,
         address: &str,
@@ -886,68 +500,14 @@ impl FactSource for EthRpc {
         n: u64,
         to_block: u64,
     ) -> Result<bool> {
-        let (base, key) = match &self.endpoint {
-            Endpoint::Etherscan { base, key } => (base, key),
+        match &self.endpoint {
             Endpoint::Alchemy { .. } => {
-                return self
-                    .alchemy_activity_at_least(address, kind, n, to_block)
-                    .await;
+                self.alchemy_activity_at_least(address, kind, n, to_block)
+                    .await
             }
-            Endpoint::Rpc { .. } => {
-                return Err(ProviderError::Unsupported(format!(
-                    "{}: activity counts",
-                    self.name
-                )));
-            }
-        };
-        let a = check_address(address)?;
-        if n == 0 {
-            return Ok(true);
+            Endpoint::Rpc { .. } | Endpoint::Infura { .. } => Err(ProviderError::Unsupported(
+                format!("{}: activity counts", self.name),
+            )),
         }
-        if n > LIST_WINDOW {
-            return Err(ProviderError::InvalidInput(format!(
-                "{}: cannot count past {LIST_WINDOW} movements",
-                self.name
-            )));
-        }
-        let to = to_block;
-        match kind {
-            Activity::Transactions => self.has_rows(base, key, "txlist", &a, n, to).await,
-            Activity::TokenTransfers => {
-                if self.has_rows(base, key, "tokentx", &a, n, to).await? {
-                    return Ok(true);
-                }
-                let nft = self.has_rows(base, key, "tokennfttx", &a, 1, to).await?;
-                let multi = self.has_rows(base, key, "token1155tx", &a, 1, to).await?;
-                if !nft && !multi {
-                    return Ok(false);
-                }
-                let mut need = n - self.rows_under(base, key, "tokentx", &a, n, to).await?;
-                if nft {
-                    if self.has_rows(base, key, "tokennfttx", &a, need, to).await? {
-                        return Ok(true);
-                    }
-                    need -= self
-                        .rows_under(base, key, "tokennfttx", &a, need, to)
-                        .await?;
-                }
-                Ok(multi
-                    && self
-                        .has_rows(base, key, "token1155tx", &a, need, to)
-                        .await?)
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_look_like_etherscan_keys() {
-        assert!(is_etherscan_key("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678"));
-        assert!(!is_etherscan_key("short"));
-        assert!(!is_etherscan_key("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567&"));
     }
 }

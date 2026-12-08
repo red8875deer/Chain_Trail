@@ -42,9 +42,9 @@ pub async fn verify(rec: &Recording, trace_tip: Option<u64>) -> Result<Verificat
 
 /// Check an Ethereum or Tron recording against the second sources for its chain, read live
 /// (never the cache): Tron against the TronGrid node API and Tronscan; Ethereum against a
-/// public node (recent history only), Alchemy (with a key), and Etherscan (with a key) for
-/// traces read before Ethereum came from Etherscan (each source is used only for facts it
-/// did not itself give the trace).
+/// public node (recent history only), Infura (with a key) for traces read from Alchemy, and
+/// Alchemy (with a key) for traces read before Ethereum came from it (each source is used
+/// only for facts it did not itself give the trace).
 pub async fn verify_account(
     chain: ct_core::Chain,
     rec: &ct_trace::account::testing::AccountRecording,
@@ -56,20 +56,21 @@ pub async fn verify_account(
             Box::new(tron::TronNode::trongrid(http.clone())),
             Box::new(tron::Tronscan::mainnet(http)),
         ],
-        // Alchemy (CT_ALCHEMY_KEY or the app's Settings) for traces read from Etherscan
-        // (ADR-0019); Etherscan for those read before ADR-0018; the free public node (about
-        // a week of receipts). No source checks a fact it gave the trace itself.
+        // Infura (CT_INFURA_KEY or the app's Settings) for traces read from Alchemy
+        // (ADR-0023); Alchemy for those read before; the free public node (about a week of
+        // receipts). No source checks a fact it gave the trace itself.
         ct_core::Chain::Ethereum => {
             let mut v: Vec<Box<dyn FactSource>> = Vec::new();
-            match alchemy_key() {
-                Some(key) => v.push(Box::new(EthRpc::alchemy(key, http.clone()))),
+            match infura_key() {
+                Some(key) => v.push(Box::new(EthRpc::infura(key, http.clone()))),
                 None => eprintln!(
-                    "No Alchemy key (set CT_ALCHEMY_KEY or add it in the app's Settings): only \
-                     the free public node checks Ethereum facts, about a week of them."
+                    "No Infura key (set CT_INFURA_KEY or add it in the app's Settings): only \
+                     the free public node checks Ethereum facts read from Alchemy, about a \
+                     week of them."
                 ),
             }
-            if let Some(key) = etherscan_key() {
-                v.push(Box::new(EthRpc::etherscan(key, http.clone())));
+            if let Some(key) = alchemy_key() {
+                v.push(Box::new(EthRpc::alchemy(key, http.clone())));
             }
             v.push(Box::new(EthRpc::publicnode(http)));
             v
@@ -100,9 +101,9 @@ pub async fn verify_account(
     Ok(v)
 }
 
-/// The Etherscan key: `CT_ETHERSCAN_KEY`, else the one saved in the app's Settings.
-pub(crate) fn etherscan_key() -> Option<String> {
-    std::env::var("CT_ETHERSCAN_KEY")
+/// The Infura key: `CT_INFURA_KEY`, else the one saved in the app's Settings.
+pub(crate) fn infura_key() -> Option<String> {
+    std::env::var("CT_INFURA_KEY")
         .ok()
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty())
@@ -110,7 +111,7 @@ pub(crate) fn etherscan_key() -> Option<String> {
             let path = ct_store::app_data_dir()?.join("settings.json");
             ct_service::settings::SettingsStore::new(Some(path))
                 .load()
-                .etherscan_key
+                .infura_key
         })
 }
 

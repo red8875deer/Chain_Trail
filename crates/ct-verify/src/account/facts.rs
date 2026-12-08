@@ -122,6 +122,32 @@ pub trait FactSource: Send + Sync {
             self.name()
         )))
     }
+    /// The native balance of `address` at the end of block `block` (archive state).
+    /// `Unsupported` from a source that cannot read past balances.
+    async fn balance_at(&self, address: &str, block: u64) -> Result<u128> {
+        let _ = (address, block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: balances",
+            self.name()
+        )))
+    }
+    /// The balance of `address` in `token` at the end of block `block` (its contract's
+    /// `balanceOf`, archive state).
+    async fn token_balance_at(&self, address: &str, token: &str, block: u64) -> Result<u128> {
+        let _ = (address, token, block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: token balances",
+            self.name()
+        )))
+    }
+    /// How many transactions `address` had sent by the end of block `block` (its nonce).
+    async fn nonce_at(&self, address: &str, block: u64) -> Result<u64> {
+        let _ = (address, block);
+        Err(ProviderError::Unsupported(format!(
+            "{}: nonces",
+            self.name()
+        )))
+    }
     /// Whether `address` had at least `n` movements of this kind up to block `to_block`
     /// (included). `Unsupported` from a source that cannot count.
     async fn activity_at_least(

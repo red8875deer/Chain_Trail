@@ -4,15 +4,14 @@ import type { SettingsView as Settings } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
 
 type KeyCommand =
-  | "settings_set_etherscan_key"
   | "settings_set_alchemy_key"
+  | "settings_set_infura_key"
   | "settings_set_trongrid_key"
   | "settings_set_tronscan_key";
 
-/** Settings kept on this computer: the Etherscan key every Ethereum trace and lookup reads with
- * (ADR-0018), the Alchemy key "Verify facts" checks Ethereum facts with (ADR-0019), and the
- * optional TronGrid and Tronscan keys that make Tron faster (ADR-0020). A key is never shown
- * again once saved. */
+/** Settings kept on this computer: the Alchemy key every Ethereum trace and lookup reads with,
+ * the Infura key "Verify facts" checks Ethereum facts with (ADR-0023), and the optional TronGrid
+ * and Tronscan keys that make Tron faster (ADR-0020). A key is never shown again once saved. */
 export function SettingsView() {
   const loaded = useLoad(() => call("settings_get", {}), []);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -31,66 +30,8 @@ export function SettingsView() {
         <ErrorBox error={loaded.error} />
 
         <KeySection
-          id="etherscan-key"
-          title="Etherscan key (needed for Ethereum)"
-          command="settings_set_etherscan_key"
-          set={current?.etherscan_key_set}
-          end={current?.etherscan_key_end}
-          check={current?.etherscan_check}
-          onSaved={setSettings}
-          inputLabel="Etherscan API key"
-          placeholder="34 letters and digits"
-          savedText="Ethereum traces and lookups read from Etherscan."
-          missingText="No key saved: Ethereum traces and lookups cannot run until you add one."
-          intro={
-            <>
-              <p className="small" style={{ maxWidth: "75ch" }}>
-                ChainTrail reads Ethereum from Etherscan only: transactions, address details, balances and address
-                histories. Etherscan needs a free API key, so{" "}
-                <strong>Ethereum traces and lookups need your own key</strong>. Bitcoin and Tron need none.
-              </p>
-              <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
-                <li>
-                  Create a free account at{" "}
-                  <a href="https://etherscan.io/register" target="_blank" rel="noreferrer noopener">
-                    etherscan.io/register
-                  </a>
-                  .
-                </li>
-                <li>
-                  Open <strong>API Keys</strong> in your account and press <strong>Add</strong> (any name will do). The{" "}
-                  <a href="https://docs.etherscan.io/set-up-your-api-key" target="_blank" rel="noreferrer noopener">
-                    Etherscan guide
-                  </a>{" "}
-                  shows where.
-                </li>
-                <li>Copy the key (34 letters and digits), paste it below and press Save. It is tried once before it is kept.</li>
-              </ol>
-              <p className="small" data-testid="etherscan-terms" style={{ maxWidth: "75ch" }}>
-                <strong>Who may use a free key.</strong> Under{" "}
-                <a href="https://etherscan.io/apiterms" target="_blank" rel="noreferrer noopener">
-                  Etherscan's API terms
-                </a>
-                , a free key is for personal and research use only. Use by or for a business or organisation (an
-                exchange, a firm, an agency, compliance or reporting work) needs a paid Etherscan plan. Which plan you
-                need is your responsibility; ChainTrail sells nothing and passes no data to anyone.
-              </p>
-            </>
-          }
-          privacy={
-            <>
-              The key stays on this computer (a settings file in your ChainTrail data folder, readable by your account
-              only). It is sent only to api.etherscan.io, inside the requests that read Ethereum data, which is how
-              Etherscan reads keys. It is never shown again, and never goes into reports, exports or logs. Etherscan's
-              free plan allows 3 requests a second and 100,000 a day: ChainTrail keeps under the first, and a trace of 20
-              addresses takes a few hundred requests.
-            </>
-          }
-        />
-
-        <KeySection
           id="alchemy-key"
-          title="Alchemy key (needed to verify Ethereum facts)"
+          title="Alchemy key (needed for Ethereum)"
           command="settings_set_alchemy_key"
           set={current?.alchemy_key_set}
           end={current?.alchemy_key_end}
@@ -98,15 +39,14 @@ export function SettingsView() {
           onSaved={setSettings}
           inputLabel="Alchemy API key"
           placeholder="the API key of your Alchemy app"
-          savedText="Verify facts checks Ethereum facts against Alchemy."
-          missingText="No key saved: Verify facts can check only about the last week of Ethereum facts, so older traces stay not verified."
+          savedText="Ethereum traces and lookups read from Alchemy."
+          missingText="No key saved: Ethereum traces and lookups cannot run until you add one."
           intro={
             <>
               <p className="small" style={{ maxWidth: "75ch" }}>
-                <strong>Verify facts</strong> checks what a trace read from Etherscan against a second, independent
-                source: Alchemy's archive node (every transaction's receipt) and its transfer lists (internal transfers,
-                whole address histories, activity counts). Alchemy needs a free API key. Without one, only a free public
-                node checks Ethereum facts, and it keeps about a week of receipts.
+                ChainTrail reads Ethereum from Alchemy: transactions, address details, balances and address histories.
+                Alchemy needs a free API key, so <strong>Ethereum traces and lookups need your own key</strong>. Bitcoin
+                and Tron need none.
               </p>
               <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
                 <li>
@@ -125,10 +65,60 @@ export function SettingsView() {
           }
           privacy={
             <>
-              The key stays on this computer, like the Etherscan key. It is sent only to eth-mainnet.g.alchemy.com, in
-              the address of the requests Verify facts makes, which is how Alchemy reads keys. It is never shown again,
-              and never goes into reports, exports or logs. Alchemy's free plan allows 30 million compute units a month;
-              verifying a trace of 100 transactions uses a few tens of thousands.
+              The key stays on this computer (a settings file in your ChainTrail data folder, readable by your account
+              only). It is sent only to eth-mainnet.g.alchemy.com: in a request header when traces read Ethereum, and
+              in the request address when Verify facts checks traces made before ChainTrail read Ethereum from Alchemy.
+              It is never shown again, and never goes into reports, exports or logs. Alchemy's free plan allows 30
+              million compute units a month; ChainTrail keeps under its per-second limit, and a trace of 20 addresses
+              uses a few tens of thousands.
+            </>
+          }
+        />
+
+        <KeySection
+          id="infura-key"
+          title="Infura key (needed to verify Ethereum facts)"
+          command="settings_set_infura_key"
+          set={current?.infura_key_set}
+          end={current?.infura_key_end}
+          check={current?.infura_check}
+          onSaved={setSettings}
+          inputLabel="Infura API key"
+          placeholder="32 letters a-f and digits"
+          savedText="Verify facts checks Ethereum facts against Infura."
+          missingText="No key saved: Verify facts can check only about the last week of Ethereum facts, so older traces stay not verified."
+          intro={
+            <>
+              <p className="small" style={{ maxWidth: "75ch" }}>
+                <strong>Verify facts</strong> checks what a trace read from Alchemy against a second, independent
+                source: Infura's archive node. It checks every transaction against Infura's own copy; internal
+                transfers and whole ether histories by balances and transaction counts; token histories by Infura's
+                event search, or by token balances when the window is too wide. What it cannot check is listed as not
+                verified, never as passed. Infura needs a free API key. Without one, only a free public node checks
+                Ethereum facts, and it keeps about a week of receipts.
+              </p>
+              <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
+                <li>
+                  Create a free account at{" "}
+                  <a href="https://app.infura.io/register" target="_blank" rel="noreferrer noopener">
+                    app.infura.io
+                  </a>{" "}
+                  (no card needed).
+                </li>
+                <li>
+                  Open <strong>API Keys</strong>; the first key is made for you (it must allow{" "}
+                  <strong>Ethereum Mainnet</strong>).
+                </li>
+                <li>Copy the key (32 letters a-f and digits), paste it below and press Save. It is tried once before it is kept.</li>
+              </ol>
+            </>
+          }
+          privacy={
+            <>
+              The key stays on this computer, like the others. It is sent only to mainnet.infura.io, in the address of
+              the requests Verify facts makes, which is the only way Infura reads keys. It is never shown again, and
+              never goes into reports, exports or logs. Infura's free plan allows 3 million credits a day; ChainTrail
+              keeps under its per-second limit, and verifying a trace of 100 transactions uses a few tens of thousands.
             </>
           }
         />

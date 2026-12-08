@@ -94,8 +94,9 @@ const MIGRATIONS: &[&str] = &[
         AND asset = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
     DELETE FROM acct_tx WHERE chain LIKE 'ethereum%'
         AND json LIKE '%0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2%';",
-    // 5: Ethereum data read from Etherscan is kept for the app session only, in memory
-    // (ADR-0022): drop what earlier versions kept on disk.
+    // 5: Ethereum data of the source used then was kept for the app session only, in memory
+    // (ADR-0022, replaced by ADR-0023): drop what earlier versions kept on disk. Ethereum
+    // data read from Alchemy is kept on disk again.
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';
     DELETE FROM acct_summary WHERE chain LIKE 'ethereum%';
     DELETE FROM acct_history WHERE chain LIKE 'ethereum%';
@@ -672,7 +673,7 @@ mod tests {
             conn.execute_batch(sql).unwrap();
         }
         conn.pragma_update(None, "user_version", 4).unwrap();
-        for chain in ["ethereum@api.etherscan.io", "ethereum", "tron"] {
+        for chain in ["ethereum@eth-mainnet.g.alchemy.com", "ethereum", "tron"] {
             conn.execute(
                 "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, '0x1', '{}', 1)",
                 params![chain],
@@ -717,7 +718,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 3).unwrap();
         let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
         let usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7";
-        let es = "ethereum@api.etherscan.io";
+        let keyed = "ethereum@eth-mainnet.g.alchemy.com";
         for (chain, asset) in [("ethereum", weth), ("ethereum", usdt), ("tron", weth)] {
             conn.execute(
                 "INSERT INTO acct_history (chain, address, asset, cursor, json, final, fetched_at)
@@ -732,7 +733,7 @@ mod tests {
         ] {
             conn.execute(
                 "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, ?2, ?3, 1)",
-                params![es, hash, json],
+                params![keyed, hash, json],
             )
             .unwrap();
         }

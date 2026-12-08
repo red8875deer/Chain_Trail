@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use ct_core::Chain;
 use ct_providers::ProviderError;
 use ct_trace::Progress;
-use ct_verify::account::eth::{EthRpc, is_alchemy_key, is_etherscan_key};
+use ct_verify::account::eth::{EthRpc, is_alchemy_key, is_infura_key};
 use ct_verify::account::tron::{TronNode, Tronscan};
 use ct_verify::account::{FactSource, verify_account_recording_stoppable};
 use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording_stoppable};
@@ -14,13 +14,13 @@ use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording_stoppable};
 use crate::error::{ErrorKind, Result, ServiceError};
 use crate::evidence::Evidence;
 use crate::views::{
-    SetAlchemyKeyRequest, SetEtherscanKeyRequest, SetTronKeyRequest, SettingsView,
-    VerificationView, VerifyRequest,
+    SetAlchemyKeyRequest, SetInfuraKeyRequest, SetTronKeyRequest, SettingsView, VerificationView,
+    VerifyRequest,
 };
 use crate::{AppService, now_secs};
 
-/// Shown with Ethereum results when no Alchemy key is set: why older facts are not verified.
-pub const NO_ALCHEMY_KEY: &str = "Ethereum facts are checked against Alchemy, which needs your free Alchemy key (add it in Settings): without it only the free public node checks them, which keeps receipts for about a week and sees no internal transfers or whole histories";
+/// Shown with Ethereum results when no Infura key is set: why older facts are not verified.
+pub const NO_INFURA_KEY: &str = "Ethereum facts are checked against Infura, which needs your free Infura key (add it in Settings): without it only the free public node checks them, which keeps receipts for about a week and sees no internal transfers or whole histories";
 
 impl AppService {
     /// Check every fact a trace read against independent sources. Progress counts facts
@@ -86,13 +86,13 @@ impl AppService {
                         sources.push(Box::new(Tronscan::mainnet(http)));
                     }
                     Chain::Ethereum => {
-                        // Alchemy checks traces read from Etherscan (ADR-0019); Etherscan
-                        // checks those read before ADR-0018 (never facts it gave itself).
+                        // Infura checks traces read from Alchemy (ADR-0023); Alchemy checks
+                        // those read before (never facts a source gave itself, `check.rs`).
+                        if let Some(k) = &settings.infura_key {
+                            sources.push(Box::new(EthRpc::infura(k.clone(), http.clone())));
+                        }
                         if let Some(k) = &settings.alchemy_key {
                             sources.push(Box::new(EthRpc::alchemy(k.clone(), http.clone())));
-                        }
-                        if let Some(k) = &settings.etherscan_key {
-                            sources.push(Box::new(EthRpc::etherscan(k.clone(), http.clone())));
                         }
                         sources.push(Box::new(EthRpc::publicnode(http)));
                     }
@@ -111,8 +111,8 @@ impl AppService {
                     stop,
                 )
                 .await;
-                if chain == Chain::Ethereum && settings.alchemy_key.is_none() {
-                    v.gaps.push(NO_ALCHEMY_KEY.into());
+                if chain == Chain::Ethereum && settings.infura_key.is_none() {
+                    v.gaps.push(NO_INFURA_KEY.into());
                 }
                 v
             }
@@ -128,12 +128,12 @@ impl AppService {
     pub fn settings_get(&self) -> SettingsView {
         let s = self.settings.load();
         SettingsView {
-            etherscan_key_set: s.etherscan_key.is_some(),
-            etherscan_key_end: s.etherscan_key.as_deref().map(key_end),
-            etherscan_check: None,
             alchemy_key_set: s.alchemy_key.is_some(),
             alchemy_key_end: s.alchemy_key.as_deref().map(key_end),
             alchemy_check: None,
+            infura_key_set: s.infura_key.is_some(),
+            infura_key_end: s.infura_key.as_deref().map(key_end),
+            infura_check: None,
             trongrid_key_set: s.trongrid_key.is_some(),
             trongrid_key_end: s.trongrid_key.as_deref().map(key_end),
             trongrid_check: None,
@@ -209,8 +209,8 @@ impl AppService {
         Ok(v)
     }
 
-    /// Save the Alchemy key after Alchemy accepts it (an empty key removes it), as with
-    /// Etherscan's: a refused key is not saved, one that cannot be tried now is.
+    /// Save the Alchemy key after Alchemy accepts it (an empty key removes it): a refused key
+    /// is not saved; one that cannot be tried now (no network) is saved and the result says so.
     pub async fn settings_set_alchemy_key(
         &self,
         req: SetAlchemyKeyRequest,
@@ -246,39 +246,35 @@ impl AppService {
         Ok(v)
     }
 
-    /// Save the Etherscan key after Etherscan accepts it (an empty key removes it). A key
-    /// Etherscan refuses is not saved; one that cannot be tried now (no network) is saved
-    /// and the result says so.
-    pub async fn settings_set_etherscan_key(
-        &self,
-        req: SetEtherscanKeyRequest,
-    ) -> Result<SettingsView> {
+    /// Save the Infura key after Infura accepts it (an empty key removes it), as with
+    /// Alchemy's.
+    pub async fn settings_set_infura_key(&self, req: SetInfuraKeyRequest) -> Result<SettingsView> {
         let key = req.key.trim();
         let mut s = self.settings.load();
         if key.is_empty() {
-            s.etherscan_key = None;
+            s.infura_key = None;
             self.settings.save(&s)?;
             return Ok(self.settings_get());
         }
-        if !is_etherscan_key(key) {
+        if !is_infura_key(key) {
             return Err(ServiceError::invalid(
-                "That does not look like an Etherscan API key (34 letters and digits). Copy it from etherscan.io → API Keys.",
+                "That does not look like an Infura API key (32 letters a-f and digits). Copy it from app.infura.io → your API key.",
             ));
         }
         let http = ct_providers::default_http_client()?;
-        let check = match EthRpc::etherscan(key.to_string(), http).check().await {
-            Ok(block) => format!("Etherscan accepted the key (latest block {block})."),
-            Err(ProviderError::Rejected { body, .. }) => {
+        let check = match EthRpc::infura(key.to_string(), http).check().await {
+            Ok(block) => format!("Infura accepted the key (latest block {block})."),
+            Err(ProviderError::Rejected { status, body, .. }) => {
                 return Err(ServiceError::invalid(format!(
-                    "Etherscan refused this key: {body}. Nothing was saved."
+                    "Infura refused this key (HTTP {status}: {body}). Nothing was saved."
                 )));
             }
             Err(e) => format!("Saved, but the key could not be tried now: {e}"),
         };
-        s.etherscan_key = Some(key.to_string());
+        s.infura_key = Some(key.to_string());
         self.settings.save(&s)?;
         let mut v = self.settings_get();
-        v.etherscan_check = Some(check);
+        v.infura_check = Some(check);
         Ok(v)
     }
 }
@@ -459,10 +455,10 @@ mod tests {
     async fn the_key_is_checked_for_shape_and_never_shown() {
         let dir = tempfile::tempdir().unwrap();
         let s = service(dir.path());
-        assert!(!s.settings_get().etherscan_key_set);
+        assert!(!s.settings_get().infura_key_set);
         // Not a key: refused before anything is sent.
         let e = s
-            .settings_set_etherscan_key(SetEtherscanKeyRequest {
+            .settings_set_infura_key(SetInfuraKeyRequest {
                 key: "not a key".into(),
             })
             .await
@@ -471,21 +467,25 @@ mod tests {
         // A saved key shows only its last four characters; an empty one removes it.
         s.settings
             .save(&crate::settings::Settings {
-                etherscan_key: Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678".into()),
+                infura_key: Some("0123456789abcdef0123456789ab5678".into()),
                 alchemy_key: Some("alch_ABCDEFGHIJKLMNOPQRSTUVWXYZ9876".into()),
                 trongrid_key: Some("0b2c4d6e-1a3b-4c5d-8e9f-0a1b2c3dAAAA".into()),
                 tronscan_key: Some("9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8dBBBB".into()),
             })
             .unwrap();
         let v = s.settings_get();
-        assert!(v.etherscan_key_set);
-        assert_eq!(v.etherscan_key_end.as_deref(), Some("5678"));
-        assert!(!serde_json::to_string(&v).unwrap().contains("ABCDEFGH"));
+        assert!(v.infura_key_set);
+        assert_eq!(v.infura_key_end.as_deref(), Some("5678"));
+        assert!(
+            !serde_json::to_string(&v)
+                .unwrap()
+                .contains("0123456789abcdef")
+        );
         let v = s
-            .settings_set_etherscan_key(SetEtherscanKeyRequest { key: " ".into() })
+            .settings_set_infura_key(SetInfuraKeyRequest { key: " ".into() })
             .await
             .unwrap();
-        assert!(!v.etherscan_key_set);
+        assert!(!v.infura_key_set);
         // The Alchemy key likewise: its end only, removed by an empty one.
         assert!(v.alchemy_key_set);
         assert_eq!(v.alchemy_key_end.as_deref(), Some("9876"));

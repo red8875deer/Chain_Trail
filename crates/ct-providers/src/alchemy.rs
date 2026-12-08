@@ -51,7 +51,7 @@ pub use reads::MAX_BALANCE_TOKENS;
 
 /// Alchemy's Ethereum mainnet host: the key goes only here.
 pub const ALCHEMY_HOST: &str = "eth-mainnet.g.alchemy.com";
-const ALCHEMY_URL: &str = "https://eth-mainnet.g.alchemy.com/v2";
+pub const ALCHEMY_URL: &str = "https://eth-mainnet.g.alchemy.com/v2";
 /// What a missing key says, wherever Ethereum data is asked for.
 pub const KEY_REQUIRED: &str = "Ethereum data comes from Alchemy and needs your free Alchemy API key: add it in Settings (create one at alchemy.com, Apps → Create new app). Bitcoin and Tron need no key.";
 /// Compute units spent a second at most: the free plan allows 300.
@@ -142,9 +142,8 @@ impl Alchemy {
         }
     }
 
-    /// No pacing (tests on saved answers).
-    #[cfg(test)]
-    pub(crate) fn unpaced(mut self) -> Self {
+    /// No pacing: for replaying saved answers in tests, never for live requests.
+    pub fn unpaced(mut self) -> Self {
         self.cu_rate = 0.0;
         self
     }

@@ -485,13 +485,7 @@ fn account_provider(
     if no_cache {
         return Ok(live);
     }
-    // Ethereum is cached in memory for this command only until the disk cache takes it back
-    // (ADR-0023, Phase 4).
-    let store = if chain == ct_core::Chain::Ethereum {
-        ct_store::Store::open_in_memory().context("in-memory cache")?
-    } else {
-        open_store(path)?
-    };
+    let store = open_store(path)?;
     Ok(Box::new(ct_store::CachedAccount::new(
         live,
         store,

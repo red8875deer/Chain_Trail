@@ -11,8 +11,7 @@ import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, lea
 import { formatInt } from "../lib/format";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
-import { ErrorBox, EtherscanAttribution } from "./bits";
-import { dataAttribution } from "../lib/format";
+import { ErrorBox } from "./bits";
 import { CaseContext } from "./CaseNotes";
 import { DetailsPanel } from "./DetailsPanel";
 import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
@@ -494,7 +493,6 @@ function Board({
             Leads are leads, not proof. Anything inferred or taken from a label is marked as such; check it before acting on
             it.
           </div>
-          {fromEtherscan(trace) && <EtherscanAttribution />}
           <div className="actions">
             <button
               type="button"
@@ -575,8 +573,3 @@ function Board({
   );
 }
 
-/** An Ethereum trace read from Etherscan (by its record; traces from before records were
- * kept read Ethereum from Etherscan only if they are recent enough to say so). */
-function fromEtherscan(trace: Trace): boolean {
-  return trace.chain === "ethereum" && dataAttribution(trace.source.view.data?.source) !== null;
-}

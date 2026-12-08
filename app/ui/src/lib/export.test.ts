@@ -136,16 +136,12 @@ describe("partial and labelled results are never lost in exports", () => {
   });
 });
 
-describe("exports credit Etherscan for Ethereum data read from it (its API terms)", () => {
-  it("names the attribution in the provenance and on every CSV row", () => {
+describe("exports carry no data credit", () => {
+  it("no source in use asks for one", () => {
     const view = weth as unknown as AccountTraceView;
     const meta = provenance(view, status as unknown as StatusView);
-    expect(meta.attribution).toBe("Powered by Etherscan.io APIs (https://etherscan.io)");
+    expect("attribution" in meta).toBe(false);
     const rows = leadsCsvWithProvenance(view, meta).trim().split("\r\n").slice(1);
-    for (const row of rows) expect(row).toContain("Powered by Etherscan.io APIs");
-  });
-
-  it("adds none to data from other sources", () => {
-    expect(provenance(forward as unknown as TraceView, status as unknown as StatusView).attribution).toBeNull();
+    for (const row of rows) expect(row).not.toContain("Powered by");
   });
 });

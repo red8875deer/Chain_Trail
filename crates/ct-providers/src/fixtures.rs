@@ -27,8 +27,6 @@ pub(crate) struct Fixtures {
     /// Every URL requested, in order.
     requests: Mutex<Vec<String>>,
     live: tokio::sync::OnceCell<HttpClient>,
-    /// An API key in the URLs: saved and looked up as `<key>`, never written to a fixture.
-    secret: Option<String>,
 }
 
 impl Fixtures {
@@ -50,22 +48,12 @@ impl Fixtures {
             index: Mutex::new(index),
             requests: Mutex::new(Vec::new()),
             live: tokio::sync::OnceCell::new(),
-            secret: None,
         }
     }
 
-    /// URLs hold this API key: it is replaced by `<key>` in the index (live requests while
-    /// recording use the real URL).
-    pub(crate) fn with_secret(mut self, secret: impl Into<String>) -> Self {
-        self.secret = Some(secret.into()).filter(|s: &String| !s.is_empty());
-        self
-    }
-
+    /// The index entry for a request (keys travel in headers, never in a stored URL).
     fn stored(&self, url: &str) -> String {
-        match &self.secret {
-            Some(k) => url.replace(k.as_str(), "<key>"),
-            None => url.to_string(),
-        }
+        url.to_string()
     }
 
     /// Number of requests made so far whose URL contains `part`.

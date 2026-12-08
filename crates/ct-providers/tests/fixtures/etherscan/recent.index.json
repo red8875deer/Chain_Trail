@@ -1,9 +1,0 @@
-{
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=1&offset=1000&sort=desc&apikey=<key>": "recent-004.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=28&offset=1&sort=desc&apikey=<key>": "recent-005.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=1&offset=1000&sort=desc&apikey=<key>": "recent-000.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=35&offset=1&sort=desc&apikey=<key>": "recent-001.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlistinternal&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=1&offset=1000&sort=desc&apikey=<key>": "recent-002.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlistinternal&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=0&endblock=999999999&page=3&offset=1&sort=desc&apikey=<key>": "recent-003.json",
-  "https://api.etherscan.io/v2/api?chainid=1&module=proxy&action=eth_getTransactionByHash&txhash=0xf34d4aaa551aa0439ad354449d7ffb50044e0afff6c90ef4d1905b9206760b64&apikey=<key>": "recent-006.json"
-}

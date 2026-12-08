@@ -1,6 +1,6 @@
 //! Alchemy's Transfers API (`alchemy_getAssetTransfers`, free with the user's key): the
 //! internal transfers of a transaction, whole address histories and activity counts. Alchemy
-//! indexes these itself, a different operator and index from Etherscan's (ADR-0019).
+//! indexes these itself (ADR-0019).
 //!
 //! What it lists (checked 2026-12-07, DATA_SOURCES.md): top-level ether transfers
 //! (`external`), internal ether transfers without zero-value ones and `delegatecall`s

@@ -108,18 +108,9 @@ impl AppService {
         let slot = service.alchemy_key.clone();
         let key: ct_providers::KeySource =
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
-        // Ethereum from Alchemy, with the key saved in Settings (ADR-0023), cached in memory
-        // for this app session until the disk cache takes Ethereum back (ADR-0023, Phase 4).
-        let live_eth: Box<dyn AccountProvider> =
-            Box::new(ct_providers::ethereum_provider(http.clone(), key));
-        let ethereum: Box<dyn AccountProvider> = match ct_store::Store::open_in_memory() {
-            Ok(m) => Box::new(ct_store::CachedAccount::new(
-                live_eth,
-                m,
-                ct_store::CachePolicy::default(),
-            )),
-            Err(_) => live_eth,
-        };
+        // Ethereum from Alchemy, with the key saved in Settings, in the disk cache like Tron
+        // (Alchemy's terms allow it, ADR-0023).
+        let ethereum = cached(Box::new(ct_providers::ethereum_provider(http.clone(), key)));
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
         service = service
             .with_account_provider(ethereum)
@@ -688,7 +679,7 @@ impl AppService {
         }
         let labels = self.labels();
         // Everything the trace reads is kept, so its facts can be verified (ADR-0016).
-        // The source it reads (Etherscan for Ethereum): verification checks its facts
+        // The source it reads (Alchemy for Ethereum): verification checks its facts
         // against other sources only.
         let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);

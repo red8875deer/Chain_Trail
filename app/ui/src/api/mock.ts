@@ -63,17 +63,17 @@ function withEvidence(view: unknown): unknown {
 }
 
 /** Demo mode keeps a key only in memory, and never sends it anywhere. */
-let mockKey: string | null = null;
 let mockAlchemyKey: string | null = null;
+let mockInfuraKey: string | null = null;
 let mockTronGridKey: string | null = null;
 let mockTronscanKey: string | null = null;
 
 function mockSettings() {
   return {
-    etherscan_key_set: mockKey !== null,
-    etherscan_key_end: mockKey?.slice(-4) ?? null,
     alchemy_key_set: mockAlchemyKey !== null,
     alchemy_key_end: mockAlchemyKey?.slice(-4) ?? null,
+    infura_key_set: mockInfuraKey !== null,
+    infura_key_end: mockInfuraKey?.slice(-4) ?? null,
     trongrid_key_set: mockTronGridKey !== null,
     trongrid_key_end: mockTronGridKey?.slice(-4) ?? null,
     tronscan_key_set: mockTronscanKey !== null,
@@ -177,14 +177,17 @@ export async function mockCall<K extends keyof Commands>(
       return mockVerification(req as { evidence?: string | null; case?: string | null });
     case "settings_get":
       return mockSettings();
-    case "settings_set_etherscan_key": {
+    case "settings_set_infura_key": {
       const key = String((req as { key: string }).key).trim();
-      if (key && !/^[0-9A-Za-z]{34}$/.test(key))
-        throw { kind: "invalid_input", message: "That does not look like an Etherscan API key (34 letters and digits)." };
-      mockKey = key || null;
+      if (key && !/^[0-9A-Fa-f]{32}$/.test(key))
+        throw {
+          kind: "invalid_input",
+          message: "That does not look like an Infura API key (32 letters a-f and digits).",
+        };
+      mockInfuraKey = key || null;
       return {
         ...mockSettings(),
-        ...(mockKey ? { etherscan_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
+        ...(mockInfuraKey ? { infura_check: "Demo mode: the key was kept in this page only and not tried." } : {}),
       };
     }
     case "settings_set_alchemy_key": {

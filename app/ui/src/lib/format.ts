@@ -272,7 +272,7 @@ export function formatBtcShort(value: number | bigint | string): string {
  * ("https://mempool.space/tx/<txid>", ".../address/<addr>"). Plain ids pass through. */
 export function extractId(input: string): string {
   const s = input.trim();
-  // Ethereum hashes keep their 0x (etherscan.io/tx/0x…); Bitcoin and Tron ids have none.
+  // Ethereum hashes keep their 0x (explorer links: /tx/0x…); Bitcoin and Tron ids have none.
   const tx = /(?:^|[^0-9a-zA-Z])((?:0[xX])?[0-9a-fA-F]{64})(?:$|[^0-9a-fA-F])/.exec(s);
   if (tx) return tx[1]!;
   const addr = /\/address\/([A-Za-z0-9]{25,90})/.exec(s);
@@ -280,13 +280,3 @@ export function extractId(input: string): string {
   return s;
 }
 
-/** Etherscan's API terms (DATA_SOURCES.md, 2026-12-07): wherever data read from its APIs, or
- * results derived from it, are displayed, published or made available (screens, reports,
- * exports), "Powered by Etherscan.io APIs" with a link to etherscan.io. */
-export const ETHERSCAN_ATTRIBUTION = "Powered by Etherscan.io APIs";
-export const ETHERSCAN_URL = "https://etherscan.io";
-
-/** The attribution a data source requires, in words with its link; null if none. */
-export function dataAttribution(source: string | null | undefined): string | null {
-  return source && /etherscan/i.test(source) ? `${ETHERSCAN_ATTRIBUTION} (${ETHERSCAN_URL})` : null;
-}

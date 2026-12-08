@@ -92,7 +92,7 @@ impl<P: AccountProvider> CachedAccount<P> {
 
     /// The chain and the source answering now: transactions and address facts are kept under
     /// the source that read them, so a source's answers are never served once another reads
-    /// the chain (Ethereum moved from Blockscout to Etherscan, ADR-0018).
+    /// the chain (Ethereum has moved between sources, ADR-0023).
     fn source_key(&self) -> String {
         format!("{}@{}", self.chain_key(), self.inner.history_source())
     }

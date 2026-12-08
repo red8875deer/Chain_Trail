@@ -18,7 +18,7 @@ pub enum ErrorKind {
     Unavailable,
     /// The user stopped the work.
     Cancelled,
-    /// The data source needs an API key the user has not saved (Ethereum: a free Etherscan
+    /// The data source needs an API key the user has not saved (Ethereum: a free Alchemy
     /// key, added in Settings).
     KeyRequired,
     /// What the user changed was changed elsewhere since they opened it (another window):

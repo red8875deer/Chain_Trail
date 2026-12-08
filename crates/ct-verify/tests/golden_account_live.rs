@@ -1,10 +1,10 @@
 //! Accuracy gate (ADR-0015) for the Ethereum and Tron golden recordings, checked live.
 //! Needs the network: `cargo test -p ct-verify --test golden_account_live -- --ignored`.
 //!
-//! Tron: nothing wrong and nothing left unverified. Ethereum: checked against Alchemy
-//! (`CT_ALCHEMY_KEY`, ADR-0019), Etherscan (`CT_ETHERSCAN_KEY`, for recordings it did not
-//! give) and the public node: nothing wrong and nothing left unverified. Without
-//! `CT_ALCHEMY_KEY` the Ethereum cases fail: nothing else checks their old facts.
+//! Tron: nothing wrong and nothing left unverified. Ethereum: checked against Infura
+//! (`CT_INFURA_KEY`, for recordings read from Alchemy, ADR-0023), Alchemy (`CT_ALCHEMY_KEY`,
+//! for recordings read before) and the public node: nothing wrong and nothing left
+//! unverified. Without the key a case needs, it fails: nothing else checks its old facts.
 //!
 //! A case's `[[known_source_defect]]` names transfers the trace's own source is known to lack
 //! (each documented in the case file): the history finding for that subject must name exactly
@@ -51,10 +51,10 @@ async fn account_golden_recordings_have_no_wrong_facts() {
     let http = ct_providers::default_http_client().unwrap();
     let node = TronNode::trongrid(http.clone());
     let scan = Tronscan::mainnet(http.clone());
-    let key = std::env::var("CT_ETHERSCAN_KEY")
+    let infura = std::env::var("CT_INFURA_KEY")
         .ok()
-        .filter(|k| !k.is_empty());
-    let etherscan = key.map(|k| EthRpc::etherscan(k, http.clone()));
+        .filter(|k| !k.is_empty())
+        .map(|k| EthRpc::infura(k, http.clone()));
     let alchemy = std::env::var("CT_ALCHEMY_KEY")
         .ok()
         .filter(|k| !k.is_empty())
@@ -75,19 +75,21 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         let sources: Vec<&dyn FactSource> = if tron {
             vec![&node, &scan]
         } else {
-            let Some(al) = &alchemy else {
+            // Read from Alchemy: Infura checks it; read before: Alchemy does.
+            let from_alchemy = rec.tx_source.as_deref() == Some(ct_providers::ALCHEMY_HOST);
+            let (needed, var) = if from_alchemy {
+                (infura.as_ref(), "CT_INFURA_KEY")
+            } else {
+                (alchemy.as_ref(), "CT_ALCHEMY_KEY")
+            };
+            let Some(second) = needed else {
                 failures.push(format!(
-                    "{}: set CT_ALCHEMY_KEY: Ethereum facts are checked against Alchemy",
+                    "{}: set {var}: nothing else checks these Ethereum facts",
                     path.display()
                 ));
                 continue;
             };
-            let mut v: Vec<&dyn FactSource> = vec![al];
-            if let Some(es) = &etherscan {
-                v.push(es);
-            }
-            v.push(&eth);
-            v
+            vec![second as &dyn FactSource, &eth]
         };
         let case: CaseFile = std::fs::read_to_string(path.with_extension("toml"))
             .map(|t| toml::from_str(&t).unwrap())

@@ -253,17 +253,17 @@ pub type VerificationView = ct_verify::Verification;
 /// The settings as the app shows them: never the key itself.
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingsView {
-    pub etherscan_key_set: bool,
-    /// Its last four characters, to tell keys apart.
-    pub etherscan_key_end: Option<String>,
-    /// After a change: what Etherscan said when the key was tried.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub etherscan_check: Option<String>,
     pub alchemy_key_set: bool,
+    /// Its last four characters, to tell keys apart.
     pub alchemy_key_end: Option<String>,
     /// After a change: what Alchemy said when the key was tried.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alchemy_check: Option<String>,
+    pub infura_key_set: bool,
+    pub infura_key_end: Option<String>,
+    /// After a change: what Infura said when the key was tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub infura_check: Option<String>,
     pub trongrid_key_set: bool,
     pub trongrid_key_end: Option<String>,
     /// After a change: what TronGrid said when the key was tried.
@@ -276,9 +276,9 @@ pub struct SettingsView {
     pub tronscan_check: Option<String>,
 }
 
-/// Save (or, empty, remove) the Etherscan key.
+/// Save (or, empty, remove) the Infura key.
 #[derive(Debug, Clone, Deserialize)]
-pub struct SetEtherscanKeyRequest {
+pub struct SetInfuraKeyRequest {
     pub key: String,
 }
 

@@ -189,7 +189,7 @@ async fn native_history_has_exact_positions_fees_and_internal_transfers() {
     let swap_fee = page.fees.iter().find(|f| f.tx_hash == SWAP).unwrap();
     assert_eq!(swap_fee.amount, 170_087 * 12_037_855_994);
 
-    // Up to the swap's block: 14 movements and 26 fees (as Etherscan listed them), each fee
+    // Up to the swap's block: 14 movements and 26 fees (as the chain records them), each fee
     // the receipt's.
     let upto = 20_794_024;
     assert_eq!(moves(&page, upto).len(), 14);

@@ -72,15 +72,13 @@ use *Trace this output* (or trace the whole transaction), on Ethereum and Tron *
 went* or *Where it came from* on the transfer you care about. Click a lead to see its path
 and why ChainTrail believes it; *Save to case…* keeps it with your notes, and the results
 export as PDF, CSV, JSON or PNG. *Verify facts* checks every fact the trace read against
-independent sources, live (for Ethereum facts older than about a week, add a free Alchemy
+independent sources, live (for Ethereum facts older than about a week, add a free Infura
 key under *Settings*).
 
-**Ethereum needs your own Etherscan key, and Etherscan's terms apply to it.** A free key is
-for personal and research use only; use by or for a business or organisation (an exchange,
-a firm, an agency, compliance or reporting work) needs a paid Etherscan plan. Which plan you
-need is your responsibility. Ethereum data read from Etherscan is shown and exported with
-"Powered by Etherscan.io APIs". ChainTrail is a tracing tool, not a block explorer
-(ADR-0022).
+**Ethereum needs your own free Alchemy key** (dashboard.alchemy.com, no card needed), added
+under *Settings* or set as `CT_ALCHEMY_KEY` for the command line. *Verify facts* checks
+Ethereum against a second, independent source with your own free Infura key (app.infura.io;
+`CT_INFURA_KEY`). Bitcoin and Tron need no key (ADR-0023).
 
 **Command line.**
 
@@ -90,7 +88,7 @@ cargo run -p ct-cli -- btc trace f4184fc596403b9d638783cf57adfe4c75c605f6356fbc9
 # Where did the funds of a transaction come from?
 cargo run -p ct-cli -- btc trace <txid> --backward
 # Where did stolen USDT on Ethereum go? (the transfer's hash, its recipient, the token)
-cargo run -p ct-cli -- eth trace 0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b \
+CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth trace 0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b \
   --to 0x8bb65fb263585d04a139d4213cc6a96637fd1fc5 --token 0xdac17f958d2ee523a2206206994597c13d831ec7
 # Tron works the same way (tron tx | address | trace); --rule fifo|lifo|libr|poison|pro-rata
 # Who owns this address? (sanctions lists, exchanges, mixers, ransomware, ...)
