@@ -392,7 +392,11 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
         }
         AccountCommand::Tx { hash } => {
             let labels = labels_cmd::load_index(o.labels.as_deref())?;
-            account_lookup::account_tx(p, &labels, chain, &hash, o.json).await?
+            // Method names from Sourcify (ADR-0024), Ethereum only.
+            let names = (chain == ct_core::Chain::Ethereum)
+                .then(|| ct_providers::default_http_client().map(ct_providers::Sourcify::new))
+                .transpose()?;
+            account_lookup::account_tx(p, &labels, chain, &hash, o.json, names.as_ref()).await?
         }
         AccountCommand::Trace {
             hash,

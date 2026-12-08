@@ -419,8 +419,21 @@ pub struct AccountTxView {
     #[serde(with = "ct_trace::account::report::units")]
     pub fee: u128,
     pub fee_asset: AssetView,
+    /// The selector or the name the source gave.
     pub method: Option<String>,
+    /// The method decoded (Ethereum, ADR-0024): a fact only when `basis` is `verified_abi`.
+    pub method_name: Option<MethodNameView>,
     pub transfers: Vec<TransferView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MethodNameView {
+    pub selector: String,
+    /// The function's name, e.g. `transfer`.
+    pub name: String,
+    /// Its full signature, e.g. `transfer(address,uint256)`.
+    pub signature: String,
+    pub basis: ct_core::MethodBasis,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -483,6 +496,8 @@ pub struct AccountAddressRequest {
 pub struct AccountSummaryView {
     pub is_contract: bool,
     pub contract_name: Option<String>,
+    /// Where the name comes from (`sourcify.dev`); `None`: the data source gave it.
+    pub contract_name_source: Option<String>,
     pub tx_count: u64,
     pub token_transfer_count: u64,
     /// The counts are lower bounds: the source counted only this far.

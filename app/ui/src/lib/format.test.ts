@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { btcParts, formatBtc, formatBtcShort, formatShare, looksLikeAddress, parseBtc, shortId, shortSeed, csvCell, formatCount } from "./format";
+import { btcParts, formatBtc, formatBtcShort, formatShare, looksLikeAddress, parseBtc, shortId, shortSeed, csvCell, formatCount, describeMethod } from "./format";
 
 describe("BTC formatting (integer maths only)", () => {
   it("formats sats exactly", () => {
@@ -189,5 +189,26 @@ describe("formatCount", () => {
     expect(formatCount(10000, true)).toBe("at least 10,000");
     expect(formatCount(11)).toBe("11");
     expect(formatCount(1234, false)).toBe("1,234");
+  });
+});
+
+describe("method names", () => {
+  const base = { name: "transfer", signature: "transfer(address,uint256)", selector: "0xa9059cbb" };
+  it("states a verified ABI's name as a fact", () => {
+    const m = describeMethod({ ...base, basis: { kind: "verified_abi" } });
+    expect(m).toEqual({ text: "transfer", why: "transfer(address,uint256): in the called contract's verified source code", fact: true });
+  });
+  it("hedges a proxy implementation's name", () => {
+    const m = describeMethod({ ...base, basis: { kind: "proxy_implementation", implementation: "0xabc" } });
+    expect(m.fact).toBe(false);
+    expect(m.text).toBe("probably transfer");
+    expect(m.why).toContain("0xabc, which may not be the one it had then");
+  });
+  it("hedges a signature database's name and counts the others", () => {
+    expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 0 } }).why).toBe(
+      "transfer(address,uint256): a signature database's name for 0xa9059cbb",
+    );
+    expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 1 } }).why).toContain("; 1 other name shares it");
+    expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 3 } }).text).toBe("probably transfer");
   });
 });

@@ -788,8 +788,25 @@ export interface AccountTxView {
   /** Fee in the native coin's base units. */
   fee: Units;
   fee_asset: AssetView;
+  /** The selector or the name the source gave. */
   method: string | null;
+  /** The method decoded (Ethereum, ADR-0024): a fact only when `basis.kind` is `verified_abi`. */
+  method_name?: MethodNameView | null;
   transfers: TransferView[];
+}
+
+export type MethodBasis =
+  | { kind: "verified_abi" }
+  | { kind: "proxy_implementation"; implementation: string }
+  | { kind: "signature_database"; others: number };
+
+export interface MethodNameView {
+  selector: string;
+  /** The function's name, e.g. `transfer`. */
+  name: string;
+  /** Its full signature, e.g. `transfer(address,uint256)`. */
+  signature: string;
+  basis: MethodBasis;
 }
 
 export interface AccountTraceRequest {
@@ -1016,6 +1033,8 @@ export interface AccountSummaryView {
   is_contract: boolean;
   /** Name in the verified source code: a fact about the code, not who runs it. */
   contract_name: string | null;
+  /** Where the name comes from (`sourcify.dev`); absent or null: the data source gave it. */
+  contract_name_source?: string | null;
   tx_count: number;
   token_transfer_count: number;
   /** The counts are lower bounds: the source counted only this far. */

@@ -146,7 +146,12 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
                 {data.summary.contract_name && (
                   <div className="fact">
                     <dt>Verified contract name</dt>
-                    <dd className="mono">{data.summary.contract_name}</dd>
+                    <dd>
+                      <span className="mono">{data.summary.contract_name}</span>
+                      {data.summary.contract_name_source && (
+                        <span className="muted small"> (from {data.summary.contract_name_source})</span>
+                      )}
+                    </dd>
                   </div>
                 )}
                 <div className="fact">

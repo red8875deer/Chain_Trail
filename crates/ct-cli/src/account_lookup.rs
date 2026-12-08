@@ -121,9 +121,17 @@ pub async fn account_tx(
     chain: Chain,
     hash: &str,
     json: bool,
+    names: Option<&ct_providers::Sourcify>,
 ) -> Result<String> {
     let hash = normalize_tx_hash(chain, hash)?;
     let tx = p.tx(&hash).await?;
+    let method_name = match (names, &tx.to, &tx.method) {
+        (Some(n), Some(to), Some(m)) => n.method(to, m).await.unwrap_or_else(|e| {
+            eprintln!("Method name not looked up: {e}");
+            None
+        }),
+        _ => None,
+    };
     let mut out = String::new();
     if json {
         writeln!(out, "{}", serde_json::to_string_pretty(&tx)?)?;
@@ -150,8 +158,10 @@ pub async fn account_tx(
         Some(to) => writeln!(out, "To        {}", named(labels, to))?,
         None => writeln!(out, "To        (contract creation)")?,
     }
-    if let Some(m) = &tx.method {
-        writeln!(out, "Method    {m}")?;
+    match (&method_name, &tx.method) {
+        (Some(n), _) => writeln!(out, "Method    {}", n.describe())?,
+        (None, Some(m)) => writeln!(out, "Method    {m}")?,
+        _ => {}
     }
     writeln!(out, "Fee       {}", units(&native, tx.fee))?;
     writeln!(out)?;
@@ -227,6 +237,7 @@ mod tests {
             Chain::Ethereum,
             &hash(1).to_uppercase(),
             false,
+            None,
         )
         .await
         .unwrap();
@@ -234,7 +245,7 @@ mod tests {
         assert!(out.contains("token"), "{out}");
         assert!(out.contains(&eth(500).to_string()), "{out}");
         assert!(out.contains("Fee       0.000000000000021 ETH"), "{out}");
-        let json = account_tx(&p, &NoLabels, Chain::Ethereum, &hash(1), true)
+        let json = account_tx(&p, &NoLabels, Chain::Ethereum, &hash(1), true, None)
             .await
             .unwrap();
         assert!(json.contains("\"hash\""), "{json}");

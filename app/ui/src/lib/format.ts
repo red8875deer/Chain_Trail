@@ -285,3 +285,34 @@ export function extractId(input: string): string {
   return s;
 }
 
+/** How a decoded method is shown: the name when its basis is a fact (the called contract's
+ * verified source), "probably …" otherwise, with why (ADR-0024). */
+export function describeMethod(m: {
+  name: string;
+  signature: string;
+  selector: string;
+  basis:
+    | { kind: "verified_abi" }
+    | { kind: "proxy_implementation"; implementation: string }
+    | { kind: "signature_database"; others: number };
+}): { text: string; why: string; fact: boolean } {
+  switch (m.basis.kind) {
+    case "verified_abi":
+      return { text: m.name, why: `${m.signature}: in the called contract's verified source code`, fact: true };
+    case "proxy_implementation":
+      return {
+        text: `probably ${m.name}`,
+        why: `${m.signature}: in the verified source of the proxy's current implementation ${m.basis.implementation}, which may not be the one it had then`,
+        fact: false,
+      };
+    case "signature_database": {
+      const n = m.basis.others;
+      const shared = n === 0 ? "" : n === 1 ? "; 1 other name shares it" : `; ${n} other names share it`;
+      return {
+        text: `probably ${m.name}`,
+        why: `${m.signature}: a signature database's name for ${m.selector}${shared}`,
+        fact: false,
+      };
+    }
+  }
+}

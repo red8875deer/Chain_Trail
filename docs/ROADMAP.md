@@ -213,6 +213,11 @@ Dates are not committed; quality is.
         Infura, Tron by its second sources) passed in 44 min, `golden_live` (Bitcoin) in 9 min
   - [x] Capped activity counts (Alchemy's bands, TronGrid's one page, Tronscan's `total`) said "at least"
         in evidence, the verifier, the CLI and the address view; Tronscan's token count from `rangeTotal`
+- [x] Contract names, method names and activity counts back (ADR-0024): names from Sourcify's verified
+      source (`ct_providers::Sourcify`), Safe wallets by code hash, method names in the transaction view
+      (verified ABI a fact; proxy implementation or signature database "probably"); "Verify facts" checks
+      activity bands by Infura's nonce (sent transactions; wallets that mostly receive and busy contracts stay
+      stated gaps) and each Sourcify name and code hash against Infura's code; tests on real answers
 - [x] Etherscan cache and case-file retention (ADR-0022 decision 3): moot, no Etherscan data is read or
       cached any more (ADR-0023); Ethereum data cached before was in memory only
 - [x] Raw Etherscan fixtures (ADR-0022 decision 4): removed from the tree with the provider (ADR-0023); they
