@@ -419,6 +419,8 @@ impl AccountProvider for Tronscan {
             address: address.clone(),
             is_contract: false,
             contract_name: None,
+            contract_name_source: None,
+            code_hash: None,
             tx_count: 0,
             token_transfer_count: 0,
             tx_count_at_least: false,

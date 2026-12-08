@@ -665,10 +665,12 @@ async fn unknown_transaction_is_not_found() {
 
 #[tokio::test]
 async fn address_facts_from_code_balance_nonce_and_lists() {
-    let al = api("accounts");
+    let names = crate::Sourcify::with_transport(Arc::new(Fixtures::new("sourcify", "reader")));
+    let al = api("accounts").with_names(Arc::new(names));
     let eoa = al.account(&eth(EOA)).await.unwrap();
     assert!(!eoa.is_contract);
     assert_eq!(eoa.contract_name, None);
+    assert_eq!(eoa.code_hash, None);
     assert!(
         eoa.tx_count >= 30 && eoa.tx_count < 1_000,
         "{}",
@@ -678,14 +680,27 @@ async fn address_facts_from_code_balance_nonce_and_lists() {
     // Its first movement: the ether received in block 11,934,581.
     assert_eq!(eoa.first_seen, Some(1_614_365_555));
     assert!(eoa.last_seen.is_some());
-    // A token contract is named by its token metadata.
-    // The CCv2 token of the swap.
-    let token = al
-        .account(&eth("0x612e1726435fe38dd49a0b35b4065b56f49c8f11"))
+    // A contract is named by its verified source on Sourcify (ADR-0024), and its code hashed.
+    let seaport = al
+        .account(&eth("0x00000000000000adc04c56bf30ac9d3c0aaf14dc"))
         .await
         .unwrap();
-    assert!(token.is_contract);
-    assert!(token.contract_name.is_some(), "{token:?}");
+    assert!(seaport.is_contract);
+    assert_eq!(seaport.contract_name.as_deref(), Some("Seaport"));
+    assert_eq!(
+        seaport.contract_name_source.as_deref(),
+        Some("sourcify.dev")
+    );
+    assert_eq!(seaport.code_hash.as_ref().map(String::len), Some(66));
+    // A Safe 1.1.1 proxy: its code is the factory's (ct_heuristics::account).
+    let safe = al
+        .account(&eth("0x1db92e2eebc8e0c075a02bea49a2935bcd2dfcf4"))
+        .await
+        .unwrap();
+    assert_eq!(
+        safe.code_hash.as_deref(),
+        Some("0xaea7d4252f6245f301e540cfbee27d3a88de543af8e49c5c62405d5499fab7e5")
+    );
 }
 
 /// Answers an account's facts for the busy-wallet bands: `received` top-level transfers to

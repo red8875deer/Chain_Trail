@@ -2030,7 +2030,10 @@ fn contract_endpoint(s: &AccountSummary) -> Terminate {
         "the address holds contract code: funds sent to it are pooled by the contract".to_string(),
     ];
     if let Some(n) = &s.contract_name {
-        evidence.push(format!("verified contract name: {n}"));
+        evidence.push(match &s.contract_name_source {
+            Some(src) => format!("name in its verified source code: {n} ({src})"),
+            None => format!("verified contract name: {n}"),
+        });
     }
     Terminate::Endpoint {
         title: match &s.contract_name {

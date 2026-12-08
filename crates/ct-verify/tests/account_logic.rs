@@ -77,6 +77,8 @@ fn recording(tip: Option<u64>, tx_count: u64) -> AccountRecording {
             address: addr(A),
             is_contract: false,
             contract_name: None,
+            contract_name_source: None,
+            code_hash: None,
             tx_count,
             token_transfer_count: 2,
             tx_count_at_least: false,

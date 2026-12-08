@@ -313,8 +313,10 @@ How account traces work is decided in ADR-0012; in short (implemented in
 - **Endpoints.** Labels that stop (§2); contracts (funds sent to a contract are pooled:
   "Sent to a contract", named from labels or the verified contract name), except
   smart-contract wallets, which hold their owners' funds like a plain address and are
-  followed through (Safe multisigs, by their verified name `GnosisSafeProxy` or
-  `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
+  followed through (Safe multisigs: on Ethereum by the hash of their code, identical for
+  every proxy a Safe factory creates, `SAFE_PROXY_CODE_HASHES`, ADR-0024; a name alone
+  from verified source is not enough, a v1.1.1 proxy's source calls it `Proxy`; on Tron by the
+  explorer's contract name `GnosisSafeProxy` or `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
   (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
   history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
   and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:

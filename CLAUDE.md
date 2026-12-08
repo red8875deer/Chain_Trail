@@ -24,7 +24,8 @@ next session can continue without re-deriving context.
 - `crates/ct-core` – domain types, no I/O
 - `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum from
   Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
-  `alchemy/reads.rs` transactions, address facts, balances; `alchemy/weth.rs` WETH wraps from ether
+  `alchemy/reads.rs` transactions, address facts, balances; contract and method names from Sourcify,
+  `sourcify.rs`, ADR-0024; `alchemy/weth.rs` WETH wraps from ether
   moves + receipts, ADR-0021; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
   allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
@@ -34,7 +35,8 @@ next session can continue without re-deriving context.
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
   (`account/`; Ethereum's second source is Infura with the user's free key, `account/eth.rs` +
   `eth/infura.rs`, ADR-0023: transactions from its own node, internal transfers and native histories by
-  balance/nonce arithmetic in `check.rs`, token histories by `eth_getLogs` or token balance; Alchemy,
+  balance/nonce arithmetic in `check.rs`, token histories by `eth_getLogs` or token balance; activity
+  bands by Infura's nonce, Sourcify names by its own request + Infura's code hash, ADR-0024; Alchemy,
   `eth/alchemy.rs`, checks traces read before ADR-0023); own request/parsing code, never the cache; tests
   on saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary

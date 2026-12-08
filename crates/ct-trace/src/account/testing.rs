@@ -233,6 +233,8 @@ impl AccountProvider for MemoryAccount {
             address: address.clone(),
             is_contract: self.contracts.contains(address),
             contract_name: self.names.get(address).cloned(),
+            contract_name_source: None,
+            code_hash: None,
             tx_count: touching + extra_txs,
             token_transfer_count: tokens + extra_tokens,
             tx_count_at_least: false,

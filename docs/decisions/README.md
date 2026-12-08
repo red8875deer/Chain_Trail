@@ -28,3 +28,4 @@ Supersede a decision with a new record instead of editing the old one.
 | [0021](0021-weth-wraps-as-moves.md) | WETH wrapping and unwrapping read as moves to and from the WETH contract (histories from its event logs) | Accepted |
 | [0022](0022-etherscan-terms.md) | Living with Etherscan's API terms: attribution everywhere; free-plan use, cache retention and public fixtures to decide | Accepted in part; moot once 0023 is accepted |
 | [0023](0023-alchemy-reads-infura-verifies.md) | Ethereum read from Alchemy, verified against Infura (both the user's free keys); Etherscan removed | Accepted |
+| [0024](0024-sourcify-names-infura-counts.md) | Contract and method names from Sourcify (verified source; signature database as an inference); Safe wallets by code hash; activity counts checked by Infura's nonce | Accepted |

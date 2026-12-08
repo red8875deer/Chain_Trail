@@ -13,6 +13,7 @@ pub mod evm;
 #[cfg(test)]
 mod fixtures;
 pub mod http;
+pub mod sourcify;
 pub mod trongrid;
 pub mod tronscan;
 mod window;
@@ -23,6 +24,7 @@ pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
 pub use http::{HostKeys, HttpClient, HttpConfig, Transport};
+pub use sourcify::{SIGNATURES_HOST, SOURCIFY_HOST, Sourcify};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
 
@@ -40,6 +42,13 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
     // Infura's free plan (the Ethereum verifier, ADR-0023): 500 credits a second; a log
     // search costs 255, a node call 80. About two requests a second stays under it.
     ("mainnet.infura.io", std::time::Duration::from_millis(520)),
+    // Sourcify (contract and method names, ADR-0024): no published limit; a few requests a
+    // second at most.
+    ("sourcify.dev", std::time::Duration::from_millis(250)),
+    (
+        "api.4byte.sourcify.dev",
+        std::time::Duration::from_millis(250),
+    ),
     // Alchemy's free plan: 300 compute units a second. The reader paces itself by compute
     // units (a Transfers API call costs 120, a node call 20); this only spaces requests.
     (
@@ -119,7 +128,7 @@ pub fn http_client_with_keys(keys: HostKeys) -> Result<HttpClient> {
 /// Ethereum from Alchemy with the key `key` gives (ADR-0023): without one, every call fails
 /// with [`ProviderError::KeyRequired`]. The key is read for every request.
 pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Alchemy {
-    Alchemy::mainnet(key, http)
+    Alchemy::mainnet(key, http.clone()).with_names(std::sync::Arc::new(Sourcify::new(http)))
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,

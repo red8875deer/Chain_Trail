@@ -297,14 +297,15 @@ impl Alchemy {
         }
     }
 
-    /// Facts about an address: contract code, ether balance, the token name of a token
-    /// contract, activity counted from the nonce and the Transfers API (exact below 1,000;
+    /// Facts about an address: contract code (and its hash), ether balance, the name in a
+    /// contract's verified source (Sourcify), activity counted from the nonce and the Transfers API (exact below 1,000;
     /// "at least 1,000" or "at least 10,000" above, the busy-wallet bands), first and last
     /// activity.
     pub(super) async fn read_account(&self, address: &Address) -> Result<AccountSummary> {
         self.need_key()?;
         let a = address.as_str();
-        let is_contract = self.is_contract(address).await?;
+        let code_hash = self.code_hash(address).await?;
+        let is_contract = code_hash.is_some();
         let mut v = self
             .batch(&[
                 ("eth_getBalance", json!([a, "latest"])),
@@ -315,10 +316,17 @@ impl Alchemy {
         let balance =
             hex_u128(&v[0]).ok_or_else(|| self.bad(format!("balance of {a}: {}", v[0])))?;
         v.clear();
-        let contract_name = if is_contract {
-            self.token_name(address).await?
-        } else {
-            None
+        // The name in the contract's verified source (Sourcify, ADR-0024). Sourcify being
+        // unreachable leaves it unnamed: a name never decides an amount.
+        let (contract_name, contract_name_source) = match (&self.names, is_contract) {
+            (Some(names), true) => match names.contract_name(address).await {
+                Ok(n) => (n, Some(crate::SOURCIFY_HOST.to_string())),
+                Err(e) => {
+                    tracing::warn!("contract name of {address}: {e}");
+                    (None, None)
+                }
+            },
+            _ => (None, None),
         };
         // A contract's nonce counts the contracts it created, not transactions it sent.
         let sent = if is_contract { 0 } else { nonce };
@@ -348,6 +356,8 @@ impl Alchemy {
             address: address.clone(),
             is_contract,
             contract_name,
+            contract_name_source,
+            code_hash,
             tx_count,
             token_transfer_count,
             tx_count_at_least,
@@ -356,22 +366,6 @@ impl Alchemy {
             first_seen,
             last_seen,
         })
-    }
-
-    /// The name a token contract reports (`alchemy_getTokenMetadata`), for a token with
-    /// decimals; `None` otherwise.
-    async fn token_name(&self, address: &Address) -> Result<Option<String>> {
-        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "alchemy_getTokenMetadata",
-                          "params": [address.as_str()]});
-        let v = self
-            .post(&body, super::cost("alchemy_getTokenMetadata"))
-            .await?;
-        let m = &v["result"];
-        Ok(m["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|n| !n.is_empty() && m["decimals"].as_u64().is_some())
-            .map(str::to_string))
     }
 
     /// Rows of the queries `filters` counted (each distinct row once; `by_hash`: distinct

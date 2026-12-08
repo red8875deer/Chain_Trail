@@ -1,0 +1,5 @@
+{
+  "https://sourcify.dev/server/v2/contract/1/0x00000000000000adc04c56bf30ac9d3c0aaf14dc?fields=compilation.name": "names-000.json",
+  "https://sourcify.dev/server/v2/contract/1/0x8bb65fb263585d04a139d4213cc6a96637fd1fc5?fields=compilation.name": "names-002.json",
+  "https://sourcify.dev/server/v2/contract/1/0xdac17f958d2ee523a2206206994597c13d831ec7?fields=compilation.name": "names-001.json"
+}

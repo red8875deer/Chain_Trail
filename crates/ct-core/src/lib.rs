@@ -20,7 +20,7 @@ pub use chain::Chain;
 pub use claim::{Claim, Confidence};
 pub use entity::{EntityCategory, Label, LabelLookup};
 pub use transfer::{
-    AccountSummary, AccountTx, ChainPosition, FeePayment, HistoryPage, TokenBalance, Transfer,
-    TransferKind,
+    AccountSummary, AccountTx, ChainPosition, FeePayment, HistoryPage, MethodBasis, MethodName,
+    TokenBalance, Transfer, TransferKind,
 };
 pub use utxo::{AddressSummary, BlockRef, OutputSpend, ScriptType, TxInput, TxOutput, UtxoTx};

@@ -354,6 +354,26 @@ gap in every Ethereum "Verify facts") and contract names (Etherscan's) are gone.
 | api.4byte.sourcify.dev (openchain, taken over by Sourcify; includes 4byte.directory) | Method names from selectors | Both selectors tried decoded. A selector can match several names (collisions, some deliberate): a guess unless the called contract's verified ABI has it |
 | Blockscout `/api/v2/smart-contracts/{a}` | Verified names | Same names as Sourcify (many verified through it); removed source (ADR-0019) |
 
+### Ethereum: sourcify.dev and api.4byte.sourcify.dev (since ADR-0024, checked 2026-12-08)
+
+No key; 250 ms between requests (the services state no limit). Only contract addresses
+and 4-byte selectors are sent, never a key.
+
+- **Contract names** (`/server/v2/contract/1/{address}?fields=compilation.name`): the name
+  in the contract's verified source, read when an address view or trace reads a contract.
+  A 404 or no match leaves the contract unnamed. Shown as "name in its verified source
+  code: X (sourcify.dev)". "Verify facts" asks Sourcify again with its own code and checks
+  that Sourcify's on-chain code hash equals Infura's `eth_getCode`: a Note (one source for
+  the name, the binding to the code checked independently), different code → not verified.
+- **Method names** (transaction view only): the called contract's verified ABI (a fact);
+  else up to three implementations Sourcify resolved for a proxy (its *current*
+  implementation: "probably"); else the signature database (`/signature-database/v1/lookup`),
+  keeping only names whose Keccak selector matches and preferring names seen in a verified
+  contract: "probably", with how many other names share the selector.
+- Licences: code MIT; the verified-contract database is exported daily (export.sourcify.dev)
+  with no stated data licence. We store only a name and a code hash per contract, as facts
+  about public code, not a copy of the database.
+
 ### Not supported (yet), and why
 
 - **BNB Smart Chain:** no free address-history source found. Etherscan v2 returns
@@ -399,6 +419,9 @@ Every public API sees the addresses you query. Self-hosting removes this:
 - Bitcoin: Bitcoin Core + electrs/Esplora (~0.7 TB disk)
 - Ethereum: an archive node with traces (multi-TB)
 - Tron: java-tron full node (multi-TB)
+
+Contract names and method names (Ethereum) are asked of Sourcify, which sees the contract
+addresses and selectors of what you open, not the wallets you trace.
 
 All are free software. The Esplora adapter takes a base URL in code, but the app does not
 yet offer a setting for it (planned); until then every query goes to the public services

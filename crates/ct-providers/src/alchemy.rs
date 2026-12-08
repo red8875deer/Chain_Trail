@@ -117,6 +117,8 @@ pub struct Alchemy {
     /// When the next request may start, and compute units a second (0: unpaced).
     next: Mutex<Instant>,
     cu_rate: f64,
+    /// Contract names from verified source (ADR-0024); `None`: contracts stay unnamed.
+    names: Option<Arc<crate::Sourcify>>,
 }
 
 impl Alchemy {
@@ -139,7 +141,14 @@ impl Alchemy {
             tokens: Mutex::new(HashMap::new()),
             next: Mutex::new(Instant::now()),
             cu_rate: CU_PER_SECOND,
+            names: None,
         }
+    }
+
+    /// Name contracts from their verified source on Sourcify (ADR-0024).
+    pub fn with_names(mut self, names: Arc<crate::Sourcify>) -> Self {
+        self.names = Some(names);
+        self
     }
 
     /// No pacing: for replaying saved answers in tests, never for live requests.
@@ -308,6 +317,12 @@ impl Alchemy {
 
     /// Whether `address` holds contract code now (an EIP-7702 delegation is not a contract).
     pub(crate) async fn is_contract(&self, address: &Address) -> Result<bool> {
+        Ok(self.code_hash(address).await?.is_some())
+    }
+
+    /// Keccak-256 of the address's code now; `None` for an address without contract code
+    /// (an EOA, or one that only delegates, EIP-7702).
+    pub(crate) async fn code_hash(&self, address: &Address) -> Result<Option<String>> {
         let code = self
             .call("eth_getCode", json!([address.as_str(), "latest"]))
             .await?;
@@ -315,7 +330,12 @@ impl Alchemy {
             .as_str()
             .ok_or_else(|| self.bad(format!("eth_getCode for {address}: {code}")))?
             .to_ascii_lowercase();
-        Ok(code != "0x" && !code.starts_with(evm::DELEGATION_PREFIX))
+        if code == "0x" || code.starts_with(evm::DELEGATION_PREFIX) {
+            return Ok(None);
+        }
+        crate::sourcify::code_hash(&code)
+            .map(Some)
+            .ok_or_else(|| self.bad(format!("eth_getCode for {address}: not hex")))
     }
 
     /// The address's nonce after block `block`: transactions it sent up to it.

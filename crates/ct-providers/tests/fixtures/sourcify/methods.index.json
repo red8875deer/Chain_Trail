@@ -1,0 +1,8 @@
+{
+  "https://api.4byte.sourcify.dev/signature-database/v1/lookup?function=0x095ea7b3&filter=true": "methods-005.json",
+  "https://sourcify.dev/server/v2/contract/1/0x00000000000000adc04c56bf30ac9d3c0aaf14dc?fields=abi,proxyResolution": "methods-001.json",
+  "https://sourcify.dev/server/v2/contract/1/0x43506849d7c04f9138d1a2050bbf3a0c054402dd?fields=abi": "methods-003.json",
+  "https://sourcify.dev/server/v2/contract/1/0x8bb65fb263585d04a139d4213cc6a96637fd1fc5?fields=abi,proxyResolution": "methods-004.json",
+  "https://sourcify.dev/server/v2/contract/1/0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48?fields=abi,proxyResolution": "methods-002.json",
+  "https://sourcify.dev/server/v2/contract/1/0xdac17f958d2ee523a2206206994597c13d831ec7?fields=abi,proxyResolution": "methods-000.json"
+}
