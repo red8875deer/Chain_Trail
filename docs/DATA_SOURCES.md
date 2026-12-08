@@ -95,6 +95,17 @@ what ChainTrail does:
 
 ### Ethereum: eth-mainnet.g.alchemy.com (verification only; ADR-0019, checked 2026-12-07)
 
+> **Now also the reader (ADR-0023, Phase 2, 2026-12-08):** `ct_providers::Alchemy` reads every
+> Ethereum fact traces use, with the same key, sent as `Authorization: Bearer` (never in a URL).
+> It paces itself at 250 compute units a second (the free plan allows 300): a Transfers API page
+> 120, a node call 20, token balances and metadata 30; node calls go in batches of 10. Histories
+> come from `alchemy_getAssetTransfers` (1,000 rows a page, page keys live 10 minutes; pages end at
+> block boundaries, cursors are block numbers); native histories add receipts (position, status,
+> fee) and a nonce check that finds failed sent transactions the list leaves out. Token histories
+> carry the block-wide log index (`tx_index` 0). Recent activity has no positions or fees. Busy-wallet
+> counts stop at 10,000 rows. The section below describes its verifier role until Phase 3 moves that
+> to Infura.
+
 "Verify facts"' second source for Ethereum, with the user's free key (Settings, or
 `CT_ALCHEMY_KEY` in the CLI); never read by traces. Code:
 `crates/ct-verify/src/account/eth.rs` (node calls) and `eth/alchemy.rs` (Transfers API);

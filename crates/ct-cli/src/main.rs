@@ -463,14 +463,13 @@ fn account_provider(
     path: Option<&std::path::Path>,
 ) -> Result<Box<dyn ct_providers::AccountProvider>> {
     let live: Box<dyn ct_providers::AccountProvider> = match chain {
-        // Etherscan only, with the key from CT_ETHERSCAN_KEY or the app's Settings
-        // (ADR-0018).
+        // Alchemy, with the key from CT_ALCHEMY_KEY or the app's Settings (ADR-0023).
         ct_core::Chain::Ethereum => {
-            let Some(key) = crate::verify_cmd::etherscan_key() else {
+            let Some(key) = crate::verify_cmd::alchemy_key() else {
                 anyhow::bail!(
-                    "Ethereum data comes from Etherscan and needs your free Etherscan API key: \
-                     set CT_ETHERSCAN_KEY, or add it in the app's Settings (create one at \
-                     etherscan.io, API Keys). Bitcoin and Tron need no key."
+                    "Ethereum data comes from Alchemy and needs your free Alchemy API key: \
+                     set CT_ALCHEMY_KEY, or add it in the app's Settings (create one at \
+                     alchemy.com, Apps → Create new app). Bitcoin and Tron need no key."
                 );
             };
             Box::new(ct_providers::ethereum_provider(
@@ -486,8 +485,8 @@ fn account_provider(
     if no_cache {
         return Ok(live);
     }
-    // Ethereum data read from Etherscan is never kept on disk (ADR-0022): cached in memory
-    // for this command only.
+    // Ethereum is cached in memory for this command only until the disk cache takes it back
+    // (ADR-0023, Phase 4).
     let store = if chain == ct_core::Chain::Ethereum {
         ct_store::Store::open_in_memory().context("in-memory cache")?
     } else {

@@ -54,8 +54,7 @@ const NOT_TRANSFERS: [&str; 3] = ["delegatecall", "staticcall", "callcode"];
 /// Rate-limit answers (HTTP 200) waited out before giving up.
 const RETRIES: u32 = 5;
 
-/// Where the key comes from: called for every request; `None` (or empty) means no key.
-pub type KeySource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub use crate::account::KeySource;
 
 mod reads;
 mod weth;

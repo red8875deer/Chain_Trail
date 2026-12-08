@@ -3,7 +3,8 @@
 //! Each test has its own set: `tests/fixtures/<source>/<set>.index.json` maps every URL the
 //! adapter requested to the file holding the saved response, so a test fails loudly (naming
 //! the URL) when the adapter asks for anything it did not ask for when the set was recorded.
-//! A response that was an HTTP 404 is saved as a file holding `NOT FOUND`.
+//! A response that was an HTTP 404 is saved as a file holding `NOT FOUND`. A POST (JSON-RPC)
+//! is indexed as `POST <url> <body>`; a key sent in a header is never part of it.
 //!
 //! With `CT_RECORD_FIXTURES=1`, a URL missing from the set is fetched live once and added to
 //! it (used only when writing a test; normal runs never touch the network).
@@ -85,7 +86,13 @@ impl Fixtures {
         format!("{}-{n:03}.json", self.set)
     }
 
-    async fn record(&self, source_name: &str, url: &str, stored: &str) -> Result<String> {
+    async fn record(
+        &self,
+        source_name: &str,
+        url: &str,
+        post: Option<(&str, &str)>,
+        stored: &str,
+    ) -> Result<String> {
         let http = self
             .live
             .get_or_try_init(|| async {
@@ -97,7 +104,14 @@ impl Fixtures {
             .await?;
         let mut body = None;
         for _ in 0..6 {
-            match http.get_text(source_name, url).await {
+            let answer = match post {
+                Some((body, key)) => {
+                    http.post_json_text_bearer(source_name, url, body, key)
+                        .await
+                }
+                None => http.get_text(source_name, url).await,
+            };
+            match answer {
                 Ok(b) if b.contains("Too many requests") || b.contains("rate limit") => {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 }
@@ -125,10 +139,17 @@ impl Fixtures {
     }
 }
 
-#[async_trait]
-impl Transport for Fixtures {
-    async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
-        let stored = self.stored(url);
+impl Fixtures {
+    async fn answer(
+        &self,
+        source_name: &str,
+        url: &str,
+        post: Option<(&str, &str)>,
+    ) -> Result<String> {
+        let stored = match post {
+            Some((body, _)) => self.stored(&format!("POST {url} {body}")),
+            None => self.stored(url),
+        };
         self.requests.lock().unwrap().push(stored.clone());
         let file = self.index.lock().unwrap().get(&stored).cloned();
         let body = match file {
@@ -136,7 +157,7 @@ impl Transport for Fixtures {
                 let path = self.dir.join(&file);
                 std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
             }
-            None if Self::recording() => self.record(source_name, url, &stored).await?,
+            None if Self::recording() => self.record(source_name, url, post, &stored).await?,
             None => panic!(
                 "no fixture for {stored} in set {} (record with CT_RECORD_FIXTURES=1)",
                 self.set
@@ -146,5 +167,22 @@ impl Transport for Fixtures {
             return Err(ProviderError::NotFound(url.to_string()));
         }
         Ok(body)
+    }
+}
+
+#[async_trait]
+impl Transport for Fixtures {
+    async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
+        self.answer(source_name, url, None).await
+    }
+
+    async fn post_json_text_bearer(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+        key: &str,
+    ) -> Result<String> {
+        self.answer(source_name, url, Some((body, key))).await
     }
 }

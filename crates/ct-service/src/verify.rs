@@ -119,12 +119,9 @@ impl AppService {
         })
     }
 
-    /// Ethereum histories read from Etherscan from now on (`None`: no key, so none).
-    fn set_etherscan_key(&self, key: Option<String>) {
-        *self
-            .etherscan_key
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = key;
+    /// Ethereum read from Alchemy with this key from now on (`None`: no key, so none).
+    fn set_alchemy_key(&self, key: Option<String>) {
+        *self.alchemy_key.write().unwrap_or_else(|e| e.into_inner()) = key;
     }
 
     /// The settings, without the key itself.
@@ -223,6 +220,7 @@ impl AppService {
         if key.is_empty() {
             s.alchemy_key = None;
             self.settings.save(&s)?;
+            self.set_alchemy_key(None);
             return Ok(self.settings_get());
         }
         if !is_alchemy_key(key) {
@@ -242,6 +240,7 @@ impl AppService {
         };
         s.alchemy_key = Some(key.to_string());
         self.settings.save(&s)?;
+        self.set_alchemy_key(Some(key.to_string()));
         let mut v = self.settings_get();
         v.alchemy_check = Some(check);
         Ok(v)
@@ -259,7 +258,6 @@ impl AppService {
         if key.is_empty() {
             s.etherscan_key = None;
             self.settings.save(&s)?;
-            self.set_etherscan_key(None);
             return Ok(self.settings_get());
         }
         if !is_etherscan_key(key) {
@@ -279,7 +277,6 @@ impl AppService {
         };
         s.etherscan_key = Some(key.to_string());
         self.settings.save(&s)?;
-        self.set_etherscan_key(Some(key.to_string()));
         let mut v = self.settings_get();
         v.etherscan_check = Some(check);
         Ok(v)

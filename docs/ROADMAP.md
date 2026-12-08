@@ -193,7 +193,7 @@ Dates are not committed; quality is.
       2026-12-08; build plan `docs/plans/alchemy-switch.md`; replaces the two items below)
   - [x] Phase 0: Infura's terms and free plan read and tested (DATA_SOURCES.md); owner's answers in the plan
   - [x] Phase 1: ADR-0023 (Proposed until the gate passes)
-  - [ ] Phase 2: Alchemy reader (`ct-providers`), wired into ct-service and the CLI
+  - [x] Phase 2: Alchemy reader (`ct-providers`), wired into ct-service and the CLI
   - [ ] Phase 3: Infura verifier (`ct-verify`): transactions, balance checks, nonce + balance sums, logs in the trace's window
   - [ ] Phase 4: Etherscan removed (code, settings, UI, attribution, docs)
   - [ ] Phase 5: golden cases and fixtures re-recorded (same leads, amounts and accounting)

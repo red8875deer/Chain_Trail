@@ -23,8 +23,11 @@ next session can continue without re-deriving context.
 ## Layout
 - `crates/ct-core` – domain types, no I/O
 - `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`; Ethereum from
-  Etherscan only, the user's free key required (`etherscan.rs` lists, `etherscan/reads.rs` transactions,
-  address facts, balances; `etherscan/weth.rs` WETH wraps as moves, ADR-0021; ADR-0017/0018); without a key Ethereum fails with `KeyRequired`
+  Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
+  `alchemy/reads.rs` transactions, address facts, balances; `alchemy/weth.rs` WETH wraps from ether
+  moves + receipts, ADR-0021; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
+  allows 10 blocks); without a key Ethereum fails with `KeyRequired`. `etherscan*` is left until Phase 4
+  of `docs/plans/alchemy-switch.md` removes it
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
@@ -66,7 +69,7 @@ cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --recor
 CT_ALCHEMY_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~8 min; Ethereum needs the key)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
-CT_ETHERSCAN_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key
+CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key
 CT_TRONGRID_KEY=… CT_TRONSCAN_KEY=… cargo run -p ct-cli -- tron …   # optional Tron keys: faster (ADR-0020)
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]
 cargo run -p ct-cli -- eth|tron verify <recording.json>   # cross-check a --record file (Tron: node API + Tronscan; Ethereum: CT_ALCHEMY_KEY=… for Alchemy, else public node ~1 week)
@@ -81,6 +84,7 @@ cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | la
 #   --eth-rpc URL where publicnode is not reachable, and --only ID,ID to check just new packs)
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
+CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… cargo test -p ct-providers alchemy   # record the reader's fixtures (filed without keys)
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
 (cd app/ui && npm run e2e)            # graph, case-file and PDF browser checks on recorded traces (after build)
 #   CT_E2E_PDF_DIR=<folder> keeps the PDFs the checks make; read them with pdftotext / pdftoppm

@@ -109,6 +109,19 @@ pub trait Transport: Send + Sync {
         let _ = (url, body);
         Err(ProviderError::Unsupported(format!("{source_name}: POST")))
     }
+
+    /// POST a JSON `body` to `url` with `Authorization: Bearer <key>` (Alchemy, ADR-0023): the
+    /// key never goes into the URL, and is removed from every error.
+    async fn post_json_text_bearer(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+        key: &str,
+    ) -> Result<String> {
+        let _ = (url, body, key);
+        Err(ProviderError::Unsupported(format!("{source_name}: POST")))
+    }
 }
 
 /// GET a URL through `transport` and decode JSON.
@@ -136,7 +149,17 @@ impl Transport for HttpClient {
     }
 
     async fn post_json_text(&self, source_name: &str, url: &str, body: &str) -> Result<String> {
-        self.send(source_name, url, Some(body)).await
+        self.send(source_name, url, Some(body), None).await
+    }
+
+    async fn post_json_text_bearer(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: &str,
+        key: &str,
+    ) -> Result<String> {
+        self.send(source_name, url, Some(body), Some(key)).await
     }
 }
 
@@ -201,11 +224,18 @@ impl HttpClient {
 
     /// GET a URL and return the body, retrying transient failures.
     pub async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
-        self.send(source_name, url, None).await
+        self.send(source_name, url, None, None).await
     }
 
-    /// GET (no body) or POST a JSON body, with the host's pacing and retries.
-    async fn send(&self, source_name: &str, url: &str, body: Option<&str>) -> Result<String> {
+    /// GET (no body) or POST a JSON body, with the host's pacing and retries; `bearer`: a key
+    /// sent as `Authorization: Bearer <key>` (and removed from errors).
+    async fn send(
+        &self,
+        source_name: &str,
+        url: &str,
+        body: Option<&str>,
+        bearer: Option<&str>,
+    ) -> Result<String> {
         let host = reqwest::Url::parse(url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
@@ -230,6 +260,9 @@ impl HttpClient {
             if let Some((header, value)) = &key {
                 request = request.header(*header, value.as_str());
             }
+            if let Some(b) = bearer {
+                request = request.bearer_auth(b);
+            }
             let outcome = request.send().await;
             let retry_after = match outcome {
                 Ok(resp) => {
@@ -253,8 +286,9 @@ impl HttpClient {
                     };
                     if !(limited || status.is_server_error()) || attempt >= retries {
                         let mut body = resp.text().await.unwrap_or_default();
-                        if let Some((_, k)) = &key {
-                            body = body.replace(k.as_str(), "<key>");
+                        let sent = key.as_ref().map(|(_, k)| k.as_str()).or(bearer);
+                        if let Some(k) = sent.filter(|k| !k.is_empty()) {
+                            body = body.replace(k, "<key>");
                             if status == StatusCode::UNAUTHORIZED {
                                 body = format!("the saved API key was refused: {body}");
                             }

@@ -10,6 +10,10 @@ use ct_core::{AccountSummary, AccountTx, Address, Chain, HistoryPage, TokenBalan
 
 use crate::error::{ProviderError, Result};
 
+/// Where an API key comes from: called for every request (saving or removing it in Settings
+/// applies at once); `None` (or empty) means no key.
+pub type KeySource = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Everything the account-chain tracer needs from a data source.
 #[async_trait]
 pub trait AccountProvider: Send + Sync {

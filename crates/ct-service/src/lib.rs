@@ -54,9 +54,9 @@ pub struct AppService {
     /// What this run's traces read, for "Verify facts".
     evidence: evidence::EvidenceStore,
     settings: settings::SettingsStore,
-    /// The saved Etherscan key, read by the Ethereum source for every request (histories come
-    /// from Etherscan while it is set, ADR-0017); updated when Settings saves or removes it.
-    etherscan_key: Arc<RwLock<Option<String>>>,
+    /// The saved Alchemy key, read by the Ethereum source for every request (Ethereum comes
+    /// from Alchemy, ADR-0023); updated when Settings saves or removes it.
+    alchemy_key: Arc<RwLock<Option<String>>>,
     /// Keys the HTTP clients send in a header (TronGrid's and Tronscan's, ADR-0020); every
     /// client the service makes shares them, so a key saved in Settings applies at once.
     host_keys: ct_providers::HostKeys,
@@ -105,11 +105,11 @@ impl AppService {
         // Ethereum and Tron share one HTTP client (per-host request spacing, the saved keys)
         // and the cache.
         let http = service.http()?;
-        let slot = service.etherscan_key.clone();
+        let slot = service.alchemy_key.clone();
         let key: ct_providers::KeySource =
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
-        // Ethereum from Etherscan only, with the key saved in Settings (ADR-0018), cached in
-        // memory for this app session only, never on disk (Etherscan's terms, ADR-0022).
+        // Ethereum from Alchemy, with the key saved in Settings (ADR-0023), cached in memory
+        // for this app session until the disk cache takes Ethereum back (ADR-0023, Phase 4).
         let live_eth: Box<dyn AccountProvider> =
             Box::new(ct_providers::ethereum_provider(http.clone(), key));
         let ethereum: Box<dyn AccountProvider> = match ct_store::Store::open_in_memory() {
@@ -151,11 +151,11 @@ impl AppService {
                 .or_else(|| Some(ct_store::app_data_dir()?.join("settings.json"))),
         );
         let saved = settings.load();
-        let etherscan_key = Arc::new(RwLock::new(saved.etherscan_key));
+        let alchemy_key = Arc::new(RwLock::new(saved.alchemy_key));
         let host_keys = ct_providers::HostKeys::default();
         ct_providers::set_tron_keys(&host_keys, saved.trongrid_key, saved.tronscan_key);
         Ok(AppService {
-            etherscan_key,
+            alchemy_key,
             host_keys,
             provider,
             accounts: Vec::new(),

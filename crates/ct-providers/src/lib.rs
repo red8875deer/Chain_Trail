@@ -5,10 +5,12 @@
 //! every adapter takes a base URL so a self-hosted node can be used instead.
 
 pub mod account;
+pub mod alchemy;
 pub mod bitcoin;
 pub mod error;
 pub mod esplora;
 pub mod etherscan;
+pub mod evm;
 #[cfg(test)]
 mod fixtures;
 pub mod http;
@@ -16,11 +18,12 @@ pub mod trongrid;
 pub mod tronscan;
 mod window;
 
-pub use account::{AccountProvider, FallbackAccount};
+pub use account::{AccountProvider, FallbackAccount, KeySource};
+pub use alchemy::{ALCHEMY_HOST, Alchemy};
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
-pub use etherscan::{Etherscan, KEY_REQUIRED, KeySource};
+pub use etherscan::{Etherscan, KEY_REQUIRED};
 pub use http::{HostKeys, HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
@@ -39,10 +42,11 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
     // A free Etherscan key allows 3 calls a second ("Max calls per sec rate limit reached
     // (3/sec)", measured 2026-12-05; its documents say 5): a little under that.
     ("api.etherscan.io", std::time::Duration::from_millis(400)),
-    // Alchemy's free plan: 300 compute units a second; a Transfers API call costs 120.
+    // Alchemy's free plan: 300 compute units a second. The reader paces itself by compute
+    // units (a Transfers API call costs 120, a node call 20); this only spaces requests.
     (
         "eth-mainnet.g.alchemy.com",
-        std::time::Duration::from_millis(400),
+        std::time::Duration::from_millis(50),
     ),
 ];
 
@@ -114,10 +118,10 @@ pub fn http_client_with_keys(keys: HostKeys) -> Result<HttpClient> {
     })
 }
 
-/// Ethereum from Etherscan with the key `key` gives (ADR-0018): without one, every call
-/// fails with [`ProviderError::KeyRequired`]. The key is read for every request.
-pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Etherscan {
-    Etherscan::mainnet(key, http)
+/// Ethereum from Alchemy with the key `key` gives (ADR-0023): without one, every call fails
+/// with [`ProviderError::KeyRequired`]. The key is read for every request.
+pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Alchemy {
+    Alchemy::mainnet(key, http)
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
@@ -160,7 +164,7 @@ mod tests {
     fn default_providers() {
         let eth = ethereum_provider(default_http_client().unwrap(), std::sync::Arc::new(|| None));
         assert_eq!(eth.chain(), ct_core::Chain::Ethereum);
-        assert_eq!(eth.name(), "api.etherscan.io");
+        assert_eq!(eth.name(), "eth-mainnet.g.alchemy.com");
         let tron = default_tron_provider().unwrap();
         assert_eq!(tron.chain(), ct_core::Chain::Tron);
         assert_eq!(tron.name(), "api.trongrid.io");
@@ -171,7 +175,7 @@ mod tests {
         );
         assert_eq!(
             config.host_intervals["eth-mainnet.g.alchemy.com"],
-            std::time::Duration::from_millis(400)
+            std::time::Duration::from_millis(50)
         );
         assert!(config.user_agent.starts_with("chaintrail/"));
         assert_eq!(
