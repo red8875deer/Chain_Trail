@@ -26,7 +26,7 @@ next session can continue without re-deriving context.
   Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
   `alchemy/reads.rs` transactions, address facts, balances; contract and method names from Sourcify,
   `sourcify.rs`, ADR-0024; `alchemy/weth.rs` WETH wraps from ether
-  moves + receipts, ADR-0021; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
+  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts, ADR-0025; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
   allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
@@ -37,7 +37,7 @@ next session can continue without re-deriving context.
   `eth/infura.rs`, ADR-0023: transactions from its own node, internal transfers and native histories by
   balance/nonce arithmetic in `check.rs`, token histories by `eth_getLogs` or token balance; activity
   bands by Infura's nonce, Sourcify names by its own request + Infura's code hash, ADR-0024; Alchemy,
-  `eth/alchemy.rs`, checks traces read before ADR-0023); own request/parsing code, never the cache; tests
+  `eth/alchemy.rs`, checks traces read before ADR-0023; bridge deposits by its own decoder, `eth/bridges.rs`); own request/parsing code, never the cache; tests
   on saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`

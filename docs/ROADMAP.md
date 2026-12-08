@@ -134,6 +134,14 @@ Dates are not committed; quality is.
 
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)
+  - [x] Bridge deposits read from the bridge's own events (ADR-0025): forward, a lead at an OP Stack,
+        Arbitrum or Polygon PoS canonical bridge says who receives on the other side (fact) and where
+        the bridge leads (label); ambiguous or missing records said, never guessed; verified by the
+        verifier's own decoder against Infura; CLI, app, PDF and CSV; real UI fixture and browser check
+  - [ ] Arbitrum, OP Mainnet and Base as account chains (Alchemy reads, Infura verifies; same keys), and
+        the trace continues at the recorded recipient (arrival matched by the protocol's own ids)
+  - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
+        retryable tickets carrying ether
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;
       XLSX open)
 - [x] Case reproducibility (pinned block heights and label version): every trace records the chain tip when it

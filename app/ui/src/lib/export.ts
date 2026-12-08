@@ -4,6 +4,7 @@
 // are as before (BTC columns); Ethereum and Tron exports say the asset of every amount, its
 // seed equivalent and the allocation rule.
 
+import { bridgeExitText } from "./bridge";
 import { call, isDesktop } from "../api/client";
 import type { StatusView, Verification } from "../api/types";
 import { csvCell, formatShare, formatUnits, formatUtc, plainUnits } from "./format";
@@ -11,6 +12,7 @@ import type { AnyTrace } from "./graph";
 import { categoryName, describeClaim, leadKindName } from "./meaning";
 import {
   type MAsset,
+  type MBridgeExit,
   type Trace,
   RULE_HELP,
   RULE_NAMES,
@@ -225,6 +227,16 @@ export function plainShare(part: number | bigint, total: number | bigint): strin
  * Tron: every row says its asset (and token contract), the amount in that asset, its seed
  * equivalent and the allocation rule.
  */
+/** A lead's bridge deposits (ADR-0025), each as its headline and how it is known. */
+function bridgeCell(exits: MBridgeExit[] | undefined): string {
+  return (exits ?? [])
+    .map((e) => {
+      const x = bridgeExitText(e);
+      return [`Bridge deposit ${x.headline}`, ...x.details].join("; ");
+    })
+    .join(" | ");
+}
+
 export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
   const t = toTrace(view);
   const account = t.chain !== "bitcoin";
@@ -247,6 +259,7 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
     "all_transactions",
     "evidence_or_source",
     "address_labels",
+    ...(account ? ["bridge_deposits"] : []),
     ...(meta ? META_COLUMNS : []),
   ];
   const col = (name: string) => header.indexOf(name);
@@ -304,6 +317,7 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
       transfers(l),
       [...c.evidence, c.url ?? ""].filter(Boolean).join(" | "),
       labelsOf(l),
+      ...(account ? [bridgeCell(l.bridgeExits)] : []),
       ...(meta ? metaCells(meta, status) : []),
     ];
   });

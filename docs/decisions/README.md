@@ -29,3 +29,4 @@ Supersede a decision with a new record instead of editing the old one.
 | [0022](0022-etherscan-terms.md) | Living with Etherscan's API terms: attribution everywhere; free-plan use, cache retention and public fixtures to decide | Accepted in part; moot once 0023 is accepted |
 | [0023](0023-alchemy-reads-infura-verifies.md) | Ethereum read from Alchemy, verified against Infura (both the user's free keys); Etherscan removed | Accepted |
 | [0024](0024-sourcify-names-infura-counts.md) | Contract and method names from Sourcify (verified source; signature database as an inference); Safe wallets by code hash; activity counts checked by Infura's nonce | Accepted |
+| [0025](0025-bridge-deposits.md) | Bridge deposits read from the bridge's own events (OP Stack, Arbitrum, Polygon PoS): recipient on the other side as a fact, destination from the label; verified by a second decoder | Accepted |

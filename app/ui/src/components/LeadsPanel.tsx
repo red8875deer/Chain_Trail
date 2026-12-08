@@ -5,6 +5,7 @@
 // same sats). Where Bitcoin and account traces differ (coins and outputs; assets, swaps and
 // allocation rules), the difference is spelled out below.
 
+import { bridgeExitText } from "../lib/bridge";
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { formatShare, formatUnits, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
 import { categoryName, leadKindName } from "../lib/meaning";
@@ -137,6 +138,15 @@ function LeadRow({
         </span>
         {lead.first_time !== null && <span>{formatUtcDate(lead.first_time)}</span>}
       </div>
+      {(lead.bridgeExits ?? []).map((e, k) => {
+        const x = bridgeExitText(e);
+        return (
+          <div key={k} className="lead-bridge small" title={x.details.join("\n")}>
+            <span className="muted">Bridge deposit: </span>
+            <span>{x.headline}</span>
+          </div>
+        );
+      })}
     </li>
   );
 }

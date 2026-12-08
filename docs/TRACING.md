@@ -44,7 +44,7 @@ busy-wallet check), contract checks and labels are those current when the trace 
 | Exchange / custodial service | Label match; or behaviour (deposit sweeps, huge consolidation txs, very high counterparty count) |
 | Token issuer | Label match (e.g. the owner of the USDT contract, read from the ledger): redeemed tokens end there, so the issuer can be asked for records |
 | Mixer / tumbler | Label match (e.g. Tornado Cash pools); CoinJoin transaction patterns |
-| Bridge | Known bridge contracts / deposit addresses; trace continues on the other chain when the bridge event can be matched |
+| Bridge | Known bridge contracts / deposit addresses; the deposit the bridge recorded is read (§4.4); the trace will continue on the other chain once that chain is supported |
 | DeFi protocol / DEX | Known contracts; for swaps, value continues in the output asset |
 | Sanctioned | OFAC SDN list match |
 | Darknet market, gambling, payment processor, wallet service | Label match |
@@ -381,6 +381,25 @@ recipient gave in the same transaction. Swaps that pay a different address (swap
 end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH
 contract: its `Deposit` and `Withdrawal` events are read as WETH from and to the contract
 (ADR-0021), never as a mint or a burn.
+
+### 4.4 Bridge deposits
+A canonical bridge records each deposit in an event of its own contract on the chain the funds
+leave (ADR-0025). Forward, each transfer into a labelled bridge that carried traced funds is
+matched to such a record in its transaction: OP Stack (standard bridge `ETHDepositInitiated`,
+`ERC20DepositInitiated`, a direct portal deposit), Arbitrum (gateway `DepositInitiated`, an ether
+deposit at the delayed inbox), Polygon PoS (`LockedEther`, `LockedERC20`).
+
+- A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
+  made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
+  Arbitrum/OP alias, the address plus `0x1111…1111`). An unlabelled contract emitting the same
+  event is not the bridge.
+- One recipient: "recorded for 0x… through <bridge>". The recipient and amount are an on-chain
+  fact; the destination is the recording contract's label (an attribution); the arrival on the
+  other chain is not checked.
+- Several matching records to different recipients: ambiguous, all recipients listed, none
+  chosen. No record: said, with the reason. Nothing is matched by amount and time.
+- The lead stays an endpoint: following the funds on the other chain needs that chain
+  (ROADMAP Phase 5).
 
 ## 5. Allocation in mixed wallets
 

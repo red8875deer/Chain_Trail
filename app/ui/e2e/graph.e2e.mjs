@@ -39,7 +39,8 @@ function accountCase(name, file, extra = "") {
   const [hash, rest] = r.seed.split(" → ");
   const q = new URLSearchParams({ chain: r.chain, hash, to: rest.split(" ")[0], dir: r.direction });
   if (r.seed_asset.contract) q.set("token", r.seed_asset.contract.value);
-  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps };
+  const bridges = r.leads.flatMap((l) => l.bridge_exits ?? []).map((x) => x.outcome);
+  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps, bridges };
 }
 const ACCOUNT = [
   accountCase("Ethereum USDT, Exchange 10 hack (real)", "eth_trace_exchange10.json"),
@@ -47,6 +48,7 @@ const ACCOUNT = [
   accountCase("Tron USDT, SDNY Tether seizure traced backward (real)", "tron_trace_sdny.json"),
   accountCase("Ethereum WETH unwrapped into ether: swaps (real)", "eth_trace_weth.json"),
   accountCase("Ethereum WETH unwrapped, Poison rule (real)", "eth_trace_weth_poison.json", "&rule=poison"),
+  accountCase("Ethereum ether into the Polygon PoS and OP Mainnet bridges (real)", "eth_trace_bridge.json"),
   accountCase("Ethereum forward through a swap and a deposit address", "synthetic-eth_trace_forward.json"),
   accountCase("Ethereum forward, Poison rule (upper bound)", "synthetic-eth_trace_forward_poison.json", "&rule=poison"),
   accountCase("Ethereum backward through a swap", "synthetic-eth_trace_backward.json"),
@@ -147,6 +149,13 @@ try {
       const swaps = await page.evaluate(() => window.__chaintrailCy.nodes(".swap").length);
       if (swaps !== account.swaps) fail(`${swaps} swap nodes drawn, the report decoded ${account.swaps}`);
       if (/rule=poison/.test(query) && !(await page.$(".upper-bound"))) fail("the Poison trace is not marked as an upper bound");
+      // Every transfer into a bridge says what the bridge recorded for it (ADR-0025): the
+      // recipient of each recorded deposit is on the page.
+      const bridges = await page.$$eval(".lead-bridge", (els) => els.map((e) => e.textContent ?? ""));
+      if (bridges.length !== account.bridges.length) fail(`${bridges.length} bridge deposits listed, the report has ${account.bridges.length}`);
+      for (const o of account.bridges)
+        if (o.status === "recorded" && !bridges.some((t) => t.includes(o.deposit.recipient)))
+          fail(`the deposit for ${o.deposit.recipient} is not shown`);
     }
 
     // Selecting leads must not rearrange what is drawn: a revealed route may push the part

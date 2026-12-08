@@ -25,6 +25,7 @@ import type {
   Address,
   AllocationRule,
   Asset,
+  BridgeOutcome,
   Chain,
   Claim,
   Confidence,
@@ -123,6 +124,19 @@ export interface MEdge {
   mixed_in: string | null;
 }
 
+/** A transfer into a bridge on the way to a lead, and what the bridge recorded for it
+ * (account chains, forward; ADR-0025). */
+export interface MBridgeExit {
+  txid: string;
+  from: string;
+  asset: MAsset;
+  /** Traced part of the transfer. */
+  amount: bigint;
+  /** The whole transfer. */
+  transferAmount: bigint;
+  outcome: BridgeOutcome;
+}
+
 export interface MLead {
   kind: LeadKind;
   title: string;
@@ -145,6 +159,8 @@ export interface MLead {
   confidence: Confidence;
   claim: Claim;
   path: string[];
+  /** At a labelled bridge: each transfer into it and the deposit recorded for it. */
+  bridgeExits?: MBridgeExit[];
 }
 
 export interface MFlow {
@@ -462,6 +478,14 @@ export function fromAccount(view: AccountTraceView): Trace {
       confidence: claim === l.claim ? l.confidence : "medium",
       claim,
       path: l.path,
+      bridgeExits: (l.bridge_exits ?? []).map((e) => ({
+        txid: e.tx_hash,
+        from: e.from.value,
+        asset: asset(e.asset),
+        amount: big(e.amount),
+        transferAmount: big(e.transfer_amount),
+        outcome: e.outcome,
+      })),
     };
   });
 

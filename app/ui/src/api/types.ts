@@ -878,6 +878,57 @@ export interface AccountLead {
   /** Transaction where the traced funds were first mixed with other funds (or swapped):
    * from there on amounts are allocations under the trace's rule. */
   mixed_in: string | null;
+  /** Forward, at a labelled bridge: each transfer into it on the way and the deposit the
+   * bridge recorded for it (ADR-0025). Absent elsewhere and in older reports. */
+  bridge_exits?: BridgeExit[];
+}
+
+export type BridgeProtocol = "op_stack" | "arbitrum" | "polygon_pos";
+
+/** A deposit as the bridge contract's event records it on the chain the funds leave: an
+ * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
+export interface BridgeDeposit {
+  /** Log index of the event. */
+  index: number;
+  protocol: BridgeProtocol;
+  /** The contract that recorded it. */
+  contract: Address;
+  /** A second contract whose event the record rests on (Arbitrum ether deposits). */
+  relay?: Address | null;
+  /** As the event names it (Arbitrum names a contract by its alias). */
+  depositor: Address;
+  /** Who receives on the other chain (an address there). */
+  recipient: string;
+  token?: Address | null;
+  /** The token on the other chain, when the event names it. */
+  remote_token?: string | null;
+  amount: Units;
+}
+
+export type BridgeOutcome =
+  | {
+      status: "recorded";
+      /** The recording contract's label: which chain the bridge leads to is an attribution. */
+      destination: string;
+      destination_claim: Claim;
+      deposit: BridgeDeposit;
+      /** Other matching records to the same recipient. */
+      identical: number;
+    }
+  | { status: "ambiguous"; recipients: string[] }
+  | { status: "not_recorded"; reason: string };
+
+/** A transfer into a bridge that carried traced funds, and what the bridge recorded for it. */
+export interface BridgeExit {
+  tx_hash: string;
+  from: Address;
+  bridge: Address;
+  asset: Asset;
+  /** Traced part of the transfer. */
+  amount: Units;
+  /** The whole transfer. */
+  transfer_amount: Units;
+  outcome: BridgeOutcome;
 }
 
 export type AccountFlowRole = { role: "payment" } | { role: "swap" } | { role: "source" };

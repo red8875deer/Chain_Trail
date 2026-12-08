@@ -119,4 +119,5 @@ The UI formats amounts with BigInt helpers, as it already does for satoshis.
   pro-rata (no single payment is overstated).
 - Tokens other than the ones the project tests (USDT, USDC) work the same way; spam tokens
   with absurd amounts are flagged, not parsed (`AmountError::Overflow`).
-- Bridges are endpoints until Phase 5 matches them across chains.
+- Bridges are endpoints until Phase 5 matches them across chains (ADR-0025: the deposit each
+  bridge recorded is read; the trace does not continue on the other chain yet).
