@@ -50,28 +50,30 @@ pub(crate) fn hex_str_u128(s: &str) -> Option<u128> {
     u128::from_str_radix(s, 16).ok()
 }
 
-/// The address in the last 20 bytes of a 32-byte topic word.
-pub(crate) fn word_address(word: &str) -> Option<Address> {
+/// The address (on `chain`) in the last 20 bytes of a 32-byte topic word.
+pub(crate) fn word_address(chain: Chain, word: &str) -> Option<Address> {
     let w = word.strip_prefix("0x")?;
     if w.len() != 64 || !w[..24].bytes().all(|b| b == b'0') {
         return None;
     }
-    Address::parse(Chain::Ethereum, &format!("0x{}", &w[24..])).ok()
+    Address::parse(chain, &format!("0x{}", &w[24..])).ok()
 }
 
-/// Whether `a` is the WETH contract.
+/// The chain's WETH9-like contract (ADR-0021), if it has one (`network::Network::weth9`).
+pub(crate) fn weth9(chain: Chain) -> Option<Address> {
+    let w = crate::network::Network::of(chain)?.weth9?;
+    Some(Address::parse(chain, w).expect("valid address"))
+}
+
+/// Whether `a` is the chain's WETH9-like contract.
 pub(crate) fn is_weth(a: &Address) -> bool {
-    a.as_str().eq_ignore_ascii_case(WETH)
+    weth9(a.chain()).is_some_and(|w| &w == a)
 }
 
-/// The WETH contract's address.
-pub(crate) fn weth_address() -> Address {
-    Address::parse(Chain::Ethereum, WETH).expect("valid address")
-}
-
-/// The WETH asset (symbol `WETH`, 18 decimals), named alike wherever it is read.
-pub(crate) fn weth_asset() -> Asset {
-    Asset::token(Chain::Ethereum, weth_address(), "WETH", 18)
+/// The WETH asset of a WETH9-like contract (symbol `WETH`, 18 decimals), named alike
+/// wherever it is read.
+pub(crate) fn weth_asset(weth: &Address) -> Asset {
+    Asset::token(weth.chain(), weth.clone(), "WETH", 18)
 }
 
 fn topics(log: &Value) -> Option<Vec<&str>> {
@@ -94,18 +96,19 @@ fn data_amount(log: &Value) -> Option<u128> {
 /// WETH from the contract to `dst`, `Withdrawal(src, wad)` is `wad` WETH from `src` to the
 /// contract; `None` for any other log (another contract's event of the same signature
 /// included).
-pub(crate) fn wrap_move(log: &Value) -> Option<(Address, Address, u128)> {
+pub(crate) fn wrap_move(chain: Chain, log: &Value) -> Option<(Address, Address, u128)> {
+    let weth = weth9(chain)?;
     let contract = log["address"].as_str()?;
-    if !contract.eq_ignore_ascii_case(WETH) || log["removed"].as_bool() == Some(true) {
+    if !contract.eq_ignore_ascii_case(weth.as_str()) || log["removed"].as_bool() == Some(true) {
         return None;
     }
     let amount = data_amount(log)?;
     match topics(log)?.as_slice() {
         [t, dst] if t.eq_ignore_ascii_case(DEPOSIT_TOPIC) => {
-            Some((weth_address(), word_address(dst)?, amount))
+            Some((weth, word_address(chain, dst)?, amount))
         }
         [t, src] if t.eq_ignore_ascii_case(WITHDRAWAL_TOPIC) => {
-            Some((word_address(src)?, weth_address(), amount))
+            Some((word_address(chain, src)?, weth, amount))
         }
         _ => None,
     }
@@ -113,7 +116,10 @@ pub(crate) fn wrap_move(log: &Value) -> Option<(Address, Address, u128)> {
 
 /// What an ERC-20 `Transfer` log moves: (token, from, to, amount). ERC-721 transfers (four
 /// topics) and removed logs are not; an amount beyond 128 bits is `Err` (likely spam).
-pub(crate) fn transfer_log(log: &Value) -> Option<Result<(Address, Address, Address, u128), ()>> {
+pub(crate) fn transfer_log(
+    chain: Chain,
+    log: &Value,
+) -> Option<Result<(Address, Address, Address, u128), ()>> {
     if log["removed"].as_bool() == Some(true) {
         return None;
     }
@@ -122,11 +128,11 @@ pub(crate) fn transfer_log(log: &Value) -> Option<Result<(Address, Address, Addr
         return None;
     }
     let parsed = (|| {
-        let token = Address::parse(Chain::Ethereum, log["address"].as_str()?).ok()?;
+        let token = Address::parse(chain, log["address"].as_str()?).ok()?;
         Some((
             token,
-            word_address(t[1])?,
-            word_address(t[2])?,
+            word_address(chain, t[1])?,
+            word_address(chain, t[2])?,
             data_amount(log)?,
         ))
     })();
@@ -134,9 +140,40 @@ pub(crate) fn transfer_log(log: &Value) -> Option<Result<(Address, Address, Addr
 }
 
 /// The fee a receipt shows: gas used × the price paid (the receipt's effective price, else
-/// `tx_price`), plus the blob fee of a blob transaction (EIP-4844). `Err` names what is
-/// missing or wrong.
-pub(crate) fn receipt_fee(receipt: &Value, tx_price: Option<u128>) -> Result<u128, String> {
+/// `tx_price`), plus the blob fee of a blob transaction (EIP-4844); on OP Stack chains plus
+/// the L1 data fee (`l1Fee`). Transactions that come from Ethereum pay none (OP Stack
+/// deposits, type `0x7e`; Arbitrum ether deposits, type `0x64`). `Err` names what is missing
+/// or wrong, or a fee this reader cannot work out (an operator fee, an Arbitrum retryable).
+pub(crate) fn receipt_fee(
+    chain: Chain,
+    receipt: &Value,
+    tx_price: Option<u128>,
+) -> Result<u128, String> {
+    let kind = receipt["type"].as_str().unwrap_or("0x0");
+    match (chain, kind) {
+        (Chain::Optimism | Chain::Base, OP_DEPOSIT_TYPE) | (Chain::Arbitrum, ARB_DEPOSIT_TYPE) => {
+            return Ok(0);
+        }
+        (Chain::Arbitrum, k) if ARB_SYSTEM_TYPES.contains(&k) => {
+            return Err(format!(
+                "an Arbitrum system transaction (type {k}): its fee is paid from what came with it, not read here"
+            ));
+        }
+        _ => {}
+    }
+    let l1 = if chain.is_op_stack() {
+        for f in ["operatorFeeScalar", "operatorFeeConstant"] {
+            if hex_u128(&receipt[f]).is_some_and(|v| v > 0) {
+                return Err(format!("an operator fee ({f} {}) is not read", receipt[f]));
+            }
+        }
+        match &receipt["l1Fee"] {
+            Value::Null => 0,
+            v => hex_u128(v).ok_or_else(|| format!("L1 fee {v}"))?,
+        }
+    } else {
+        0
+    };
     let gas_used =
         hex_u128(&receipt["gasUsed"]).ok_or_else(|| format!("gas used {}", receipt["gasUsed"]))?;
     if gas_used < MIN_TX_GAS {
@@ -158,17 +195,27 @@ pub(crate) fn receipt_fee(receipt: &Value, tx_price: Option<u128>) -> Result<u12
         .checked_mul(price)
         .zip(blob)
         .and_then(|(a, b)| a.checked_add(b))
+        .and_then(|a| a.checked_add(l1))
         .ok_or_else(|| "the fee overflows".to_string())
 }
 
-/// A token asset from its symbol and decimals (`?` for an empty symbol).
+/// OP Stack deposit transaction (from Ethereum through the portal).
+pub(crate) const OP_DEPOSIT_TYPE: &str = "0x7e";
+/// Arbitrum ether deposit (from Ethereum through the delayed inbox).
+pub(crate) const ARB_DEPOSIT_TYPE: &str = "0x64";
+/// Arbitrum's other system transaction types: unsigned, contract, retry, submit retryable,
+/// internal.
+const ARB_SYSTEM_TYPES: [&str; 5] = ["0x65", "0x66", "0x68", "0x69", "0x6a"];
+
+/// A token asset from its symbol and decimals (`?` for an empty symbol), on the contract's
+/// chain.
 pub(crate) fn token_asset(contract: &Address, symbol: &str, decimals: u8) -> Asset {
     let symbol = if symbol.trim().is_empty() {
         "?"
     } else {
         symbol.trim()
     };
-    Asset::token(Chain::Ethereum, contract.clone(), symbol, decimals)
+    Asset::token(contract.chain(), contract.clone(), symbol, decimals)
 }
 
 /// Unix seconds of an ISO 8601 UTC time such as `2019-09-25T23:30:45.000Z`.
@@ -209,9 +256,9 @@ mod tests {
     #[test]
     fn topic_words_are_addresses() {
         let w = "0x0000000000000000000000005e903981f9c8fce6c2c48214e3c8056de91c291b";
-        let a = word_address(w).unwrap();
+        let a = word_address(Chain::Ethereum, w).unwrap();
         assert_eq!(a.as_str(), "0x5e903981f9c8fce6c2c48214e3c8056de91c291b");
-        assert!(word_address("0x01").is_none());
+        assert!(word_address(Chain::Ethereum, "0x01").is_none());
     }
 
     #[test]
@@ -244,6 +291,10 @@ mod tests {
         serde_json::json!({"address": WETH, "topics": topics, "data": data})
     }
 
+    fn weth() -> Address {
+        weth9(Chain::Ethereum).unwrap()
+    }
+
     #[test]
     fn deposits_come_from_the_contract_and_withdrawals_go_to_it() {
         let who = "0x0000000000000000000000006462149ea1322246a0a0d92cadcea01b36fb30f9";
@@ -253,37 +304,60 @@ mod tests {
             "0x6462149ea1322246a0a0d92cadcea01b36fb30f9",
         )
         .unwrap();
-        let d = wrap_move(&log(&[DEPOSIT_TOPIC, who], wad)).unwrap();
-        assert_eq!(d, (weth_address(), me.clone(), 260_000_000_000_000_000));
-        let w = wrap_move(&log(&[WITHDRAWAL_TOPIC, who], wad)).unwrap();
-        assert_eq!(w, (me.clone(), weth_address(), 260_000_000_000_000_000));
+        let d = wrap_move(Chain::Ethereum, &log(&[DEPOSIT_TOPIC, who], wad)).unwrap();
+        assert_eq!(d, (weth(), me.clone(), 260_000_000_000_000_000));
+        let w = wrap_move(Chain::Ethereum, &log(&[WITHDRAWAL_TOPIC, who], wad)).unwrap();
+        assert_eq!(w, (me.clone(), weth(), 260_000_000_000_000_000));
         let mut other = log(&[DEPOSIT_TOPIC, who], wad);
         other["address"] = "0xdac17f958d2ee523a2206206994597c13d831ec7".into();
-        assert!(wrap_move(&other).is_none());
+        assert!(wrap_move(Chain::Ethereum, &other).is_none());
         let t = log(&[TRANSFER_TOPIC, who, who], wad);
-        assert!(wrap_move(&t).is_none());
+        assert!(wrap_move(Chain::Ethereum, &t).is_none());
         assert_eq!(
-            transfer_log(&t),
-            Some(Ok((
-                weth_address(),
-                me.clone(),
-                me,
-                260_000_000_000_000_000
-            )))
+            transfer_log(Chain::Ethereum, &t),
+            Some(Ok((weth(), me.clone(), me, 260_000_000_000_000_000)))
         );
     }
 
     #[test]
     fn fees_from_receipts() {
         let r = serde_json::json!({"gasUsed": "0x5208", "effectiveGasPrice": "0x3b9aca00"});
-        assert_eq!(receipt_fee(&r, None), Ok(21_000 * 1_000_000_000));
+        assert_eq!(
+            receipt_fee(Chain::Ethereum, &r, None),
+            Ok(21_000 * 1_000_000_000)
+        );
         let old = serde_json::json!({"gasUsed": "0x5208"});
-        assert_eq!(receipt_fee(&old, Some(2)), Ok(42_000));
-        assert!(receipt_fee(&old, None).is_err());
+        assert_eq!(receipt_fee(Chain::Ethereum, &old, Some(2)), Ok(42_000));
+        assert!(receipt_fee(Chain::Ethereum, &old, None).is_err());
         let blob = serde_json::json!({"gasUsed": "0x5208", "effectiveGasPrice": "0x1",
             "blobGasUsed": "0x20000", "blobGasPrice": "0x2"});
-        assert_eq!(receipt_fee(&blob, None), Ok(21_000 + 0x40000));
+        assert_eq!(
+            receipt_fee(Chain::Ethereum, &blob, None),
+            Ok(21_000 + 0x40000)
+        );
         let low = serde_json::json!({"gasUsed": "0x1", "effectiveGasPrice": "0x1"});
-        assert!(receipt_fee(&low, None).is_err());
+        assert!(receipt_fee(Chain::Ethereum, &low, None).is_err());
+        // OP Stack: the L1 data fee too; deposits pay nothing.
+        let op = serde_json::json!({"type": "0x2", "gasUsed": "0x5208",
+            "effectiveGasPrice": "0x18815", "l1Fee": "0x1db484defe"});
+        assert_eq!(
+            receipt_fee(Chain::Optimism, &op, None),
+            Ok(21_000 * 0x18815 + 0x001d_b484_defe)
+        );
+        assert_eq!(
+            receipt_fee(Chain::Ethereum, &op, None),
+            Ok(21_000 * 0x18815)
+        );
+        let dep = serde_json::json!({"type": "0x7e", "gasUsed": "0x5208",
+            "effectiveGasPrice": "0x0"});
+        assert_eq!(receipt_fee(Chain::Base, &dep, None), Ok(0));
+        let arb = serde_json::json!({"type": "0x64", "gasUsed": "0x0"});
+        assert_eq!(receipt_fee(Chain::Arbitrum, &arb, None), Ok(0));
+        assert!(receipt_fee(Chain::Ethereum, &arb, None).is_err());
+        let retry = serde_json::json!({"type": "0x68", "gasUsed": "0x5208"});
+        assert!(receipt_fee(Chain::Arbitrum, &retry, None).is_err());
+        let operator = serde_json::json!({"type": "0x2", "gasUsed": "0x5208",
+            "effectiveGasPrice": "0x1", "operatorFeeScalar": "0x5"});
+        assert!(receipt_fee(Chain::Base, &operator, None).is_err());
     }
 }

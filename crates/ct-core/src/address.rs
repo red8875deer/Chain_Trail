@@ -91,7 +91,9 @@ impl Address {
         }
         let value = match chain {
             Chain::Bitcoin => normalize_bitcoin(s)?,
-            Chain::Ethereum => normalize_ethereum(s)?,
+            Chain::Ethereum | Chain::Arbitrum | Chain::Optimism | Chain::Base => {
+                normalize_ethereum(s)?
+            }
             Chain::Tron => normalize_tron(s)?,
         };
         Ok(Address { chain, value })
@@ -100,7 +102,8 @@ impl Address {
     /// Detect which supported chain an address belongs to.
     ///
     /// Formats do not overlap (Bitcoin `1`/`3`/`bc1`, Ethereum `0x`, Tron `T`), so at most one
-    /// chain matches.
+    /// chain matches. Ethereum's rollups share its address form: a `0x` address is taken as
+    /// Ethereum (use [`Address::on`] for a rollup).
     pub fn detect(input: &str) -> Result<Self, AddressError> {
         let s = input.trim();
         if s.is_empty() {
@@ -171,9 +174,23 @@ impl Address {
         bitcoin_kind(&self.value)
     }
 
-    /// Ethereum address with EIP-55 mixed-case checksum, for display.
+    /// Ethereum (or rollup) address with EIP-55 mixed-case checksum, for display.
     pub fn eip55(&self) -> Option<String> {
-        (self.chain == Chain::Ethereum).then(|| eip55_checksum(&self.value[2..]))
+        self.chain
+            .is_evm()
+            .then(|| eip55_checksum(&self.value[2..]))
+    }
+
+    /// The same address on another chain of the same form (an Ethereum address on a rollup).
+    /// `None` when the forms differ.
+    pub fn on(&self, chain: Chain) -> Option<Address> {
+        if chain == self.chain {
+            return Some(self.clone());
+        }
+        (chain.is_evm() && self.chain.is_evm()).then(|| Address {
+            chain,
+            value: self.value.clone(),
+        })
     }
 }
 

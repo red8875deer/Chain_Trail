@@ -30,3 +30,4 @@ Supersede a decision with a new record instead of editing the old one.
 | [0023](0023-alchemy-reads-infura-verifies.md) | Ethereum read from Alchemy, verified against Infura (both the user's free keys); Etherscan removed | Accepted |
 | [0024](0024-sourcify-names-infura-counts.md) | Contract and method names from Sourcify (verified source; signature database as an inference); Safe wallets by code hash; activity counts checked by Infura's nonce | Accepted |
 | [0025](0025-bridge-deposits.md) | Bridge deposits read from the bridge's own events (OP Stack, Arbitrum, Polygon PoS): recipient on the other side as a fact, destination from the label; verified by a second decoder | Accepted |
+| [0026](0026-rollups.md) | Arbitrum One, OP Mainnet and Base as account chains (Alchemy reads, same key); ether the source does not list found by the balance and stopped at, never guessed | Accepted |

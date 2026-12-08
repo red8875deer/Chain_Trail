@@ -112,12 +112,20 @@ impl AppService {
             Arc::new(move || slot.read().unwrap_or_else(|e| e.into_inner()).clone());
         // Ethereum from Alchemy, with the key saved in Settings, in the disk cache like Tron
         // (Alchemy's terms allow it, ADR-0023).
-        let ethereum = cached(Box::new(ct_providers::ethereum_provider(http.clone(), key)));
+        // Arbitrum One, OP Mainnet and Base from Alchemy with the same key (ADR-0026).
+        for chain in [
+            Chain::Ethereum,
+            Chain::Arbitrum,
+            Chain::Optimism,
+            Chain::Base,
+        ] {
+            let p =
+                ct_providers::evm_provider(chain, http.clone(), key.clone()).expect("an EVM chain");
+            service = service.with_account_provider(cached(Box::new(p)));
+        }
         service.method_names = Some(Arc::new(ct_providers::Sourcify::new(http.clone())));
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
-        service = service
-            .with_account_provider(ethereum)
-            .with_account_provider(tron);
+        service = service.with_account_provider(tron);
         service
             .warnings
             .write()
@@ -236,8 +244,26 @@ impl AppService {
         if let Some(body) = q.strip_prefix("0x").or_else(|| q.strip_prefix("0X"))
             && hex64(body)
         {
+            let txid = normalize_tx_hash(Chain::Ethereum, q)?;
+            // Ethereum first, then its rollups (ADR-0026): the first that has it. A source
+            // that cannot answer (no key) leaves it on Ethereum, whose page says why.
+            for chain in [
+                Chain::Ethereum,
+                Chain::Arbitrum,
+                Chain::Base,
+                Chain::Optimism,
+            ] {
+                let Ok(p) = self.account_provider(chain) else {
+                    continue;
+                };
+                match p.tx(&txid).await {
+                    Ok(_) => return Ok(ResolveView::Transaction { txid, chain }),
+                    Err(ProviderError::NotFound(_)) => continue,
+                    Err(_) => break,
+                }
+            }
             return Ok(ResolveView::Transaction {
-                txid: normalize_tx_hash(Chain::Ethereum, q)?,
+                txid,
                 chain: Chain::Ethereum,
             });
         }
@@ -483,20 +509,18 @@ impl AppService {
         let hash = normalize_tx_hash(req.chain, &req.hash)?;
         let tx = p.tx(&hash).await?;
         let method_name = match (&self.method_names, &tx.to, &tx.method) {
-            (Some(n), Some(to), Some(m)) if req.chain == ct_core::Chain::Ethereum => {
-                match n.method(to, m).await {
-                    Ok(found) => found.map(|m| MethodNameView {
-                        name: m.name().to_string(),
-                        selector: m.selector,
-                        signature: m.signature,
-                        basis: m.basis,
-                    }),
-                    Err(e) => {
-                        tracing::warn!("method name of {}: {e}", tx.hash);
-                        None
-                    }
+            (Some(n), Some(to), Some(m)) if req.chain.is_evm() => match n.method(to, m).await {
+                Ok(found) => found.map(|m| MethodNameView {
+                    name: m.name().to_string(),
+                    selector: m.selector,
+                    signature: m.signature,
+                    basis: m.basis,
+                }),
+                Err(e) => {
+                    tracing::warn!("method name of {}: {e}", tx.hash);
+                    None
                 }
-            }
+            },
             _ => None,
         };
         let labels = self.labels();
@@ -528,6 +552,7 @@ impl AppService {
                     amount: t.amount.raw,
                 })
                 .collect(),
+            internal_unlisted: tx.internal_unlisted,
         })
     }
 

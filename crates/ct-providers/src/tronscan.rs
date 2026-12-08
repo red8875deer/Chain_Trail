@@ -229,6 +229,7 @@ impl Tronscan {
             method,
             transfers,
             bridge_deposits: None,
+            internal_unlisted: false,
         })
     }
 }

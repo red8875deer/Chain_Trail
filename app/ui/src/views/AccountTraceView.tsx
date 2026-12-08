@@ -15,7 +15,7 @@ import type {
 import { ChainSwitch } from "../components/account";
 import { Amount, ErrorBox } from "../components/bits";
 import { TraceBoard, type ViewState, savedViewState } from "../components/TraceBoard";
-import { CHAIN_NAMES, knownDecimals, NATIVE, sameAsset } from "../lib/assets";
+import { CHAIN_NAMES, isEvm, knownDecimals, NATIVE, sameAsset } from "../lib/assets";
 import { partialNotes } from "../lib/export";
 import {
   extractId,
@@ -92,7 +92,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
       const token = f.token.trim() || null;
       const known = knownDecimals(chain, token);
       if (known !== null) return known;
-      const tr = t?.transfers.find((x) => sameAsset(x.asset, { contract: chain === "ethereum" ? token?.toLowerCase() ?? null : token }));
+      const tr = t?.transfers.find((x) => sameAsset(x.asset, { contract: isEvm(chain) ? token?.toLowerCase() ?? null : token }));
       return tr?.asset.decimals ?? null;
     },
     [chain],
@@ -237,7 +237,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
   const trace = useMemo(() => (view ? toTrace(view) : null), [view]);
   // The transfers of the typed transaction that can be traced (not to itself).
   const picks = (tx?.transfers ?? []).filter((t) => t.from !== t.to);
-  const pickKey = (to: string, token: string | null) => `${chain === "ethereum" ? to.toLowerCase() : to}|${(token ?? "").toLowerCase()}`;
+  const pickKey = (to: string, token: string | null) => `${isEvm(chain) ? to.toLowerCase() : to}|${(token ?? "").toLowerCase()}`;
   const chosen = pickKey(form.to.trim(), form.token.trim() || null);
   const decimals = decimalsFor(form, tx);
   const symbol =
@@ -278,7 +278,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
             name="hash"
             value={form.hash}
             onChange={(e) => set("hash", e.target.value)}
-            placeholder={chain === "ethereum" ? "0x… (66 characters)" : "64-character transaction hash"}
+            placeholder={isEvm(chain) ? "0x… (66 characters)" : "64-character transaction hash"}
             spellCheck={false}
             autoComplete="off"
           />

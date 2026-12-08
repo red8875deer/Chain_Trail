@@ -158,6 +158,11 @@ pub struct AccountTx {
     /// empty for failed transactions). `None`: not read (Tron, or read before they were).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_deposits: Option<Vec<crate::bridge::BridgeDeposit>>,
+    /// The source lists no ether moved by contracts on this chain (Arbitrum One and OP
+    /// Mainnet from Alchemy, ADR-0026): `transfers` holds the transaction's own ether
+    /// transfer and token transfers, not internal ones.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub internal_unlisted: bool,
 }
 
 /// One page of an address's history of one asset, oldest first.
@@ -170,6 +175,24 @@ pub struct HistoryPage {
     pub fees: Vec<FeePayment>,
     /// Opaque cursor for the next page; `None` when this is the last page.
     pub next: Option<String>,
+    /// Native histories on chains whose source does not list internal transfers (ADR-0026):
+    /// ether the address's balance shows moving that the page's transfers and fees do not.
+    /// Empty when the balance agrees (or was not checked).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<UnlistedNative>,
+}
+
+/// Ether that moved to or from an address in a run of blocks without being listed: its
+/// balance after `to_block` minus its balance before `from_block` differs from what the
+/// listed transfers and fees add up to (ADR-0026). When or from whom is unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlistedNative {
+    pub from_block: u64,
+    pub to_block: u64,
+    /// `true`: more arrived than listed; `false`: more left than listed.
+    pub inflow: bool,
+    #[serde(with = "crate::bridge::decimal")]
+    pub amount: u128,
 }
 
 fn is_false(b: &bool) -> bool {

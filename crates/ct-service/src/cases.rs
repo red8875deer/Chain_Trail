@@ -525,9 +525,8 @@ fn default_title(e: &CaseTraceEntry) -> String {
         })
         .collect();
     let chain = match e.chain {
-        Chain::Bitcoin => "",
-        Chain::Ethereum => " on Ethereum",
-        Chain::Tron => " on Tron",
+        Chain::Bitcoin => String::new(),
+        c => format!(" on {}", c.display_name()),
     };
     format!("{dir}{chain} from {}", seed.join(" "))
 }

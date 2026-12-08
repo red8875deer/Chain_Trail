@@ -55,6 +55,15 @@ enum Command {
     /// Tron lookups and tracing (TRX and TRC-20 tokens such as USDT).
     #[command(subcommand)]
     Tron(AccountCommand),
+    /// Arbitrum One lookups and tracing (ETH and ERC-20 tokens; same Alchemy key).
+    #[command(subcommand)]
+    Arb(AccountCommand),
+    /// OP Mainnet lookups and tracing (ETH and ERC-20 tokens; same Alchemy key).
+    #[command(subcommand)]
+    Op(AccountCommand),
+    /// Base lookups and tracing (ETH and ERC-20 tokens; same Alchemy key).
+    #[command(subcommand)]
+    Base(AccountCommand),
     /// Address labels: who owns an address, according to whom.
     #[command(subcommand)]
     Labels(LabelsCommand),
@@ -294,6 +303,9 @@ async fn main() -> Result<()> {
         },
         Command::Eth(cmd) => run_account(&opts, ct_core::Chain::Ethereum, cmd).await?,
         Command::Tron(cmd) => run_account(&opts, ct_core::Chain::Tron, cmd).await?,
+        Command::Arb(cmd) => run_account(&opts, ct_core::Chain::Arbitrum, cmd).await?,
+        Command::Op(cmd) => run_account(&opts, ct_core::Chain::Optimism, cmd).await?,
+        Command::Base(cmd) => run_account(&opts, ct_core::Chain::Base, cmd).await?,
         Command::Btc(cmd) => {
             let provider = bitcoin_provider(cli.no_cache, cli.cache.as_deref())?;
             let provider: &dyn ct_providers::BitcoinProvider = provider.as_ref();
@@ -470,18 +482,26 @@ fn account_provider(
 ) -> Result<Box<dyn ct_providers::AccountProvider>> {
     let live: Box<dyn ct_providers::AccountProvider> = match chain {
         // Alchemy, with the key from CT_ALCHEMY_KEY or the app's Settings (ADR-0023).
-        ct_core::Chain::Ethereum => {
+        c @ (ct_core::Chain::Ethereum
+        | ct_core::Chain::Arbitrum
+        | ct_core::Chain::Optimism
+        | ct_core::Chain::Base) => {
             let Some(key) = crate::verify_cmd::alchemy_key() else {
                 anyhow::bail!(
-                    "Ethereum data comes from Alchemy and needs your free Alchemy API key: \
+                    "{} data comes from Alchemy and needs your free Alchemy API key: \
                      set CT_ALCHEMY_KEY, or add it in the app's Settings (create one at \
-                     alchemy.com, Apps → Create new app). Bitcoin and Tron need no key."
+                     alchemy.com, Apps → Create new app). Bitcoin and Tron need no key.",
+                    c.display_name()
                 );
             };
-            Box::new(ct_providers::ethereum_provider(
-                ct_providers::default_http_client()?,
-                std::sync::Arc::new(move || Some(key.clone())),
-            ))
+            Box::new(
+                ct_providers::evm_provider(
+                    c,
+                    ct_providers::default_http_client()?,
+                    std::sync::Arc::new(move || Some(key.clone())),
+                )
+                .expect("an EVM chain"),
+            )
         }
         ct_core::Chain::Tron => {
             Box::new(ct_providers::tron_provider(verify_cmd::keyed_http_client()?))

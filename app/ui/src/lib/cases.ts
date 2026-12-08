@@ -1,6 +1,7 @@
 // Case files (ADR-0013): which case is open, finding notes in it, and running a saved trace
 // again. The cases themselves are kept by the service (crates/ct-service/src/cases.rs).
 
+import { isEvm } from "./assets";
 import { useEffect, useState } from "react";
 import type {
   AccountTraceRequest,
@@ -75,9 +76,9 @@ export function normalizeItem(chain: Chain, target: AnnotationTarget, item: stri
   const t = item.trim();
   if (target === "transaction") {
     const body = t.replace(/^0x/i, "").toLowerCase();
-    return chain === "ethereum" ? `0x${body}` : body;
+    return isEvm(chain) ? `0x${body}` : body;
   }
-  return chain === "ethereum" ? t.toLowerCase() : t;
+  return isEvm(chain) ? t.toLowerCase() : t;
 }
 
 /** An amount in base units as typed into a form ("0.001", not "0.00100000"). */

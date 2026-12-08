@@ -19,6 +19,13 @@ pub const ETHEREUM_SAFE_DEPTH: u64 = 64;
 /// Blocks behind the tip after which Tron data is treated as final (solidified after about
 /// 19 blocks).
 pub const TRON_SAFE_DEPTH: u64 = 20;
+/// Blocks behind the tip after which Arbitrum One data is treated as final: about 30
+/// minutes of its quarter-second blocks, by when the batch holding them is on Ethereum and
+/// final there.
+pub const ARBITRUM_SAFE_DEPTH: u64 = 7_200;
+/// Blocks behind the tip after which OP Mainnet and Base data is treated as final: about 30
+/// minutes of their 2-second blocks (batches posted to Ethereum and final there).
+pub const OP_STACK_SAFE_DEPTH: u64 = 900;
 /// How long a fetched tip height is reused for finality decisions.
 const TIP_REUSE: Duration = Duration::from_secs(30);
 
@@ -27,6 +34,8 @@ pub fn safe_depth(chain: Chain) -> u64 {
     match chain {
         Chain::Tron => TRON_SAFE_DEPTH,
         Chain::Ethereum => ETHEREUM_SAFE_DEPTH,
+        Chain::Arbitrum => ARBITRUM_SAFE_DEPTH,
+        Chain::Optimism | Chain::Base => OP_STACK_SAFE_DEPTH,
         Chain::Bitcoin => crate::cached::BITCOIN_SAFE_DEPTH,
     }
 }

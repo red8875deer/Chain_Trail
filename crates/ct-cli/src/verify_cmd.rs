@@ -77,6 +77,9 @@ pub async fn verify_account(
             v.push(Box::new(EthRpc::publicnode(http)));
             v
         }
+        c @ (ct_core::Chain::Arbitrum | ct_core::Chain::Optimism | ct_core::Chain::Base) => {
+            anyhow::bail!("{} recordings cannot be checked yet", c.display_name())
+        }
         ct_core::Chain::Bitcoin => {
             anyhow::bail!("Bitcoin recordings are checked with `btc verify`")
         }

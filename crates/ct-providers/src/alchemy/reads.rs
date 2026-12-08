@@ -33,8 +33,11 @@ impl Alchemy {
     /// API's for its block, kept for its hash).
     pub(super) async fn read_tx(&self, hash: &str) -> Result<AccountTx> {
         self.need_key()?;
-        let chain = Chain::Ethereum;
+        let chain = self.chain_id();
         let hash = normalize_tx_hash(chain, hash)?;
+        let internal_unlisted = !self.net.lists_internal;
+        // Bridge deposits are decoded on Ethereum only (the canonical bridges' L1 side).
+        let decode_deposits = chain == Chain::Ethereum;
         let mut both = self
             .batch(&[
                 ("eth_getTransactionByHash", json!([hash])),
@@ -73,7 +76,8 @@ impl Alchemy {
                 fee: 0,
                 method,
                 transfers: Vec::new(),
-                bridge_deposits: Some(Vec::new()),
+                bridge_deposits: decode_deposits.then(Vec::new),
+                internal_unlisted,
             });
         };
         let tx_index = hex_u64(&t["transactionIndex"])
@@ -97,7 +101,7 @@ impl Alchemy {
             None => self.listed_as_sent(&hash, &from, height).await?,
             Some(s) => return Err(self.bad(format!("{hash}: receipt status {s}"))),
         };
-        let fee = evm::receipt_fee(&r, hex_u128(&t["gasPrice"]))
+        let fee = evm::receipt_fee(chain, &r, hex_u128(&t["gasPrice"]))
             .map_err(|e| self.bad(format!("transaction {hash}: {e}")))?;
         let b = self
             .call(
@@ -128,6 +132,27 @@ impl Alchemy {
             asset,
             kind,
         };
+        // OP Stack deposits credit their sender with the ether they bring, even when their
+        // call fails: transfer 0 from the zero address, the transaction's own transfer 1.
+        let mut shift = 0;
+        if chain.is_op_stack() && t["type"].as_str() == Some(evm::OP_DEPOSIT_TYPE) {
+            shift = 1;
+            let mint = match &t["mint"] {
+                Value::Null => 0,
+                v => hex_u128(v).ok_or_else(|| self.bad(format!("{hash}: mint {v}")))?,
+            };
+            if mint > 0 {
+                let zero = Address::parse(chain, super::ZERO_ADDRESS).expect("valid address");
+                transfers.push(at(
+                    0,
+                    zero,
+                    from.clone(),
+                    native.clone(),
+                    mint,
+                    TransferKind::Internal,
+                ));
+            }
+        }
         if success {
             let value = hex_u128(&t["value"])
                 .ok_or_else(|| self.bad(format!("{hash}: value {}", t["value"])))?;
@@ -137,7 +162,7 @@ impl Alchemy {
             };
             if let (true, Some(recipient)) = (value > 0, recipient) {
                 transfers.push(at(
-                    0,
+                    shift,
                     from.clone(),
                     recipient,
                     native.clone(),
@@ -145,9 +170,14 @@ impl Alchemy {
                     TransferKind::Native,
                 ));
             }
-            for (index, sender, recipient, raw) in self.internal_moves(&hash, height).await? {
+            let internal = if internal_unlisted {
+                Vec::new()
+            } else {
+                self.internal_moves(&hash, height).await?
+            };
+            for (index, sender, recipient, raw) in internal {
                 transfers.push(at(
-                    index,
+                    index + shift,
                     sender,
                     recipient,
                     native.clone(),
@@ -158,7 +188,9 @@ impl Alchemy {
             let logs = r["logs"]
                 .as_array()
                 .ok_or_else(|| self.bad(format!("{hash}: receipt without logs")))?;
-            bridge_deposits = crate::bridges::bridge_deposits(logs);
+            if decode_deposits {
+                bridge_deposits = crate::bridges::bridge_deposits(logs);
+            }
             let mut skipped = 0usize;
             for l in logs {
                 let index = || {
@@ -167,20 +199,21 @@ impl Alchemy {
                         .ok_or_else(|| self.bad(format!("{hash}: log index {}", l["logIndex"])))
                 };
                 // WETH wrapping and unwrapping: moves from and to the WETH contract.
-                if let Some((sender, recipient, raw)) = evm::wrap_move(l) {
+                if let Some((sender, recipient, raw)) = evm::wrap_move(chain, l) {
                     if raw > 0 {
+                        let weth = evm::weth9(chain).expect("a wrap is of the chain's WETH");
                         transfers.push(at(
                             index()?,
                             sender,
                             recipient,
-                            evm::weth_asset(),
+                            evm::weth_asset(&weth),
                             raw,
                             TransferKind::Token,
                         ));
                     }
                     continue;
                 }
-                match evm::transfer_log(l) {
+                match evm::transfer_log(chain, l) {
                     None => {}
                     Some(Err(())) => skipped += 1,
                     // Moves nothing (zero-value transfers are a common address-poisoning trick).
@@ -208,10 +241,10 @@ impl Alchemy {
                 );
             }
         }
+        // Ether transfers by number (an OP Stack deposit's mint first), then tokens.
         let rank = |k: TransferKind| match k {
-            TransferKind::Native => 0u8,
-            TransferKind::Internal => 1,
-            TransferKind::Token => 2,
+            TransferKind::Native | TransferKind::Internal => 0u8,
+            TransferKind::Token => 1,
         };
         transfers.sort_by_key(|t| (rank(t.kind), t.index));
         Ok(AccountTx {
@@ -229,7 +262,8 @@ impl Alchemy {
             fee,
             method,
             transfers,
-            bridge_deposits: Some(bridge_deposits),
+            bridge_deposits: decode_deposits.then_some(bridge_deposits),
+            internal_unlisted,
         })
     }
 
@@ -437,7 +471,7 @@ impl Alchemy {
         for order in ["asc", "desc"] {
             let mut best: Option<Row> = None;
             for side in ["fromAddress", "toAddress"] {
-                let mut q = json!({"category": ["external", "internal", "erc20"],
+                let mut q = json!({"category": self.categories(&["external", "internal", "erc20"]),
                                    "excludeZeroValue": false, "fromBlock": "0x0",
                                    "toBlock": "latest", "order": order, "maxCount": "0x1",
                                    "withMetadata": true});
@@ -534,7 +568,7 @@ impl Alchemy {
         let dir = Dir::Desc;
         let from = window::decode_cursor(&self.name, CURSOR_TAG, dir, cursor)?;
         let tip = self.tip().await?;
-        let filter = json!({"category": ["external", "internal", "erc20"],
+        let filter = json!({"category": self.categories(&["external", "internal", "erc20"]),
                             "excludeZeroValue": true});
         let (rows, h) = self
             .both_ways(
@@ -552,7 +586,7 @@ impl Alchemy {
             .collect();
         let tokens: Vec<&Row> = on.iter().copied().filter(|r| r.cat == Cat::Erc20).collect();
         let mut transfers = self.token_transfers(&tokens, &HashMap::new()).await?;
-        let eth = Asset::native(Chain::Ethereum);
+        let eth = Asset::native(self.chain_id());
         let mut internals: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
         for r in on.iter().filter(|r| r.cat == Cat::Internal) {
             internals.entry(r.hash.as_str()).or_default().push(r);
@@ -595,6 +629,7 @@ impl Alchemy {
             transfers,
             fees: Vec::new(),
             next: super::next_of_blocks(dir, from, &blocks, h),
+            unlisted: Vec::new(),
         })
     }
 }

@@ -1,3 +1,4 @@
+import { isEvm } from "../lib/assets";
 import { useState } from "react";
 import type { Verification } from "../api/types";
 import { SEVERITY_NAMES, VERIFICATION_GUIDE, tallies, verdict, whenAndWhere } from "../lib/verification";
@@ -12,7 +13,7 @@ export function VerifyPanel({ v }: { v: Verification }) {
   const [all, setAll] = useState(false);
   const d = verdict(v);
   const shown = all ? v.findings : v.findings.slice(0, SHOW);
-  const noKey = v.chain === "ethereum" && v.gaps.some((g) => g.includes("Alchemy key"));
+  const noKey = isEvm(v.chain) && v.gaps.some((g) => g.includes("Alchemy key"));
   return (
     <section className={`verify-panel verify-${d.kind}`} aria-label="Verification of the facts" role="status">
       <h3>{d.title}</h3>

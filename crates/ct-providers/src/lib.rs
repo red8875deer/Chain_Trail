@@ -14,6 +14,7 @@ pub mod evm;
 #[cfg(test)]
 mod fixtures;
 pub mod http;
+pub mod network;
 pub mod sourcify;
 pub mod trongrid;
 pub mod tronscan;
@@ -25,6 +26,7 @@ pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
 pub use http::{HostKeys, HttpClient, HttpConfig, Transport};
+pub use network::Network;
 pub use sourcify::{SIGNATURES_HOST, SOURCIFY_HOST, Sourcify};
 pub use trongrid::TronGrid;
 pub use tronscan::Tronscan;
@@ -130,6 +132,13 @@ pub fn http_client_with_keys(keys: HostKeys) -> Result<HttpClient> {
 /// with [`ProviderError::KeyRequired`]. The key is read for every request.
 pub fn ethereum_provider(http: HttpClient, key: KeySource) -> Alchemy {
     Alchemy::mainnet(key, http.clone()).with_names(std::sync::Arc::new(Sourcify::new(http)))
+}
+
+/// An EVM chain (Ethereum or a rollup, ADR-0026) from Alchemy with the key `key` gives; the
+/// same key serves every network. `None` for Bitcoin and Tron.
+pub fn evm_provider(chain: ct_core::Chain, http: HttpClient, key: KeySource) -> Option<Alchemy> {
+    let net = Network::of(chain)?;
+    Some(Alchemy::on(net, key, http.clone()).with_names(std::sync::Arc::new(Sourcify::new(http))))
 }
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,

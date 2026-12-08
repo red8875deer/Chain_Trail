@@ -3,7 +3,7 @@
 // Ethereum and Tron amounts are base units as decimal strings (`Units`). Times are Unix
 // seconds. Change this file only together with the Rust side.
 
-export type Chain = "bitcoin" | "ethereum" | "tron";
+export type Chain = "bitcoin" | "ethereum" | "tron" | "arbitrum" | "optimism" | "base";
 export type Confidence = "low" | "medium" | "high" | "certain";
 export type Direction = "forward" | "backward";
 export type EntityCategory =
@@ -245,7 +245,9 @@ export type StopReason =
   | { reason: "hop_limit" }
   | { reason: "budget" }
   | { reason: "error"; detail: string }
-  | { reason: "stopped" };
+  | { reason: "stopped" }
+  /** Ether moved that the data source does not list (Arbitrum One, OP Mainnet; ADR-0026). */
+  | { reason: "unlisted"; detail: string };
 
 export type LeadKind =
   | { kind: "endpoint" }
@@ -793,6 +795,8 @@ export interface AccountTxView {
   /** The method decoded (Ethereum, ADR-0024): a fact only when `basis.kind` is `verified_abi`. */
   method_name?: MethodNameView | null;
   transfers: TransferView[];
+  /** The source lists no ether moved by contracts on this chain (Arbitrum One, OP Mainnet; ADR-0026). */
+  internal_unlisted?: boolean;
 }
 
 export type MethodBasis =

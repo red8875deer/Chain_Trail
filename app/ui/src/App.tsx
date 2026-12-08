@@ -134,7 +134,7 @@ export function App() {
             aria-label="Search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Paste an address or transaction id (Bitcoin, Ethereum, Tron)"
+            placeholder="Paste an address or transaction id (Bitcoin, Ethereum and its rollups, Tron)"
             spellCheck={false}
             autoComplete="off"
           />

@@ -5,6 +5,7 @@
 // same sats). Where Bitcoin and account traces differ (coins and outputs; assets, swaps and
 // allocation rules), the difference is spelled out below.
 
+import type { AccountChain } from "../api/types";
 import { bridgeExitText } from "../lib/bridge";
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { formatShare, formatUnits, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
@@ -520,7 +521,7 @@ function SmallBranches({ trace }: { trace: Trace }) {
                 Trace
               </a>
             ) : (
-              <a className="small mono" href={href({ page: "atx", chain: trace.chain as "ethereum" | "tron", hash: b.txid })}>
+              <a className="small mono" href={href({ page: "atx", chain: trace.chain as AccountChain, hash: b.txid })}>
                 {shortId(b.txid)}
               </a>
             )}

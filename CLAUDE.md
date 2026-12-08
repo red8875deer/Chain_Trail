@@ -26,7 +26,7 @@ next session can continue without re-deriving context.
   Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
   `alchemy/reads.rs` transactions, address facts, balances; contract and method names from Sourcify,
   `sourcify.rs`, ADR-0024; `alchemy/weth.rs` WETH wraps from ether
-  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts, ADR-0025; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
+  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts, ADR-0025; Arbitrum, OP Mainnet and Base from the same reader with the same key, per `network.rs` (host, WETH9, internal listed), native pages checked against the balance, ADR-0026; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
   allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
@@ -71,7 +71,7 @@ cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--v
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
 CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~55 min, ~45 of it Infura; Ethereum needs the keys)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
-cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
+cargo run -p ct-cli -- eth|tron|arb|op|base tx <hash> | address <addr> [--cursor C]   # arb/op/base: Alchemy key too
 CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key
 CT_TRONGRID_KEY=… CT_TRONSCAN_KEY=… cargo run -p ct-cli -- tron …   # optional Tron keys: faster (ADR-0020)
 cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison] [--verify]

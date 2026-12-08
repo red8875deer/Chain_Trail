@@ -146,8 +146,8 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             (w.len() >= 3).then_some(())?;
             d(
                 BridgeProtocol::OpStack,
-                word_address(t[1])?,
-                word_address(t[2])?,
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
                 None,
                 None,
                 word_u128(&w[0])?,
@@ -159,10 +159,10 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             (w.len() >= 4).then_some(())?;
             d(
                 BridgeProtocol::OpStack,
-                word_address(t[3])?,
-                word_address(&w[0])?,
-                Some(word_address(t[1])?),
-                Some(hex_address(&word_address(t[2])?)),
+                word_address(Chain::Ethereum, t[3])?,
+                word_address(Chain::Ethereum, &w[0])?,
+                Some(word_address(Chain::Ethereum, t[1])?),
+                Some(hex_address(&word_address(Chain::Ethereum, t[2])?)),
                 word_u128(&w[1])?,
             )
         }
@@ -173,7 +173,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             if word_u128(t[3]) != Some(0) {
                 return None;
             }
-            let to = word_address(t[2])?;
+            let to = word_address(Chain::Ethereum, t[2])?;
             if hex_address(&to) == OP_L2_MESSENGER {
                 return None;
             }
@@ -190,7 +190,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             }
             d(
                 BridgeProtocol::OpStack,
-                word_address(t[1])?,
+                word_address(Chain::Ethereum, t[1])?,
                 to,
                 None,
                 None,
@@ -202,9 +202,9 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             (w.len() == 2).then_some(())?;
             d(
                 BridgeProtocol::Arbitrum,
-                word_address(t[1])?,
-                word_address(t[2])?,
-                Some(word_address(&w[0])?),
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
+                Some(word_address(Chain::Ethereum, &w[0])?),
                 None,
                 word_u128(&w[1])?,
             )
@@ -215,8 +215,8 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             (w.len() == 1).then_some(())?;
             d(
                 BridgeProtocol::PolygonPos,
-                word_address(t[1])?,
-                word_address(t[2])?,
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
                 None,
                 None,
                 word_u128(&w[0])?,
@@ -227,9 +227,9 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             (w.len() == 1).then_some(())?;
             d(
                 BridgeProtocol::PolygonPos,
-                word_address(t[1])?,
-                word_address(t[2])?,
-                Some(word_address(t[3])?),
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
+                Some(word_address(Chain::Ethereum, t[3])?),
                 None,
                 word_u128(&w[0])?,
             )
@@ -272,7 +272,7 @@ fn arbitrum_eth(
     };
     let w = words(m)?;
     if w.len() != 6
-        || hex_address(&word_address(&w[0])?) != hex_address(inbox)
+        || hex_address(&word_address(Chain::Ethereum, &w[0])?) != hex_address(inbox)
         || word_u128(&w[1]) != Some(ARB_KIND_ETH_DEPOSIT)
         || w[3] != hash
     {
@@ -284,7 +284,7 @@ fn arbitrum_eth(
         protocol: BridgeProtocol::Arbitrum,
         contract: inbox.clone(),
         relay: Some(relay),
-        depositor: word_address(&w[2])?,
+        depositor: word_address(Chain::Ethereum, &w[2])?,
         recipient,
         token: None,
         remote_token: None,

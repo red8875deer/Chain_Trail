@@ -83,7 +83,7 @@ pub fn l1_to_l2_alias(address: &Address) -> Option<String> {
 }
 
 /// `u128` as a decimal string in JSON (wei do not fit a JavaScript number).
-mod decimal {
+pub(crate) mod decimal {
     use super::*;
 
     pub fn serialize<S: Serializer>(v: &u128, s: S) -> Result<S::Ok, S::Error> {

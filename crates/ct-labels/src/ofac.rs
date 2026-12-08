@@ -143,6 +143,7 @@ pub fn pack_from_sdn_xml(xml: &str) -> Result<(PackFile, OfacStats), LabelError>
                 "XBT" => Some(Address::parse(Chain::Bitcoin, raw)),
                 "ETH" => Some(Address::parse(Chain::Ethereum, raw)),
                 "TRX" => Some(Address::parse(Chain::Tron, raw)),
+                "ARB" => Some(Address::parse(Chain::Arbitrum, raw)),
                 // Stablecoins live on several chains; the address format tells which.
                 "USDT" | "USDC" => Some(Address::detect(raw)),
                 _ => None,
@@ -329,7 +330,12 @@ mod tests {
         assert_eq!(g.bitcoin, vec!["1KUUJPkyDhamZXgpsyXqNGc3x1QPXtdhgz"]);
         // Other EVM chains are not put on Ethereum: OFAC listed them for that chain only.
         assert_eq!(stats.unsupported.get("BSC"), Some(&1));
-        assert_eq!(stats.unsupported.get("ARB"), Some(&1));
+        assert_eq!(stats.unsupported.get("ARB"), None);
+        // Arbitrum One is supported (ADR-0026): listed there only.
+        assert_eq!(
+            g.arbitrum,
+            vec!["0x4f47bc496083c727c5fbe3ce9cdf2b0f6496270c"]
+        );
         assert_eq!(stats.unsupported.get("ETC"), Some(&1));
         // A mixed-case address with a wrong EIP-55 checksum is a typo, not a label.
         assert_eq!(stats.invalid.len(), 1);
@@ -346,8 +352,8 @@ mod tests {
                 .unwrap()
                 .contains("listed under TRX but is a ethereum address")
         );
-        assert_eq!(stats.addresses, 9);
-        assert_eq!(pack.labels().unwrap().len(), 6);
+        assert_eq!(stats.addresses, 10);
+        assert_eq!(pack.labels().unwrap().len(), 7);
     }
 
     #[test]

@@ -138,8 +138,12 @@ Dates are not committed; quality is.
         Arbitrum or Polygon PoS canonical bridge says who receives on the other side (fact) and where
         the bridge leads (label); ambiguous or missing records said, never guessed; verified by the
         verifier's own decoder against Infura; CLI, app, PDF and CSV; real UI fixture and browser check
-  - [ ] Arbitrum, OP Mainnet and Base as account chains (Alchemy reads, Infura verifies; same keys), and
-        the trace continues at the recorded recipient (arrival matched by the protocol's own ids)
+  - [x] Arbitrum, OP Mainnet and Base as account chains (ADR-0026): Alchemy reads with the same key;
+        native histories checked against the balance (Arbitrum and OP Mainnet list no internal
+        transfers: unlisted ether stops the branch with the reason); OP Stack deposit mints; L1 fees;
+        CLI `arb|op|base`, app chain choice
+  - [ ] Rollup traces verified against Infura per network
+  - [ ] The trace continues at the recorded recipient (arrival matched by the protocol's own ids)
   - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
         retryable tickets carrying ether
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;

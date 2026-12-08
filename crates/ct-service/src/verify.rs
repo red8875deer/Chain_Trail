@@ -99,6 +99,12 @@ impl AppService {
                         }
                         sources.push(Box::new(EthRpc::publicnode(http)));
                     }
+                    Chain::Arbitrum | Chain::Optimism | Chain::Base => {
+                        return Err(ServiceError::invalid(format!(
+                            "Verify facts does not check {} traces yet",
+                            chain.display_name()
+                        )));
+                    }
                     Chain::Bitcoin => {
                         return Err(ServiceError::internal(
                             "a Bitcoin trace kept as an account trace",

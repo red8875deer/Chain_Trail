@@ -1,4 +1,5 @@
-//! Ethereum from Alchemy (the user's free key; ADR-0023): every Ethereum read of the app.
+//! Ethereum from Alchemy (the user's free key; ADR-0023): every Ethereum read of the app, and
+//! of Arbitrum One, OP Mainnet and Base with the same key ([`Network`], ADR-0026).
 //! "Verify facts" checks what it reads against Infura. Without a key every call fails with
 //! [`ProviderError::KeyRequired`].
 //!
@@ -25,6 +26,12 @@
 //!   nonce over the blocks, then the block's transactions) and added as a fee. If one cannot be
 //!   found, or turns out to have moved ether, the page is an error, never a short history.
 //! - WETH histories: see [`weth`].
+//! - Rollups (ADR-0026): where internal transfers are not listed (Arbitrum One, OP Mainnet),
+//!   native histories hold external rows only; on every rollup each native page is checked
+//!   against the address's balance before and after it, and ether the balance shows moving
+//!   that the page does not list is reported in [`HistoryPage::unlisted`]. OP Stack deposit
+//!   transactions credit their sender with the ether they bring (`mint`): listed as a transfer
+//!   from the zero address (see [`deposit_mints`]).
 //!
 //! Transactions, address facts, token balances and recent activity: see [`reads`].
 
@@ -43,17 +50,19 @@ use crate::account::{AccountProvider, KeySource, normalize_tx_hash, require_chai
 use crate::error::{ProviderError, Result};
 use crate::evm::{self, hex_u64, hex_u128};
 use crate::http::{HttpClient, Transport};
+use crate::network::{self, Network};
 use crate::window::{self, Dir, Reach};
 
 mod reads;
 mod weth;
 pub use reads::MAX_BALANCE_TOKENS;
 
-/// Alchemy's Ethereum mainnet host: the key goes only here.
+/// Alchemy's Ethereum mainnet host: the key goes only here (and to the rollups' hosts,
+/// [`Network`]).
 pub const ALCHEMY_HOST: &str = "eth-mainnet.g.alchemy.com";
 pub const ALCHEMY_URL: &str = "https://eth-mainnet.g.alchemy.com/v2";
-/// What a missing key says, wherever Ethereum data is asked for.
-pub const KEY_REQUIRED: &str = "Ethereum data comes from Alchemy and needs your free Alchemy API key: add it in Settings (create one at alchemy.com, Apps → Create new app). Bitcoin and Tron need no key.";
+/// What a missing key says, wherever Ethereum (or rollup) data is asked for.
+pub const KEY_REQUIRED: &str = "Ethereum, Arbitrum, OP Mainnet and Base data come from Alchemy and need your free Alchemy API key: add it in Settings (create one at alchemy.com, Apps → Create new app). Bitcoin and Tron need no key.";
 /// Compute units spent a second at most: the free plan allows 300.
 pub const CU_PER_SECOND: f64 = 250.0;
 /// Rows asked for per Transfers API request: the most it returns at once.
@@ -106,8 +115,9 @@ pub(crate) struct Row {
     pub path: Vec<u32>,
 }
 
-/// Ethereum from Alchemy: histories, transactions, address facts, balances.
+/// Ethereum (or a rollup) from Alchemy: histories, transactions, address facts, balances.
 pub struct Alchemy {
+    net: Network,
     name: String,
     url: String,
     key: KeySource,
@@ -124,7 +134,33 @@ pub struct Alchemy {
 impl Alchemy {
     /// eth-mainnet.g.alchemy.com.
     pub fn mainnet(key: KeySource, http: HttpClient) -> Self {
-        Self::with_transport(ALCHEMY_HOST, ALCHEMY_URL, key, Arc::new(http))
+        Self::on(network::ETHEREUM, key, http)
+    }
+
+    /// The network's Alchemy host.
+    pub fn on(net: Network, key: KeySource, http: HttpClient) -> Self {
+        Self::with_transport(net.alchemy_host, net.alchemy_url(), key, Arc::new(http)).network(net)
+    }
+
+    /// Read `net` (the transport's answers must be that network's).
+    pub fn network(mut self, net: Network) -> Self {
+        self.net = net;
+        self
+    }
+
+    /// The chain read.
+    pub(crate) fn chain_id(&self) -> Chain {
+        self.net.chain
+    }
+
+    /// The Transfers API categories of `wanted` this network lists (`internal` only where
+    /// [`Network::lists_internal`]).
+    pub(crate) fn categories(&self, wanted: &[&str]) -> Vec<String> {
+        wanted
+            .iter()
+            .filter(|c| self.net.lists_internal || **c != "internal")
+            .map(|c| c.to_string())
+            .collect()
     }
 
     pub fn with_transport(
@@ -134,6 +170,7 @@ impl Alchemy {
         transport: Arc<dyn Transport>,
     ) -> Self {
         Alchemy {
+            net: network::ETHEREUM,
             name: name.into(),
             url: url.into(),
             key,
@@ -355,7 +392,7 @@ impl Alchemy {
     pub(crate) fn parse_address(&self, v: &Value, what: &str) -> Result<Option<Address>> {
         match v.as_str().map(str::trim) {
             None | Some("") => Ok(None),
-            Some(s) => Address::parse(Chain::Ethereum, s)
+            Some(s) => Address::parse(self.net.chain, s)
                 .map(Some)
                 .map_err(|e| self.bad(format!("{what} {s:?}: {e}"))),
         }
@@ -369,7 +406,7 @@ impl Alchemy {
             Some("erc20") => Cat::Erc20,
             _ => return Err(bad("category")),
         };
-        let hash = normalize_tx_hash(Chain::Ethereum, r["hash"].as_str().unwrap_or_default())
+        let hash = normalize_tx_hash(self.net.chain, r["hash"].as_str().unwrap_or_default())
             .map_err(|_| bad("hash"))?;
         let uid = r["uniqueId"].as_str().ok_or_else(|| bad("uniqueId"))?;
         let tail = uid
@@ -515,7 +552,7 @@ impl Alchemy {
     /// has no decimals (not a usable ERC-20). WETH is always named alike.
     pub(crate) async fn asset_of(&self, contract: &Address) -> Result<Option<Asset>> {
         if evm::is_weth(contract) {
-            return Ok(Some(evm::weth_asset()));
+            return Ok(Some(evm::weth_asset(contract)));
         }
         if let Some(a) = self
             .tokens
@@ -621,7 +658,13 @@ impl Alchemy {
     ) -> Result<HistoryPage> {
         let from = window::decode_cursor(&self.name, CURSOR_TAG, Dir::Asc, cursor)?;
         match token {
-            Some(t) if evm::is_weth(t) => self.weth_page(address, from).await,
+            Some(t) if evm::is_weth(t) && !self.net.lists_internal => {
+                Err(ProviderError::Unsupported(format!(
+                    "WETH histories on {} need the ether contracts pay, which Alchemy does not list there (ADR-0026)",
+                    self.net.chain.display_name()
+                )))
+            }
+            Some(t) if evm::is_weth(t) => self.weth_page(address, t, from).await,
             Some(t) => self.token_page(address, t, from).await,
             None => self.native_page(address, from).await,
         }
@@ -700,14 +743,20 @@ impl Alchemy {
             transfers,
             fees: Vec::new(),
             next: next_of_blocks(Dir::Asc, from, &blocks, h),
+            unlisted: Vec::new(),
         })
     }
 
     async fn native_page(&self, address: &Address, from: Option<u64>) -> Result<HistoryPage> {
         let tip = self.tip().await?;
         // Zero-value sent transactions too: each one paid a fee.
-        let out_filter = json!({"category": ["external", "internal"], "excludeZeroValue": false});
-        let in_filter = json!({"category": ["external", "internal"], "excludeZeroValue": true});
+        let cats = if self.net.lists_internal {
+            json!(["external", "internal"])
+        } else {
+            json!(["external"])
+        };
+        let out_filter = json!({"category": cats, "excludeZeroValue": false});
+        let in_filter = json!({"category": cats, "excludeZeroValue": true});
         let (rows, h) = self
             .both_ways(
                 address,
@@ -744,10 +793,12 @@ impl Alchemy {
             self.unlisted_sent(address, first_block, last_block, &listed_sent)
                 .await?
         };
-        let eth = Asset::native(Chain::Ethereum);
+        let eth = Asset::native(self.net.chain);
         let mut transfers = Vec::new();
         let mut fees = Vec::new();
         let mut positions: HashMap<String, u32> = HashMap::new();
+        // OP Stack deposits listed, by hash: their transfers are numbered after the mint.
+        let mut deposits: BTreeSet<String> = BTreeSet::new();
         // Transactions whose receipt has no gas price: the transaction's own.
         let mut no_price: BTreeSet<String> = BTreeSet::new();
         for (hash, r) in &receipts {
@@ -771,6 +822,9 @@ impl Alchemy {
                 .and_then(|i| u32::try_from(i).ok())
                 .ok_or_else(|| self.bad(format!("{hash}: position {}", r["transactionIndex"])))?;
             positions.insert(hash.clone(), ix);
+            if self.net.chain.is_op_stack() && r["type"].as_str() == Some(evm::OP_DEPOSIT_TYPE) {
+                deposits.insert(hash.clone());
+            }
             if r["effectiveGasPrice"].is_null() {
                 no_price.insert(hash.clone());
             }
@@ -786,7 +840,7 @@ impl Alchemy {
                     r["from"]
                 )));
             }
-            let amount = evm::receipt_fee(r, prices.get(hash).copied())
+            let amount = evm::receipt_fee(self.net.chain, r, prices.get(hash).copied())
                 .map_err(|e| self.bad(format!("transaction {hash}: {e}")))?;
             if amount > 0 {
                 fees.push(FeePayment {
@@ -831,9 +885,10 @@ impl Alchemy {
                     )));
                 }
             };
+            let shift = u32::from(deposits.contains(&r.hash));
             let (kind, index) = match r.cat {
-                Cat::External => (TransferKind::Native, 0),
-                _ => (TransferKind::Internal, index_of[r.uid.as_str()]),
+                Cat::External => (TransferKind::Native, shift),
+                _ => (TransferKind::Internal, index_of[r.uid.as_str()] + shift),
             };
             transfers.push(Transfer {
                 tx_hash: r.hash.clone(),
@@ -848,6 +903,12 @@ impl Alchemy {
                 kind,
             });
         }
+        if !deposits.is_empty() {
+            transfers.extend(
+                self.deposit_mints(address, &deposits, &positions, &time_of)
+                    .await?,
+            );
+        }
         sort(&mut transfers);
         fees.sort_by_key(|f| f.position());
         let blocks: Vec<u64> = rows
@@ -855,10 +916,117 @@ impl Alchemy {
             .map(|r| r.block)
             .chain(missing.iter().map(|f| f.block_height))
             .collect();
+        let unlisted = if self.net.is_rollup() {
+            self.balance_check(address, first_block, last_block, &transfers, &fees)
+                .await?
+        } else {
+            Vec::new()
+        };
         Ok(HistoryPage {
             transfers,
             fees,
             next: next_of_blocks(Dir::Asc, from, &blocks, h),
+            unlisted,
+        })
+    }
+
+    /// The ether OP Stack deposit transactions `hashes` credited to `address`, their sender:
+    /// a deposit mints `mint` wei to its sender before its call moves `value` (the portal
+    /// took the ether on Ethereum). Each is a transfer from the zero address numbered 0,
+    /// before the transaction's own (1) and internal transfers (ADR-0026).
+    async fn deposit_mints(
+        &self,
+        address: &Address,
+        hashes: &BTreeSet<String>,
+        positions: &HashMap<String, u32>,
+        time_of: &HashMap<&str, u64>,
+    ) -> Result<Vec<Transfer>> {
+        let calls: Vec<(&str, Value)> = hashes
+            .iter()
+            .map(|h| ("eth_getTransactionByHash", json!([h])))
+            .collect();
+        let answers = self.batch(&calls).await?;
+        let eth = Asset::native(self.net.chain);
+        let zero = Address::parse(self.net.chain, ZERO_ADDRESS).expect("valid address");
+        let mut out = Vec::new();
+        for (h, t) in hashes.iter().zip(answers) {
+            if t["type"].as_str() != Some(evm::OP_DEPOSIT_TYPE) {
+                return Err(self.bad(format!(
+                    "{h}: a deposit receipt, but the transaction is {}",
+                    t["type"]
+                )));
+            }
+            let mint = match &t["mint"] {
+                Value::Null => 0,
+                v => hex_u128(v).ok_or_else(|| self.bad(format!("{h}: mint {v}")))?,
+            };
+            let sender = self.parse_address(&t["from"], "sender")?;
+            if mint == 0 || sender.as_ref() != Some(address) {
+                continue;
+            }
+            out.push(Transfer {
+                tx_hash: h.clone(),
+                index: 0,
+                block_height: hex_u64(&t["blockNumber"])
+                    .ok_or_else(|| self.bad(format!("{h}: block {}", t["blockNumber"])))?,
+                tx_index: positions[h],
+                time: time_of[h.as_str()],
+                from: zero.clone(),
+                to: address.clone(),
+                asset: eth.clone(),
+                amount: Amount::new(mint, eth.decimals),
+                kind: TransferKind::Internal,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The address's balance after block `block` (0 before the first block).
+    async fn balance_after(&self, address: &Address, block: Option<u64>) -> Result<u128> {
+        let Some(b) = block else { return Ok(0) };
+        let v = self
+            .call(
+                "eth_getBalance",
+                json!([address.as_str(), format!("0x{b:x}")]),
+            )
+            .await?;
+        hex_u128(&v).ok_or_else(|| self.bad(format!("eth_getBalance of {address} at {b}: {v}")))
+    }
+
+    /// Whether the page's transfers and fees account for the address's balance from block
+    /// `first` to `last` (ADR-0026): what they do not, as unlisted ether. Empty when they
+    /// agree.
+    async fn balance_check(
+        &self,
+        address: &Address,
+        first: u64,
+        last: u64,
+        transfers: &[Transfer],
+        fees: &[FeePayment],
+    ) -> Result<Vec<ct_core::UnlistedNative>> {
+        let before = self.balance_after(address, first.checked_sub(1)).await?;
+        let after = self.balance_after(address, Some(last)).await?;
+        let (mut gained, mut lost) = (0u128, 0u128);
+        for t in transfers {
+            if &t.to == address {
+                gained += t.amount.raw;
+            }
+            if &t.from == address {
+                lost += t.amount.raw;
+            }
+        }
+        lost += fees.iter().map(|f| f.amount).sum::<u128>();
+        // after = before + gained − lost + unlisted
+        let listed_end = before as i128 + gained as i128 - lost as i128;
+        let diff = after as i128 - listed_end;
+        Ok(match diff {
+            0 => Vec::new(),
+            d => vec![ct_core::UnlistedNative {
+                from_block: first,
+                to_block: last,
+                inflow: d > 0,
+                amount: d.unsigned_abs(),
+            }],
         })
     }
 
@@ -986,7 +1154,7 @@ impl Alchemy {
                         "transaction {hash} (block {b}) moved {value} wei but is not in Alchemy's list"
                     )));
                 }
-                let amount = evm::receipt_fee(r, hex_u128(&t["gasPrice"]))
+                let amount = evm::receipt_fee(self.net.chain, r, hex_u128(&t["gasPrice"]))
                     .map_err(|e| self.bad(format!("transaction {hash}: {e}")))?;
                 let tx_index = hex_u64(&t["transactionIndex"])
                     .and_then(|i| u32::try_from(i).ok())
@@ -1013,6 +1181,8 @@ impl Alchemy {
     }
 }
 
+pub(crate) const ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
+
 /// The next page's cursor: after the last block that had a row on the page (rows that move
 /// nothing included, so a run of them cannot hold the cursor in place), or after its horizon.
 pub(crate) fn next_of_blocks(
@@ -1033,13 +1203,13 @@ pub(crate) fn next_of_blocks(
     window::next_key(dir, from, most, h).map(|k| window::encode_cursor(CURSOR_TAG, dir, k))
 }
 
-/// Chain order; within a transaction native, then internal, then token transfers. Token
-/// transfers without a position keep chain order by their block-wide log index.
+/// Chain order; within a transaction ether transfers by number (the transaction's own, then
+/// internal ones; an OP Stack deposit's mint first), then token transfers. Token transfers
+/// without a position keep chain order by their block-wide log index.
 pub(crate) fn sort(transfers: &mut [Transfer]) {
     let rank = |k: TransferKind| match k {
-        TransferKind::Native => 0u8,
-        TransferKind::Internal => 1,
-        TransferKind::Token => 2,
+        TransferKind::Native | TransferKind::Internal => 0u8,
+        TransferKind::Token => 1,
     };
     transfers.sort_by(|a, b| {
         (
@@ -1066,7 +1236,7 @@ impl AccountProvider for Alchemy {
     }
 
     fn chain(&self) -> Chain {
-        Chain::Ethereum
+        self.net.chain
     }
 
     async fn tip_height(&self) -> Result<u64> {
@@ -1074,7 +1244,7 @@ impl AccountProvider for Alchemy {
     }
 
     async fn account(&self, address: &Address) -> Result<AccountSummary> {
-        require_chain(Chain::Ethereum, address)?;
+        require_chain(self.net.chain, address)?;
         self.read_account(address).await
     }
 
@@ -1084,9 +1254,9 @@ impl AccountProvider for Alchemy {
         token: Option<&Address>,
         cursor: Option<&str>,
     ) -> Result<HistoryPage> {
-        require_chain(Chain::Ethereum, address)?;
+        require_chain(self.net.chain, address)?;
         if let Some(t) = token {
-            require_chain(Chain::Ethereum, t)?;
+            require_chain(self.net.chain, t)?;
         }
         self.need_key()?;
         self.history_page(address, token, cursor).await
@@ -1097,12 +1267,12 @@ impl AccountProvider for Alchemy {
     }
 
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
-        require_chain(Chain::Ethereum, address)?;
+        require_chain(self.net.chain, address)?;
         self.read_recent(address, cursor).await
     }
 
     async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
-        require_chain(Chain::Ethereum, address)?;
+        require_chain(self.net.chain, address)?;
         self.read_token_balances(address).await
     }
 }

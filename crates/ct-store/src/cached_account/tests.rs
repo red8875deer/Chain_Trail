@@ -132,6 +132,7 @@ fn page(heights: &[u64], next: Option<&str>) -> HistoryPage {
             .collect(),
         fees: vec![],
         next: next.map(str::to_string),
+        unlisted: Vec::new(),
     }
 }
 
@@ -152,6 +153,7 @@ fn tx(n: u8, height: Option<u64>) -> AccountTx {
         method: None,
         transfers: vec![transfer(n, height.unwrap_or(0))],
         bridge_deposits: None,
+        internal_unlisted: false,
     }
 }
 

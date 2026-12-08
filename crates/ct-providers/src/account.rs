@@ -119,7 +119,9 @@ pub fn normalize_tx_hash(chain: Chain, hash: &str) -> Result<String> {
     }
     let body = body.to_ascii_lowercase();
     match chain {
-        Chain::Ethereum => Ok(format!("0x{body}")),
+        Chain::Ethereum | Chain::Arbitrum | Chain::Optimism | Chain::Base => {
+            Ok(format!("0x{body}"))
+        }
         Chain::Tron => Ok(body),
         Chain::Bitcoin => Err(ProviderError::InvalidInput(
             "Bitcoin is not an account chain".into(),

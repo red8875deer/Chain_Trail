@@ -3,7 +3,7 @@
 
 import { call } from "../api/client";
 import type { AccountChain, AccountTxView as View, TransferView } from "../api/types";
-import { AccountWho, AssetTag, transferKindHelp, transferKindName } from "../components/account";
+import { AccountWho, AssetTag, OtherEvmChains, transferKindHelp, transferKindName } from "../components/account";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CHAIN_NAMES, sameAsset } from "../lib/assets";
 import { describeMethod, formatAmount, formatInt, formatUtc, shortId } from "../lib/format";
@@ -77,6 +77,7 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
           <h1 className="mono" style={{ fontSize: "1.1rem", overflowWrap: "anywhere" }}>
             {hash}
           </h1>
+          <OtherEvmChains chain={chain} hash={hash} />
         </header>
         {loading && <Loading what="Loading transaction…" />}
         <ErrorBox error={error} />
@@ -166,11 +167,20 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                 <span className="muted small">
                   {tx.transfers.length === 0
                     ? tx.success
-                      ? "This transaction moved no value."
+                      ? tx.internal_unlisted
+                        ? "None listed."
+                        : "This transaction moved no value."
                       : "None: the transaction failed."
                     : `${tx.transfers.length} in this transaction, in order`}
                 </span>
               </div>
+              {tx.internal_unlisted && (
+                <p className="muted small">
+                  Ether paid by contracts while it ran (internal transfers) is not listed: the free data source does
+                  not give them on {CHAIN_NAMES[chain]}. Traces check each address against its balance and stop
+                  where ether moved that the list does not show.
+                </p>
+              )}
               {tx.transfers.length > 0 && (
                 <div className="table-scroll">
                   <table className="ledger transfers stack">

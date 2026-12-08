@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use ct_core::{
     AccountSummary, AccountTx, Address, Asset, ChainPosition, Claim, Confidence, EntityCategory,
-    Label,
+    Label, UnlistedNative,
 };
 use ct_heuristics::account::{Move, contract_wallet, deposit_pattern, service_from_account};
 use ct_providers::{AccountProvider, ProviderError};
@@ -178,6 +178,8 @@ struct KeyState {
     decided: bool,
     terminal: Option<Terminal>,
     history: Option<Vec<HEvent>>,
+    /// Ether the address's balance shows moving that its history does not list (ADR-0026).
+    unlisted: Vec<UnlistedNative>,
     /// Traced (amount, equivalent) already sent on per outflow (forward) or already traced
     /// back per target (backward), by position.
     emitted: HashMap<ChainPosition, (u128, u128)>,
@@ -516,9 +518,13 @@ impl<'a> AccountTracer<'a> {
 
     /// The address's full history of the asset, oldest first. `Err(None)`: longer than the
     /// limit; `Err(Some(e))`: a data error.
-    async fn history(&mut self, key: &Key) -> Result<Vec<HEvent>, Option<String>> {
+    async fn history(
+        &mut self,
+        key: &Key,
+    ) -> Result<(Vec<HEvent>, Vec<UnlistedNative>), Option<String>> {
         let (address, token) = key;
         let mut events = Vec::new();
+        let mut unlisted = Vec::new();
         let mut cursor: Option<String> = None;
         // Cursors already used: a source that hands one out twice would page forever.
         let mut seen = std::collections::HashSet::new();
@@ -536,6 +542,8 @@ impl<'a> AccountTracer<'a> {
             let past = |h: u64| as_of.is_some_and(|a| h > a);
             let reached_end = page.transfers.iter().any(|t| past(t.block_height))
                 || page.fees.iter().any(|f| past(f.block_height));
+            // Unlisted ether wholly after the as-of block had not moved yet.
+            unlisted.extend(page.unlisted.into_iter().filter(|u| !past(u.from_block)));
             for t in page.transfers {
                 if past(t.block_height) {
                     continue;
@@ -594,7 +602,48 @@ impl<'a> AccountTracer<'a> {
                 &b.tx_hash,
             ))
         });
-        Ok(events)
+        Ok((events, unlisted))
+    }
+
+    /// Why the key's history cannot be replayed (forward: `colours` are its traced inflows),
+    /// if it cannot: ether moved that its source does not list (ADR-0026). A traced inflow the
+    /// history lacks (a bridge arrival paid by a contract) accounts for unlisted ether arriving
+    /// in its blocks when the amounts are equal; anything else stops the trace there, since
+    /// what moved when is unknown.
+    fn unlisted_stop(&self, key: &Key, colours: &[Colour]) -> Option<String> {
+        let state = &self.keys[key];
+        let history = state.history.as_deref().unwrap_or_default();
+        let symbol = self.key_asset(key).symbol;
+        let decimals = self.key_asset(key).decimals;
+        for u in &state.unlisted {
+            let added: u128 = colours
+                .iter()
+                .filter(|c| (u.from_block..=u.to_block).contains(&c.pos.block_height))
+                .filter(|c| {
+                    !history
+                        .iter()
+                        .any(|e| matches!(e.kind, HKind::In(_)) && e.tx_hash == c.tx_hash)
+                })
+                .map(|c| c.amount)
+                .sum();
+            if u.inflow && added == u.amount {
+                continue;
+            }
+            let amount = ct_core::Amount::new(u.amount, decimals);
+            return Some(format!(
+                "{} {symbol} {} this address in blocks {} to {} than its listed transfers show (its balance says so); {} does not list ether moved by contracts, so when it moved is unknown",
+                amount,
+                if u.inflow {
+                    "more reached"
+                } else {
+                    "more left"
+                },
+                u.from_block,
+                u.to_block,
+                self.provider.name(),
+            ));
+        }
+        None
     }
 
     fn stops_at(&self, label: &Label) -> bool {
@@ -689,6 +738,7 @@ impl<'a> AccountTracer<'a> {
                     StopReason::Budget => "Not followed: budget used up".to_string(),
                     StopReason::Error(e) => format!("Not followed: data error ({e})"),
                     StopReason::Stopped => "Not followed: trace stopped by you".to_string(),
+                    StopReason::Unlisted(e) => format!("Not followed: {e}"),
                 };
                 (
                     LeadKind::Unexplored { stop },
@@ -759,6 +809,17 @@ impl<'a> AccountTracer<'a> {
         if is_mint(&address) {
             let symbol = self.key_asset(key).symbol;
             return Some(match self.config.direction {
+                // On OP Stack chains ether "from the zero address" is a deposit's mint: ether
+                // the portal took on Ethereum (ADR-0026).
+                Direction::Backward if key.1.is_none() && self.provider.chain().is_op_stack() => {
+                    Terminate::Origin {
+                        title: format!(
+                            "Brought from Ethereum: {symbol} credited by a deposit through the {} portal",
+                            self.provider.chain().display_name()
+                        ),
+                        claim: Claim::Fact,
+                    }
+                }
                 Direction::Backward => Terminate::Origin {
                     title: format!("Newly issued {symbol}"),
                     claim: Claim::Fact,
@@ -832,8 +893,10 @@ impl<'a> AccountTracer<'a> {
             return false;
         }
         match self.history(key).await {
-            Ok(h) => {
-                self.keys.get_mut(key).expect("known").history = Some(h);
+            Ok((h, unlisted)) => {
+                let state = self.keys.get_mut(key).expect("known");
+                state.history = Some(h);
+                state.unlisted = unlisted;
                 true
             }
             Err(Some(e)) => {
@@ -900,6 +963,11 @@ impl<'a> AccountTracer<'a> {
         }
         if !exempt && let Some(end) = self.deposit_check(key).await {
             self.terminate(key, end);
+            return;
+        }
+        let colours = self.keys[key].colours.clone();
+        if let Some(why) = self.unlisted_stop(key, &colours) {
+            self.terminate(key, Terminate::Unexplored(StopReason::Unlisted(why)));
             return;
         }
         self.replay_forward(key).await;
@@ -1585,6 +1653,11 @@ impl<'a> AccountTracer<'a> {
             return;
         }
         if !self.ensure_history(key, false).await {
+            return;
+        }
+        // Backward every inflow counts: none may be unlisted.
+        if let Some(why) = self.unlisted_stop(key, &[]) {
+            self.terminate(key, Terminate::Unexplored(StopReason::Unlisted(why)));
             return;
         }
         let asset = self.key_asset(key);

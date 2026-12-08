@@ -1827,3 +1827,80 @@ async fn a_bridge_lead_says_where_the_bridge_recorded_the_funds_going() {
     let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
     assert!(r.leads.iter().all(|l| l.bridge_exits.is_empty()));
 }
+
+/// A contract (9) pays the seed's 1 ETH to 2 inside someone's transaction (an internal
+/// transfer), 2 pays it on to 3; on a source without internal transfers (ADR-0026).
+fn paid_by_a_contract(extra: bool) -> MemoryAccount {
+    let mut txs = vec![
+        atx(
+            1,
+            100,
+            0,
+            &eth(8),
+            0,
+            &[(eth(8), eth(9), ether(), 1), (eth(9), eth(2), ether(), ETH)],
+        ),
+        atx(2, 110, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH)]),
+    ];
+    if extra {
+        // More ether from the contract, which the source does not list either.
+        txs.push(atx(
+            3,
+            105,
+            0,
+            &eth(8),
+            0,
+            &[
+                (eth(8), eth(9), ether(), 1),
+                (eth(9), eth(2), ether(), ETH / 2),
+            ],
+        ));
+    }
+    MemoryAccount::new(txs)
+        .with_contract(&eth(9), None)
+        .without_internal()
+}
+
+fn seed_ether(n: u16, tx: u32) -> AccountSeed {
+    AccountSeed {
+        tx_hash: hash(tx),
+        to: eth(n),
+        token: None,
+    }
+}
+
+#[tokio::test]
+async fn an_unlisted_arrival_that_is_the_traced_inflow_is_followed() {
+    let p = paid_by_a_contract(false);
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{r:#?}");
+    assert_eq!(r.leads[0].address.as_ref(), Some(&eth(3)));
+    assert_eq!(r.leads[0].amount, ETH);
+}
+
+#[tokio::test]
+async fn unlisted_ether_the_trace_cannot_place_stops_it_with_the_reason() {
+    let p = paid_by_a_contract(true);
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{r:#?}");
+    let l = &r.leads[0];
+    assert_eq!(l.address.as_ref(), Some(&eth(2)));
+    let LeadKind::Unexplored {
+        stop: StopReason::Unlisted(why),
+    } = &l.kind
+    else {
+        panic!("{l:#?}");
+    };
+    assert!(why.contains("1.5 ETH more reached this address"), "{why}");
+    // Backward, every inflow counts: the contract's unlisted payments stop it too.
+    let b = run(&p, seed_ether(3, 2), back()).await;
+    assert!(
+        b.leads.iter().any(|l| matches!(
+            &l.kind,
+            LeadKind::Unexplored {
+                stop: StopReason::Unlisted(_)
+            }
+        )),
+        "{b:#?}"
+    );
+}

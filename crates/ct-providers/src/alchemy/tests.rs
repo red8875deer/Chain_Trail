@@ -1118,3 +1118,154 @@ async fn bridge_deposits_of_an_aggregator_batch() {
         }]
     );
 }
+
+// ---- rollups (ADR-0026) ----------------------------------------------------------------
+
+/// The reader of `net` on the saved answers of `set`.
+fn rollup_api(net: Network, set: &str) -> Alchemy {
+    let f = Arc::new(Fixtures::new("alchemy", set));
+    let a = Alchemy::with_transport(
+        net.alchemy_host,
+        net.alchemy_url(),
+        key_source(Some(test_key())),
+        f,
+    )
+    .network(net);
+    if recording() { a } else { a.unpaced() }
+}
+
+/// A Base account that brings ether from Ethereum through the portal to itself (OP Stack
+/// deposits: a mint, then a transfer to itself), and spends it (2026-12-08).
+const BASE_DEPOSITOR: &str = "0x25fae81c1808d6db9a2c3377da110c85e4a04999";
+/// Its first deposit transaction on Base: 0.008 ether minted to it, sent to itself.
+const BASE_DEPOSIT: &str = "0xfbe604d8b2a2b796ce0a8ec1d1490bd31ffff3ee571159209a25d6ed70a96656";
+/// An OP Mainnet account whose ether came mostly through contracts (the L1 standard bridge,
+/// DEX payouts), which Alchemy does not list on OP Mainnet.
+const OP_ACCOUNT: &str = "0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e";
+/// One of its transactions on OP Mainnet: a plain ether payment with an L1 data fee.
+const OP_PAYMENT: &str = "0x31060aae302840cba4f3bdd81d0c2334f17d4001f375a06d24df8cb9dc370955";
+/// An Arbitrum One ether deposit (type 0x64) from the delayed inbox: 46.29 ether to
+/// 0x4f00…bbdb, the Ethereum deposit 0x6ee7309d… of `BRIDGE_DEPOSITS`.
+const ARB_DEPOSIT: &str = "0xee58e3272c4d48dfddce05cdeb52ec494c610dac36abc1456562435d6726da1e";
+
+fn on(chain: Chain, a: &str) -> Address {
+    Address::parse(chain, a).unwrap()
+}
+
+#[tokio::test]
+async fn op_stack_deposits_credit_their_sender_and_the_balance_agrees() {
+    let al = rollup_api(network::BASE, "base-deposits");
+    let me = on(Chain::Base, BASE_DEPOSITOR);
+    let pages = all_pages(&al, &me, None).await;
+    assert!(pages.iter().all(|p| p.unlisted.is_empty()), "{pages:?}");
+    let all = joined(pages);
+    let zero = on(Chain::Base, ZERO_ADDRESS);
+    let first: Vec<&Transfer> = all
+        .transfers
+        .iter()
+        .filter(|t| t.tx_hash == BASE_DEPOSIT)
+        .collect();
+    // The mint (0, from the zero address), then the deposit's own transfer to itself (1).
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(
+        (
+            first[0].index,
+            &first[0].from,
+            &first[0].to,
+            first[0].amount.raw
+        ),
+        (0, &zero, &me, 8_000_000_000_000_000)
+    );
+    assert_eq!(first[0].kind, TransferKind::Internal);
+    assert_eq!(
+        (first[1].index, &first[1].from, &first[1].to),
+        (1, &me, &me)
+    );
+    assert!(all.transfers.iter().all(|t| t.asset.chain == Chain::Base));
+    // Deposits pay no fee.
+    assert!(all.fees.iter().all(|f| f.tx_hash != BASE_DEPOSIT));
+    // The transaction reader numbers them alike.
+    let tx = al.tx(BASE_DEPOSIT).await.unwrap();
+    assert_eq!(tx.fee, 0);
+    assert!(!tx.internal_unlisted);
+    assert_eq!(tx.bridge_deposits, None);
+    let read: Vec<(u32, &Address, u128)> = tx
+        .transfers
+        .iter()
+        .map(|t| (t.index, &t.from, t.amount.raw))
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (0, &zero, 8_000_000_000_000_000),
+            (1, &me, 8_000_000_000_000_000)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn ether_a_rollup_does_not_list_is_reported_from_the_balance() {
+    let al = rollup_api(network::OPTIMISM, "op-unlisted");
+    let me = on(Chain::Optimism, OP_ACCOUNT);
+    let pages = all_pages(&al, &me, None).await;
+    let unlisted: Vec<&ct_core::UnlistedNative> =
+        pages.iter().flat_map(|p| p.unlisted.iter()).collect();
+    // Ether through the L1 standard bridge and DEX payouts arrived unlisted.
+    assert!(!unlisted.is_empty());
+    assert!(unlisted.iter().all(|u| u.inflow), "{unlisted:?}");
+    let all = joined(pages);
+    assert!(
+        all.transfers.iter().all(|t| t.kind == TransferKind::Native),
+        "only listed transactions' own transfers"
+    );
+    // Fees include the L1 data fee.
+    let fee = all.fees.iter().find(|f| f.tx_hash == OP_PAYMENT).unwrap();
+    assert_eq!(fee.amount, 21_000 * 0x18815 + 0x001d_b484_defe);
+    let tx = al.tx(OP_PAYMENT).await.unwrap();
+    assert_eq!(tx.fee, fee.amount);
+    assert!(tx.internal_unlisted);
+    // WETH histories cannot be complete there.
+    let weth = on(Chain::Optimism, network::OP_STACK_WETH);
+    assert!(matches!(
+        al.history(&me, Some(&weth), None).await,
+        Err(ProviderError::Unsupported(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_arbitrum_ether_deposit_is_a_transfer_without_fee() {
+    let al = rollup_api(network::ARBITRUM, "arb-deposit");
+    let tx = al.tx(ARB_DEPOSIT).await.unwrap();
+    assert_eq!(tx.chain, Chain::Arbitrum);
+    assert_eq!(tx.fee, 0);
+    assert!(tx.success && tx.internal_unlisted);
+    let t = &tx.transfers[..];
+    assert_eq!(t.len(), 1);
+    assert_eq!(
+        (
+            t[0].index,
+            t[0].from.as_str(),
+            t[0].to.as_str(),
+            t[0].amount.raw
+        ),
+        (
+            0,
+            "0x60115478cc52b5f7c07502867d3c1c3ef808ccec",
+            "0x4f005478cc52b5f7c07502867d3c1c3ef808bbdb",
+            46_290_803_879_705_747_747
+        )
+    );
+    // The recipient's history: the deposit listed, the balance in agreement.
+    let me = on(
+        Chain::Arbitrum,
+        "0x4f005478cc52b5f7c07502867d3c1c3ef808bbdb",
+    );
+    let pages = all_pages(&al, &me, None).await;
+    assert!(pages.iter().all(|p| p.unlisted.is_empty()), "{pages:?}");
+    assert!(
+        joined(pages)
+            .transfers
+            .iter()
+            .any(|x| x.tx_hash == ARB_DEPOSIT && x.amount.raw == t[0].amount.raw)
+    );
+}

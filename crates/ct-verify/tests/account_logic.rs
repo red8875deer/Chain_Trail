@@ -69,6 +69,7 @@ fn recording(tip: Option<u64>, tx_count: u64) -> AccountRecording {
             transfers: vec![transfer(1, B, A, 500, 100), transfer(2, A, C, 300, 110)],
             fees: Vec::new(),
             next: None,
+            unlisted: Vec::new(),
         },
     );
     rec.accounts.insert(
@@ -350,6 +351,7 @@ async fn a_history_no_source_lists_is_a_gap_even_when_others_are_checked() {
             transfers: vec![transfer(2, A, C, 300, 110)],
             fees: Vec::new(),
             next: None,
+            unlisted: Vec::new(),
         },
     );
     let v = verify(&rec, &s).await;
@@ -381,6 +383,7 @@ async fn a_transfer_numbered_differently_by_two_sources_is_one_transfer() {
             transfers: vec![renumbered],
             fees: Vec::new(),
             next: None,
+            unlisted: Vec::new(),
         },
     );
     let v = verify(&rec, &s).await;

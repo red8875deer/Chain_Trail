@@ -156,6 +156,7 @@ mod tests {
             method: None,
             transfers: Vec::new(),
             bridge_deposits: Some(deposits),
+            internal_unlisted: false,
         }
     }
 

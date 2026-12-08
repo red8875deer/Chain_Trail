@@ -85,6 +85,7 @@ pub fn atx(
         method: None,
         transfers,
         bridge_deposits: None,
+        internal_unlisted: false,
     }
 }
 
@@ -106,6 +107,9 @@ pub struct MemoryAccount {
     pub chain: Option<Chain>,
     /// History page size.
     pub page: usize,
+    /// Native histories leave out internal transfers and report them, summed, as unlisted
+    /// ether on their last page (a rollup source without internal transfers, ADR-0026).
+    pub unlisted_internal: bool,
     pub calls: Mutex<HashMap<&'static str, u32>>,
 }
 
@@ -157,6 +161,12 @@ impl MemoryAccount {
     /// index, like TronGrid's TRC-20 lists.
     pub fn with_history_ordinals(mut self) -> Self {
         self.histories_with_ordinals = true;
+        self
+    }
+
+    /// Native histories leave out internal transfers, reporting them as unlisted ether.
+    pub fn without_internal(mut self) -> Self {
+        self.unlisted_internal = true;
         self
     }
 
@@ -260,7 +270,12 @@ impl AccountProvider for MemoryAccount {
             F(FeePayment),
         }
         let mut items: Vec<Item> = Vec::new();
+        // Net ether of left-out internal transfers, and the last block.
+        let (mut hidden, mut last_block) = (0i128, 0u64);
         for t in &self.txs {
+            if let Some(b) = &t.block {
+                last_block = last_block.max(b.height);
+            }
             if token.is_none() && &t.from == address && t.fee > 0 {
                 let b = t.block.as_ref().expect("confirmed");
                 items.push(Item::F(FeePayment {
@@ -278,6 +293,12 @@ impl AccountProvider for MemoryAccount {
             let mut ordinal = 0;
             for x in &t.transfers {
                 if (&x.from == address || &x.to == address) && x.asset.contract.as_ref() == token {
+                    if self.unlisted_internal && x.kind == TransferKind::Internal {
+                        let a = x.amount.raw as i128;
+                        hidden += if &x.to == address { a } else { 0 };
+                        hidden -= if &x.from == address { a } else { 0 };
+                        continue;
+                    }
                     let mut x = x.clone();
                     if self.histories_with_ordinals && x.kind == TransferKind::Token {
                         x.index = ordinal;
@@ -293,6 +314,14 @@ impl AccountProvider for MemoryAccount {
             next: (end < items.len()).then(|| end.to_string()),
             ..Default::default()
         };
+        if page.next.is_none() && hidden != 0 {
+            page.unlisted.push(ct_core::UnlistedNative {
+                from_block: 0,
+                to_block: last_block,
+                inflow: hidden > 0,
+                amount: hidden.unsigned_abs(),
+            });
+        }
         for item in items.drain(start..end) {
             match item {
                 Item::T(mut t) => {
@@ -343,6 +372,7 @@ impl AccountProvider for MemoryAccount {
             next: (end < items.len()).then(|| end.to_string()),
             transfers: items.drain(start.min(end)..end).collect(),
             fees: Vec::new(),
+            unlisted: Vec::new(),
         })
     }
 }

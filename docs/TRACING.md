@@ -294,6 +294,11 @@ a hop like any other: the payment's receiver is not the chain.
 
 ## 4. Ethereum and Tron (account) heuristics
 
+Arbitrum One, OP Mainnet and Base (ADR-0026) are traced like Ethereum, with the limit in §8
+on Arbitrum and OP Mainnet ether. On OP Stack chains a deposit from Ethereum credits its
+sender with the ether it brings (shown as a transfer from the zero address, numbered before
+the transaction's own); traced back, it ends as "Brought from Ethereum", a fact.
+
 How account traces work is decided in ADR-0012; in short (implemented in
 `crates/ct-trace/src/account`):
 
@@ -508,6 +513,12 @@ Each case file quotes the document and states exactly what is and is not verifie
   list (50 a request, about 1 a second) and, where Tronscan does not list them, one lookup
   each (about 2 a second). A first trace through busy Tron addresses can still take a
   minute or more; the local cache makes repeats instant.
+- **Ether moved by contracts on Arbitrum One and OP Mainnet** (ADR-0026): the free source
+  does not list internal transfers there. Each native history page is checked against the
+  address's balance; unlisted ether that is not exactly a traced arrival stops the branch
+  ("Not followed", with how much moved unlisted and in which blocks). Forward traces pass
+  through ordinary wallets; they stop at contracts and at wallets that contracts paid
+  (DEX payouts, unwrapping). Tokens and Base are unaffected.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.
