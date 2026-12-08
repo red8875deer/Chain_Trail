@@ -13,6 +13,22 @@ next session can continue without re-deriving context.
 - `docs/decisions/0015-accuracy-standard.md` – facts verified independently, release gate; no
   release without it (test builds come from `.github/workflows/test-build.yml` on every push to main)
 
+## Model, effort and agents (tell the owner; they toggle the switches)
+The owner sets the model, the effort level, and whether agents or sub-agents may run; Claude
+cannot. So at the start of each ROADMAP step (and whenever the kind of work changes within one),
+say in one or two lines which model tier and effort suit it, and whether agents, sub-agents,
+background sessions or another setting (network hosts, keys) would help, with the reason. Then
+carry on with whatever is set; never wait for the switch unless the step truly needs it.
+Rough guide (name the current models in chat; no model IDs in the repository):
+- Following an established pattern (another bridge of a decoded family, fixtures, UI wiring,
+  docs): the top model at high effort; a mid-tier model is fine for mechanical edits.
+- New design where a wrong rule would present a guess as a fact (probable bridge matching,
+  heuristic thresholds, accuracy rules, ADRs): the top model at extra-high effort.
+- Broad sweeps (auditing many files, label sources, reviewing a large diff): sub-agents help;
+  say which and why. Independent long jobs (live accuracy gate, recording fixtures):
+  a background session can run them.
+- Long live runs (verify gate, golden recordings) cost time, not model quality: any tier.
+
 ## Hard constraints
 - Zero running cost: free data sources only; standalone desktop app; no servers.
 - Accuracy first: never present an inference or label as a fact. Every inference carries
