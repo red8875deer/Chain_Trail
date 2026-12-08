@@ -777,7 +777,7 @@ fn tx_source(rec: &AccountRecording) -> String {
 /// A gap for a kind of fact no source here can check, saying what would.
 fn no_source_gap(rec: &AccountRecording, what: &str) -> String {
     match rec.chain {
-        // Read from Blockscout or Etherscan: Alchemy, with a key, lists and counts.
+        // Read by an earlier reader (before ADR-0023): Alchemy, with a key, lists and counts.
         Some(ct_core::Chain::Ethereum) if tx_source(rec) != "eth-mainnet.g.alchemy.com" => format!(
             "{what}: not checked (needs an Alchemy key: the free public node cannot list or count them)"
         ),
