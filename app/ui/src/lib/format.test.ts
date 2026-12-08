@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { btcParts, formatBtc, formatBtcShort, formatShare, looksLikeAddress, parseBtc, shortId, shortSeed, csvCell } from "./format";
+import { btcParts, formatBtc, formatBtcShort, formatShare, looksLikeAddress, parseBtc, shortId, shortSeed, csvCell, formatCount } from "./format";
 
 describe("BTC formatting (integer maths only)", () => {
   it("formats sats exactly", () => {
@@ -181,5 +181,13 @@ describe("account-chain ids", async () => {
     expect(shortSeed(`${H} → 0xdac17f958d2ee523a2206206994597c13d831ec7 (USDT)`)).toBe(
       "0xababab…ababab → 0xdac17f…831ec7 (USDT)",
     );
+  });
+});
+
+describe("formatCount", () => {
+  it("says at least for a count the source capped", () => {
+    expect(formatCount(10000, true)).toBe("at least 10,000");
+    expect(formatCount(11)).toBe("11");
+    expect(formatCount(1234, false)).toBe("1,234");
   });
 });

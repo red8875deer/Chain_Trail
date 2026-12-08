@@ -330,7 +330,7 @@ impl Alchemy {
                 true,
             )
             .await?;
-        let tx_count = band(sent + received);
+        let (tx_count, tx_count_at_least) = band(sent + received);
         let tokens = self
             .count_rows(
                 &[
@@ -342,13 +342,16 @@ impl Alchemy {
                 false,
             )
             .await?;
+        let (token_transfer_count, token_transfer_count_at_least) = band(tokens);
         let (first_seen, last_seen) = self.seen(address, is_contract, nonce).await?;
         Ok(AccountSummary {
             address: address.clone(),
             is_contract,
             contract_name,
             tx_count,
-            token_transfer_count: band(tokens),
+            token_transfer_count,
+            tx_count_at_least,
+            token_transfer_count_at_least,
             balance,
             first_seen,
             last_seen,
@@ -599,13 +602,14 @@ impl Alchemy {
 }
 
 /// A count as the busy-wallet bands report it: exact below 1,000, else the band's floor.
-fn band(n: u64) -> u64 {
+/// A count put in its band, and whether it is a lower bound ("at least").
+fn band(n: u64) -> (u64, bool) {
     if n >= COUNT_HIGH {
-        COUNT_HIGH
+        (COUNT_HIGH, true)
     } else if n >= COUNT_MEDIUM {
-        COUNT_MEDIUM
+        (COUNT_MEDIUM, true)
     } else {
-        n
+        (n, false)
     }
 }
 
@@ -615,10 +619,10 @@ mod tests {
 
     #[test]
     fn counts_in_bands() {
-        assert_eq!(band(0), 0);
-        assert_eq!(band(999), 999);
-        assert_eq!(band(1_000), 1_000);
-        assert_eq!(band(9_999), 1_000);
-        assert_eq!(band(25_000), 10_000);
+        assert_eq!(band(0), (0, false));
+        assert_eq!(band(999), (999, false));
+        assert_eq!(band(1_000), (1_000, true));
+        assert_eq!(band(9_999), (1_000, true));
+        assert_eq!(band(25_000), (10_000, true));
     }
 }

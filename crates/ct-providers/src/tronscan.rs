@@ -364,9 +364,16 @@ struct TsContract {
 
 #[derive(Debug, Deserialize)]
 struct TsTotal {
+    /// Stops at `TS_TOTAL_CAP`.
     #[serde(default)]
     total: Option<u64>,
+    /// The full count (not capped).
+    #[serde(default, rename = "rangeTotal")]
+    range_total: Option<u64>,
 }
+
+/// Tronscan's `total` stops here; `rangeTotal` gives the full count.
+const TS_TOTAL_CAP: u64 = 10_000;
 
 #[derive(Debug, Deserialize)]
 struct TsBlocks {
@@ -403,7 +410,8 @@ impl AccountProvider for Tronscan {
     }
 
     /// `tx_count` is Tronscan's count of transactions in and out; `token_transfer_count` its
-    /// count of TRC-20 transfers (both exact as far as Tronscan counts).
+    /// count of TRC-20 transfers (`rangeTotal`: `total` stops at 10,000). Both exact as far as
+    /// Tronscan counts; a capped `total` alone is a lower bound.
     async fn account(&self, address: &Address) -> Result<AccountSummary> {
         require_chain(Chain::Tron, address)?;
         let a: TsAccount = self.get(&format!("/api/account?address={address}")).await?;
@@ -413,6 +421,8 @@ impl AccountProvider for Tronscan {
             contract_name: None,
             tx_count: 0,
             token_transfer_count: 0,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,
@@ -442,7 +452,14 @@ impl AccountProvider for Tronscan {
                 "/api/token_trc20/transfers?relatedAddress={address}&limit=1&start=0"
             ))
             .await?;
-        summary.token_transfer_count = t.total.unwrap_or(0);
+        let total = t.total.unwrap_or(0);
+        match t.range_total.filter(|r| *r >= total) {
+            Some(full) => summary.token_transfer_count = full,
+            None => {
+                summary.token_transfer_count = total;
+                summary.token_transfer_count_at_least = total >= TS_TOTAL_CAP;
+            }
+        }
         Ok(summary)
     }
 
@@ -585,6 +602,9 @@ mod tests {
         let usdt = t.account(&tron(USDT)).await.unwrap();
         assert!(usdt.is_contract);
         assert_eq!(usdt.contract_name.as_deref(), Some("TetherToken"));
+        // `total` says 10000 (its cap); `rangeTotal` the full count.
+        assert_eq!(usdt.token_transfer_count, 240_327);
+        assert!(!usdt.token_transfer_count_at_least);
         let acc = t.account(&tron(ACCOUNT)).await.unwrap();
         assert!(!acc.is_contract);
         assert_eq!(acc.first_seen, Some(1_545_806_355));

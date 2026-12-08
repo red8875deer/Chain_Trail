@@ -79,6 +79,8 @@ fn recording(tip: Option<u64>, tx_count: u64) -> AccountRecording {
             contract_name: None,
             tx_count,
             token_transfer_count: 2,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,

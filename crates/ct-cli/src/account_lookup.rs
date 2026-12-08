@@ -61,8 +61,19 @@ pub async fn account_address(
         let name = summary.contract_name.as_deref().unwrap_or("unverified");
         writeln!(out, "Contract  yes ({name})")?;
     }
-    writeln!(out, "Txs       {}", summary.tx_count)?;
-    writeln!(out, "Token txs {}", summary.token_transfer_count)?;
+    let at_least = |b: bool| if b { "at least " } else { "" };
+    writeln!(
+        out,
+        "Txs       {}{}",
+        at_least(summary.tx_count_at_least),
+        summary.tx_count
+    )?;
+    writeln!(
+        out,
+        "Token txs {}{}",
+        at_least(summary.token_transfer_count_at_least),
+        summary.token_transfer_count
+    )?;
     writeln!(out, "Balance   {}", units(&native, summary.balance))?;
     if let (Some(a), Some(b)) = (summary.first_seen, summary.last_seen) {
         writeln!(out, "Active    {} – {}", format_utc(a), format_utc(b))?;

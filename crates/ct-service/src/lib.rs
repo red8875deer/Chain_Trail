@@ -573,6 +573,8 @@ impl AppService {
                 contract_name: summary.contract_name,
                 tx_count: summary.tx_count,
                 token_transfer_count: summary.token_transfer_count,
+                tx_count_at_least: summary.tx_count_at_least,
+                token_transfer_count_at_least: summary.token_transfer_count_at_least,
                 balance: summary.balance,
                 first_seen: summary.first_seen,
                 last_seen: summary.last_seen,

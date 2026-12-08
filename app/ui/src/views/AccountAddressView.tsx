@@ -7,7 +7,7 @@ import type { AccountChain, AddressTransferView, TokenBalanceView } from "../api
 import { AccountWho, AssetTag, transferKindHelp, transferKindName } from "../components/account";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CHAIN_NAMES, tokenStatus } from "../lib/assets";
-import { formatInt, formatUtc, shortId } from "../lib/format";
+import { formatCount, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
 import { LabelList } from "./AddressView";
 
@@ -157,11 +157,16 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
                 </div>
                 <div className="fact">
                   <dt>Transactions</dt>
-                  <dd>{formatInt(data.summary.tx_count)}</dd>
+                  <dd>{formatCount(data.summary.tx_count, data.summary.tx_count_at_least)}</dd>
                 </div>
                 <div className="fact">
                   <dt>Token transfers</dt>
-                  <dd>{formatInt(data.summary.token_transfer_count)}</dd>
+                  <dd>
+                    {formatCount(
+                      data.summary.token_transfer_count,
+                      data.summary.token_transfer_count_at_least,
+                    )}
+                  </dd>
                 </div>
                 <div className="fact">
                   <dt>Active</dt>

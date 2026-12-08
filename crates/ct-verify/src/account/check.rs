@@ -883,8 +883,10 @@ async fn activity_bands(
             Ok(b) => {
                 out.counted = true;
                 out.problems.push(format!(
-                    "activity: recorded {} transactions and {} token transfers ({}); {} counts {} up to block {tip}",
+                    "activity: recorded {}{} transactions and {}{} token transfers ({}); {} counts {} up to block {tip}",
+                    if a.tx_count_at_least { "at least " } else { "" },
                     a.tx_count,
+                    if a.token_transfer_count_at_least { "at least " } else { "" },
                     a.token_transfer_count,
                     band_name(recorded),
                     s.name(),

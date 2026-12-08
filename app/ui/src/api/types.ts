@@ -1018,6 +1018,9 @@ export interface AccountSummaryView {
   contract_name: string | null;
   tx_count: number;
   token_transfer_count: number;
+  /** The counts are lower bounds: the source counted only this far. */
+  tx_count_at_least?: boolean;
+  token_transfer_count_at_least?: boolean;
   /** Native balance in base units. */
   balance: Units;
   first_seen: number | null;

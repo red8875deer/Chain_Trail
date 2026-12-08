@@ -26,11 +26,21 @@ pub fn service_from_account(s: &AccountSummary) -> Option<ServiceHint> {
         evidence: vec![
             format!(
                 "address has {} transactions and {} token transfers (busy wallet)",
-                s.tx_count, s.token_transfer_count
+                count(s.tx_count, s.tx_count_at_least),
+                count(s.token_transfer_count, s.token_transfer_count_at_least)
             ),
             "counted over the address's whole history to date, not only up to this transfer".into(),
         ],
     })
+}
+
+/// A count as the source gave it: "at least N" when the source counted only that far.
+fn count(n: u64, at_least: bool) -> String {
+    if at_least {
+        format!("at least {n}")
+    } else {
+        n.to_string()
+    }
 }
 
 /// Verified contract names of smart-contract wallets: contracts that hold their owners' funds
@@ -151,6 +161,8 @@ mod tests {
             contract_name: Some("GnosisSafeProxy".into()),
             tx_count: 10,
             token_transfer_count: 0,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,
@@ -185,6 +197,8 @@ mod tests {
             contract_name: None,
             tx_count: tx,
             token_transfer_count: tokens,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,
@@ -205,6 +219,24 @@ mod tests {
                 .unwrap()
                 .confidence,
             Confidence::High
+        );
+    }
+
+    #[test]
+    fn lower_bound_counts_say_at_least() {
+        let mut s = summary(10_000, 300);
+        s.tx_count_at_least = true;
+        let hint = service_from_account(&s).unwrap();
+        assert_eq!(
+            hint.evidence[0],
+            "address has at least 10000 transactions and 300 token transfers (busy wallet)"
+        );
+        s.tx_count_at_least = false;
+        s.token_transfer_count_at_least = true;
+        let hint = service_from_account(&s).unwrap();
+        assert_eq!(
+            hint.evidence[0],
+            "address has 10000 transactions and at least 300 token transfers (busy wallet)"
         );
     }
 

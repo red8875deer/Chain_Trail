@@ -235,7 +235,10 @@ high-confidence link.
 
 The busy-address counts are the address's whole history to date (the free API gives no
 counts as of a date); the evidence says so. An address that became busy only after the
-traced transfer can therefore be over-reported: check the dates for older cases.
+traced transfer can therefore be over-reported: check the dates for older cases. Some sources
+count only so far (Alchemy in bands: exact below 1,000, then "at least 1,000" or "at least
+10,000"; TronGrid one page of rows); such a count is a lower bound and the evidence and address
+view say "at least".
 
 **Dormancy rule:** before a consolidation is treated as a service, the five largest inputs
 are checked. If most had been unspent for more than 90 days, it is an owner consolidating

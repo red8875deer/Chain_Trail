@@ -105,6 +105,12 @@ pub struct AccountSummary {
     pub tx_count: u64,
     /// Token transfers in or out, all time.
     pub token_transfer_count: u64,
+    /// `tx_count` is a lower bound: the source counted only this far (busy-wallet bands).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tx_count_at_least: bool,
+    /// `token_transfer_count` is a lower bound, as for `tx_count_at_least`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub token_transfer_count_at_least: bool,
     /// Current native balance in base units.
     pub balance: u128,
     /// First and latest activity (Unix seconds), when the source says.
@@ -153,4 +159,8 @@ pub struct HistoryPage {
     pub fees: Vec<FeePayment>,
     /// Opaque cursor for the next page; `None` when this is the last page.
     pub next: Option<String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }

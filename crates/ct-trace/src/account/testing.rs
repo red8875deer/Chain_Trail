@@ -235,6 +235,8 @@ impl AccountProvider for MemoryAccount {
             contract_name: self.names.get(address).cloned(),
             tx_count: touching + extra_txs,
             token_transfer_count: tokens + extra_tokens,
+            tx_count_at_least: false,
+            token_transfer_count_at_least: false,
             balance: 0,
             first_seen: None,
             last_seen: None,

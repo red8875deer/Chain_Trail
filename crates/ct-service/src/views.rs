@@ -485,6 +485,9 @@ pub struct AccountSummaryView {
     pub contract_name: Option<String>,
     pub tx_count: u64,
     pub token_transfer_count: u64,
+    /// The counts are lower bounds: the source counted only this far.
+    pub tx_count_at_least: bool,
+    pub token_transfer_count_at_least: bool,
     /// Native balance in base units.
     #[serde(with = "ct_trace::account::report::units")]
     pub balance: u128,

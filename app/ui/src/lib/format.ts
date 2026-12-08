@@ -181,6 +181,11 @@ export function formatInt(n: number | bigint): string {
   return s.startsWith("-") ? "-" + groupThousands(s.slice(1)) : groupThousands(s);
 }
 
+/** A count as the source gave it: "at least N" when the source counted only that far. */
+export function formatCount(n: number, atLeast?: boolean): string {
+  return atLeast ? `at least ${formatInt(n)}` : formatInt(n);
+}
+
 function pad2(n: number): string {
   return n.toString().padStart(2, "0");
 }
