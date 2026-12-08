@@ -136,6 +136,20 @@ shared HTTP client pacing (keep under 300 CU/s; retry 429).
    histories are checked by the sent count and each listed transaction, and "nothing
    incoming is missing" stays a stated gap. Acceptable?
 
+## Phase 0 results and owner's answers (2026-12-08)
+Infura's terms allow the plan (DATA_SOURCES.md, "Ethereum: mainnet.infura.io"). Free plan:
+archive data yes; **no `trace_*`/`debug_*`**; `eth_getLogs` at most **10,000 blocks** a
+request. The owner chose:
+1. Internal transfers: **balance check**. For an address in a block, Infura's balance after
+   minus before must equal the moves Alchemy lists for it in that block minus its fees (two
+   `eth_getBalance`, 160 credits). Equal: checked. Otherwise: a stated gap (never "passed",
+   and never "wrong" on that alone, since other activity in the block can explain it).
+2. Whole native histories: **nonce + balance sum**. Sent count by Infura's nonce at the window's
+   ends, and balance at the end minus at the start = listed in − listed out − fees. A mismatch
+   (staking withdrawals, mining rewards and the like are in no list) is a stated gap.
+3. Token-history completeness: **the trace's block window** only, by Infura `eth_getLogs` in
+   windows of ≤ 10,000 blocks; outside it nothing is claimed.
+
 ## Done when
 Ethereum traces, lookups and "Verify facts" work with the Alchemy and Infura keys only; no
 Etherscan code, key, setting, attribution or fixture remains; golden cases unchanged in
