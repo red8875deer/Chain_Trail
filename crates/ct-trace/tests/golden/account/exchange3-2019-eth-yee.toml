@@ -25,3 +25,6 @@ max_addresses = 10
 address = "0x46705dfff24256421a05d056c29e81bdc09723b8"
 min_units = "4342294000000000000000000"
 why = "¶35: 4,342,294.43 YEE deposited to Defendant Property 6 at Exchange 6"
+
+# Recorded 2026-12-08 with every Ethereum read from Alchemy (ADR-0023), as of block 26,566,997;
+# the leads, amounts and accounting are the same as in the earlier recording. Infura verifies it.

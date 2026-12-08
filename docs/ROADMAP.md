@@ -203,7 +203,11 @@ Dates are not committed; quality is.
   - [x] Phase 4: Etherscan removed (provider, verifier, fixtures, key setting, CLI variable, Tauri command,
         UI Settings, attribution in screens/exports/PDF/PNG, docs); Ethereum back in the disk cache; an old
         key left in `settings.json` is dropped from the file when it is next read
-  - [ ] Phase 5: golden cases and fixtures re-recorded (same leads, amounts and accounting)
+  - [x] Phase 5: golden cases and fixtures re-recorded (same leads, amounts and accounting): both 2019
+        golden cases from Alchemy at their earlier blocks give identical reports; the real UI fixtures
+        (`eth_*.json`) recaptured through `serve`, traces pinned to their earlier blocks: same leads and
+        amounts; what changed is only that contract names and decoded method names are gone (ADR-0023)
+        and address views now give first/last seen
   - [ ] Phase 6: checks and the live accuracy gate; ADR-0023 Accepted
 - [x] Etherscan cache and case-file retention (ADR-0022 decision 3): moot, no Etherscan data is read or
       cached any more (ADR-0023); Ethereum data cached before was in memory only
