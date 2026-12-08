@@ -97,6 +97,17 @@ pub enum Activity {
     TokenTransfers,
 }
 
+/// A contract's verified source as a name source keeps it (Sourcify, ADR-0024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedName {
+    /// The name in the verified source.
+    pub name: String,
+    /// Keccak-256 of the chain code the source was matched to (`0x` + 64 hex digits).
+    pub code_hash: String,
+    /// Where the name comes from (`sourcify.dev`).
+    pub source: String,
+}
+
 #[async_trait]
 pub trait FactSource: Send + Sync {
     fn name(&self) -> &str;
@@ -145,6 +156,24 @@ pub trait FactSource: Send + Sync {
         let _ = (address, block);
         Err(ProviderError::Unsupported(format!(
             "{}: nonces",
+            self.name()
+        )))
+    }
+    /// Keccak-256 of the address's code now (`None`: no contract code). `Unsupported` from a
+    /// source that cannot read code.
+    async fn code_hash(&self, address: &str) -> Result<Option<String>> {
+        let _ = address;
+        Err(ProviderError::Unsupported(format!(
+            "{}: contract code",
+            self.name()
+        )))
+    }
+    /// The verified source of the contract at `address`, when this source can look names up
+    /// (`None`: no verified source for it).
+    async fn verified_name(&self, address: &str) -> Result<Option<VerifiedName>> {
+        let _ = address;
+        Err(ProviderError::Unsupported(format!(
+            "{}: contract names",
             self.name()
         )))
     }

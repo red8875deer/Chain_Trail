@@ -242,3 +242,131 @@ async fn the_key_never_shows_in_an_error() {
     assert!(e.contains("<key>"), "{e}");
     assert!(!e.contains(INFURA_TEST_KEY), "{e}");
 }
+
+/// Infura with contract names looked up on Sourcify (ADR-0024), answers saved in `set`.
+fn infura_named(set: &str) -> EthRpc {
+    infura(set).with_names(Fixtures::open(&format!("{set}_sourcify")))
+}
+
+const TIP_2019: u64 = 26_567_000;
+/// Exchange 10 case: the busy exchange wallet the stolen USDT reached (86,586 sent by then).
+const BUSY_WALLET: &str = "0xf71afe21cd32959113fc47ae2ef886b43a9413d5";
+/// Exchange 10 case: the hacker's address (a few transactions).
+const QUIET_WALLET: &str = "0x8bb65fb263585d04a139d4213cc6a96637fd1fc5";
+const SEAPORT: &str = "0x00000000000000adc04c56bf30ac9d3c0aaf14dc";
+const SAFE_1_1_1: &str = "0x1db92e2eebc8e0c075a02bea49a2935bcd2dfcf4";
+const SAFE_1_1_1_CODE: &str = "0xaea7d4252f6245f301e540cfbee27d3a88de543af8e49c5c62405d5499fab7e5";
+
+fn summary(address: &str, contract: bool, count: u64, at_least: bool) -> ct_core::AccountSummary {
+    ct_core::AccountSummary {
+        address: Address::parse(Chain::Ethereum, address).unwrap(),
+        is_contract: contract,
+        contract_name: None,
+        contract_name_source: None,
+        code_hash: None,
+        tx_count: count,
+        token_transfer_count: 0,
+        tx_count_at_least: at_least,
+        token_transfer_count_at_least: false,
+        balance: 0,
+        first_seen: None,
+        last_seen: None,
+    }
+}
+
+fn with_accounts(accounts: Vec<ct_core::AccountSummary>) -> AccountRecording {
+    AccountRecording {
+        chain: Some(Chain::Ethereum),
+        accounts: accounts
+            .into_iter()
+            .map(|a| (a.address.to_string(), a))
+            .collect(),
+        tip_height: Some(TIP_2019),
+        history_source: Some("eth-mainnet.g.alchemy.com".into()),
+        tx_source: Some("eth-mainnet.g.alchemy.com".into()),
+        ..Default::default()
+    }
+}
+
+fn seaport() -> ct_core::AccountSummary {
+    let mut s = summary(SEAPORT, true, 5, false);
+    s.contract_name = Some("Seaport".into());
+    s.contract_name_source = Some("sourcify.dev".into());
+    s
+}
+
+#[tokio::test]
+async fn activity_bands_names_and_code_checked_by_infura_and_sourcify() {
+    let inf = infura_named("inf_names");
+    let seaport_code = inf.code_hash(SEAPORT).await.unwrap().unwrap();
+    let mut sea = seaport();
+    sea.code_hash = Some(seaport_code);
+    let mut safe = summary(SAFE_1_1_1, true, 40, false);
+    safe.code_hash = Some(SAFE_1_1_1_CODE.into());
+    let rec = with_accounts(vec![
+        // At least 10,000: its sent count alone reaches the band.
+        summary(BUSY_WALLET, false, 10_000, true),
+        // Under 1,000: what it sent agrees; what it received is not counted (a note).
+        summary(QUIET_WALLET, false, 12, false),
+        sea,
+        safe,
+    ]);
+    let v = verify(&rec, &inf).await;
+    assert_eq!(v.count(Severity::Mismatch), 0, "{:#?}", v.findings);
+    assert_eq!(v.addresses.agreed, 4, "{:#?}", v.findings);
+    assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+    let notes: Vec<&str> = v
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Note)
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|d| d.contains("what it received is not counted")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|d| d.contains("contract name Seaport") && d.contains("sourcify.dev")),
+        "{notes:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_name_is_wrong_and_unchecked_counts_are_gaps() {
+    let inf = infura_named("inf_names");
+    // A name the verified source does not have: wrong.
+    let mut misnamed = seaport();
+    misnamed.contract_name = Some("UniswapV2Router02".into());
+    let v = verify(&with_accounts(vec![misnamed]), &inf).await;
+    assert_eq!(v.addresses.mismatched, 1, "{:#?}", v.findings);
+    assert!(
+        v.findings
+            .iter()
+            .any(|f| f.detail.contains("names its verified source Seaport")),
+        "{:#?}",
+        v.findings
+    );
+    // A busy contract (nothing counts a contract's activity) and code that differs now
+    // (it may have changed since): not verified, never wrong.
+    let mut other_code = summary(SAFE_1_1_1, true, 40, false);
+    other_code.code_hash = Some(format!("0x{}", "11".repeat(32)));
+    let rec = with_accounts(vec![summary(SEAPORT, true, 10_000, true), other_code]);
+    let v = verify(&rec, &inf).await;
+    assert!(!v.passed());
+    assert_eq!(v.addresses.mismatched, 0, "{:#?}", v.findings);
+    assert_eq!(v.addresses.unverified, 2, "{:#?}", v.findings);
+    for text in [
+        "no source counts a contract's activity",
+        "code: recorded hash",
+    ] {
+        assert!(
+            v.findings.iter().any(|f| f.detail.contains(text)),
+            "{text}: {:#?}",
+            v.findings
+        );
+    }
+}

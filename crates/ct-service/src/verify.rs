@@ -89,7 +89,10 @@ impl AppService {
                         // Infura checks traces read from Alchemy (ADR-0023); Alchemy checks
                         // those read before (never facts a source gave itself, `check.rs`).
                         if let Some(k) = &settings.infura_key {
-                            sources.push(Box::new(EthRpc::infura(k.clone(), http.clone())));
+                            sources.push(Box::new(
+                                EthRpc::infura(k.clone(), http.clone())
+                                    .with_names(std::sync::Arc::new(http.clone())),
+                            ));
                         }
                         if let Some(k) = &settings.alchemy_key {
                             sources.push(Box::new(EthRpc::alchemy(k.clone(), http.clone())));

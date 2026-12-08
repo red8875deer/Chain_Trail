@@ -54,7 +54,7 @@ async fn account_golden_recordings_have_no_wrong_facts() {
     let infura = std::env::var("CT_INFURA_KEY")
         .ok()
         .filter(|k| !k.is_empty())
-        .map(|k| EthRpc::infura(k, http.clone()));
+        .map(|k| EthRpc::infura(k, http.clone()).with_names(std::sync::Arc::new(http.clone())));
     let alchemy = std::env::var("CT_ALCHEMY_KEY")
         .ok()
         .filter(|k| !k.is_empty())

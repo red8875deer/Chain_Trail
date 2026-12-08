@@ -25,7 +25,8 @@ use ct_providers::{HttpClient, ProviderError, Result, Transport};
 use serde_json::{Value, json};
 
 use super::facts::{
-    Activity, FactSource, HistoryFacts, Move, Sees, Span, TxFacts, hex_u128, word_address,
+    Activity, FactSource, HistoryFacts, Move, Sees, Span, TxFacts, VerifiedName, hex_u128,
+    word_address,
 };
 
 const TRANSFER_TOPIC: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -64,7 +65,13 @@ pub struct EthRpc {
     name: String,
     endpoint: Endpoint,
     transport: Arc<dyn Transport>,
+    /// Where contract names are looked up (Sourcify, ADR-0024); `None`: names not checked.
+    names: Option<Arc<dyn Transport>>,
 }
+
+/// Sourcify's API for a contract on Ethereum mainnet (ADR-0024): the verifier's own request.
+pub const SOURCIFY_API: &str = "https://sourcify.dev/server/v2/contract/1/";
+pub const SOURCIFY_HOST: &str = "sourcify.dev";
 
 /// Whether a string looks like an Infura API key (32 hexadecimal digits, seen 2026-12-08).
 pub fn is_infura_key(key: &str) -> bool {
@@ -90,6 +97,7 @@ impl EthRpc {
             name: name.into(),
             endpoint: Endpoint::Rpc { url: url.into() },
             transport,
+            names: None,
         }
     }
 
@@ -116,6 +124,7 @@ impl EthRpc {
                 key: key.into(),
             },
             transport,
+            names: None,
         }
     }
 
@@ -137,11 +146,18 @@ impl EthRpc {
                 key: key.into(),
             },
             transport,
+            names: None,
         }
     }
 
     pub fn infura(key: impl Into<String>, http: HttpClient) -> Self {
         Self::infura_with(INFURA_API, key, Arc::new(http))
+    }
+
+    /// Look contract names up on Sourcify (its verified sources) through `transport`.
+    pub fn with_names(mut self, transport: Arc<dyn Transport>) -> Self {
+        self.names = Some(transport);
+        self
     }
 
     fn bad(&self, detail: impl Into<String>) -> ProviderError {
@@ -430,6 +446,62 @@ impl FactSource for EthRpc {
         Ok(code != "0x" && !delegated)
     }
 
+    async fn code_hash(&self, address: &str) -> Result<Option<String>> {
+        let a = check_address(address)?;
+        let code = self.call("eth_getCode", json!([a, "latest"])).await?;
+        let code = code
+            .as_str()
+            .ok_or_else(|| self.bad(format!("eth_getCode for {a}: {code}")))?
+            .to_ascii_lowercase();
+        let delegated = code.starts_with("0xef0100") && code.len() == 2 + 46;
+        if code == "0x" || delegated {
+            return Ok(None);
+        }
+        keccak_hex(&code)
+            .map(Some)
+            .ok_or_else(|| self.bad(format!("eth_getCode for {a}: not hex")))
+    }
+
+    async fn verified_name(&self, address: &str) -> Result<Option<VerifiedName>> {
+        let Some(names) = &self.names else {
+            return Err(ProviderError::Unsupported(format!(
+                "{}: contract names",
+                self.name
+            )));
+        };
+        let a = check_address(address)?;
+        let url =
+            format!("{SOURCIFY_API}{a}?fields=compilation.name,runtimeBytecode.onchainBytecode");
+        let text = match names.get_text(SOURCIFY_HOST, &url).await {
+            Ok(t) => t,
+            Err(ProviderError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let bad = |d: String| ProviderError::BadResponse {
+            source_name: SOURCIFY_HOST.into(),
+            detail: d,
+        };
+        let v: Value = serde_json::from_str(&text).map_err(|e| bad(format!("{a}: {e}")))?;
+        if !v["match"].is_string() {
+            return Ok(None);
+        }
+        let name = v["compilation"]["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| bad(format!("{a}: no contract name")))?;
+        let code = v["runtimeBytecode"]["onchainBytecode"]
+            .as_str()
+            .ok_or_else(|| bad(format!("{a}: no on-chain code")))?;
+        let code_hash = keccak_hex(&code.to_ascii_lowercase())
+            .ok_or_else(|| bad(format!("{a}: on-chain code is not hex")))?;
+        Ok(Some(VerifiedName {
+            name: name.to_string(),
+            code_hash,
+            source: SOURCIFY_HOST.into(),
+        }))
+    }
+
     async fn balance_at(&self, address: &str, block: u64) -> Result<u128> {
         self.archive("balances")?;
         let a = check_address(address)?;
@@ -510,4 +582,11 @@ impl FactSource for EthRpc {
             )),
         }
     }
+}
+
+/// Keccak-256 of `0x…` hex bytes, as `0x` + 64 hex digits; `None` if it is not hex.
+fn keccak_hex(code: &str) -> Option<String> {
+    use sha3::{Digest, Keccak256};
+    let bytes = hex::decode(code.trim_start_matches("0x")).ok()?;
+    Some(format!("0x{}", hex::encode(Keccak256::digest(&bytes))))
 }

@@ -62,7 +62,9 @@ pub async fn verify_account(
         ct_core::Chain::Ethereum => {
             let mut v: Vec<Box<dyn FactSource>> = Vec::new();
             match infura_key() {
-                Some(key) => v.push(Box::new(EthRpc::infura(key, http.clone()))),
+                Some(key) => v.push(Box::new(
+                    EthRpc::infura(key, http.clone()).with_names(std::sync::Arc::new(http.clone())),
+                )),
                 None => eprintln!(
                     "No Infura key (set CT_INFURA_KEY or add it in the app's Settings): only \
                      the free public node checks Ethereum facts read from Alchemy, about a \

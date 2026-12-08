@@ -638,42 +638,32 @@ pub async fn verify_account_recording_stoppable(
         if bands.counted {
             counted_any = true;
         }
-        if contra.is_empty() && agree > 0 && !bands.problems.is_empty() {
-            out.addresses.unverified += 1;
-            note(
-                &mut out,
-                Severity::Unverified,
-                address,
-                bands.problems.join("; "),
-            );
-            done += 1;
-            progress(Progress { done, total });
-            continue;
+        // Its code hash and the name in its verified source (ADR-0024).
+        let code = code_checks(address, a, sources).await;
+        for n in bands.notes.iter().chain(&code.notes) {
+            note(&mut out, Severity::Note, address, n.clone());
         }
+        let mut wrong = code.wrong;
+        let mut why = Vec::new();
         if !contra.is_empty() && agree == 0 {
-            out.addresses.mismatched += 1;
-            note(
-                &mut out,
-                Severity::Mismatch,
-                address,
-                format!("{what}; {}", contra.join("; ")),
-            );
+            wrong.insert(0, format!("{what}; {}", contra.join("; ")));
         } else if !contra.is_empty() {
-            out.addresses.unverified += 1;
-            note(
-                &mut out,
-                Severity::Unverified,
-                address,
-                format!("{what}; the sources disagree: {}", contra.join("; ")),
-            );
+            why.push(format!(
+                "{what}; the sources disagree: {}",
+                contra.join("; ")
+            ));
         } else if agree == 0 {
+            why.push(format!("contract check: {}", unavailable.join("; ")));
+        }
+        why.extend(bands.problems);
+        why.extend(code.problems);
+        if !wrong.is_empty() {
+            out.addresses.mismatched += 1;
+            wrong.extend(why);
+            note(&mut out, Severity::Mismatch, address, wrong.join("; "));
+        } else if !why.is_empty() {
             out.addresses.unverified += 1;
-            note(
-                &mut out,
-                Severity::Unverified,
-                address,
-                format!("contract check: {}", unavailable.join("; ")),
-            );
+            note(&mut out, Severity::Unverified, address, why.join("; "));
         } else {
             out.addresses.agreed += 1;
         }
@@ -851,6 +841,8 @@ struct Bands {
     counted: bool,
     /// Why the band is not confirmed (empty: confirmed by every counting source).
     problems: Vec<String>,
+    /// What a lower bound confirmed only in part (no inference rests on the rest).
+    notes: Vec<String>,
 }
 
 /// The band a source puts an address in, up to block `tip`.
@@ -873,9 +865,24 @@ async fn activity_bands(
     tip: u64,
 ) -> Bands {
     let recorded = band(a.tx_count.max(a.token_transfer_count));
+    let recorded_text = || {
+        format!(
+            "recorded {}{} transactions and {}{} token transfers ({})",
+            if a.tx_count_at_least { "at least " } else { "" },
+            a.tx_count,
+            if a.token_transfer_count_at_least {
+                "at least "
+            } else {
+                ""
+            },
+            a.token_transfer_count,
+            band_name(recorded),
+        )
+    };
     let mut out = Bands {
         counted: false,
         problems: Vec::new(),
+        notes: Vec::new(),
     };
     for s in sources {
         match source_band(*s, address, tip).await {
@@ -883,12 +890,8 @@ async fn activity_bands(
             Ok(b) => {
                 out.counted = true;
                 out.problems.push(format!(
-                    "activity: recorded {}{} transactions and {}{} token transfers ({}); {} counts {} up to block {tip}",
-                    if a.tx_count_at_least { "at least " } else { "" },
-                    a.tx_count,
-                    if a.token_transfer_count_at_least { "at least " } else { "" },
-                    a.token_transfer_count,
-                    band_name(recorded),
+                    "activity: {}; {} counts {} up to block {tip}",
+                    recorded_text(),
                     s.name(),
                     band_name(b)
                 ));
@@ -900,6 +903,165 @@ async fn activity_bands(
                     .push(format!("activity could not be counted: {e}"));
             }
         }
+    }
+    if out.counted {
+        return out;
+    }
+    // No source counts: the transactions it had sent (its nonce) are a lower bound of its
+    // activity (ADR-0024). A contract's nonce counts the contracts it created instead.
+    if a.is_contract {
+        if recorded == 0 {
+            return out;
+        }
+        // Only where a nonce could have been the lower bound (else the trace's gap on
+        // activity counts as a whole says it already).
+        for s in sources {
+            if !matches!(
+                s.nonce_at(address, tip).await,
+                Err(ct_providers::ProviderError::Unsupported(_))
+            ) {
+                out.problems.push(format!(
+                    "activity: {}; not checked: no source counts a contract's activity (its nonce counts only the contracts it created)",
+                    recorded_text()
+                ));
+                break;
+            }
+        }
+        return out;
+    }
+    for s in sources {
+        let sent = match s.nonce_at(address, tip).await {
+            Ok(n) => n,
+            Err(ct_providers::ProviderError::Unsupported(_)) => continue,
+            Err(e) => {
+                out.problems
+                    .push(format!("activity could not be counted: {e}"));
+                return out;
+            }
+        };
+        out.counted = true;
+        let lower = band(sent);
+        let by = format!("{} counts {sent} sent by block {tip}", s.name());
+        if lower > recorded {
+            out.problems
+                .push(format!("activity: {}; {by}", recorded_text()));
+        } else if lower < recorded {
+            out.problems.push(format!(
+                "activity: {}; {by}, and nothing counts the transactions and token transfers it received",
+                recorded_text()
+            ));
+        } else if recorded < 2 {
+            // The band's lower end is confirmed by what it sent; that it stayed below the
+            // next band is not (received ones are not counted). No inference rests on the
+            // part not confirmed: it could only have missed a stronger one.
+            out.notes.push(format!(
+                "activity: {}; {by}; what it received is not counted",
+                recorded_text()
+            ));
+        }
+        return out;
+    }
+    out
+}
+
+/// What the code hash and verified name checks found for one address.
+#[derive(Default)]
+struct CodeCheck {
+    wrong: Vec<String>,
+    problems: Vec<String>,
+    notes: Vec<String>,
+}
+
+/// The recorded code hash against a node's, and a name from verified source (ADR-0024)
+/// against the name source's own answer and the code it was matched to.
+async fn code_checks(
+    address: &str,
+    a: &ct_core::AccountSummary,
+    sources: &[&dyn FactSource],
+) -> CodeCheck {
+    let mut out = CodeCheck::default();
+    let sourcify_name = a
+        .contract_name
+        .as_ref()
+        .filter(|_| a.contract_name_source.as_deref() == Some("sourcify.dev"));
+    if a.code_hash.is_none() && sourcify_name.is_none() {
+        return out;
+    }
+    // The code now, from the first node that reads it.
+    let mut node: Option<(String, Option<String>)> = None;
+    let mut unreadable = Vec::new();
+    for s in sources {
+        match s.code_hash(address).await {
+            Ok(h) => {
+                node = Some((s.name().to_string(), h));
+                break;
+            }
+            Err(ct_providers::ProviderError::Unsupported(_)) => {}
+            Err(e) => unreadable.push(e.to_string()),
+        }
+    }
+    if let Some(h) = &a.code_hash {
+        match &node {
+            Some((_, Some(x))) if x == h => {}
+            Some((n, x)) => out.problems.push(format!(
+                "code: recorded hash {h}; {n} reads {} now (it may have changed since)",
+                x.as_deref().unwrap_or("no contract code")
+            )),
+            None => out.problems.push(format!(
+                "code hash not checked: {}",
+                if unreadable.is_empty() {
+                    "no source reads contract code".to_string()
+                } else {
+                    unreadable.join("; ")
+                }
+            )),
+        }
+    }
+    let Some(name) = sourcify_name else {
+        return out;
+    };
+    let mut answer = None;
+    let mut failed = Vec::new();
+    for s in sources {
+        match s.verified_name(address).await {
+            Ok(v) => {
+                answer = Some(v);
+                break;
+            }
+            Err(ct_providers::ProviderError::Unsupported(_)) => {}
+            Err(e) => failed.push(e.to_string()),
+        }
+    }
+    match answer {
+        Some(Some(v)) if &v.name != name => out.wrong.push(format!(
+            "contract name: recorded {name}; {} names its verified source {}",
+            v.source, v.name
+        )),
+        Some(Some(v)) => match &node {
+            Some((n, Some(x))) if *x == v.code_hash => out.notes.push(format!(
+                "contract name {name}: from its verified source on {} (the name has this one source); the code {} matched is the code {n} holds",
+                v.source, v.source
+            )),
+            Some((n, _)) => out.problems.push(format!(
+                "contract name {name}: the code {} matched is not the code {n} holds now",
+                v.source
+            )),
+            None => out.problems.push(format!(
+                "contract name {name}: its code could not be read to compare with {}",
+                v.source
+            )),
+        },
+        Some(None) => out.problems.push(format!(
+            "contract name {name}: sourcify.dev has no verified source for it now"
+        )),
+        None => out.problems.push(format!(
+            "contract name {name} not checked: {}",
+            if failed.is_empty() {
+                "no source looks names up".to_string()
+            } else {
+                failed.join("; ")
+            }
+        )),
     }
     out
 }
