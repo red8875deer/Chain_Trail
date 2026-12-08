@@ -37,7 +37,9 @@ the destination chains next (2026-12-08).
 3. **What it is**: the recipient and amount are an on-chain fact about what the bridge recorded;
    the destination chain is the recording contract's label (an attribution, with its source and
    confidence); the arrival on the other chain is not checked and the lead says so. The lead
-   stays an endpoint: the trace does not continue on the other chain yet.
+   stays an endpoint: the trace does not continue on the other chain yet. (Superseded for
+   Arbitrum One, OP Mainnet and Base by ADR-0026 point 8: arrivals read there, and a new trace
+   continues from them.)
 4. **"Verify facts" checks them**: the verifier decodes the second source's receipt with its own
    code (`ct-verify`, `account/eth/bridges.rs`), and the trace's deposits must be exactly those
    (a changed, missing or added deposit is a mismatch). Transactions read without deposits are
@@ -55,4 +57,5 @@ the destination chains next (2026-12-08).
 - **Next:** add Arbitrum, OP Mainnet and Base as account chains (both keys serve them) and
   continue the trace at the recorded recipient, matching the arrival deterministically where
   the protocol allows (the OP Stack deposit's L2 transaction hash, Arbitrum's retryable or
-  message number). This session's cloud environment does not allow those hosts yet.
+  message number). This session's cloud environment does not allow those hosts yet. Done in
+  ADR-0026 (Arbitrum retryable tickets still open).

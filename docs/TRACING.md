@@ -44,7 +44,7 @@ busy-wallet check), contract checks and labels are those current when the trace 
 | Exchange / custodial service | Label match; or behaviour (deposit sweeps, huge consolidation txs, very high counterparty count) |
 | Token issuer | Label match (e.g. the owner of the USDT contract, read from the ledger): redeemed tokens end there, so the issuer can be asked for records |
 | Mixer / tumbler | Label match (e.g. Tornado Cash pools); CoinJoin transaction patterns |
-| Bridge | Known bridge contracts / deposit addresses; the deposit the bridge recorded is read (§4.4); the trace will continue on the other chain once that chain is supported |
+| Bridge | Known bridge contracts / deposit addresses; the deposit the bridge recorded is read, and its arrival on Arbitrum One, OP Mainnet or Base, from where a new trace continues (§4.4) |
 | DeFi protocol / DEX | Known contracts; for swaps, value continues in the output asset |
 | Sanctioned | OFAC SDN list match |
 | Darknet market, gambling, payment processor, wallet service | Label match |
@@ -399,12 +399,19 @@ deposit at the delayed inbox), Polygon PoS (`LockedEther`, `LockedERC20`).
   Arbitrum/OP alias, the address plus `0x1111…1111`). An unlabelled contract emitting the same
   event is not the bridge.
 - One recipient: "recorded for 0x… through <bridge>". The recipient and amount are an on-chain
-  fact; the destination is the recording contract's label (an attribution); the arrival on the
-  other chain is not checked.
+  fact; the destination is the recording contract's label (an attribution).
 - Several matching records to different recipients: ambiguous, all recipients listed, none
   chosen. No record: said, with the reason. Nothing is matched by amount and time.
-- The lead stays an endpoint: following the funds on the other chain needs that chain
-  (ROADMAP Phase 5).
+- **Arrival** (ADR-0026): for OP Mainnet, Base and Arbitrum One ether, the transaction the
+  deposit creates on the rollup is derived from the deposit's own records (its hash computed,
+  never searched for by amount or time) and read there: "arrived" when that transaction pays
+  the recipient the amount, itself or through the OP Stack L2 bridge's delivery event (an
+  on-chain fact of the rollup); "not delivered" when it is there but did not pay (a failed
+  relay or call, where the funds are instead said); "not known" otherwise, with the reason
+  (not there yet, Arbitrum token deposits by retryable ticket, Polygon PoS).
+- The lead stays an endpoint of this trace. Following the funds there is a new forward trace
+  on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
+  traced part of the deposit.
 
 ## 5. Allocation in mixed wallets
 

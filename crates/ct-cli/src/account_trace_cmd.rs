@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Write as _};
 
 use anyhow::{Result, bail};
 use ct_core::time::format_utc;
-use ct_core::{Address, Amount, Asset, Chain, Claim};
+use ct_core::{Address, Amount, ArrivalOutcome, Asset, Chain, Claim};
 use ct_providers::AccountProvider;
 use ct_trace::account::testing::AccountRecorder;
 use ct_trace::account::{
@@ -183,7 +183,7 @@ pub async fn account_trace(
     };
     let history_source = p.history_source();
     let tx_source = p.name().to_string();
-    let (report, recording) = if args.record.is_some() || args.verify {
+    let (mut report, recording) = if args.record.is_some() || args.verify {
         let recorder = AccountRecorder::new(p);
         let r = trace_account(&recorder, labels, seed, config, &mut progress).await?;
         (r, Some(recorder.into_recording()))
@@ -196,6 +196,21 @@ pub async fn account_trace(
     if show_progress {
         eprint!("\r{:70}\r", "");
     }
+    // Each deposit a bridge recorded, looked up on the rollup it went to (ADR-0026), read
+    // live with the same Alchemy key.
+    let arrivals = match (chain, crate::verify_cmd::alchemy_key()) {
+        (Chain::Ethereum, Some(key)) => {
+            let http = ct_providers::default_http_client()?;
+            let key: ct_providers::KeySource = std::sync::Arc::new(move || Some(key.clone()));
+            let readers = Chain::ROLLUPS
+                .iter()
+                .filter_map(|c| ct_providers::evm_provider(*c, http.clone(), key.clone()))
+                .collect();
+            let reader = ct_trace::account::RollupArrivals::new(readers);
+            ct_trace::account::read_arrivals(&mut report, &reader).await
+        }
+        _ => Vec::new(),
+    };
     // The tip the trace ended at: histories read to their end hold everything up to it.
     let recording = match recording {
         Some(mut rec) => {
@@ -205,6 +220,7 @@ pub async fn account_trace(
             };
             rec.history_source = Some(history_source);
             rec.tx_source = Some(tx_source);
+            rec.arrivals = arrivals;
             Some(rec)
         }
         None => None,
@@ -351,7 +367,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
             )?;
             writeln!(
                 out,
-                "              to {destination} ({source}, {} confidence); arrival there not checked",
+                "              to {destination} ({source}, {} confidence)",
                 destination_claim.confidence()
             )?;
             if let Some(t) = &deposit.remote_token {
@@ -373,6 +389,50 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
         BridgeOutcome::NotRecorded { reason } => {
             writeln!(out, "              no deposit record read: {reason}")?
         }
+    }
+    match &x.arrival {
+        Some(ArrivalOutcome::Arrived(a)) => {
+            writeln!(
+                out,
+                "      arrived {} to {} on {} in {} (block {}; on-chain fact of {}: the transaction this deposit's records derive)",
+                units(&a.asset, a.amount),
+                a.recipient,
+                a.chain.display_name(),
+                a.tx_hash,
+                a.block_height,
+                a.chain.display_name()
+            )?;
+            let cmd = match a.chain {
+                ct_core::Chain::Arbitrum => "arb",
+                ct_core::Chain::Optimism => "op",
+                ct_core::Chain::Base => "base",
+                _ => "eth",
+            };
+            let token = a
+                .asset
+                .contract
+                .as_ref()
+                .map(|c| format!(" --token {c}"))
+                .unwrap_or_default();
+            writeln!(
+                out,
+                "              continue there: chaintrail {cmd} trace {} --to {}{token}",
+                a.tx_hash, a.recipient
+            )?;
+        }
+        Some(ArrivalOutcome::NotDelivered {
+            chain,
+            tx_hash,
+            reason,
+        }) => writeln!(
+            out,
+            "      not delivered on {} ({tx_hash}): {reason}",
+            chain.display_name()
+        )?,
+        Some(ArrivalOutcome::Unknown { reason }) => {
+            writeln!(out, "      arrival not known: {reason}")?
+        }
+        None => {}
     }
     Ok(())
 }

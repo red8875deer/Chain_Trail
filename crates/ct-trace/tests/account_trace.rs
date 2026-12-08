@@ -1764,6 +1764,7 @@ fn bridge_deposit(depositor: u16, amount: u128) -> ct_core::BridgeDeposit {
         token: Some(eth(500)),
         remote_token: None,
         amount,
+        arrival: None,
     }
 }
 
@@ -1826,6 +1827,73 @@ async fn a_bridge_lead_says_where_the_bridge_recorded_the_funds_going() {
     // Backward traces do not read deposits.
     let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
     assert!(r.leads.iter().all(|l| l.bridge_exits.is_empty()));
+}
+
+/// Answers every derived deposit with an arrival on Base, the rest as not known.
+struct OnBase;
+
+#[async_trait::async_trait]
+impl ct_trace::account::ArrivalReader for OnBase {
+    async fn arrival(&self, d: &ct_core::BridgeDeposit) -> ct_core::ArrivalOutcome {
+        match &d.arrival {
+            Some(r) => ct_core::ArrivalOutcome::Arrived(ct_core::BridgeArrival {
+                chain: r.chain,
+                tx_hash: r.tx_hash.clone(),
+                block_height: 7,
+                time: 1,
+                recipient: ct_core::Address::parse(r.chain, &d.recipient).unwrap(),
+                asset: ct_core::Asset::native(r.chain),
+                amount: d.amount,
+                event_index: None,
+            }),
+            None => ct_core::ArrivalOutcome::Unknown {
+                reason: "not derived".into(),
+            },
+        }
+    }
+}
+
+#[tokio::test]
+async fn recorded_deposits_are_looked_up_where_they_went() {
+    let labels = MemoryLabels::new([label(
+        3,
+        "Base (canonical bridge, OP Stack)",
+        EntityCategory::Bridge,
+    )]);
+    let mut d = bridge_deposit(2, 60_000_000);
+    d.arrival = Some(ct_core::ArrivalRef {
+        chain: ct_core::Chain::Base,
+        tx_hash: hash(77),
+    });
+    let p = into_bridge(vec![d]);
+    let mut r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let found = ct_trace::account::read_arrivals(&mut r, &OnBase).await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].chain, found[0].tx_hash.as_str()),
+        (ct_core::Chain::Base, hash(77).as_str())
+    );
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(matches!(
+        lead.bridge_exits[0].arrival,
+        Some(ct_core::ArrivalOutcome::Arrived(_))
+    ));
+    // The lead stays where it was: an endpoint of this trace, its amount unchanged.
+    assert_eq!(lead.kind, LeadKind::Endpoint);
+
+    // A deposit without a derived transaction: not known, nothing found.
+    let p = into_bridge(vec![bridge_deposit(2, 60_000_000)]);
+    let mut r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    assert!(
+        ct_trace::account::read_arrivals(&mut r, &OnBase)
+            .await
+            .is_empty()
+    );
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(matches!(
+        lead.bridge_exits[0].arrival,
+        Some(ct_core::ArrivalOutcome::Unknown { .. })
+    ));
 }
 
 /// A contract (9) pays the seed's 1 ETH to 2 inside someone's transaction (an internal

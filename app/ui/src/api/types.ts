@@ -907,7 +907,37 @@ export interface BridgeDeposit {
   /** The token on the other chain, when the event names it. */
   remote_token?: string | null;
   amount: Units;
+  /** The transaction the deposit creates on the chain it goes to, derived from this
+   * receipt's records (ADR-0026); absent where the app cannot derive it. */
+  arrival?: ArrivalRef | null;
 }
+
+/** Mirrors `ct_core::ArrivalRef`: computed from the deposit's records, never searched for. */
+export interface ArrivalRef {
+  chain: Chain;
+  tx_hash: string;
+}
+
+/** Funds a deposit brought to its recipient on the other chain (mirrors `ct_core::BridgeArrival`):
+ * a fact of that chain. */
+export interface BridgeArrival {
+  chain: Chain;
+  tx_hash: string;
+  block_height: number;
+  time: number;
+  recipient: Address;
+  asset: Asset;
+  amount: Units;
+  /** The OP Stack L2 standard bridge's delivery event (log index), when a contract passed the funds
+   * on; absent when the transaction itself carried them. */
+  event_index?: number | null;
+}
+
+/** What the chain a deposit went to shows for it (mirrors `ct_core::ArrivalOutcome`). */
+export type ArrivalOutcome =
+  | ({ status: "arrived" } & BridgeArrival)
+  | { status: "not_delivered"; chain: Chain; tx_hash: string; reason: string }
+  | { status: "unknown"; reason: string };
 
 export type BridgeOutcome =
   | {
@@ -933,6 +963,8 @@ export interface BridgeExit {
   /** The whole transfer. */
   transfer_amount: Units;
   outcome: BridgeOutcome;
+  /** What the chain the recorded deposit went to shows for it (ADR-0026), when it was looked up. */
+  arrival?: ArrivalOutcome | null;
 }
 
 export type AccountFlowRole = { role: "payment" } | { role: "swap" } | { role: "source" };

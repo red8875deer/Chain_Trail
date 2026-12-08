@@ -59,6 +59,9 @@ pub struct AppService {
     alchemy_key: Arc<RwLock<Option<String>>>,
     /// Method names for Ethereum transactions (Sourcify, ADR-0024); `None` in tests.
     method_names: Option<Arc<ct_providers::Sourcify>>,
+    /// Reads bridge deposits' arrivals on the rollups after an Ethereum trace (ADR-0026);
+    /// `None` in tests unless set.
+    arrivals: Option<Arc<dyn ct_trace::account::ArrivalReader>>,
     /// Keys the HTTP clients send in a header (TronGrid's and Tronscan's, ADR-0020); every
     /// client the service makes shares them, so a key saved in Settings applies at once.
     host_keys: ct_providers::HostKeys,
@@ -124,6 +127,12 @@ impl AppService {
             service = service.with_account_provider(cached(Box::new(p)));
         }
         service.method_names = Some(Arc::new(ct_providers::Sourcify::new(http.clone())));
+        // Arrivals are read live, not from the cache: a deposit not there yet may be later.
+        let rollups = Chain::ROLLUPS
+            .iter()
+            .filter_map(|c| ct_providers::evm_provider(*c, http.clone(), key.clone()))
+            .collect();
+        service.arrivals = Some(Arc::new(ct_trace::account::RollupArrivals::new(rollups)));
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
         service = service.with_account_provider(tron);
         service
@@ -159,6 +168,7 @@ impl AppService {
         Ok(AppService {
             alchemy_key,
             method_names: None,
+            arrivals: None,
             host_keys,
             provider,
             accounts: Vec::new(),
@@ -183,6 +193,12 @@ impl AppService {
         let chain = provider.chain();
         self.accounts.retain(|p| p.chain() != chain);
         self.accounts.push(provider);
+        self
+    }
+
+    /// Read bridge deposits' arrivals with `reader` after Ethereum traces (ADR-0026).
+    pub fn with_arrivals(mut self, reader: Arc<dyn ct_trace::account::ArrivalReader>) -> Self {
+        self.arrivals = Some(reader);
         self
     }
 
@@ -733,7 +749,14 @@ impl AppService {
         // against other sources only.
         let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);
-        let report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
+        let mut report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
+        // Each deposit a bridge recorded, looked up on the chain it went to (ADR-0026).
+        let arrivals = match (&self.arrivals, chain) {
+            (Some(reader), Chain::Ethereum) => {
+                ct_trace::account::read_arrivals(&mut report, reader.as_ref()).await
+            }
+            _ => Vec::new(),
+        };
         let graph = ct_trace::account::graph::build(&report);
         let generated_at = now_secs();
         let tip_height = provider.tip_height().await.ok();
@@ -742,6 +765,7 @@ impl AppService {
         recording.tip_height = req.as_of_height.or(tip_height);
         recording.history_source = Some(history_source);
         recording.tx_source = Some(provider.name().to_string());
+        recording.arrivals = arrivals;
         let evidence = self.evidence.put(evidence::Evidence::Account { recording });
         let data = TraceData {
             app_version: app_version(),

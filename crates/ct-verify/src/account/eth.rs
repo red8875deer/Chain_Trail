@@ -25,8 +25,8 @@ use ct_providers::{HttpClient, ProviderError, Result, Transport};
 use serde_json::{Value, json};
 
 use super::facts::{
-    Activity, FactSource, HistoryFacts, Move, Sees, Span, TxFacts, VerifiedName, hex_u128,
-    word_address,
+    Activity, Delivery, FactSource, HistoryFacts, Move, Sees, Span, TxFacts, VerifiedName,
+    hex_u128, word_address,
 };
 
 const ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
@@ -291,6 +291,46 @@ impl EthRpc {
     }
 }
 
+/// The OP Stack L2 standard bridge and its delivery events (ADR-0026):
+/// `ETHBridgeFinalized(address indexed from, address indexed to, uint256 amount, bytes)` and
+/// `ERC20BridgeFinalized(address indexed localToken, address indexed remoteToken, address
+/// indexed from, address to, uint256 amount, bytes)`.
+const OP_L2_STANDARD_BRIDGE: &str = "0x4200000000000000000000000000000000000010";
+const ETH_BRIDGE_FINALIZED: &str =
+    "0x31b2166ff604fc5672ea5df08a78081d2bc6d746cadce880747f3643d819e83d";
+const ERC20_BRIDGE_FINALIZED: &str =
+    "0xd59c65b35445225835c83f50b6ede06a7be047d22e357073e250d9af537518cd";
+
+/// What a log records as delivered when it is the L2 standard bridge's delivery event.
+pub(crate) fn op_bridge_delivery(l: &Value) -> Option<Delivery> {
+    if l["removed"].as_bool() == Some(true)
+        || l["address"].as_str()?.to_ascii_lowercase() != OP_L2_STANDARD_BRIDGE
+    {
+        return None;
+    }
+    let topics: Vec<String> = l["topics"]
+        .as_array()?
+        .iter()
+        .filter_map(|t| t.as_str().map(str::to_ascii_lowercase))
+        .collect();
+    let data = l["data"].as_str()?.strip_prefix("0x")?;
+    let word = |i: usize| data.get(i * 64..i * 64 + 64).map(|w| format!("0x{w}"));
+    let address = |w: &str| word_address(w).map(|a| format!("0x{}", hex::encode(a)));
+    match topics.first().map(String::as_str) {
+        Some(ETH_BRIDGE_FINALIZED) if topics.len() == 3 => Some(Delivery {
+            to: address(&topics[2])?,
+            amount: hex_u128(&word(0)?)?,
+            token: None,
+        }),
+        Some(ERC20_BRIDGE_FINALIZED) if topics.len() == 4 => Some(Delivery {
+            to: address(&word(0)?)?,
+            amount: hex_u128(&word(1)?)?,
+            token: Some(address(&topics[1])?),
+        }),
+        _ => None,
+    }
+}
+
 /// Infura's host for an EVM chain (the verifier's own list, ADR-0026).
 pub fn infura_host(chain: Chain) -> Option<&'static str> {
     match chain {
@@ -550,6 +590,31 @@ impl FactSource for EthRpc {
         // An account delegating to code (EIP-7702) is still a key holder's account.
         let delegated = code.starts_with("0xef0100") && code.len() == 2 + 46;
         Ok(code != "0x" && !delegated)
+    }
+
+    async fn bridge_delivery(&self, hash: &str, index: u32) -> Result<Option<Delivery>> {
+        if !self.chain.is_op_stack() {
+            return Ok(None);
+        }
+        let hash = check_hash(hash)?;
+        let r = self
+            .call("eth_getTransactionReceipt", json!([hash]))
+            .await?;
+        if r.is_null() {
+            return Err(ProviderError::Unavailable {
+                source_name: self.name.clone(),
+                detail: format!("{hash}: no receipt here"),
+            });
+        }
+        let Some(l) = r["logs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|l| l["logIndex"].as_str().and_then(hex_u128) == Some(u128::from(index)))
+        else {
+            return Ok(None);
+        };
+        Ok(op_bridge_delivery(l))
     }
 
     async fn code_hash(&self, address: &str) -> Result<Option<String>> {

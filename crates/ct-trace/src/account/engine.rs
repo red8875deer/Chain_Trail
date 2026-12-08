@@ -2048,6 +2048,7 @@ impl<'a> AccountTracer<'a> {
                     amount,
                     transfer_amount,
                     outcome,
+                    arrival: None,
                 });
             }
             self.leads[i].bridge_exits = exits;

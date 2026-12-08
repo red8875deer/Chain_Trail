@@ -188,6 +188,28 @@ impl Alchemy {
             let logs = r["logs"]
                 .as_array()
                 .ok_or_else(|| self.bad(format!("{hash}: receipt without logs")))?;
+            // Where internal transfers are not listed, an OP Stack deposit's ether paid out by
+            // the L2 standard bridge is known from the bridge's own `ETHBridgeFinalized`,
+            // emitted in the call that pays (ADR-0026): numbered after the transaction's own.
+            if internal_unlisted && shift == 1 {
+                for (k, (recipient, raw)) in super::arrivals::eth_bridge_payouts(logs)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let recipient = Address::parse(chain, &recipient)
+                        .map_err(|e| self.bad(format!("{hash}: recipient {recipient}: {e}")))?;
+                    let bridge = Address::parse(chain, super::arrivals::OP_L2_STANDARD_BRIDGE)
+                        .expect("valid address");
+                    transfers.push(at(
+                        2 + k as u32,
+                        bridge,
+                        recipient,
+                        native.clone(),
+                        raw,
+                        TransferKind::Internal,
+                    ));
+                }
+            }
             if decode_deposits {
                 bridge_deposits = crate::bridges::bridge_deposits(logs);
             }

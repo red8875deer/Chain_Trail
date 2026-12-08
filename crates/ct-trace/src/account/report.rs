@@ -174,6 +174,10 @@ pub struct BridgeExit {
     #[serde(with = "units")]
     pub transfer_amount: u128,
     pub outcome: BridgeOutcome,
+    /// What the chain the recorded deposit went to shows for it (ADR-0026), when it was
+    /// looked up there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<ct_core::ArrivalOutcome>,
 }
 
 /// What the deposit transaction's receipt says about a transfer into a bridge.
@@ -183,7 +187,7 @@ pub enum BridgeOutcome {
     /// Exactly one recipient: the deposit record of this transfer (a fact about what the
     /// contract recorded). `destination` and `destination_claim` are the label of the
     /// contract that recorded it: which chain the bridge leads to is an attribution. The
-    /// arrival on that chain is not checked here.
+    /// arrival on that chain is read there (`BridgeExit::arrival`, ADR-0026).
     Recorded {
         destination: String,
         destination_claim: Claim,

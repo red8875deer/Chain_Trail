@@ -140,6 +140,7 @@ mod tests {
             token: Some(eth(PENDLE)),
             remote_token: None,
             amount,
+            arrival: None,
         }
     }
 

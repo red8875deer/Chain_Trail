@@ -39,8 +39,10 @@ function accountCase(name, file, extra = "") {
   const [hash, rest] = r.seed.split(" → ");
   const q = new URLSearchParams({ chain: r.chain, hash, to: rest.split(" ")[0], dir: r.direction });
   if (r.seed_asset.contract) q.set("token", r.seed_asset.contract.value);
-  const bridges = r.leads.flatMap((l) => l.bridge_exits ?? []).map((x) => x.outcome);
-  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps, bridges };
+  const exits = r.leads.flatMap((l) => l.bridge_exits ?? []);
+  const bridges = exits.map((x) => x.outcome);
+  const arrivals = exits.map((x) => x.arrival).filter((a) => a?.status === "arrived");
+  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps, bridges, arrivals };
 }
 const ACCOUNT = [
   accountCase("Ethereum USDT, Exchange 10 hack (real)", "eth_trace_exchange10.json"),
@@ -156,6 +158,16 @@ try {
       for (const o of account.bridges)
         if (o.status === "recorded" && !bridges.some((t) => t.includes(o.deposit.recipient)))
           fail(`the deposit for ${o.deposit.recipient} is not shown`);
+      // Each arrival read on the other chain (ADR-0026) is shown with a link that continues
+      // the trace there, at the recipient, from the transaction the deposit created.
+      for (const a of account.arrivals) {
+        const titles = await page.$$eval(".lead-bridge [title]", (els) => els.map((e) => e.getAttribute("title") ?? ""));
+        if (!bridges.some((t) => t.includes(`Arrived on`)) || !titles.some((t) => t.includes(a.tx_hash)))
+          fail(`the arrival ${a.tx_hash} is not shown`);
+        const link = await page.$$eval(".lead-bridge a", (els) => els.map((e) => e.getAttribute("href") ?? ""));
+        if (!link.some((h) => h.includes(`chain=${a.chain}`) && h.includes(`hash=${a.tx_hash}`) && h.includes(`to=${a.recipient.value}`)))
+          fail(`no link continues the trace on ${a.chain} at ${a.recipient.value}`);
+      }
     }
 
     // Selecting leads must not rearrange what is drawn: a revealed route may push the part

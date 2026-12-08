@@ -1065,6 +1065,8 @@ async fn bridge_deposits_from_receipts() {
         BRIDGE_DEPOSITS
     {
         let tx = al.tx(hash).await.unwrap();
+        let arrival = tx.bridge_deposits.as_ref().unwrap()[0].arrival.clone();
+        eprintln!("ARRIVAL {hash} {arrival:?}");
         assert_eq!(
             tx.bridge_deposits.unwrap(),
             vec![BridgeDeposit {
@@ -1077,6 +1079,7 @@ async fn bridge_deposits_from_receipts() {
                 token: token.map(eth),
                 remote_token: remote.map(str::to_string),
                 amount,
+                arrival: arrival.clone(),
             }],
             "{hash}"
         );
@@ -1115,6 +1118,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             token: Some(eth("0x2260fac5e5542a773aa44fbcfedf7c193bc2c599")),
             remote_token: None,
             amount: 4_385_310,
+            arrival: None,
         }]
     );
 }
@@ -1268,4 +1272,131 @@ async fn an_arbitrum_ether_deposit_is_a_transfer_without_fee() {
             .iter()
             .any(|x| x.tx_hash == ARB_DEPOSIT && x.amount.raw == t[0].amount.raw)
     );
+}
+
+// ---- bridge arrivals (ADR-0026) -----------------------------------------------------------
+
+/// The deposit `BRIDGE_DEPOSITS` records for `hash`, as the Ethereum reader decodes it.
+async fn deposit_of(hash: &str) -> BridgeDeposit {
+    let tx = api("bridges").tx(hash).await.unwrap();
+    tx.bridge_deposits.unwrap().remove(0)
+}
+
+#[tokio::test]
+async fn deposits_derive_the_transaction_they_create_on_the_rollup() {
+    // Derived from the receipts alone; each found on its chain with the deposit's sender,
+    // recipient and amount (checked live on 2026-12-08, and by the arrival tests below).
+    let expected = [
+        (
+            "0x1663b720bfc6f4ea87c68b69c4b6e899ebfb586a9ff91126fe69283b6359cddd",
+            Some((
+                Chain::Optimism,
+                "0x885d322e7504a1fc4e6d0d7ca3817292b426f27f356bc270a857a451ffdb2afe",
+            )),
+        ),
+        (
+            "0x274dd9d7e37dd2954df57f2a3ddf7a5f124f28ab5369cdc53367afb30c252095",
+            Some((
+                Chain::Optimism,
+                "0xae6a1bb21bc504e2ebe1a1e33190f2f5af2aa6a1edb75a37cabfd8849abc8d98",
+            )),
+        ),
+        (
+            "0x97650793dc509a9049061aaaf2fcb7133a8f12007cad2011f6f1d00bb9462fd2",
+            Some((
+                Chain::Base,
+                "0xba1678aa23ad3456164ef284cfcd8558b76544949e94895e2533649f50f2da41",
+            )),
+        ),
+        // The Arbitrum ether deposit's transaction there is `ARB_DEPOSIT`.
+        (
+            "0x6ee7309de9a4a500abaf63fde963c23362ab6bc8f419776e4c0f4d3d48e78ec1",
+            Some((Chain::Arbitrum, ARB_DEPOSIT)),
+        ),
+        // Arbitrum token deposits (retryable tickets) and Polygon PoS: not derived.
+        (
+            "0x251b89116ae0b27d984118dd9d5b5510db8cb7ade80c9bf8576e95d57b008cb4",
+            None,
+        ),
+        (
+            "0x6774b5269eea0e011770f766d5289e5c4945ab971db3f5c85611f6fced57eb91",
+            None,
+        ),
+    ];
+    for (hash, want) in expected {
+        let d = deposit_of(hash).await;
+        assert_eq!(
+            d.arrival.map(|r| (r.chain, r.tx_hash)),
+            want.map(|(c, h)| (c, h.to_string())),
+            "{hash}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn arrivals_are_read_on_the_rollup() {
+    use ct_core::ArrivalOutcome;
+    // Ether through OP Mainnet's standard bridge: the L2 bridge's event records the payment.
+    let d = deposit_of("0x1663b720bfc6f4ea87c68b69c4b6e899ebfb586a9ff91126fe69283b6359cddd").await;
+    let op = rollup_api(network::OPTIMISM, "op-arrival");
+    let ArrivalOutcome::Arrived(a) = op.arrival(&d).await.unwrap() else {
+        panic!("not arrived")
+    };
+    assert_eq!(
+        (a.chain, a.recipient.as_str(), a.amount, a.event_index),
+        (Chain::Optimism, OP_ACCOUNT, 6_700_000_000_000_000, Some(1))
+    );
+    assert_eq!(a.asset, Asset::native(Chain::Optimism));
+    // The transaction there shows the bridge's payment, though internal transfers are not
+    // listed on OP Mainnet.
+    let tx = op.tx(&a.tx_hash).await.unwrap();
+    let paid: Vec<(&str, &str, u128)> = tx
+        .transfers
+        .iter()
+        .filter(|t| t.kind == TransferKind::Internal)
+        .map(|t| (t.from.as_str(), t.to.as_str(), t.amount.raw))
+        .collect();
+    assert!(paid.contains(&(
+        "0x4200000000000000000000000000000000000010",
+        OP_ACCOUNT,
+        6_700_000_000_000_000
+    )));
+
+    // USDT through the same bridge, to another recipient: the token there.
+    let d = deposit_of("0x274dd9d7e37dd2954df57f2a3ddf7a5f124f28ab5369cdc53367afb30c252095").await;
+    let o = op.arrival(&d).await.unwrap();
+    let ArrivalOutcome::Arrived(a) = o else {
+        panic!("{o:?}")
+    };
+    assert_eq!(
+        a.asset.contract.as_ref().map(|c| c.as_str()),
+        Some("0x94b008aa00579c1307b0ef2c499ad98a8ce58e58")
+    );
+    assert_eq!(
+        (a.recipient.as_str(), a.amount),
+        ("0x3a6a724595184dda4be69db1ce726f2ac3d66b87", 6_000_000_000)
+    );
+
+    // Ether at Base's portal: the transaction itself pays the recipient.
+    let d = deposit_of("0x97650793dc509a9049061aaaf2fcb7133a8f12007cad2011f6f1d00bb9462fd2").await;
+    let base = rollup_api(network::BASE, "base-arrival");
+    let ArrivalOutcome::Arrived(a) = base.arrival(&d).await.unwrap() else {
+        panic!("not arrived")
+    };
+    assert_eq!((a.event_index, a.amount), (None, 500_000_000_000_000));
+
+    // Arbitrum ether at the inbox.
+    let d = deposit_of("0x6ee7309de9a4a500abaf63fde963c23362ab6bc8f419776e4c0f4d3d48e78ec1").await;
+    let arb = rollup_api(network::ARBITRUM, "arb-arrival");
+    let ArrivalOutcome::Arrived(a) = arb.arrival(&d).await.unwrap() else {
+        panic!("not arrived")
+    };
+    assert_eq!(a.tx_hash, ARB_DEPOSIT);
+
+    // A token deposit through Arbitrum's gateway: not derived, said so.
+    let d = deposit_of("0x251b89116ae0b27d984118dd9d5b5510db8cb7ade80c9bf8576e95d57b008cb4").await;
+    let ArrivalOutcome::Unknown { reason } = arb.arrival(&d).await.unwrap() else {
+        panic!("derived")
+    };
+    assert!(reason.contains("retryable ticket"), "{reason}");
 }

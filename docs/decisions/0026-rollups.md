@@ -62,11 +62,49 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
    address sent raise its nonce without a fee; they are counted as sent. Checked live on
    2026-12-08: an OP Mainnet trace of 146 transactions, an Arbitrum deposit trace and a Base
    backward trace through deposits all passed (`tests/rollup_verify.rs` on saved answers).
+8. **Bridge arrivals.** A deposit recorded on Ethereum (ADR-0025) is followed to the rollup
+   by the transaction its own records derive, computed from the receipt, never searched for
+   by amount or time (`BridgeDeposit::arrival`, `bridges.rs`):
+   - OP Stack: the deposit transaction of the portal's `TransactionDeposited` (OP Mainnet's
+     portal `0xbeb5…06ed`, Base's `0x4904…e97e`): type `0x7e`, RLP of (source hash, from,
+     to, mint, value, gas, false, data), the source hash keccak256(0 ‖ keccak256(Ethereum
+     block hash ‖ log index)). A standard-bridge deposit's is the portal event that follows
+     the bridge's event (to the L2 messenger, before the next bridge event).
+   - Arbitrum One ether at the inbox: type `0x64`, RLP of (42161, the message number, the
+     sender the bridge names, the recipient, the amount).
+   - Not derived: Arbitrum token deposits (retryable tickets, ROADMAP), Polygon PoS (not
+     read), deposits into other chains' portals. Said so, with the reason.
+
+   The rollup's reader then reads that transaction (`alchemy/arrivals.rs`): the deposit
+   arrived when the transaction itself pays the recipient the amount (portal deposits, Arbitrum
+   ether; a failed call leaves the ether with its sender, "not delivered") or, through OP
+   Stack's standard bridge, when the L2 bridge (`0x4200…0010`) records the delivery with
+   `ETHBridgeFinalized` / `ERC20BridgeFinalized` naming the depositor, recipient, amount (and
+   tokens); its messenger's `FailedRelayedMessage` instead means the funds wait in the
+   messenger. A transaction found under the derived hash is that deposit's, so the arrival is
+   an on-chain fact of the rollup; a pairing mistake could only fail to find a matching
+   delivery, never invent one. Checked live on 2026-12-08: an OP Mainnet standard-bridge ether
+   deposit and a USDT deposit, three Base portal deposits and an Arbitrum ether deposit.
+
+   On OP Mainnet, where internal transfers are not listed, a deposit transaction's ether paid
+   out by the L2 bridge is taken from its `ETHBridgeFinalized` (emitted in the call that pays;
+   a failed payment reverts it) as an internal transfer from the bridge, so a trace can start
+   at the recipient. After an Ethereum trace (app and CLI) each recorded deposit is looked up
+   (`ct_trace::account::read_arrivals`, live, not cached: a deposit not there yet may be
+   later); the lead shows the arrival and offers to continue there: a new forward trace on the
+   rollup from that transaction to the recipient, following the traced part. The recording
+   keeps the arrivals; "Verify facts" checks each on Infura's node for its chain (block, time,
+   success, and the transaction's own transfer or the delivery event, by the verifier's own
+   parsing).
 
 ## Consequences
 - Ether traces on Arbitrum One and OP Mainnet run through ordinary wallets (sent and received
   as transactions' own transfers) and stop, with the reason, at addresses that contracts paid.
   Token traces are unaffected. Base is read as fully as Ethereum.
-- Two `eth_getBalance` calls per history page on a rollup (40 compute units).
+- Two `eth_getBalance` calls per history page on a rollup (40 compute units); three calls per
+  recorded bridge deposit after an Ethereum trace.
+- A trace continued on OP Mainnet from a standard-bridge arrival stops at the recipient when
+  its history holds other ether paid by contracts in the same window (the balance check cannot
+  tell the arrival from it). Base and Arbitrum ether arrivals are listed.
 - A user who has not enabled a rollup network in their Alchemy app gets Alchemy's own error
   for it.

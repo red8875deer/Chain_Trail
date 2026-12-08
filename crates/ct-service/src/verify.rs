@@ -131,6 +131,23 @@ impl AppService {
                 if chain == Chain::Ethereum && settings.infura_key.is_none() {
                     v.gaps.push(NO_INFURA_KEY.into());
                 }
+                // Bridge arrivals, on Infura's node for each chain they reached (ADR-0026).
+                if !recording.arrivals.is_empty() {
+                    let mut l2: Vec<Box<dyn FactSource>> = Vec::new();
+                    if let Some(k) = &settings.infura_key {
+                        let mut chains: Vec<Chain> =
+                            recording.arrivals.iter().map(|a| a.chain).collect();
+                        chains.sort();
+                        chains.dedup();
+                        for c in chains {
+                            if let Some(s) = EthRpc::infura_on(c, k.clone(), self.http()?) {
+                                l2.push(Box::new(s));
+                            }
+                        }
+                    }
+                    let refs: Vec<&dyn FactSource> = l2.iter().map(|s| s.as_ref()).collect();
+                    ct_verify::account::verify_arrivals(recording, &refs, &mut v).await;
+                }
                 v
             }
         })

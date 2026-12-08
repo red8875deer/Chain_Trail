@@ -42,7 +42,7 @@ fn infura(chain: Chain, set: &str) -> EthRpc {
     EthRpc::infura_with(base, key, std::sync::Arc::new(t)).on_chain(chain)
 }
 
-async fn verify(rec: &AccountRecording, s: &EthRpc) -> Verification {
+async fn verify(rec: &AccountRecording, s: &dyn FactSource) -> Verification {
     let sources: [&dyn FactSource; 1] = [s];
     verify_account_recording(rec, &sources, 0, &mut |_| {}).await
 }
@@ -141,4 +141,72 @@ async fn an_arbitrum_deposit_and_its_recipient_agree_with_infura() {
     assert_eq!(f.deposits, None);
     let v = verify(&rec, &inf).await;
     assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+}
+
+/// Bridge arrivals read by the app's readers: the deposits from Ethereum's receipts, the
+/// arrivals from the rollups they went to.
+async fn arrivals(hashes: &[&str]) -> Vec<ct_core::BridgeArrival> {
+    use ct_providers::AccountProvider;
+    let eth = common::alchemy_reader("al_read_arrival_deposits");
+    let mut out = Vec::new();
+    for h in hashes {
+        let tx = eth.tx(h).await.unwrap();
+        let d = tx.bridge_deposits.unwrap().remove(0);
+        let chain = d.arrival.as_ref().unwrap().chain;
+        let set = format!("al_read_arrival_{}", chain.as_str());
+        let reader = common::alchemy_reader_on(Network::of(chain).unwrap(), &set);
+        match reader.arrival(&d).await.unwrap() {
+            ct_core::ArrivalOutcome::Arrived(a) => out.push(a),
+            o => panic!("{h}: {o:?}"),
+        }
+    }
+    out
+}
+
+/// The arrivals of `rec` checked against `sources`, alone.
+async fn check(rec: &AccountRecording, sources: &[&dyn FactSource]) -> Verification {
+    let empty = AccountRecording {
+        tip_height: Some(1),
+        ..Default::default()
+    };
+    let mut v = verify(&empty, sources[0]).await;
+    ct_verify::account::verify_arrivals(rec, sources, &mut v).await;
+    v
+}
+
+#[tokio::test]
+async fn bridge_arrivals_are_checked_on_each_rollup() {
+    let rec = AccountRecording {
+        chain: Some(Chain::Ethereum),
+        arrivals: arrivals(&[
+            // OP Mainnet's standard bridge (a delivery event), Base's portal (the transaction
+            // itself), Arbitrum's inbox.
+            "0x1663b720bfc6f4ea87c68b69c4b6e899ebfb586a9ff91126fe69283b6359cddd",
+            "0x97650793dc509a9049061aaaf2fcb7133a8f12007cad2011f6f1d00bb9462fd2",
+            "0x6ee7309de9a4a500abaf63fde963c23362ab6bc8f419776e4c0f4d3d48e78ec1",
+        ])
+        .await,
+        ..Default::default()
+    };
+    assert_eq!(rec.arrivals.len(), 3);
+    let op = infura(Chain::Optimism, "inf_arrival_op");
+    let base = infura(Chain::Base, "inf_arrival_base");
+    let arb = infura(Chain::Arbitrum, "inf_arrival_arb");
+    let sources: [&dyn FactSource; 3] = [&op, &base, &arb];
+    let v = check(&rec, &sources).await;
+    assert_eq!(v.transactions.agreed, 3, "{:#?} {:?}", v.findings, v.gaps);
+    assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+
+    // Another recipient or amount than the chain shows: wrong.
+    let mut changed = rec.clone();
+    changed.arrivals[0].amount += 1;
+    changed.arrivals[1].recipient =
+        ct_core::Address::parse(Chain::Base, "0x3a6a724595184dda4be69db1ce726f2ac3d66b87").unwrap();
+    let v = check(&changed, &sources).await;
+    assert_eq!(v.count(Severity::Mismatch), 2, "{:#?}", v.findings);
+
+    // Without a source for the chain: a gap, never passed.
+    let v = check(&rec, &[&op]).await;
+    assert!(!v.passed());
+    assert!(v.gaps.iter().any(|g| g.contains("Base")), "{:?}", v.gaps);
 }

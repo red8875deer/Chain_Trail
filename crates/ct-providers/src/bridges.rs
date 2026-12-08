@@ -6,7 +6,7 @@
 //! bridge is decided by the caller from the contract's label, never here. An event that does
 //! not have exactly the layout of the bridge's own is not a deposit.
 
-use ct_core::{Address, BridgeDeposit, BridgeProtocol, Chain};
+use ct_core::{Address, ArrivalRef, BridgeDeposit, BridgeProtocol, Chain};
 use serde_json::Value;
 use sha3::{Digest, Keccak256};
 
@@ -27,6 +27,21 @@ pub(crate) const OP_TX_DEPOSITED: &str =
 /// The L2 cross-domain messenger every OP Stack chain has at this address: a portal deposit
 /// to it relays a standard-bridge message (the bridge's own event records the deposit).
 pub(crate) const OP_L2_MESSENGER: &str = "0x4200000000000000000000000000000000000007";
+/// The portals of the OP Stack chains this app reads (ADR-0026), from the chains' own
+/// deployment records: a deposit transaction they record is created on that chain.
+pub(crate) const OP_PORTALS: [(&str, Chain); 2] = [
+    (
+        "0xbeb5fc579115071764c7423a4f12edde41f106ed",
+        Chain::Optimism,
+    ),
+    ("0x49048044d57e1c92a77f79988d21fa8faf74e97e", Chain::Base),
+];
+/// Arbitrum One's bridge (the delayed inbox's `MessageDelivered`) and the chain's id.
+pub(crate) const ARB_ONE_BRIDGE: &str = "0x8315177ab297ba92a06054ce80a67ed4dbd7ed3a";
+pub(crate) const ARB_ONE_CHAIN_ID: u64 = 42_161;
+/// OP Stack deposit transactions' type, and Arbitrum ether deposits'.
+const OP_DEPOSIT_TX_TYPE: u8 = 0x7e;
+const ARB_DEPOSIT_TX_TYPE: u8 = 0x64;
 /// Arbitrum token gateways: `DepositInitiated(address l1Token, address indexed _from,
 /// address indexed _to, uint256 indexed _sequenceNumber, uint256 _amount)`.
 pub(crate) const ARB_DEPOSIT: &str =
@@ -114,11 +129,190 @@ pub fn bridge_deposits(logs: &[Value]) -> Vec<BridgeDeposit> {
         .collect();
     let mut out = Vec::new();
     for l in &live {
-        if let Some(d) = deposit(l, &live) {
+        if let Some(mut d) = deposit(l, &live) {
+            d.arrival = arrival(l, &d, &live);
             out.push(d);
         }
     }
     out
+}
+
+// ---- the transaction a deposit creates on the other chain (ADR-0026) ----------------------
+
+fn keccak(b: &[u8]) -> [u8; 32] {
+    Keccak256::digest(b).into()
+}
+
+fn hex32(b: &[u8; 32]) -> String {
+    format!("0x{}", hex::encode(b))
+}
+
+/// RLP: a byte string.
+fn rlp_bytes(b: &[u8]) -> Vec<u8> {
+    if b.len() == 1 && b[0] < 0x80 {
+        return b.to_vec();
+    }
+    let mut out = rlp_len(b.len(), 0x80);
+    out.extend_from_slice(b);
+    out
+}
+
+/// RLP: an unsigned integer (big-endian, no leading zeros; zero is the empty string).
+fn rlp_uint(b: &[u8]) -> Vec<u8> {
+    let start = b.iter().position(|x| *x != 0).unwrap_or(b.len());
+    rlp_bytes(&b[start..])
+}
+
+/// RLP: a list of encoded items.
+fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
+    let payload: Vec<u8> = items.concat();
+    let mut out = rlp_len(payload.len(), 0xc0);
+    out.extend(payload);
+    out
+}
+
+fn rlp_len(len: usize, offset: u8) -> Vec<u8> {
+    if len <= 55 {
+        return vec![offset + len as u8];
+    }
+    let be = (len as u64).to_be_bytes();
+    let start = be.iter().position(|x| *x != 0).unwrap_or(7);
+    let mut out = vec![offset + 55 + (8 - start) as u8];
+    out.extend_from_slice(&be[start..]);
+    out
+}
+
+fn bytes20(word: &str) -> Option<Vec<u8>> {
+    let b = hex::decode(word.strip_prefix("0x")?).ok()?;
+    match b.len() {
+        20 => Some(b),
+        32 if b[..12].iter().all(|x| *x == 0) => Some(b[12..].to_vec()),
+        _ => None,
+    }
+}
+
+fn bytes32(v: &Value) -> Option<[u8; 32]> {
+    hex::decode(v.as_str()?.strip_prefix("0x")?)
+        .ok()?
+        .try_into()
+        .ok()
+}
+
+/// The OP Stack deposit transaction a portal's `TransactionDeposited` creates, and the chain
+/// of that portal: type `0x7e`, RLP of (source hash, from, to, mint, value, gas, is system
+/// transaction (false), data). The source hash of a user deposit is
+/// keccak256(0 ‖ keccak256(Ethereum block hash ‖ log index)).
+pub(crate) fn op_deposit_tx(l: &Value) -> Option<ArrivalRef> {
+    let portal = l["address"].as_str()?.to_ascii_lowercase();
+    let chain = OP_PORTALS.iter().find(|(a, _)| *a == portal)?.1;
+    let t = topics(l);
+    if t.len() != 4 || !t[0].eq_ignore_ascii_case(OP_TX_DEPOSITED) || word_u128(t[3]) != Some(0) {
+        return None;
+    }
+    let block_hash = bytes32(&l["blockHash"])?;
+    let log_index = hex_u64(&l["logIndex"])?;
+    let mut inner = block_hash.to_vec();
+    inner.extend_from_slice(&[0u8; 24]);
+    inner.extend_from_slice(&log_index.to_be_bytes());
+    let mut outer = vec![0u8; 32];
+    outer.extend_from_slice(&keccak(&inner));
+    let source_hash = keccak(&outer);
+    let data = data_bytes(l)?;
+    let opaque = dynamic_bytes(&data, 0)?;
+    if opaque.len() < 73 {
+        return None;
+    }
+    let to = if opaque[72] != 0 {
+        Vec::new()
+    } else {
+        bytes20(t[2])?
+    };
+    let fields = vec![
+        rlp_bytes(&source_hash),
+        rlp_bytes(&bytes20(t[1])?),
+        rlp_bytes(&to),
+        rlp_uint(&opaque[0..32]),
+        rlp_uint(&opaque[32..64]),
+        rlp_uint(&opaque[64..72]),
+        rlp_uint(&[]),
+        rlp_bytes(&opaque[73..]),
+    ];
+    let mut tx = vec![OP_DEPOSIT_TX_TYPE];
+    tx.extend(rlp_list(&fields));
+    Some(ArrivalRef {
+        chain,
+        tx_hash: hex32(&keccak(&tx)),
+    })
+}
+
+/// The Arbitrum One ether deposit transaction an inbox message creates: type `0x64`, RLP of
+/// (chain id, request id (the message number), from (the sender the bridge names), to, value).
+fn arb_deposit_tx(message_num: &str, d: &BridgeDeposit) -> Option<ArrivalRef> {
+    let request: [u8; 32] = hex::decode(message_num.strip_prefix("0x")?)
+        .ok()?
+        .try_into()
+        .ok()?;
+    let fields = vec![
+        rlp_uint(&ARB_ONE_CHAIN_ID.to_be_bytes()),
+        rlp_bytes(&request),
+        rlp_bytes(&bytes20(d.depositor.as_str())?),
+        rlp_bytes(&bytes20(&d.recipient)?),
+        rlp_uint(&d.amount.to_be_bytes()),
+    ];
+    let mut tx = vec![ARB_DEPOSIT_TX_TYPE];
+    tx.extend(rlp_list(&fields));
+    Some(ArrivalRef {
+        chain: Chain::Arbitrum,
+        tx_hash: hex32(&keccak(&tx)),
+    })
+}
+
+/// The transaction the deposit recorded by `l` creates on the other chain, where this app
+/// derives it: OP Stack, the portal's own event (a direct deposit), or for a standard-bridge
+/// deposit the portal's next `TransactionDeposited` to the L2 messenger (the bridge's message;
+/// what that transaction delivers is checked there, so a wrong pairing is never an arrival);
+/// Arbitrum, ether deposits at Arbitrum One's inbox. `None` for anything else (Arbitrum token
+/// deposits arrive by retryable tickets, not derived here; Polygon PoS is not read).
+fn arrival(l: &Value, d: &BridgeDeposit, all: &[&Value]) -> Option<ArrivalRef> {
+    let index = d.index as u64;
+    let sig = topics(l).first()?.to_ascii_lowercase();
+    match (d.protocol, sig.as_str()) {
+        (BridgeProtocol::OpStack, OP_TX_DEPOSITED) => op_deposit_tx(l),
+        (BridgeProtocol::OpStack, OP_ETH_DEPOSIT | OP_ERC20_DEPOSIT) => {
+            let is_bridge_event = |m: &Value| {
+                topics(m).first().is_some_and(|s| {
+                    s.eq_ignore_ascii_case(OP_ETH_DEPOSIT)
+                        || s.eq_ignore_ascii_case(OP_ERC20_DEPOSIT)
+                })
+            };
+            let mut later: Vec<(u64, &Value)> = all
+                .iter()
+                .filter_map(|m| Some((hex_u64(&m["logIndex"])?, *m)))
+                .filter(|(i, _)| *i > index)
+                .collect();
+            later.sort_by_key(|(i, _)| *i);
+            for (_, m) in later {
+                if is_bridge_event(m) {
+                    return None;
+                }
+                let t = topics(m);
+                if t.len() == 4
+                    && t[0].eq_ignore_ascii_case(OP_TX_DEPOSITED)
+                    && bytes20(t[2]).map(hex::encode).as_deref()
+                        == OP_L2_MESSENGER.strip_prefix("0x")
+                {
+                    return op_deposit_tx(m);
+                }
+            }
+            None
+        }
+        (BridgeProtocol::Arbitrum, ARB_INBOX_MESSAGE)
+            if d.relay.as_ref().map(hex_address).as_deref() == Some(ARB_ONE_BRIDGE) =>
+        {
+            arb_deposit_tx(topics(l)[1], d)
+        }
+        _ => None,
+    }
 }
 
 fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
@@ -137,6 +331,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             token,
             remote_token,
             amount,
+            arrival: None,
         })
     };
     match sig.as_str() {
@@ -289,6 +484,7 @@ fn arbitrum_eth(
         token: None,
         remote_token: None,
         amount,
+        arrival: None,
     })
 }
 

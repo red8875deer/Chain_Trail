@@ -53,8 +53,10 @@ use crate::http::{HttpClient, Transport};
 use crate::network::{self, Network};
 use crate::window::{self, Dir, Reach};
 
+mod arrivals;
 mod reads;
 mod weth;
+pub use arrivals::underived_reason;
 pub use reads::MAX_BALANCE_TOKENS;
 
 /// Alchemy's Ethereum mainnet host: the key goes only here (and to the rollups' hosts,

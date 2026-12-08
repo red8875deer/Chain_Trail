@@ -110,6 +110,23 @@ pub async fn verify_account(
         &mut progress,
     )
     .await;
+    // Bridge arrivals, on Infura's node for each chain they reached (ADR-0026).
+    let mut v = v;
+    if !rec.arrivals.is_empty() {
+        let mut l2: Vec<Box<dyn FactSource>> = Vec::new();
+        if let Some(key) = infura_key() {
+            let mut chains: Vec<ct_core::Chain> = rec.arrivals.iter().map(|a| a.chain).collect();
+            chains.sort();
+            chains.dedup();
+            for c in chains {
+                if let Some(s) = EthRpc::infura_on(c, key.clone(), keyed_http_client()?) {
+                    l2.push(Box::new(s));
+                }
+            }
+        }
+        let refs: Vec<&dyn FactSource> = l2.iter().map(|s| s.as_ref()).collect();
+        ct_verify::account::verify_arrivals(rec, &refs, &mut v).await;
+    }
     if show {
         eprintln!();
     }

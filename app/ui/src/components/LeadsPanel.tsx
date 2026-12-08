@@ -6,7 +6,8 @@
 // allocation rules), the difference is spelled out below.
 
 import type { AccountChain } from "../api/types";
-import { bridgeExitText } from "../lib/bridge";
+import { CHAIN_NAMES } from "../lib/assets";
+import { arrivalShort, bridgeExitText } from "../lib/bridge";
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { formatShare, formatUnits, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
 import { categoryName, leadKindName } from "../lib/meaning";
@@ -141,10 +142,41 @@ function LeadRow({
       </div>
       {(lead.bridgeExits ?? []).map((e, k) => {
         const x = bridgeExitText(e);
+        const a = e.arrival?.status === "arrived" ? e.arrival : null;
         return (
           <div key={k} className="lead-bridge small" title={x.details.join("\n")}>
             <span className="muted">Bridge deposit: </span>
             <span>{x.headline}</span>
+            {x.arrival && (
+              <div className={a ? undefined : "muted"} title={x.arrival}>
+                {arrivalShort(e.arrival)}
+              </div>
+            )}
+            {a && trace.source.kind === "account" && (
+              <div>
+                <a
+                  href={href({
+                    page: "atrace",
+                    chain: a.chain as AccountChain,
+                    params: {
+                      chain: a.chain as AccountChain,
+                      hash: a.tx_hash,
+                      to: a.recipient.value,
+                      token: a.asset.contract?.value,
+                      direction: "forward",
+                      share: e.amount < BigInt(a.amount) ? e.amount.toString() : undefined,
+                      // Not `from`: the trail names seeds on the trace's own chain.
+                      mixed: lead.mixed_in ?? undefined,
+                      run: true,
+                    },
+                  })}
+                  onClick={(ev) => ev.stopPropagation()}
+                  title="Start a forward trace on that chain at the recipient, with the traced part of the deposit"
+                >
+                  Continue on {CHAIN_NAMES[a.chain]}
+                </a>
+              </div>
+            )}
           </div>
         );
       })}

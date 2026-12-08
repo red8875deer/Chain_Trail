@@ -25,6 +25,7 @@ import type {
   Address,
   AllocationRule,
   Asset,
+  ArrivalOutcome,
   BridgeOutcome,
   Chain,
   Claim,
@@ -135,6 +136,8 @@ export interface MBridgeExit {
   /** The whole transfer. */
   transferAmount: bigint;
   outcome: BridgeOutcome;
+  /** Read on the chain the deposit went to (ADR-0026). */
+  arrival: ArrivalOutcome | null;
 }
 
 export interface MLead {
@@ -485,6 +488,7 @@ export function fromAccount(view: AccountTraceView): Trace {
         amount: big(e.amount),
         transferAmount: big(e.transfer_amount),
         outcome: e.outcome,
+        arrival: e.arrival ?? null,
       })),
     };
   });

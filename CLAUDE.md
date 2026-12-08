@@ -26,7 +26,7 @@ next session can continue without re-deriving context.
   Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
   `alchemy/reads.rs` transactions, address facts, balances; contract and method names from Sourcify,
   `sourcify.rs`, ADR-0024; `alchemy/weth.rs` WETH wraps from ether
-  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts, ADR-0025; Arbitrum, OP Mainnet and Base from the same reader with the same key, per `network.rs` (host, WETH9, internal listed), native pages checked against the balance, ADR-0026; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
+  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts, ADR-0025; Arbitrum, OP Mainnet and Base from the same reader with the same key, per `network.rs` (host, WETH9, internal listed), native pages checked against the balance, ADR-0026; bridge arrivals on the rollups from the deposit's derived transaction, `alchemy/arrivals.rs`, read after Ethereum traces by `ct_trace::account::read_arrivals` and checked by `ct_verify::account::verify_arrivals`; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
   allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)

@@ -193,6 +193,16 @@ pub trait FactSource: Send + Sync {
             self.name()
         )))
     }
+    /// What the event at log `index` of transaction `hash` records as delivered when it is an
+    /// OP Stack L2 standard bridge's `ETHBridgeFinalized` or `ERC20BridgeFinalized` (ADR-0026);
+    /// `None` when that log is not one.
+    async fn bridge_delivery(&self, hash: &str, index: u32) -> Result<Option<Delivery>> {
+        let _ = (hash, index);
+        Err(ProviderError::Unsupported(format!(
+            "{}: bridge deliveries",
+            self.name()
+        )))
+    }
     /// Whether `address` had at least `n` movements of this kind up to block `to_block`
     /// (included). `Unsupported` from a source that cannot count.
     async fn activity_at_least(
@@ -208,6 +218,15 @@ pub trait FactSource: Send + Sync {
             self.name()
         )))
     }
+}
+
+/// A delivery an OP Stack L2 standard bridge's event records. Addresses lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    pub to: String,
+    pub amount: u128,
+    /// The token there; `None` for ether.
+    pub token: Option<String>,
 }
 
 /// The last 20 bytes of a 32-byte hex word (an indexed address topic).

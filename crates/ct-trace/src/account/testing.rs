@@ -403,6 +403,10 @@ pub struct AccountRecording {
     /// or api.trongrid.io.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_source: Option<String>,
+    /// Bridge deposits' arrivals read on the chains they went to (ADR-0026), checked there by
+    /// "Verify facts".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrivals: Vec<ct_core::BridgeArrival>,
 }
 
 fn history_key(address: &Address, token: Option<&Address>, cursor: Option<&str>) -> String {

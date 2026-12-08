@@ -4,11 +4,13 @@
 //! deposit transaction's receipt: who deposited, who receives on the other chain, which
 //! asset and how much. That record is an on-chain fact about what the contract recorded.
 //! Which chain the bridge leads to comes from the contract's label (an attribution), and the
-//! arrival on the other chain is a separate fact, not read here.
+//! arrival on the other chain is a separate fact, read there (ADR-0026).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::address::Address;
+use crate::asset::Asset;
+use crate::chain::Chain;
 
 /// The bridge family whose event records the deposit (how the event was read).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -61,6 +63,62 @@ pub struct BridgeDeposit {
     /// Base units of the deposited asset.
     #[serde(with = "decimal")]
     pub amount: u128,
+    /// The transaction the deposit creates on the chain it goes to, derived from this
+    /// receipt's own records (ADR-0026); `None` where this app cannot derive it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<ArrivalRef>,
+}
+
+/// The transaction a deposit creates on another chain, as the protocol derives it from the
+/// deposit's records (ADR-0026): OP Stack, the deposit transaction of the portal's
+/// `TransactionDeposited` (its hash from the Ethereum block hash and log index); Arbitrum,
+/// the ether deposit transaction of the inbox message (its hash from the message number).
+/// Computed, never searched for by amount or time: a transaction found there under this hash
+/// is that deposit's.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ArrivalRef {
+    /// The chain whose portal or bridge contract recorded the deposit (a protocol constant).
+    pub chain: Chain,
+    pub tx_hash: String,
+}
+
+/// What the chain a deposit went to shows for it, read there by its derived transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ArrivalOutcome {
+    /// The funds reached the recipient there (a fact of that chain).
+    Arrived(BridgeArrival),
+    /// The transaction is there, but the funds did not reach the recipient (a failed relay or
+    /// call): where they are instead is said.
+    NotDelivered {
+        chain: Chain,
+        tx_hash: String,
+        reason: String,
+    },
+    /// Not known: the transaction was not found there (not yet processed), or this app does
+    /// not derive it for this bridge.
+    Unknown { reason: String },
+}
+
+/// Funds a deposit brought to its recipient on the other chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgeArrival {
+    pub chain: Chain,
+    pub tx_hash: String,
+    pub block_height: u64,
+    /// Unix seconds.
+    pub time: u64,
+    /// The recipient there.
+    pub recipient: Address,
+    /// What arrived: the chain's ether, or the token the bridge minted or released there.
+    pub asset: Asset,
+    #[serde(with = "decimal")]
+    pub amount: u128,
+    /// The event there that records the delivery (log index), when a contract passed the
+    /// funds on (the OP Stack standard bridge's `ETHBridgeFinalized` or `ERC20BridgeFinalized`);
+    /// `None` when the transaction itself carried them to the recipient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_index: Option<u32>,
 }
 
 /// The address an L1 contract acts as on an Arbitrum or OP Stack chain: the address plus
@@ -146,6 +204,7 @@ mod tests {
             token: None,
             remote_token: None,
             amount: u128::MAX,
+            arrival: None,
         };
         let j = serde_json::to_value(&d).unwrap();
         assert_eq!(j["amount"], u128::MAX.to_string());

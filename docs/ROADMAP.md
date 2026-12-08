@@ -144,7 +144,12 @@ Dates are not committed; quality is.
         CLI `arb|op|base`, app chain choice
   - [x] Rollup traces verified against Infura per network (ADR-0026 point 7): fees with L1 data
         fees, OP Stack mints, native histories by balance and nonce with the recorded unlisted ether
-  - [ ] The trace continues at the recorded recipient (arrival matched by the protocol's own ids)
+  - [x] The trace continues at the recorded recipient (ADR-0026 point 8): the rollup transaction
+        derived from the deposit's records (OP Stack portal deposits and standard bridge, Arbitrum
+        ether) read there and confirmed by its own transfer or the L2 bridge's delivery event;
+        "Continue on …" in the app, the command in the CLI; verified on Infura per chain
+  - [ ] OP Mainnet: place unlisted ether by balance in narrower windows, so a continued trace can
+        go past recipients that contracts also paid
   - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
         retryable tickets carrying ether
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;
