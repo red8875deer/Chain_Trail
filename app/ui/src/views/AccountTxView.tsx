@@ -114,7 +114,12 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                     {method ? (
                       <>
                         <span className="mono">{method.text}</span>
-                        <span className="muted"> ({method.why})</span>
+                        <span className="muted small" style={{ display: "block", overflowWrap: "anywhere" }}>
+                          <span className="mono" title={method.signature}>
+                            {shortSignature(method.signature)}
+                          </span>
+                          : {method.why}
+                        </span>
                       </>
                     ) : (
                       <span className="mono">{tx.method ?? (tx.to ? "none (a plain payment)" : "contract creation")}</span>
@@ -232,4 +237,9 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
       </div>
     </div>
   );
+}
+
+// A long signature (tuples of tuples) cut to its name and first types; the whole of it is in the tooltip.
+function shortSignature(sig: string): string {
+  return sig.length <= 60 ? sig : `${sig.slice(0, 57)}…`;
 }

@@ -196,7 +196,12 @@ describe("method names", () => {
   const base = { name: "transfer", signature: "transfer(address,uint256)", selector: "0xa9059cbb" };
   it("states a verified ABI's name as a fact", () => {
     const m = describeMethod({ ...base, basis: { kind: "verified_abi" } });
-    expect(m).toEqual({ text: "transfer", why: "transfer(address,uint256): in the called contract's verified source code", fact: true });
+    expect(m).toEqual({
+      text: "transfer",
+      signature: "transfer(address,uint256)",
+      why: "in the called contract's verified source code",
+      fact: true,
+    });
   });
   it("hedges a proxy implementation's name", () => {
     const m = describeMethod({ ...base, basis: { kind: "proxy_implementation", implementation: "0xabc" } });
@@ -206,7 +211,7 @@ describe("method names", () => {
   });
   it("hedges a signature database's name and counts the others", () => {
     expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 0 } }).why).toBe(
-      "transfer(address,uint256): a signature database's name for 0xa9059cbb",
+      "a signature database's name for 0xa9059cbb",
     );
     expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 1 } }).why).toContain("; 1 other name shares it");
     expect(describeMethod({ ...base, basis: { kind: "signature_database", others: 3 } }).text).toBe("probably transfer");
