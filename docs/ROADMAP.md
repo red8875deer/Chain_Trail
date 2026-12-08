@@ -189,6 +189,8 @@ Dates are not committed; quality is.
 - [x] Etherscan terms, owner's decisions (ADR-0022): Settings and the README say a free key is personal and
       research use only (organisations need a paid plan, the user's responsibility); trace-only tool, no
       general explorer features
+- [ ] Ethereum from Alchemy, verified against Infura; Etherscan removed entirely (owner's decision
+      2026-12-08; build plan `docs/plans/alchemy-switch.md`; replaces the two items below)
 - [ ] Etherscan cache and case-file retention (ADR-0022 decision 3, before a release)
 - [ ] Replace the raw Etherscan fixtures in this public repository with Alchemy node answers, Etherscan's
       list formats as samples built from node data (ADR-0022 decision 4, before a release)
