@@ -32,6 +32,7 @@ struct Calls {
     history: AtomicUsize,
     tx: AtomicUsize,
     recent: AtomicUsize,
+    balance: AtomicUsize,
 }
 
 fn count(c: &AtomicUsize) -> usize {
@@ -89,6 +90,10 @@ impl AccountProvider for Fake {
     async fn tx(&self, hash: &str) -> Result<AccountTx> {
         bump(&self.calls.tx);
         self.txs.get(hash).cloned().ok_or_else(not_found)
+    }
+    async fn balance_at(&self, _: &Address, block: u64) -> Result<u128> {
+        bump(&self.calls.balance);
+        Ok(u128::from(block) * 10)
     }
     async fn recent(&self, _: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
         bump(&self.calls.recent);
@@ -188,6 +193,21 @@ async fn deep_transactions_are_kept_forever() {
     assert_eq!(c.stats(), stats(1, 1));
     assert_eq!(c.name(), "fake");
     assert_eq!(c.chain(), Chain::Ethereum);
+}
+
+#[tokio::test]
+async fn balances_at_deep_blocks_are_kept_and_near_the_tip_read_again() {
+    let c = cached(Fake::default(), LONG);
+    let a = addr(ADDR);
+    for _ in 0..2 {
+        assert_eq!(c.balance_at(&a, DEEP).await.unwrap(), u128::from(DEEP) * 10);
+        assert_eq!(
+            c.balance_at(&a, SHALLOW).await.unwrap(),
+            u128::from(SHALLOW) * 10
+        );
+    }
+    // Deep: read once; near the tip: every time.
+    assert_eq!(count(&c.inner.calls.balance), 3);
 }
 
 #[tokio::test]

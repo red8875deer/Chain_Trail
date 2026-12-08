@@ -104,6 +104,17 @@ const MIGRATIONS: &[&str] = &[
     // 6: Ethereum transactions carry the bridge deposits their receipts record (ADR-0025):
     // cached ones lack them.
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
+    // 7: native balances after a block (ADR-0026: unlisted ether placed by balance). Only
+    // blocks deeper than the chain's safe confirmation depth are kept (they never change).
+    // `amount` is a decimal string of base units.
+    "CREATE TABLE acct_balance (
+        chain      TEXT NOT NULL,
+        address    TEXT NOT NULL,
+        block      INTEGER NOT NULL,
+        amount     TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (chain, address, block)
+    );",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
@@ -412,6 +423,41 @@ impl Store {
                 is_final,
                 now_ms()
             ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn get_acct_balance(
+        &self,
+        chain: &str,
+        address: &str,
+        block: u64,
+    ) -> Result<Option<u128>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT amount FROM acct_balance WHERE chain = ?1 AND address = ?2 AND block = ?3",
+        )?;
+        let mut rows = stmt.query(params![chain, address, block as i64])?;
+        match rows.next()? {
+            Some(r) => {
+                let text: String = r.get(0)?;
+                Ok(text.parse().ok())
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn put_acct_balance(
+        &self,
+        chain: &str,
+        address: &str,
+        block: u64,
+        amount: u128,
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO acct_balance (chain, address, block, amount, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![chain, address, block as i64, amount.to_string(), now_ms()],
         )?;
         Ok(())
     }

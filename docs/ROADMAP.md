@@ -148,8 +148,11 @@ Dates are not committed; quality is.
         derived from the deposit's records (OP Stack portal deposits and standard bridge, Arbitrum
         ether) read there and confirmed by its own transfer or the L2 bridge's delivery event;
         "Continue on …" in the app, the command in the CLI; verified on Infura per chain
-  - [ ] OP Mainnet: place unlisted ether by balance in narrower windows, so a continued trace can
-        go past recipients that contracts also paid
+  - [x] Arbitrum and OP Mainnet: unlisted ether placed by balance at blocks (ADR-0026 point 9), so
+        a forward or continued trace goes past wallets that contracts also paid; every balance
+        recorded and verified on Infura
+  - [ ] Backward traces through unlisted ether on Arbitrum and OP Mainnet (a placed piece as a
+        source "paid by a contract, not listed")
   - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
         retryable tickets carrying ether
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;

@@ -65,6 +65,15 @@ pub trait AccountProvider: Send + Sync {
             self.name()
         )))
     }
+
+    /// The address's native balance (base units) after block `block`: how unlisted ether
+    /// (ADR-0026) is placed in narrower windows. Sources without it answer `Unsupported`.
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128> {
+        Err(ProviderError::Unsupported(format!(
+            "{} does not read balances at a block ({address}, {block})",
+            self.name()
+        )))
+    }
 }
 
 /// A boxed provider is a provider (so wrappers such as the cache can hold any of them).
@@ -101,6 +110,9 @@ impl<P: AccountProvider + ?Sized> AccountProvider for Box<P> {
     }
     async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
         (**self).token_balances(address).await
+    }
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128> {
+        (**self).balance_at(address, block).await
     }
 }
 
@@ -295,6 +307,10 @@ impl AccountProvider for FallbackAccount {
     async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
         try_each_account!(self, self.default_order(), |p| p.token_balances(address))
     }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128> {
+        try_each_account!(self, self.default_order(), |p| p.balance_at(address, block))
+    }
 }
 
 /// An account provider that ends every request with [`ProviderError::Cancelled`] once `stop`
@@ -376,6 +392,10 @@ impl AccountProvider for Stoppable<'_> {
 
     async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
         self.guard(self.inner.token_balances(address)).await
+    }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128> {
+        self.guard(self.inner.balance_at(address, block)).await
     }
 }
 

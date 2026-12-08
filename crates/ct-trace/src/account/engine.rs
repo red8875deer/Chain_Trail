@@ -22,6 +22,7 @@ use super::report::{
     AccountFlow, AccountFlowRole, AccountLead, AccountSeed, AccountSmallBranch, AccountTraceConfig,
     AccountTraceReport, AccountTraceStats, BridgeExit, BridgeOutcome, SwapVia,
 };
+use super::unlisted;
 use crate::btc::{label_evidence, label_title, sanctioned_individual};
 use crate::labels::LabelLookup;
 use crate::report::{Direction, LabelSeen, LeadKind, Progress, StopReason};
@@ -119,6 +120,14 @@ fn find_event(
         })
 }
 
+/// Whether the traced inflow `c` is in the history (an incoming transfer of its
+/// transaction).
+fn in_history(history: &[HEvent], c: &Colour) -> bool {
+    history
+        .iter()
+        .any(|e| matches!(e.kind, HKind::In(_)) && e.tx_hash == c.tx_hash)
+}
+
 #[derive(Debug, Clone)]
 enum HKind {
     In(Address),
@@ -178,8 +187,15 @@ struct KeyState {
     decided: bool,
     terminal: Option<Terminal>,
     history: Option<Vec<HEvent>>,
-    /// Ether the address's balance shows moving that its history does not list (ADR-0026).
+    /// Ether the address's balance shows moving that its history does not list (ADR-0026),
+    /// in pieces as narrow as placing it needed.
     unlisted: Vec<UnlistedNative>,
+    /// Unlisted ether placed by balance that is none of the traced inflows: untraced
+    /// inflows (the last block they arrived by, amount).
+    other_unlisted: Vec<(u64, u128)>,
+    /// The address's native balance after each block read so far.
+    balances: HashMap<u64, u128>,
+    balance_reads: u32,
     /// Traced (amount, equivalent) already sent on per outflow (forward) or already traced
     /// back per target (backward), by position.
     emitted: HashMap<ChainPosition, (u128, u128)>,
@@ -214,6 +230,8 @@ pub struct AccountTracer<'a> {
     /// Swaps counted in `stats.swaps`: (transaction, address that swapped, contract). Funds
     /// that come back and are replayed through the same swap are not a second swap.
     swapped: HashSet<(String, Address, Address)>,
+    /// Addresses whose unlisted ether was placed by balance (`stats.unlisted_placed`).
+    placed: HashSet<Address>,
 }
 
 /// Trace an account-chain transfer forward or backward.
@@ -316,6 +334,7 @@ pub async fn trace_account(
         labels_seen: Vec::new(),
         small: Vec::new(),
         swapped: HashSet::new(),
+        placed: HashSet::new(),
         stats: AccountTraceStats::default(),
         replays: 0,
     };
@@ -605,6 +624,121 @@ impl<'a> AccountTracer<'a> {
         Ok((events, unlisted))
     }
 
+    /// Whether the address is a contract, from its facts (`None`: unknown).
+    async fn is_contract(&mut self, a: &Address) -> Option<bool> {
+        if let Some(r) = self.summaries.get(a) {
+            return r.as_ref().ok().map(|s| s.is_contract);
+        }
+        self.stats.requests += 1;
+        let r = self.provider.account(a).await.map_err(|e| e.to_string());
+        self.summaries.insert(a.clone(), r.clone());
+        r.ok().map(|s| s.is_contract)
+    }
+
+    /// Forward: place the key's unlisted ether by its balance (ADR-0026, `unlisted.rs`), so
+    /// the replay can count what is none of the traced funds as untraced inflows. Why the
+    /// history cannot be replayed, if it cannot. Only for an address that is not a contract:
+    /// its ether leaves only by its own (listed) transactions, so all its unlisted ether
+    /// arrived; a contract's could also have left unlisted, and is not placed
+    /// ([`Self::unlisted_stop`]).
+    async fn place_unlisted(&mut self, key: &Key) -> Option<String> {
+        if self.keys[key].unlisted.is_empty() || key.1.is_some() {
+            return None;
+        }
+        let colours = self.keys[key].colours.clone();
+        if self.is_contract(&key.0).await != Some(false) {
+            return self.unlisted_stop(key, &colours);
+        }
+        let history = self.keys[key].history.clone().unwrap_or_default();
+        let listed: Vec<unlisted::Listed> = history
+            .iter()
+            .map(|e| match e.kind {
+                HKind::In(_) => unlisted::Listed {
+                    block: e.pos.block_height,
+                    net: e.amount as i128,
+                    marker: false,
+                },
+                HKind::Out(_) | HKind::Fee => unlisted::Listed {
+                    block: e.pos.block_height,
+                    net: -(e.amount as i128),
+                    marker: true,
+                },
+            })
+            .collect();
+        let arrivals: Vec<unlisted::Arrival> = colours
+            .iter()
+            .map(|c| unlisted::Arrival {
+                block: c.pos.block_height,
+                unlisted: if in_history(&history, c) { 0 } else { c.amount },
+            })
+            .collect();
+        let state = self.keys.get_mut(key).expect("known");
+        let pieces = state.unlisted.clone();
+        let mut balances = std::mem::take(&mut state.balances);
+        let before = state.balance_reads;
+        let mut reads = before;
+        let placed = unlisted::Placer {
+            provider: self.provider,
+            address: &key.0,
+            balances: &mut balances,
+            reads: &mut reads,
+        }
+        .place(&pieces, &listed, &arrivals, self.config.as_of_height)
+        .await;
+        self.stats.requests += reads - before;
+        let state = self.keys.get_mut(key).expect("known");
+        state.balances = balances;
+        state.balance_reads = reads;
+        match placed {
+            Ok(p) => {
+                if !p.other.is_empty() && self.placed.insert(key.0.clone()) {
+                    self.stats.unlisted_placed += 1;
+                }
+                let state = self.keys.get_mut(key).expect("known");
+                state.unlisted = p.pieces;
+                state.other_unlisted = p.other;
+                None
+            }
+            Err((u, why)) => {
+                let then = match why {
+                    unlisted::Why::SameBlock => {
+                        ", in a block where the address also moved ether or traced funds reached it: their order within the block is unknown".to_string()
+                    }
+                    unlisted::Why::Left => ", so when it moved is unknown".to_string(),
+                    unlisted::Why::Unread(e) => {
+                        format!(", and its balance could not be read to place it ({e})")
+                    }
+                    unlisted::Why::TooMany => format!(
+                        ", and placing it would take more than {} balance reads",
+                        unlisted::MAX_BALANCE_READS
+                    ),
+                };
+                Some(self.unlisted_text(key, &u) + &then)
+            }
+        }
+    }
+
+    /// "x ETH more reached this address in blocks a to b than …" for unlisted ether `u`.
+    fn unlisted_text(&self, key: &Key, u: &UnlistedNative) -> String {
+        let asset = self.key_asset(key);
+        let blocks = if u.from_block == u.to_block {
+            format!("block {}", u.from_block)
+        } else {
+            format!("blocks {} to {}", u.from_block, u.to_block)
+        };
+        format!(
+            "{} {} {} this address in {blocks} than its listed transfers show (its balance says so); {} does not list ether moved by contracts",
+            ct_core::Amount::new(u.amount, asset.decimals),
+            asset.symbol,
+            if u.inflow {
+                "more reached"
+            } else {
+                "more left"
+            },
+            self.provider.name(),
+        )
+    }
+
     /// Why the key's history cannot be replayed (forward: `colours` are its traced inflows),
     /// if it cannot: ether moved that its source does not list (ADR-0026). A traced inflow the
     /// history lacks (a bridge arrival paid by a contract) accounts for unlisted ether arriving
@@ -613,35 +747,17 @@ impl<'a> AccountTracer<'a> {
     fn unlisted_stop(&self, key: &Key, colours: &[Colour]) -> Option<String> {
         let state = &self.keys[key];
         let history = state.history.as_deref().unwrap_or_default();
-        let symbol = self.key_asset(key).symbol;
-        let decimals = self.key_asset(key).decimals;
         for u in &state.unlisted {
             let added: u128 = colours
                 .iter()
                 .filter(|c| (u.from_block..=u.to_block).contains(&c.pos.block_height))
-                .filter(|c| {
-                    !history
-                        .iter()
-                        .any(|e| matches!(e.kind, HKind::In(_)) && e.tx_hash == c.tx_hash)
-                })
+                .filter(|c| !in_history(history, c))
                 .map(|c| c.amount)
                 .sum();
             if u.inflow && added == u.amount {
                 continue;
             }
-            let amount = ct_core::Amount::new(u.amount, decimals);
-            return Some(format!(
-                "{} {symbol} {} this address in blocks {} to {} than its listed transfers show (its balance says so); {} does not list ether moved by contracts, so when it moved is unknown",
-                amount,
-                if u.inflow {
-                    "more reached"
-                } else {
-                    "more left"
-                },
-                u.from_block,
-                u.to_block,
-                self.provider.name(),
-            ));
+            return Some(self.unlisted_text(key, u) + ", so when it moved is unknown");
         }
         None
     }
@@ -965,8 +1081,7 @@ impl<'a> AccountTracer<'a> {
             self.terminate(key, end);
             return;
         }
-        let colours = self.keys[key].colours.clone();
-        if let Some(why) = self.unlisted_stop(key, &colours) {
+        if let Some(why) = self.place_unlisted(key).await {
             self.terminate(key, Terminate::Unexplored(StopReason::Unlisted(why)));
             return;
         }
@@ -1228,6 +1343,24 @@ impl<'a> AccountTracer<'a> {
                     inflow_tx.push(String::new());
                 }
             }
+        }
+        // Unlisted ether placed by balance that is none of the traced inflows: untraced,
+        // after everything in the last block it arrived by (nothing it could be confused
+        // with is in its blocks).
+        for (block, amount) in self.keys[key].other_unlisted.clone() {
+            timeline.push((
+                ChainPosition {
+                    block_height: block,
+                    tx_index: u32::MAX,
+                    index: u32::MAX,
+                },
+                Event::In {
+                    amount,
+                    colour: None,
+                },
+                None,
+            ));
+            inflow_tx.push(String::new());
         }
         for (ci, c) in colours.iter().enumerate() {
             if !placed[ci] {

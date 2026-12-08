@@ -1012,6 +1012,9 @@ export interface AccountTraceStats {
   over_allocated: Units;
   budget_exhausted: boolean;
   swaps: number;
+  /** Addresses whose ether the source does not list (paid by contracts) was placed by their
+   * balance at blocks (ADR-0026); absent in traces made before. */
+  unlisted_placed?: number;
 }
 
 export interface AccountSmallBranch {

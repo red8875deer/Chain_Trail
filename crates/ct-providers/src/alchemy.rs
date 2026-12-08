@@ -1277,6 +1277,12 @@ impl AccountProvider for Alchemy {
         require_chain(self.net.chain, address)?;
         self.read_token_balances(address).await
     }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128> {
+        require_chain(self.net.chain, address)?;
+        self.need_key()?;
+        self.balance_after(address, Some(block)).await
+    }
 }
 
 #[cfg(test)]

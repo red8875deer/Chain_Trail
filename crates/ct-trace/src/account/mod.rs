@@ -7,6 +7,9 @@ pub mod engine;
 pub mod graph;
 pub mod report;
 pub mod testing;
+mod unlisted;
+
+pub use unlisted::MAX_BALANCE_READS;
 
 pub use allocate::{Allocation, AllocationRule, Event, allocate};
 pub use arrival::{ArrivalReader, RollupArrivals, read_arrivals};

@@ -1897,8 +1897,9 @@ async fn recorded_deposits_are_looked_up_where_they_went() {
 }
 
 /// A contract (9) pays the seed's 1 ETH to 2 inside someone's transaction (an internal
-/// transfer), 2 pays it on to 3; on a source without internal transfers (ADR-0026).
-fn paid_by_a_contract(extra: bool) -> MemoryAccount {
+/// transfer), 2 pays it on to 3 in block 110; on a source without internal transfers
+/// (ADR-0026). `extra`: the block where the contract pays 2 another 0.5 ETH, unlisted too.
+fn paid_by_a_contract(extra: Option<u64>) -> MemoryAccount {
     let mut txs = vec![
         atx(
             1,
@@ -1910,12 +1911,11 @@ fn paid_by_a_contract(extra: bool) -> MemoryAccount {
         ),
         atx(2, 110, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH)]),
     ];
-    if extra {
-        // More ether from the contract, which the source does not list either.
+    if let Some(block) = extra {
         txs.push(atx(
             3,
-            105,
-            0,
+            block,
+            1,
             &eth(8),
             0,
             &[
@@ -1939,7 +1939,7 @@ fn seed_ether(n: u16, tx: u32) -> AccountSeed {
 
 #[tokio::test]
 async fn an_unlisted_arrival_that_is_the_traced_inflow_is_followed() {
-    let p = paid_by_a_contract(false);
+    let p = paid_by_a_contract(None);
     let r = run(&p, seed_ether(2, 1), fwd()).await;
     assert_eq!(r.leads.len(), 1, "{r:#?}");
     assert_eq!(r.leads[0].address.as_ref(), Some(&eth(3)));
@@ -1947,8 +1947,58 @@ async fn an_unlisted_arrival_that_is_the_traced_inflow_is_followed() {
 }
 
 #[tokio::test]
+async fn other_unlisted_ether_is_placed_by_balance_between_the_transfers() {
+    // The contract's other 0.5 ETH arrives in block 105, between the traced arrival (100)
+    // and the payment on (110): the balance places it there, as untraced funds.
+    let p = paid_by_a_contract(Some(105));
+    let fifo = AccountTraceConfig {
+        rule: AllocationRule::Fifo,
+        ..fwd()
+    };
+    let r = run(&p, seed_ether(2, 1), fifo).await;
+    assert_eq!(r.stats.unlisted_placed, 1, "{r:#?}");
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH, "first in, first out: {r:#?}");
+    assert!(p.call_count("balance_at") > 0);
+    // Pro rata: the payment on carries two thirds of the traced ether; the rest stays.
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH * 2 / 3 + 1, "rounded up: {r:#?}");
+    let at2 = r.leads.iter().find(|l| l.address == Some(eth(2))).unwrap();
+    assert_eq!(at2.amount, ETH / 3, "{r:#?}");
+    // After the payment on (block 120): it changes nothing that left.
+    let p = paid_by_a_contract(Some(120));
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH, "{r:#?}");
+}
+
+#[tokio::test]
+async fn a_recorded_trace_replays_the_balances_it_read() {
+    let p = paid_by_a_contract(Some(105));
+    let rec = ct_trace::account::testing::AccountRecorder::new(&p);
+    let a = trace_account(&rec, &NoLabels, seed_ether(2, 1), fwd(), &mut |_| {})
+        .await
+        .unwrap();
+    let recording = rec.into_recording();
+    assert!(!recording.balances.is_empty());
+    let json = serde_json::to_string(&recording).unwrap();
+    let replay =
+        ct_trace::account::testing::AccountReplay::new(serde_json::from_str(&json).unwrap());
+    let b = trace_account(&replay, &NoLabels, seed_ether(2, 1), fwd(), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&a.leads).unwrap(),
+        serde_json::to_string(&b.leads).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn unlisted_ether_the_trace_cannot_place_stops_it_with_the_reason() {
-    let p = paid_by_a_contract(true);
+    // The other 0.5 ETH arrives in block 110, where 2 also pays 3: whether before or after
+    // the payment, balances (one per block) cannot say.
+    let p = paid_by_a_contract(Some(110));
     let r = run(&p, seed_ether(2, 1), fwd()).await;
     assert_eq!(r.leads.len(), 1, "{r:#?}");
     let l = &r.leads[0];
@@ -1959,7 +2009,11 @@ async fn unlisted_ether_the_trace_cannot_place_stops_it_with_the_reason() {
     else {
         panic!("{l:#?}");
     };
-    assert!(why.contains("1.5 ETH more reached this address"), "{why}");
+    assert!(
+        why.contains("0.5 ETH more reached this address in block 110 than"),
+        "{why}"
+    );
+    assert!(why.contains("order within the block is unknown"), "{why}");
     // Backward, every inflow counts: the contract's unlisted payments stop it too.
     let b = run(&p, seed_ether(3, 2), back()).await;
     assert!(

@@ -1,0 +1,6 @@
+{
+  "POST https://optimism-mainnet.infura.io/v3/<key> {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getBalance\",\"params\":[\"0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e\",\"0x7d14aa0\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0x6b6e1d66cb4c5e\"}",
+  "POST https://optimism-mainnet.infura.io/v3/<key> {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getBalance\",\"params\":[\"0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e\",\"0x7d14aa1\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0x9bae48150b2b8\"}",
+  "POST https://optimism-mainnet.infura.io/v3/<key> {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getBalance\",\"params\":[\"0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e\",\"0x95a3d36\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0x2bfcf4f27\"}",
+  "POST https://optimism-mainnet.infura.io/v3/<key> {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"eth_getBalance\",\"params\":[\"0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e\",\"0x992587f\"]}": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0x10ee593a81\"}"
+}

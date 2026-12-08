@@ -522,10 +522,14 @@ Each case file quotes the document and states exactly what is and is not verifie
   minute or more; the local cache makes repeats instant.
 - **Ether moved by contracts on Arbitrum One and OP Mainnet** (ADR-0026): the free source
   does not list internal transfers there. Each native history page is checked against the
-  address's balance; unlisted ether that is not exactly a traced arrival stops the branch
-  ("Not followed", with how much moved unlisted and in which blocks). Forward traces pass
-  through ordinary wallets; they stop at contracts and at wallets that contracts paid
-  (DEX payouts, unwrapping). Tokens and Base are unaffected.
+  address's balance. Forward, an ordinary wallet's unlisted ether is placed by its balance at
+  blocks (ADR-0026 point 9): split at the blocks of its own outflows and fees and of traced
+  arrivals until each piece is a traced arrival or lies between them, where it counts as
+  other funds. The branch stops ("Not followed", with how much and in which block or
+  blocks) where unlisted ether shares a block with the wallet's own movement or a traced
+  arrival, at contracts holding unlisted ether, and past 200 balance reads for one
+  address (`MAX_BALANCE_READS`). Backward, any unlisted ether stops the branch. Tokens and
+  Base are unaffected.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

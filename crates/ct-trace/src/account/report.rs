@@ -277,6 +277,11 @@ pub struct AccountTraceStats {
     /// Swaps decoded: distinct (transaction, address, contract), however many traced parts
     /// passed through each.
     pub swaps: u32,
+    /// Addresses whose ether their source does not list (paid by contracts on Arbitrum and
+    /// OP Mainnet) was placed by their balance at blocks (ADR-0026): what is none of the
+    /// traced funds counts as untraced inflows there.
+    #[serde(default)]
+    pub unlisted_placed: u32,
 }
 
 /// A branch smaller than the minimum, not followed.

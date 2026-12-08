@@ -132,6 +132,7 @@ impl FactSource for Scripted {
                 token: true,
             },
             deposits: None,
+            delivered: Vec::new(),
         }))
     }
     async fn is_contract(&self, _: &str) -> Result<bool> {

@@ -210,3 +210,89 @@ async fn bridge_arrivals_are_checked_on_each_rollup() {
     assert!(!v.passed());
     assert!(v.gaps.iter().any(|g| g.contains("Base")), "{:?}", v.gaps);
 }
+
+/// Balances a live OP Mainnet trace read from Alchemy to place the ether it does not list at
+/// `OP_ACCOUNT` (ADR-0026), after these blocks.
+const OP_BALANCES: [(u64, &str); 4] = [
+    (131_156_640, "30238895065746526"),
+    (131_156_641, "2738765375255224"),
+    (156_908_854, "11807969063"),
+    (160_585_855, "72718301825"),
+];
+
+fn with_balances(balances: &[(u64, &str)]) -> AccountRecording {
+    AccountRecording {
+        chain: Some(Chain::Optimism),
+        tip_height: Some(160_585_917),
+        tx_source: Some("opt-mainnet.g.alchemy.com".into()),
+        history_source: Some("opt-mainnet.g.alchemy.com".into()),
+        balances: balances
+            .iter()
+            .map(|(b, v)| (format!("{OP_ACCOUNT}|{b}"), v.to_string()))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn balances_a_trace_placed_unlisted_ether_by_agree_with_infura() {
+    let inf = infura(Chain::Optimism, "inf_op_balances");
+    let v = verify(&with_balances(&OP_BALANCES), &inf).await;
+    assert_eq!(v.addresses.agreed, 4, "{:#?} {:?}", v.findings, v.gaps);
+    assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+
+    // A balance other than the chain's: wrong.
+    let mut changed = OP_BALANCES;
+    changed[2].1 = "11807969064";
+    let v = verify(&with_balances(&changed), &inf).await;
+    assert_eq!(v.count(Severity::Mismatch), 1, "{:#?}", v.findings);
+    assert!(
+        v.findings[0].detail.contains("after block 156908854"),
+        "{:#?}",
+        v.findings
+    );
+}
+
+/// The OP Mainnet transaction that delivered a standard-bridge deposit's 0.0067 ether to
+/// `OP_ACCOUNT`: the L2 bridge pays it (an internal transfer, which Infura's node does not
+/// list) and records it with `ETHBridgeFinalized`.
+const OP_BRIDGE_PAYOUT: &str = "0x885d322e7504a1fc4e6d0d7ca3817292b426f27f356bc270a857a451ffdb2afe";
+
+#[tokio::test]
+async fn an_op_bridge_payout_is_confirmed_by_the_bridge_event() {
+    // With the recipient's history, where the payout is among the unlisted ether: the
+    // balances cannot single it out.
+    let mut rec = read_by_alchemy_on(
+        network::OPTIMISM,
+        "al_read_op_unlisted",
+        &[OP_BRIDGE_PAYOUT],
+        &[(OP_ACCOUNT, None)],
+    )
+    .await;
+    let paid = rec.txs[OP_BRIDGE_PAYOUT]
+        .transfers
+        .iter()
+        .find(|t| t.to.as_str() == OP_ACCOUNT)
+        .unwrap();
+    assert_eq!(paid.kind, TransferKind::Internal);
+    assert_eq!(paid.amount.raw, 6_700_000_000_000_000);
+    let inf = infura(Chain::Optimism, "inf_op_unlisted");
+    let v = verify(&rec, &inf).await;
+    assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+
+    // Another amount than the event's: not confirmed.
+    let tx = rec.txs.get_mut(OP_BRIDGE_PAYOUT).unwrap();
+    let t = tx
+        .transfers
+        .iter_mut()
+        .find(|t| t.to.as_str() == OP_ACCOUNT)
+        .unwrap();
+    t.amount.raw += 1;
+    let v = verify(&rec, &inf).await;
+    assert!(
+        v.findings.iter().any(|f| f.subject == OP_BRIDGE_PAYOUT),
+        "{:#?}",
+        v.findings
+    );
+    assert!(!v.passed());
+}

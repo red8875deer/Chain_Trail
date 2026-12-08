@@ -43,11 +43,10 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
 5. **Balance check.** Every native history page on a rollup is checked: the address's balance
    after the page's last block minus its balance before its first must equal what the page
    lists (in − out − fees). A difference is `HistoryPage::unlisted` (blocks, direction,
-   amount). The trace engine (forward) accepts unlisted ether only when it is exactly the
-   traced inflows the history lacks in those blocks (an arrival paid by a contract, such as a
-   bridge's); anything else stops the branch with `StopReason::Unlisted` saying how much moved
-   unlisted, in which blocks, and why. Backward, any unlisted ether stops it. Transactions read
-   there carry `internal_unlisted`; the app says so on the transaction page.
+   amount). Forward, the trace engine places it by the balance (point 9); backward, any
+   unlisted ether stops the branch with `StopReason::Unlisted` saying how much moved unlisted,
+   in which blocks, and why. Transactions read there carry `internal_unlisted`; the app says
+   so on the transaction page.
 6. **Finality.** Cached data counts as final 30 minutes behind the tip (batches on Ethereum
    and final there): 7,200 Arbitrum blocks, 900 OP Stack blocks.
 7. **Verification** follows ADR-0023 per network: Infura's own node for the rollup
@@ -59,7 +58,11 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
    failed), and checks native histories by balance and nonce with the unlisted ether the
    reader recorded counted in: the check confirms what was recorded, unlisted part included,
    so ether the reader missed and did not report still shows as a gap. OP Stack deposits the
-   address sent raise its nonce without a fee; they are counted as sent. Checked live on
+   address sent raise its nonce without a fee; they are counted as sent. Infura's node lists
+   no internal transfers there either; an ether payout of OP Stack's L2 standard bridge is
+   confirmed by its `ETHBridgeFinalized` in Infura's receipt (the verifier's own parsing;
+   emitted in the call that pays), since the balances of a recipient that contracts also
+   paid cannot single it out. Checked live on
    2026-12-08: an OP Mainnet trace of 146 transactions, an Arbitrum deposit trace and a Base
    backward trace through deposits all passed (`tests/rollup_verify.rs` on saved answers).
 8. **Bridge arrivals.** A deposit recorded on Ethereum (ADR-0025) is followed to the rollup
@@ -97,14 +100,41 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
    success, and the transaction's own transfer or the delivery event, by the verifier's own
    parsing).
 
+9. **Unlisted ether placed by balance** (forward; `ct_trace::account` `unlisted.rs`). Where
+   unlisted ether arrived matters only relative to the address's own outflows and fees and to
+   the traced inflows: between two of them every untraced inflow is alike, whatever the
+   allocation rule. So the engine splits each window at those blocks (the middle one each
+   time), reading the balance after a block on each side (`AccountProvider::balance_at`,
+   `eth_getBalance` at the block), until each piece of unlisted ether is
+   - exactly the traced inflows the history lacks that arrive in it (a bridge arrival paid by
+     a contract: added where it happened), or
+   - between such blocks: an untraced inflow ("other funds") after everything in its last
+     block, which the replay counts like any untraced inflow.
+
+   It stops the branch, naming the block or blocks, when unlisted ether shares a block with
+   the address's own movement or a traced arrival (balances are per block, not per
+   transaction), when ether left unlisted, when a balance cannot be read, or past 200 balance
+   reads for one address (`MAX_BALANCE_READS`; isolating one piece among `n` such blocks
+   takes about `2 log2 n`). Only addresses that are not contracts: an ordinary wallet's ether
+   leaves only by its own transactions, which are listed, so all its unlisted ether arrived;
+   a contract's could also have left, and is not placed (it stops as before). Every amount
+   placed comes from balances read, never derived; the recording keeps each
+   (`AccountRecording::balances`, cached once final) and "Verify facts" reads each again from
+   Infura's node for the chain. The report counts the addresses where it was done
+   (`stats.unlisted_placed`, said in the CLI and the app). Checked live on 2026-12-08: the OP
+   Mainnet trace continued from a standard-bridge arrival at `0xdc72…188e` (6.92 ETH paid by
+   contracts over its life) placed it with 57 balance reads and went on three hops; Infura
+   agreed with every balance.
+
 ## Consequences
-- Ether traces on Arbitrum One and OP Mainnet run through ordinary wallets (sent and received
-  as transactions' own transfers) and stop, with the reason, at addresses that contracts paid.
-  Token traces are unaffected. Base is read as fully as Ethereum.
+- Ether traces on Arbitrum One and OP Mainnet run through ordinary wallets, also those that
+  contracts paid (point 9), and stop, with the reason, at contracts that hold unlisted ether
+  and where contract-paid ether shares a block with the wallet's own movements. Backward
+  traces stop at any unlisted ether. Token traces are unaffected. Base is read as fully as
+  Ethereum.
 - Two `eth_getBalance` calls per history page on a rollup (40 compute units); three calls per
   recorded bridge deposit after an Ethereum trace.
-- A trace continued on OP Mainnet from a standard-bridge arrival stops at the recipient when
-  its history holds other ether paid by contracts in the same window (the balance check cannot
-  tell the arrival from it). Base and Arbitrum ether arrivals are listed.
+- Placing unlisted ether costs balance reads (two per split, at most 200 per address), only
+  where a forward trace reaches an address that holds some.
 - A user who has not enabled a rollup network in their Alchemy app gets Alchemy's own error
   for it.

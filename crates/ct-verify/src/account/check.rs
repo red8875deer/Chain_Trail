@@ -323,8 +323,22 @@ fn compare(
     // Every claimed transfer of a kind the source sees must be one of its moves.
     let mut used = vec![false; f.moves.len()];
     let mut confirmed = vec![false; claim.transfers.len()];
+    let mut delivered = vec![false; f.delivered.len()];
     for (k, t) in claim.transfers.iter().enumerate() {
         if !f.sees.kind(&t.kind) {
+            // Confirmed by the paying contract's own record, when the source has one.
+            if let Some(j) = f.delivered.iter().enumerate().position(|(j, m)| {
+                !delivered[j]
+                    && m.kind == t.kind
+                    && m.from == t.from.as_str()
+                    && m.to == t.to.as_str()
+                    && m.token.is_none()
+                    && t.asset.contract.is_none()
+                    && m.amount == t.amount.raw
+            }) {
+                delivered[j] = true;
+                confirmed[k] = true;
+            }
             continue;
         }
         let token = t.asset.contract.as_ref().map(|c| c.as_str());
@@ -508,7 +522,7 @@ pub async fn verify_account_recording_stoppable(
         }
     }
     let histories = histories(rec);
-    let total = claims.len() + rec.accounts.len() + histories.len();
+    let total = claims.len() + rec.accounts.len() + histories.len() + rec.balances.len();
     let mut done = 0;
     let mut out = Verification {
         chain,
@@ -753,6 +767,90 @@ pub async fn verify_account_recording_stoppable(
         out.gaps.push(no_source_gap(
             rec,
             "activity counts (the busy-wallet check)",
+        ));
+    }
+
+    // Balances the trace read at blocks to place ether its source does not list (ADR-0026):
+    // each read again from a source other than the one the trace used. Address facts.
+    let mut balance_checked = false;
+    for (key, read) in &rec.balances {
+        if stopped || stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
+        done += 1;
+        progress(Progress { done, total });
+        let Some((address, block)) = key
+            .rsplit_once('|')
+            .and_then(|(a, b)| Some((a, b.parse::<u64>().ok()?)))
+        else {
+            out.addresses.checked += 1;
+            out.addresses.mismatched += 1;
+            note(
+                &mut out,
+                Severity::Mismatch,
+                key,
+                "not a balance key (address|block)".into(),
+            );
+            continue;
+        };
+        let Ok(read) = read.parse::<u128>() else {
+            out.addresses.checked += 1;
+            out.addresses.mismatched += 1;
+            note(
+                &mut out,
+                Severity::Mismatch,
+                address,
+                format!("balance {read:?} is not a number"),
+            );
+            continue;
+        };
+        let mut seen = None;
+        let mut why = Vec::new();
+        for s in sources {
+            match s.balance_at(address, block).await {
+                Ok(b) => {
+                    seen = Some((s.name(), b));
+                    break;
+                }
+                Err(ct_providers::ProviderError::Unsupported(_)) => {}
+                Err(e) => why.push(format!("{}: {e}", s.name())),
+            }
+        }
+        if seen.is_none() && why.is_empty() {
+            continue;
+        }
+        balance_checked = true;
+        out.addresses.checked += 1;
+        match seen {
+            Some((_, b)) if b == read => out.addresses.agreed += 1,
+            Some((name, b)) => {
+                out.addresses.mismatched += 1;
+                note(
+                    &mut out,
+                    Severity::Mismatch,
+                    address,
+                    format!("balance after block {block}: the trace read {read}, {name} says {b}"),
+                );
+            }
+            None => {
+                out.addresses.unverified += 1;
+                note(
+                    &mut out,
+                    Severity::Unverified,
+                    address,
+                    format!(
+                        "balance after block {block} not checked: {}",
+                        why.join("; ")
+                    ),
+                );
+            }
+        }
+    }
+    if !rec.balances.is_empty() && !balance_checked && !stopped {
+        out.gaps.push(no_source_gap(
+            rec,
+            "balances at blocks (where unlisted ether was placed)",
         ));
     }
 

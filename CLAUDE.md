@@ -30,7 +30,9 @@ next session can continue without re-deriving context.
   allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
-- `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
+- `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders); `account/unlisted.rs`
+  places ether Arbitrum/OP Mainnet histories do not list by the balance at blocks (ADR-0026 point 9; balances
+  recorded in `AccountRecording::balances`, checked by the verifier on Infura)
 - `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
   (`account/`; Ethereum's second source is Infura with the user's free key, `account/eth.rs` +

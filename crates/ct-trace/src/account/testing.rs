@@ -341,6 +341,37 @@ impl AccountProvider for MemoryAccount {
         Ok(page)
     }
 
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        self.count("balance_at");
+        self.fail(address)?;
+        // Every ether movement up to the block, internal ones included, less the fees paid.
+        let mut balance: i128 = 0;
+        for t in &self.txs {
+            let Some(b) = &t.block else { continue };
+            if b.height > block {
+                continue;
+            }
+            if &t.from == address {
+                balance -= t.fee as i128;
+            }
+            if !t.success {
+                continue;
+            }
+            for x in t.transfers.iter().filter(|x| x.asset.contract.is_none()) {
+                if &x.to == address {
+                    balance += x.amount.raw as i128;
+                }
+                if &x.from == address {
+                    balance -= x.amount.raw as i128;
+                }
+            }
+        }
+        u128::try_from(balance).map_err(|_| ProviderError::BadResponse {
+            source_name: "memory".into(),
+            detail: format!("{address} would hold {balance} wei after block {block}"),
+        })
+    }
+
     async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
         self.count("tx");
         self.txs
@@ -407,6 +438,16 @@ pub struct AccountRecording {
     /// "Verify facts".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrivals: Vec<ct_core::BridgeArrival>,
+    /// Native balances after a block (base units, decimal), keyed by `address|block`: where
+    /// the trace placed ether its source does not list (ADR-0026). "Verify facts" reads each
+    /// again from a second source.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub balances: std::collections::BTreeMap<String, String>,
+}
+
+/// The key of a balance in [`AccountRecording::balances`].
+pub fn balance_key(address: &Address, block: u64) -> String {
+    format!("{address}|{block}")
 }
 
 fn history_key(address: &Address, token: Option<&Address>, cursor: Option<&str>) -> String {
@@ -489,6 +530,16 @@ impl AccountProvider for AccountRecorder<'_> {
         Ok(t)
     }
 
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        let b = self.inner.balance_at(address, block).await?;
+        self.recording
+            .lock()
+            .unwrap()
+            .balances
+            .insert(balance_key(address, block), b.to_string());
+        Ok(b)
+    }
+
     async fn recent(
         &self,
         address: &Address,
@@ -557,6 +608,14 @@ impl AccountProvider for AccountReplay {
             .get(hash)
             .cloned()
             .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
+    }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        self.recording
+            .balances
+            .get(&balance_key(address, block))
+            .and_then(|b| b.parse().ok())
+            .ok_or_else(|| ProviderError::NotFound(format!("balance of {address} at {block}")))
     }
 
     async fn recent(

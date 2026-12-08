@@ -48,6 +48,11 @@ pub struct TxFacts {
     pub fee: Option<u128>,
     pub moves: Vec<Move>,
     pub sees: Sees,
+    /// Internal transfers a source that does not see them confirms by an event the paying
+    /// contract emits in the call that pays (OP Stack's L2 standard bridge,
+    /// `ETHBridgeFinalized`; ADR-0026). They confirm a claimed transfer only: a history that
+    /// does not list internal transfers is not expected to hold them.
+    pub delivered: Vec<Move>,
     /// Bridge deposits the receipt records (ADR-0025), when this source reads them.
     pub deposits: Option<Vec<DepositFact>>,
 }

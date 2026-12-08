@@ -558,6 +558,13 @@ fn render(r: &AccountTraceReport, source: &str) -> Result<String> {
             r.stats.shortfalls
         )?;
     }
+    if r.stats.unlisted_placed > 0 {
+        writeln!(
+            out,
+            "Note        at {} address(es) ether the source does not list (paid by contracts) was placed by the balance at blocks: what is not traced funds counts as untraced funds there",
+            r.stats.unlisted_placed
+        )?;
+    }
     if r.stats.budget_exhausted {
         writeln!(
             out,

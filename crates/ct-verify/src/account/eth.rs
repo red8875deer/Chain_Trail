@@ -558,6 +558,27 @@ impl FactSource for EthRpc {
             Some(Vec::new())
         };
         let sees_internal = internal.is_some();
+        // Without internal transfers, an OP Stack chain's L2 standard bridge still records
+        // each ether payout it makes in the call that pays (`ETHBridgeFinalized`; a failed
+        // payment reverts it).
+        let delivered: Vec<Move> = if success && !sees_internal && self.chain.is_op_stack() {
+            r["logs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(op_bridge_delivery)
+                .filter(|d| d.token.is_none())
+                .map(|d| Move {
+                    kind: TransferKind::Internal,
+                    from: OP_L2_STANDARD_BRIDGE.into(),
+                    to: d.to,
+                    token: None,
+                    amount: d.amount,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Bridge deposits are records of Ethereum's side (ADR-0025).
         let deposits = match (self.chain, success) {
             (Chain::Ethereum, true) => Some(bridges::deposits(
@@ -581,6 +602,7 @@ impl FactSource for EthRpc {
                 token: true,
             },
             deposits,
+            delivered,
         }))
     }
 
