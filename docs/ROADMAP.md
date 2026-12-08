@@ -191,6 +191,13 @@ Dates are not committed; quality is.
       general explorer features
 - [ ] Ethereum from Alchemy, verified against Infura; Etherscan removed entirely (owner's decision
       2026-12-08; build plan `docs/plans/alchemy-switch.md`; replaces the two items below)
+  - [x] Phase 0: Infura's terms and free plan read and tested (DATA_SOURCES.md); owner's answers in the plan
+  - [x] Phase 1: ADR-0023 (Proposed until the gate passes)
+  - [ ] Phase 2: Alchemy reader (`ct-providers`), wired into ct-service and the CLI
+  - [ ] Phase 3: Infura verifier (`ct-verify`): transactions, balance checks, nonce + balance sums, logs in the trace's window
+  - [ ] Phase 4: Etherscan removed (code, settings, UI, attribution, docs)
+  - [ ] Phase 5: golden cases and fixtures re-recorded (same leads, amounts and accounting)
+  - [ ] Phase 6: checks and the live accuracy gate; ADR-0023 Accepted
 - [ ] Etherscan cache and case-file retention (ADR-0022 decision 3, before a release)
 - [ ] Replace the raw Etherscan fixtures in this public repository with Alchemy node answers, Etherscan's
       list formats as samples built from node data (ADR-0022 decision 4, before a release)

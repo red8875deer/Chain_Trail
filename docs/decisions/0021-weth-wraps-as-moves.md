@@ -1,6 +1,7 @@
 # 0021: WETH wrapping and unwrapping read as moves to and from the WETH contract
 
-**Status:** Accepted (2026-12-07).
+**Status:** Accepted (2026-12-07). Changed by ADR-0023 (2026-12-08): WETH histories come from the
+address's ether moves to and from the contract, confirmed by receipts, not from event-log searches.
 
 ## Context
 Wrapping ether into WETH (WETH9, `0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2`) emits a

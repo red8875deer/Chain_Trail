@@ -1,6 +1,6 @@
 # 0022: Living with Etherscan's API terms
 
-**Status:** Accepted in part (2026-12-07): decisions 1, 2, 4 and 5 taken by the owner; 3 (cache
+**Status:** Moot once ADR-0023 is accepted (Etherscan removed, 2026-12-08). Accepted in part (2026-12-07): decisions 1, 2, 4 and 5 taken by the owner; 3 (cache
 and case-file retention) still open.
 
 ## Context
