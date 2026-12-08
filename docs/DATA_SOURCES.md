@@ -156,6 +156,52 @@ the Transfers API (`external`, `internal`, `erc20`, zero values kept) against Et
   the caller): for the wrapper both equal Etherscan's Deposit and Withdrawal logs (2 and 3);
   receipts then confirm each.
 
+### Ethereum: mainnet.infura.io (planned verifier, Phase 0 of `docs/plans/alchemy-switch.md`, checked 2026-12-08)
+
+Planned second source for "Verify facts" once Alchemy reads Ethereum (ADR-0023, to come);
+the user's free key. Nothing reads it yet.
+
+Terms and pricing (read 2026-12-08):
+- **Terms:** the MetaMask Terms of Use (metamask.com/terms-of-use, "last updated June 2026")
+  cover Infura ("Offerings … include Infura, MetaMask"). Credentials are "for your use only"
+  and may not be sold, transferred or sublicensed (3.3); no scraping "except as permitted by a
+  Plan", no reselling or sublicensing, no use "intended to avoid incurring fees or exceeding
+  usage limits or quotas" (7.3); no circumventing thresholds or limits (Acceptable Use
+  Policy); "excessive API requests" may lead to suspension (5.3); their marks only with
+  consent, no implied endorsement (7.3). Nothing restricts keeping, caching or publishing the
+  chain data returned (it is not "Our Content": that is their software and documentation) and
+  no attribution is required. Each user uses their own key, as with Alchemy.
+- **Free (Core) plan** (infura.io/pricing; docs.infura.io "Pricing", last updated 2026-10-22):
+  3,000,000 credits a day, 500 credits a second, one API key, full archive data at the same
+  cost as recent data; the Debug and Trace APIs are paid plans only ("available to paying
+  Infura customers"). Over the daily quota: HTTP 402, over the rate: HTTP 429 (neither
+  charged); other 4xx cost 5 credits.
+- **Credit costs** (docs.infura.io "Credit costs", last updated 2026-10-26): 80 each for
+  `eth_blockNumber`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`,
+  `eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`; 255 for
+  `eth_getLogs`; 1,000 for `eth_getBlockReceipts`; 300 for `trace_*`, 1,000 for
+  `debug_traceTransaction` (paid plans).
+- **Key:** in the URL path only (`https://mainnet.infura.io/v3/<key>`); an optional "API key
+  secret" adds HTTP basic auth but never replaces the path key. The key must be removed from
+  every error, as Alchemy's is.
+
+Observed with a free key (2026-12-08; tip 26,582,015):
+- Archive answers: the Exchange 10 transaction's receipt (block 8,621,070: status, one log,
+  `effectiveGasPrice`), the transaction, its block with transactions, `eth_getBlockReceipts`
+  (140 receipts), the sender's nonce before and after the block (1 → 2), its balance and
+  USDT's code at that block. A 2016 receipt (block 2,000,000) has `root`, no `status`, as
+  expected before Byzantium. 0.2–0.5 s an answer.
+- **No traces:** `trace_transaction`, `trace_filter`, `trace_block` and
+  `debug_traceTransaction` answer `-32601 … does not exist/is not available`. Internal
+  transfers cannot be read from Infura on the free plan.
+- **`eth_getLogs`: at most 10,000 blocks a request** (`-32602 range 99999 exceeds limit of
+  10000`), even with an address and topics, plus the documented 10,000 results and 10 seconds
+  a query. 1,000 blocks of every USDT `Transfer` (4,576 logs) took 1.5 s. A token history
+  since USDT's first block (about 1,900 windows of 10,000 blocks) would cost about 485,000
+  credits: a sixth of a day's quota for one address; a trace's own block window is much less.
+- ethereum-rpc.publicnode.com (rechecked): archive requests need a personal token, no
+  `debug_traceTransaction`; it cannot replace Infura for old facts.
+
 ### Ethereum: eth.blockscout.com (removed, ADR-0019)
 
 Read by traces until ADR-0018 and by "Verify facts" until ADR-0019; no code reads it now.
