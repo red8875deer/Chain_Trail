@@ -391,11 +391,21 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 destination_claim.confidence()
             )?;
             if deposit.depositor.is_none() {
-                // ADR-0031: matched by the rule for records without a depositor.
+                // ADR-0031: paired by amount, the rule for records without a depositor.
+                let sym = &x.asset.symbol;
+                let paired = if *identical == 0 {
+                    format!(
+                        "it is this transfer's as the transaction's only transfer of this amount of {sym} into {destination} from outside it and {destination}'s only record of that amount"
+                    )
+                } else {
+                    let n = identical + 1;
+                    format!(
+                        "the transaction made {n} transfers of this amount of {sym} into {destination} from outside it and {destination} recorded {n} identical deposits of it, so each of those transfers paid one of them"
+                    )
+                };
                 writeln!(
                     out,
-                    "              the record does not name the depositor: it is this transfer's as the transaction's only transfer of {} into {destination} and {destination}'s only record of it (on-chain facts)",
-                    x.asset.symbol
+                    "              the record does not name the depositor: {paired} (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)"
                 )?;
             }
             if let Some(c) = &deposit.to_chain {
@@ -447,7 +457,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
             if *identical > 0 {
                 writeln!(
                     out,
-                    "              {identical} identical deposit(s) to the same recipient in the transaction"
+                    "              {identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known"
                 )?;
             }
             if deposit.protocol == ct_core::BridgeProtocol::Hop {
@@ -459,8 +469,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
         }
         BridgeOutcome::Ambiguous { recipients } => writeln!(
             out,
-            "              not known which deposit: {} records match it, to {}",
-            recipients.len(),
+            "              not known which deposit: the records that match it differ (recipients {})",
             recipients.join(", ")
         )?,
         BridgeOutcome::NotRecorded { reason } => {

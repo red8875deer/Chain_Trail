@@ -4,10 +4,11 @@
 //! (`AccountTx::bridge_deposits`): on Ethereum, deposits into the rollups and Polygon; on a
 //! rollup, withdrawals to Ethereum (ADR-0027), matched the same way. A record is this transfer's only when it was made by a
 //! contract of the same bridge as the address the funds reached (both labelled, same entity),
-//! in the same asset and amount, for the same depositor; a record that names no depositor
-//! (Hop, ADR-0031) only when it and the transfer are the transaction's only ones of the asset
-//! into the bridge. Anything less certain is said, not guessed: several records with
-//! different recipients are ambiguous, none is "not recorded".
+//! in the same asset and amount, for the same depositor; records that name no depositor
+//! (Hop, ADR-0031) are paired with transfers by amount, only when the transaction's transfers
+//! of that amount into the bridge are as many as the bridge's records of it. Anything less
+//! certain is said, not guessed: several matching records that differ are ambiguous, none is
+//! "not recorded".
 
 use ct_core::{AccountTx, Address, Asset, BridgeDeposit, Chain, EntityCategory, Label};
 
@@ -31,6 +32,21 @@ fn by(d: &BridgeDeposit, from: &Address) -> bool {
     depositor == from
         || (d.withdrawal.is_none()
             && ct_core::l1_to_l2_alias(from).as_deref() == Some(depositor.as_str()))
+}
+
+/// Whether two records say the same about a deposit: all but their position in the
+/// receipt and what each is known by on the other chain (the transaction it derives there, a
+/// withdrawal's id), which identical deposits do not share. Which of them a transfer paid is
+/// then not known: the record kept is one of them, and no arrival is read for it
+/// (`read_arrivals`).
+fn alike(a: &BridgeDeposit, b: &BridgeDeposit) -> bool {
+    let key = |d: &BridgeDeposit| BridgeDeposit {
+        index: 0,
+        withdrawal: None,
+        arrival: None,
+        ..d.clone()
+    };
+    key(a) == key(b)
 }
 
 /// The deposit the bridge recorded for `transfer_amount` of `asset` sent by `from` to
@@ -72,6 +88,75 @@ pub fn match_deposit(
             d.token == asset.contract && d.fee.covers(d.amount, transfer_amount) && by(d, from)
         })
         .collect();
+    // A record that does not name the depositor (ADR-0031) is paired with a transfer by its
+    // amount. The bridge takes each such record's amount (with its stated fee) from its caller
+    // in one transfer, in the call that records it, and the funds enter the bridge there from
+    // outside it. So when the transaction's transfers of that amount of the asset into the
+    // bridge from outside it are as many as the bridge's records of that amount, each record
+    // has its own transfer among them, and this transfer, one of them, paid for one of the
+    // records: which one, only if they say the same (below).
+    let mut matching = matching;
+    if matching.iter().any(|d| d.depositor.is_none()) {
+        let records: Vec<&BridgeDeposit> = of_bridge
+            .iter()
+            .copied()
+            .filter(|d| d.token == asset.contract && d.fee.covers(d.amount, transfer_amount))
+            .collect();
+        if records
+            .iter()
+            .any(|d| d.depositor.is_none() && d.fee.unstated)
+        {
+            return not(format!(
+                "a record of {} names neither the depositor nor the fee: which transfer paid \
+                 it is not shown",
+                target.entity
+            ));
+        }
+        if records.iter().any(|d| d.depositor.is_some()) {
+            return not(format!(
+                "{} recorded deposits of this amount of the asset in the transaction that name \
+                 the depositor and others that do not: which is this transfer's is not shown",
+                target.entity
+            ));
+        }
+        if asset.contract.is_none() && tx.internal_unlisted {
+            return not(format!(
+                "{}'s record does not name the depositor, and the source lists no ether moved \
+                 by contracts on {}: how many transfers of the amount went into it is not known",
+                target.entity,
+                tx.chain.display_name()
+            ));
+        }
+        let into: Vec<&ct_core::Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| {
+                t.asset.contract == asset.contract
+                    && t.amount.raw == transfer_amount
+                    && same(&t.to)
+                    && !same(&t.from)
+            })
+            .collect();
+        if !into.iter().any(|t| t.from == *from && t.to == *bridge) {
+            return not(format!(
+                "{}'s record does not name the depositor, and this transfer is not among the \
+                 transaction's transfers of the asset into it from outside it",
+                target.entity
+            ));
+        }
+        if into.len() != records.len() {
+            return not(format!(
+                "{} recorded {} deposit(s) of this amount of the asset in the transaction, not \
+                 naming the depositor, and the transaction made {} transfer(s) of that amount \
+                 into it from outside it: a record that does not name the depositor is paired \
+                 with a transfer only when there are as many of each",
+                target.entity,
+                records.len(),
+                into.len()
+            ));
+        }
+        matching = records;
+    }
     // A record that does not state the fee is matched by the depositor alone: only when this
     // is the depositor's one transfer of the asset into the bridge in the transaction, and
     // the one record it could be.
@@ -91,43 +176,6 @@ pub fn match_deposit(
             ));
         }
     }
-    // A record that does not name the depositor (ADR-0031) is this transfer's only when the
-    // transaction has no other transfer of the asset into the bridge and the bridge no other
-    // record of the asset: the bridge took the record's amount from its caller in the same
-    // call, so the one transfer in is the one it took.
-    if matching.iter().any(|d| d.depositor.is_none()) {
-        if asset.contract.is_none() && tx.internal_unlisted {
-            return not(format!(
-                "{}'s record does not name the depositor, and the source lists no ether moved \
-                 by contracts on {}: whether this is the transaction's only transfer into it \
-                 is not known",
-                target.entity,
-                tx.chain.display_name()
-            ));
-        }
-        let into: Vec<&ct_core::Transfer> = tx
-            .transfers
-            .iter()
-            .filter(|t| t.asset.contract == asset.contract && same(&t.to))
-            .collect();
-        let records = of_bridge
-            .iter()
-            .filter(|d| d.token == asset.contract)
-            .count();
-        let this = |t: &ct_core::Transfer| {
-            t.from == *from && t.to == *bridge && t.amount.raw == transfer_amount
-        };
-        if records != 1 || !matches!(into.as_slice(), [t] if this(t)) {
-            return not(format!(
-                "{} recorded {records} deposit(s) of the asset in the transaction, not naming \
-                 the depositor, and the transaction made {} transfer(s) of the asset into it: \
-                 a record that does not name the depositor is a transfer's only when there is \
-                 one of each",
-                target.entity,
-                into.len()
-            ));
-        }
-    }
     let Some(first) = matching.first() else {
         return not(match (deposits.len(), of_bridge.len()) {
             (0, _) => "the transaction has no deposit record this app reads (a bridge or \
@@ -144,10 +192,14 @@ pub fn match_deposit(
             ),
         });
     };
-    let mut recipients: Vec<String> = matching.iter().map(|d| d.recipient.clone()).collect();
-    recipients.sort();
-    recipients.dedup();
-    if recipients.len() > 1 {
+    // Records that match the transfer equally are its record only when they say the same
+    // (recipient, chain, token, amount, fee). Which of them it is stays unknown: they differ
+    // only in their position and what the other chain knows each by, so no arrival is read
+    // for them (`read_arrivals`).
+    if matching.iter().any(|d| !alike(d, first)) {
+        let mut recipients: Vec<String> = matching.iter().map(|d| d.recipient.clone()).collect();
+        recipients.sort();
+        recipients.dedup();
         return BridgeOutcome::Ambiguous { recipients };
     }
     // The label of the contract that recorded it says where the bridge leads.
@@ -546,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_without_a_depositor_is_the_one_transfer_in() {
+    fn a_record_without_a_depositor_is_paired_by_amount() {
         let mut t = tx(vec![hop_record(100, 10)]);
         t.transfers = vec![ether(USER, HOP_ETH, 100)];
         let o = hop_outcome(&t, USER, 100);
@@ -573,8 +625,66 @@ mod tests {
         ));
     }
 
+    /// The record of `hop_record`, for `recipient` on chain `chain`.
+    fn hop_to(amount: u128, recipient: &str, chain: u64) -> BridgeDeposit {
+        let mut d = hop_record(amount, 0);
+        d.recipient = recipient.into();
+        d.to_chain = Some(ct_core::ToChain {
+            id: chain,
+            contract: None,
+        });
+        d
+    }
+
     #[test]
-    fn a_record_without_a_depositor_needs_one_transfer_and_one_record() {
+    fn two_records_without_a_depositor_are_paired_by_their_amounts() {
+        // A batch of two deposits of ether: each transfer is the record of its amount.
+        let other = "0x00000000000000000000000000000000000000aa";
+        let mut t = tx(vec![hop_to(100, USER, 10), hop_to(50, other, 8453)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_ETH, 50)];
+        for (from, amount, recipient) in [(USER, 100, USER), (other, 50, other)] {
+            let o = hop_outcome(&t, from, amount);
+            let BridgeOutcome::Recorded {
+                deposit, identical, ..
+            } = &o
+            else {
+                panic!("{o:?}")
+            };
+            assert_eq!((deposit.recipient.as_str(), *identical), (recipient, 0));
+        }
+        // Two of the same amount saying the same: identical, either is this transfer's.
+        let mut t = tx(vec![hop_to(100, USER, 10), hop_to(100, USER, 10)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_ETH, 100)];
+        assert!(matches!(
+            hop_outcome(&t, other, 100),
+            BridgeOutcome::Recorded { identical: 1, .. }
+        ));
+        // Two of the same amount to different recipients, or to different chains: which one
+        // is this transfer's is not known.
+        for (b, recipients) in [
+            (hop_to(100, other, 10), vec![other, USER]),
+            (hop_to(100, USER, 8453), vec![USER]),
+        ] {
+            let mut t = tx(vec![hop_to(100, USER, 10), b]);
+            t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_ETH, 100)];
+            assert_eq!(
+                hop_outcome(&t, USER, 100),
+                BridgeOutcome::Ambiguous {
+                    recipients: recipients.into_iter().map(String::from).collect()
+                }
+            );
+        }
+        // Two fee splits of one amount differ too.
+        let mut t = tx(vec![hop_record(100, 10), hop_record(100, 5)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_ETH, 100)];
+        assert!(matches!(
+            hop_outcome(&t, USER, 100),
+            BridgeOutcome::Ambiguous { .. }
+        ));
+    }
+
+    #[test]
+    fn records_without_a_depositor_need_as_many_transfers_of_their_amount() {
         let not = |t: &AccountTx, from: &str| {
             let o = hop_outcome(t, from, 100);
             let BridgeOutcome::NotRecorded { reason } = o else {
@@ -591,27 +701,54 @@ mod tests {
             reason.contains("1 deposit(s)") && reason.contains("2 transfer(s)"),
             "{reason}"
         );
-        // One into another of the bridge's contracts counts too.
-        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_DAI, 7)];
+        // One of that amount into another of the bridge's contracts counts too; one of
+        // another amount does not.
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_DAI, 100)];
         assert!(not(&t, USER).contains("2 transfer(s)"));
-        // Two records, one transfer.
-        let mut t = tx(vec![hop_record(100, 0), hop_record(50, 0)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_DAI, 7)];
+        assert!(matches!(
+            hop_outcome(&t, USER, 100),
+            BridgeOutcome::Recorded { .. }
+        ));
+        // Two records of the amount, one transfer.
+        let mut t = tx(vec![hop_record(100, 0), hop_to(100, other, 10)]);
         t.transfers = vec![ether(USER, HOP_ETH, 100)];
-        assert!(not(&t, USER).contains("2 deposit(s)"));
+        let reason = not(&t, USER);
+        assert!(
+            reason.contains("2 deposit(s)") && reason.contains("1 transfer(s)"),
+            "{reason}"
+        );
         // The transaction's one transfer in is not this one (the transfer was not read).
         let mut t = tx(vec![hop_record(100, 0)]);
         t.transfers = vec![ether(other, HOP_ETH, 100)];
-        assert!(not(&t, USER).contains("1 transfer(s)"));
-        // Ether moved by contracts not listed: whether it is the only one is not known.
+        assert!(not(&t, USER).contains("not among"));
+        // Ether moved by contracts not listed: how many went in is not known.
         let mut t = tx(vec![hop_record(100, 0)]);
         t.transfers = vec![ether(USER, HOP_ETH, 100)];
         t.internal_unlisted = true;
         assert!(not(&t, USER).contains("not known"));
-        // A token transfer does not count for ether, nor a transfer out of the bridge.
+        // A record that names neither the depositor nor the fee is no one's.
         let mut t = tx(vec![hop_record(100, 0)]);
-        let mut dai = ether(other, HOP_ETH, 5);
+        t.bridge_deposits.as_mut().unwrap()[0].fee.unstated = true;
+        t.transfers = vec![ether(USER, HOP_ETH, 100)];
+        assert!(not(&t, USER).contains("neither"));
+        // Records naming the depositor and records naming none of one amount: not decided.
+        let mut named = hop_record(100, 0);
+        named.depositor = Some(eth(other));
+        let mut t = tx(vec![hop_record(100, 0), named]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_ETH, 100)];
+        assert!(not(&t, USER).contains("others that do not"));
+        // A token transfer does not count for ether, nor a transfer out of the bridge, nor
+        // one between its own contracts (a zap passing the caller's funds on).
+        let mut t = tx(vec![hop_record(100, 0)]);
+        let mut dai = ether(other, HOP_ETH, 100);
         dai.asset = pendle();
-        t.transfers = vec![ether(USER, HOP_ETH, 100), dai, ether(HOP_ETH, other, 3)];
+        t.transfers = vec![
+            ether(USER, HOP_ETH, 100),
+            dai,
+            ether(HOP_ETH, other, 100),
+            ether(HOP_DAI, HOP_ETH, 100),
+        ];
         assert!(matches!(
             hop_outcome(&t, USER, 100),
             BridgeOutcome::Recorded { .. }

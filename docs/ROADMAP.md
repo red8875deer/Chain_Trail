@@ -182,8 +182,13 @@ Dates are not committed; quality is.
         the transaction's one transfer of the asset into the bridge and its one record of it; token
         from Hop's list (the verifier asks each bridge), relayer fee stated, chain by id (Hop's
         names, an attribution); verified by a second decoder on Infura (seven real deposits)
-  - [ ] Hop not read yet (ADR-0031 Consequences): its CCTP bridge for USDC; two deposits of one
-        asset in one transaction; arrivals (Hop's message through the other chain's bridge)
+  - [x] Records without a depositor paired by amount within the transaction (ADR-0031 amendment): a
+        batch of deposits of one asset reads each as its amount's; matching records are identical
+        only when they say the same (chain and fee too), else ambiguous
+  - [x] A trace whose starting transfer goes into a bridge reads the deposit record (a starting
+        address that is a contract ends at its label, like any contract)
+  - [ ] Hop not read yet (ADR-0031 Consequences): its CCTP bridge for USDC; arrivals (Hop's message
+        through the other chain's bridge)
   - [ ] Decode more bridges: Wormhole, Synapse
         (third-party: destination by chain id, depositor not always named); Starknet's legacy
         `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published

@@ -148,6 +148,15 @@ function amountText(e: MBridgeExit): string {
   return e.amount < e.transferAmount ? `${a(e.amount)} traced of ${a(e.transferAmount)}` : a(e.amount);
 }
 
+/** How a record that names no depositor was paired with the transfer, by amount (ADR-0031). */
+function depositorText(symbol: string, bridge: string, identical: number): string {
+  const paired =
+    identical === 0
+      ? `it is this transfer's as the transaction's only transfer of this amount of ${symbol} into ${bridge} from outside it and ${bridge}'s only record of that amount`
+      : `the transaction made ${identical + 1} transfers of this amount of ${symbol} into ${bridge} from outside it and ${bridge} recorded ${identical + 1} identical deposits of it, so each of those transfers paid one of them`;
+  return `Depositor: the record names none; ${paired} (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)`;
+}
+
 export function bridgeExitText(e: MBridgeExit): BridgeExitText {
   const sent = `${amountText(e)} sent by ${e.from} in transaction ${e.txid}`;
   const o = e.outcome;
@@ -167,15 +176,15 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
             ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} withdrawal event of contract ${d.contract.value} (log ${d.index}); known on ${CHAIN_NAMES[w.chain]} to ${w.contract} as ${w.id}`
             : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
-          ...(d.depositor
-            ? []
-            : [
-                `Depositor: the record names none; it is this transfer's as the transaction's only transfer of ${e.asset.symbol} into ${o.destination} and ${o.destination}'s only record of it (on-chain facts)`,
-              ]),
+          ...(d.depositor ? [] : [depositorText(e.asset.symbol, o.destination, o.identical)]),
           ...chainText(d),
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
           ...feeText(d, e.asset),
-          ...(o.identical > 0 ? [`${o.identical} identical deposit(s) to the same recipient in the transaction`] : []),
+          ...(o.identical > 0
+            ? [
+                `${o.identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known`,
+              ]
+            : []),
           ...(d.protocol === "hop"
             ? [
                 "There Hop mints its own token for the recipient, swapped in Hop's pool for the chain's token when the deposit asks for a swap: what arrives can differ (Hop's contracts)",
@@ -189,8 +198,8 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
     case "ambiguous":
       return {
         kind: "Bridge deposit",
-        headline: `not known which: ${o.recipients.length} deposit records match, to different recipients`,
-        details: [sent, `Recipients: ${o.recipients.join(", ")}`],
+        headline: "not known which: the deposit records that match it differ",
+        details: [sent, `Recipients of those records: ${o.recipients.join(", ")}`],
       };
     case "not_recorded":
       return { kind: "Bridge deposit", headline: "no deposit record read for this transfer", details: [sent, o.reason] };

@@ -1832,6 +1832,51 @@ async fn a_bridge_lead_says_where_the_bridge_recorded_the_funds_going() {
     assert!(r.leads.iter().all(|l| l.bridge_exits.is_empty()));
 }
 
+/// A trace that starts with the transfer into the bridge: the start address is followed
+/// whatever its label, but a contract is not followed, so its label is the endpoint and the
+/// bridge's record is read.
+#[tokio::test]
+async fn a_trace_that_starts_at_a_bridge_reads_its_record() {
+    use ct_trace::account::BridgeOutcome;
+    let labels = MemoryLabels::new([label(
+        3,
+        "Arbitrum One (canonical bridge)",
+        EntityCategory::Bridge,
+    )]);
+    let p = into_bridge(vec![bridge_deposit(2, 60_000_000)]);
+    let r = run_with(&p, &labels, seed_to(3, 2), fwd()).await;
+    let lead = r
+        .leads
+        .iter()
+        .find(|l| l.address == Some(eth(3)))
+        .expect("bridge lead");
+    assert_eq!(
+        (lead.kind.clone(), lead.category),
+        (LeadKind::Endpoint, Some(EntityCategory::Bridge))
+    );
+    assert!(lead.title.contains("Arbitrum One"), "{}", lead.title);
+    assert!(
+        matches!(
+            lead.bridge_exits[..],
+            [ct_trace::account::BridgeExit {
+                outcome: BridgeOutcome::Recorded { .. },
+                ..
+            }]
+        ),
+        "{:?}",
+        lead.bridge_exits
+    );
+    // Without the label it is a contract, not followed.
+    let r = run_with(&p, &MemoryLabels::new([]), seed_to(3, 2), fwd()).await;
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(
+        lead.title.starts_with("Sent to a contract"),
+        "{}",
+        lead.title
+    );
+    assert!(lead.bridge_exits.is_empty());
+}
+
 /// Answers every derived deposit with an arrival on Base, the rest as not known.
 struct OnBase;
 
@@ -1898,6 +1943,35 @@ async fn recorded_deposits_are_looked_up_where_they_went() {
         lead.bridge_exits[0].arrival,
         Some(ct_core::ArrivalOutcome::Unknown { .. })
     ));
+
+    // Two identical deposits (a batch), each with its own transaction there: which one is
+    // this transfer's is not known, so neither is read as its arrival.
+    let mut a = bridge_deposit(2, 60_000_000);
+    a.arrival = Some(ct_core::ArrivalRef {
+        chain: ct_core::Chain::Base,
+        tx_hash: hash(77),
+    });
+    let mut b = a.clone();
+    b.index = 8;
+    b.arrival = Some(ct_core::ArrivalRef {
+        chain: ct_core::Chain::Base,
+        tx_hash: hash(78),
+    });
+    let p = into_bridge(vec![a, b]);
+    let mut r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    assert!(
+        ct_trace::account::read_arrivals(&mut r, &OnBase)
+            .await
+            .is_empty()
+    );
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    let Some(ct_core::ArrivalOutcome::Unknown { reason }) = &lead.bridge_exits[0].arrival else {
+        panic!("{:?}", lead.bridge_exits[0].arrival)
+    };
+    assert!(
+        reason.contains("2 identical deposits") && reason.contains("on Base"),
+        "{reason}"
+    );
 }
 
 /// A contract (9) pays the seed's 1 ETH to 2 inside someone's transaction (an internal

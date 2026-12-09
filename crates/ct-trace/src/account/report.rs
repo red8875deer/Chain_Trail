@@ -192,13 +192,13 @@ pub enum BridgeOutcome {
         destination: String,
         destination_claim: Claim,
         deposit: Box<BridgeDeposit>,
-        /// Other deposit records in the transaction that match this transfer equally, to the
-        /// same recipient (identical deposits).
+        /// Other deposit records in the transaction that match this transfer equally and say
+        /// the same (recipient, chain, token, amount, fee): identical deposits.
         #[serde(default)]
         identical: u32,
     },
-    /// Several deposit records match the transfer, to different recipients: which one is
-    /// this transfer's is not known.
+    /// Several deposit records match the transfer and differ (in recipient, chain, amount or
+    /// fee): which one is this transfer's is not known. `recipients`: theirs, each once.
     Ambiguous { recipients: Vec<String> },
     /// No deposit record matches the transfer.
     NotRecorded { reason: String },

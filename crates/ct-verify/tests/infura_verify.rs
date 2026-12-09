@@ -350,11 +350,36 @@ async fn a_wrong_name_is_wrong_and_unchecked_counts_are_gaps() {
         "{:#?}",
         v.findings
     );
-    // A busy contract (nothing counts a contract's activity) and code that differs now
+    // A busy contract that its code hash, read again, shows is not a wallet: nothing counts
+    // a contract's activity, and nothing rests on it (a contract ends the trace whatever its
+    // activity): a note.
+    let mut busy = summary(SEAPORT, true, 10_000, true);
+    busy.code_hash = inf.code_hash(SEAPORT).await.unwrap();
+    let v = verify(&with_accounts(vec![busy]), &inf).await;
+    assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
+    assert!(
+        v.findings
+            .iter()
+            .any(|f| f.severity == Severity::Note && f.detail.contains("nothing rests on it")),
+        "{:#?}",
+        v.findings
+    );
+    // A busy contract recorded without its code hash (before ADR-0024): whether it is a
+    // wallet is not checked, so its count is needed; a busy contract wallet (here by the name
+    // read before ADR-0024), which the busy-wallet check applies to; and code that differs now
     // (it may have changed since): not verified, never wrong.
+    let mut wallet = summary(SEAPORT, true, 10_000, true);
+    wallet.contract_name = Some("GnosisSafeProxy".into());
     let mut other_code = summary(SAFE_1_1_1, true, 40, false);
     other_code.code_hash = Some(format!("0x{}", "11".repeat(32)));
-    let rec = with_accounts(vec![summary(SEAPORT, true, 10_000, true), other_code]);
+    let v = verify(
+        &with_accounts(vec![summary(SEAPORT, true, 10_000, true)]),
+        &inf,
+    )
+    .await;
+    assert!(!v.passed());
+    assert!(!v.gaps.is_empty(), "{:#?}", v.findings);
+    let rec = with_accounts(vec![wallet, other_code]);
     let v = verify(&rec, &inf).await;
     assert!(!v.passed());
     assert_eq!(v.addresses.mismatched, 0, "{:#?}", v.findings);

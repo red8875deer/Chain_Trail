@@ -998,9 +998,10 @@ export type BridgeOutcome =
       destination: string;
       destination_claim: Claim;
       deposit: BridgeDeposit;
-      /** Other matching records to the same recipient. */
+      /** Other matching records that say the same (recipient, chain, token, amount, fee). */
       identical: number;
     }
+  /** Several matching records that differ: which is this transfer's is not known. */
   | { status: "ambiguous"; recipients: string[] }
   | { status: "not_recorded"; reason: string };
 

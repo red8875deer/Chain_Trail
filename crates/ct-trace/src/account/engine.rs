@@ -212,12 +212,20 @@ struct KeyState {
     swap: bool,
 }
 
+/// A transfer into a bridge that carried traced funds: transaction, sender, the transfer's
+/// amount and its traced share.
+type IntoBridge = (String, Address, u128, u128);
+
 pub struct AccountTracer<'a> {
     provider: &'a dyn AccountProvider,
     labels: &'a dyn LabelLookup,
     config: AccountTraceConfig,
     min_amount: u128,
     start: Option<Address>,
+    /// Forward: the seed's transfers into the start address and the traced share of each
+    /// (tx, sender, transfer amount, share), and their token: a start address that is a bridge
+    /// reads its record of them (they are not flows of the trace).
+    seed_into: (Option<Address>, Vec<IntoBridge>),
     keys: HashMap<Key, KeyState>,
     order: Vec<Key>,
     summaries: HashMap<Address, Result<AccountSummary, String>>,
@@ -325,6 +333,7 @@ pub async fn trace_account(
         labels,
         min_amount,
         start: (config.direction == Direction::Forward).then(|| seed.to.clone()),
+        seed_into: (seed.token.clone(), Vec::new()),
         config,
         keys: HashMap::new(),
         order: Vec::new(),
@@ -347,6 +356,11 @@ pub async fn trace_account(
     for (tr, share) in seed_transfers.iter().zip(shares) {
         if share == 0 {
             continue;
+        }
+        if t.config.direction == Direction::Forward {
+            t.seed_into
+                .1
+                .push((tr.tx_hash.clone(), tr.from.clone(), tr.amount.raw, share));
         }
         let colour = Colour {
             pos: tr.position(),
@@ -962,17 +976,22 @@ impl<'a> AccountTracer<'a> {
         }
         let label = self.labels.lookup(&address);
         let mut followed = false;
+        // The start address is followed whatever its label (the investigator chose it), unless
+        // it holds contract code: then, as anywhere else, its label is the endpoint (a bridge's
+        // deposit records are read for it), not "sent to a contract".
+        let mut start_label = None;
         if let Some(l) = label.clone() {
-            if !exempt && self.stops_at(&l) {
-                let claim = l.claim.clone();
-                let category = l.category;
-                let title = label_title(&l);
-                self.saw_label(l);
-                return Some(Terminate::Endpoint {
-                    title,
-                    category,
-                    claim,
-                });
+            if self.stops_at(&l) {
+                let end = Terminate::Endpoint {
+                    title: label_title(&l),
+                    category: l.category,
+                    claim: l.claim.clone(),
+                };
+                if !exempt {
+                    self.saw_label(l);
+                    return Some(end);
+                }
+                start_label = Some(end);
             }
             followed = self.followed_through(&l);
             self.saw_label(l);
@@ -987,7 +1006,7 @@ impl<'a> AccountTracer<'a> {
                 // A smart-contract wallet (Safe) holds its owners' funds like a plain address:
                 // followed, not an endpoint.
                 if s.is_contract && !contract_wallet(&s) {
-                    return Some(contract_endpoint(&s));
+                    return Some(start_label.unwrap_or_else(|| contract_endpoint(&s)));
                 }
                 if !exempt
                     && !followed
@@ -2238,7 +2257,13 @@ impl<'a> AccountTracer<'a> {
                 continue;
             }
             let asset = lead.asset.clone();
-            let mut into: Vec<(String, Address, u128, u128)> = Vec::new();
+            // A trace that starts with transfers into the bridge: those first.
+            let mut into: Vec<IntoBridge> =
+                if self.start.as_ref() == Some(&bridge) && self.seed_into.0 == asset.contract {
+                    self.seed_into.1.clone()
+                } else {
+                    Vec::new()
+                };
             for f in &self.flows {
                 if f.to != bridge || f.asset.contract != asset.contract || f.amount == 0 {
                     continue;

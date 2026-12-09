@@ -63,6 +63,41 @@ token when the deposit sets a minimum or deadline (`_distribute`, same source).
    token, chain, amount, fee or a depositor the record does not name is a mismatch. Cache
    migration 12 drops cached Ethereum transactions so they are read again.
 
+**Amendment (2026-12-09): paired by amount.** Point 1 read neither deposit of a batch of two
+into one Hop bridge, although each was the only one of its amount. Records that name no
+depositor are now paired with transfers by amount, within the transaction. With k the
+transfer's amount:
+- I_k: the transaction's transfers of the asset, of amount k, into any of the entity's
+  contracts **from an address that is not one of them** (a zap or router of the bridge passing
+  its caller's funds on is not counted twice);
+- R_k: the entity's records of the asset that cover k; none may name a depositor (a mix of
+  named and unnamed records is not decided) and each must state its fee (a record that states
+  neither depositor nor fee is no transfer's).
+
+When |I_k| = |R_k| and this transfer is in I_k, each record has its own transfer in I_k, so
+this transfer paid one of the records: recorded if they all say the same (recipient, chain,
+token, amount, fee; their count less one is `identical`), ambiguous if they differ. Otherwise
+"no deposit record read", with both counts. This rests on one property of each protocol read
+this way, checked in its source before it is decoded: **the entity takes each record's amount
+(with its stated fee) from outside it in one transfer, in the call that records it** (Hop:
+`sendToL2` pulls `amount` from its caller, who is never another Hop contract on Ethereum).
+Transfers of other amounts no longer block a record, which is sound under that property: a
+record of k is paid by a transfer of k. The ether condition is unchanged. The CLI and the app
+now say "the transaction's only transfer of this amount of X into the bridge from outside it
+and the bridge's only record of that amount" (or, for identical records, how many of each).
+
+Matching records are identical only when they say the same in all of those fields, for every
+bridge: two records to the same recipient on different chains, or with a different fee split,
+are ambiguous (before, the same recipient was enough). The ambiguous outcome lists the
+recipients once each. Identical records still differ in their position in the receipt and in
+what the other chain knows each by (the transaction each derives there, a withdrawal's id), so
+for a transfer matched to identical records the record shown is said to be one of them, and no
+arrival or finalization is read (before, the first record's was shown as the transfer's): "the
+transaction has N identical deposits, each with its own transaction on X: which of them is this
+transfer's is not known". A trace's exit can stand for several transfers of one amount by one
+sender in one transaction (they are kept together), so the text says each of those transfers
+paid one of the records, not that this one did.
+
 ## Consequences
 - A forward trace into Hop says which chain the deposit goes to (by id, with Hop's name for
   it), who receives there, and the relayer's fee, in the CLI, the app, the PDF report and the
@@ -71,7 +106,8 @@ token when the deposit sets a minimum or deadline (`_distribute`, same source).
   contract with a relayer fee, for another recipient; USDT to Polygon through an aggregator; DAI
   to Gnosis; HOP to Base.
 - A transaction with two deposits into Hop of the same asset (a batch through a router) reads
-  neither as a transfer's: which is whose is not shown.
+  each as the transfer's of its amount; two of the same amount are identical or ambiguous
+  (amendment above).
 - The verifier costs one `eth_call` per Hop record.
 - Not read: Hop's CCTP bridge for USDC (`CCTPTransferSent`, a different layout and flow);
   deposits sent from the other chains back to Ethereum through Hop.

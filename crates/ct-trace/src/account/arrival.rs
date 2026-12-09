@@ -80,9 +80,36 @@ pub async fn read_arrivals(
     let mut found = Vec::new();
     for lead in &mut report.leads {
         for exit in &mut lead.bridge_exits {
-            let BridgeOutcome::Recorded { deposit, .. } = &exit.outcome else {
+            let BridgeOutcome::Recorded {
+                deposit, identical, ..
+            } = &exit.outcome
+            else {
                 continue;
             };
+            // Identical records each have their own transaction there (derived from their
+            // position, or their own withdrawal id): which one is this transfer's is not
+            // known, so none is read as its arrival.
+            if *identical > 0 && (deposit.arrival.is_some() || deposit.withdrawal.is_some()) {
+                let (what, there) = match &deposit.withdrawal {
+                    Some(w) => ("withdrawals", w.chain),
+                    None => (
+                        "deposits",
+                        deposit
+                            .arrival
+                            .as_ref()
+                            .map_or(Chain::Ethereum, |r| r.chain),
+                    ),
+                };
+                exit.arrival = Some(ArrivalOutcome::Unknown {
+                    reason: format!(
+                        "the transaction has {} identical {what}, each with its own transaction \
+                         on {}: which of them is this transfer's is not known",
+                        identical + 1,
+                        there.display_name()
+                    ),
+                });
+                continue;
+            }
             let o = reader.arrival(deposit).await;
             if let ArrivalOutcome::Arrived(a) = &o
                 && !found.contains(a)

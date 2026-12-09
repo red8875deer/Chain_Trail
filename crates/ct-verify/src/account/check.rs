@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ct_core::{AccountTx, FeePayment, Transfer, TransferKind};
-use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM};
+use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM, contract_wallet};
 use ct_trace::account::testing::AccountRecording;
 
 use super::facts::{Activity, DepositFact, FactSource, HistoryFacts, Move, Span, TxFacts};
@@ -748,6 +748,7 @@ pub async fn verify_account_recording_stoppable(
     }
 
     let mut counted_any = false;
+    let mut counts_needed = false;
     for (address, a) in &rec.accounts {
         if stopped || stop.load(Ordering::Relaxed) {
             stopped = true;
@@ -775,6 +776,9 @@ pub async fn verify_account_recording_stoppable(
         let bands = activity_bands(address, a, sources, tip).await;
         if bands.counted {
             counted_any = true;
+        }
+        if !bands.moot {
+            counts_needed = true;
         }
         // Its code hash and the name in its verified source (ADR-0024).
         let code = code_checks(address, a, sources).await;
@@ -808,7 +812,7 @@ pub async fn verify_account_recording_stoppable(
         done += 1;
         progress(Progress { done, total });
     }
-    if !rec.accounts.is_empty() && !counted_any && !stopped {
+    if counts_needed && !counted_any && !stopped {
         out.gaps.push(no_source_gap(
             rec,
             "activity counts (the busy-wallet check)",
@@ -1061,6 +1065,8 @@ fn band_name(b: u8) -> &'static str {
 struct Bands {
     /// At least one source could count.
     counted: bool,
+    /// No inference rests on the counts (a contract that is not a wallet).
+    moot: bool,
     /// Why the band is not confirmed (empty: confirmed by every counting source).
     problems: Vec<String>,
     /// What a lower bound confirmed only in part (no inference rests on the rest).
@@ -1103,6 +1109,7 @@ async fn activity_bands(
     };
     let mut out = Bands {
         counted: false,
+        moot: false,
         problems: Vec::new(),
         notes: Vec::new(),
     };
@@ -1132,7 +1139,22 @@ async fn activity_bands(
     // No source counts: the transactions it had sent (its nonce) are a lower bound of its
     // activity (ADR-0024). A contract's nonce counts the contracts it created instead.
     if a.is_contract {
+        // A contract that is not a contract wallet ends the trace whatever its activity
+        // (TRACING.md §4, "Endpoints"): no inference rests on its counts. Whether it is one
+        // rests on its code hash, read again below (`code_checks`): a contract recorded
+        // without one (before ADR-0024, or on Tron) is a wallet or not by a name nothing
+        // checks, so its counts stay needed.
+        out.moot = a.code_hash.is_some() && !contract_wallet(a);
         if recorded == 0 {
+            return out;
+        }
+        if out.moot {
+            out.notes.push(format!(
+                "activity: {}; not checked (no source counts a contract's activity), and \
+                 nothing rests on it: a contract that is not a wallet ends the trace whatever \
+                 its activity",
+                recorded_text()
+            ));
             return out;
         }
         // Only where a nonce could have been the lower bound (else the trace's gap on

@@ -327,8 +327,11 @@ How account traces work is decided in ADR-0012; in short (implemented in
   and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
   its "black hole" address) end as "Newly issued", and credits the history does not show as
   "Credited without a transfer". Forward, funds sent to the zero address are "Destroyed"
-  (burned; a fact). The zero address is recognised before labels (a label on it would hide
-  every mint and burn).
+  (burned; a fact). The address a trace starts at is followed whatever its label (it was
+  chosen), unless it is a contract other than a contract wallet: then it ends there like any
+  contract, as its label's endpoint when that label stops (a bridge: its record of the
+  starting transfer is read, §4.4). The zero address is recognised before labels (a label on
+  it would hide every mint and burn).
 - **Same transfer, two sources.** A transfer is recognised by its transaction, block and
   index within it, not by its position in the block: token transfer lists (TronGrid's,
   for one) do not say where a transaction sits in its block, while the transaction
@@ -405,12 +408,15 @@ L1 bridges (`TransferSentToL2`).
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
   Arbitrum/OP alias, the address plus `0x1111…1111`). An unlabelled contract emitting the same
   event is not the bridge.
-- **No depositor named** (ADR-0031): Hop's record does not say who paid it. Such a record is
-  the transfer's only when the transaction has exactly one transfer of the asset into the
-  bridge's contracts (this one, from anywhere, the bridge's own contracts included) and the
-  bridge exactly one record of the asset, which covers the transfer; for ether, only where the
-  source lists ether moved by contracts. Otherwise no record is chosen and the counts are said.
-  The lead says the record was matched this way.
+- **No depositor named** (ADR-0031): Hop's record does not say who paid it; the bridge takes the
+  record's amount (with its stated fee) from its caller in one transfer, in the call that
+  records it. Such records are paired with transfers **by amount, within the transaction**: a
+  transfer of amount k is paid for one of the bridge's records of k only when the
+  transaction's transfers of k of the asset into the bridge's contracts from outside them
+  (from anyone; between the bridge's own contracts not counted) are as many as the bridge's
+  records covering k (none naming a depositor, each stating its fee), and this transfer is one
+  of them; for ether, only where the source lists ether moved by contracts. Otherwise no record
+  is chosen and both counts are said. The lead says the record was matched this way.
 - **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
   stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
   StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid
@@ -428,8 +434,11 @@ L1 bridges (`TransferSentToL2`).
   the deposit's block; otherwise the record is not read. Hop's records name the chain the same
   way (names from Hop's SDK); Hop gives the recipient its own token there, swapped in its pool
   for the chain's token when the deposit asks, so what arrives can differ.
-- Several matching records to different recipients: ambiguous, all recipients listed, none
-  chosen. No record: said, with the reason. Nothing is matched by amount and time.
+- Several matching records that differ (recipient, chain, token, amount or fee): ambiguous,
+  their recipients listed, none chosen. Several that say the same are identical deposits:
+  recorded, with how many; the record shown is one of them, and no arrival is read (each has
+  its own transaction there, and which is this transfer's is not known). No record: said,
+  with the reason. Nothing is matched across transactions by amount and time.
 - **Arrival** (ADR-0026): for OP Mainnet, Base and Arbitrum One ether, the transaction the
   deposit creates on the rollup is derived from the deposit's own records (its hash computed,
   never searched for by amount or time) and read there: "arrived" when that transaction pays
