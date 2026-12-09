@@ -287,6 +287,10 @@ Dates are not committed; quality is.
 - [ ] Large set of short real traces checked against a reference implementation
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published
+- [x] Rows Alchemy's Transfers API keeps from blocks the network replaced (ADR-0029, found by a live
+      verified trace): where rows contradict each other or a receipt, the block is read and copies
+      settled (a duplicated token transfer dropped, the block's time used) or the page is an error;
+      cache migration 10. A lone copy is left to "Verify facts"
 
 ## Later
 - Watchlists and alerts when traced funds move

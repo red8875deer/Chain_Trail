@@ -1896,3 +1896,97 @@ async fn withdrawals_are_found_where_ethereum_finalized_them() {
     };
     assert!(reason.contains("not finalized on Ethereum"), "{reason}");
 }
+
+/// A wallet whose WETH transfer in block 26,022,196 Alchemy lists twice: log 831 (in the
+/// receipt) and log 1526, a copy from the block of the 00:05:23 slot that the network replaced
+/// with the block of the 00:05:35 slot (ADR-0029). The transaction's own row carries the
+/// replaced block's time too.
+const REPLACED_HOLDER: &str = "0x092de8b45b1fa8715bef661220b9ad16434da111";
+const REPLACED_TX: &str = "0xb508eade45042a6f34124c910a4ecc45536fab14e0333506a94dab1368ee434f";
+const REPLACED_BLOCK: u64 = 26_022_196;
+/// The block's time (00:05:35 UTC), and the replaced block's (00:05:23).
+const BLOCK_TIME: u64 = 1_789_949_135;
+const STALE_TIME: u64 = 1_789_949_123;
+/// The WETH it received in that transaction.
+const REPLACED_WETH: u128 = 0x24a7_1f3c_612b_65f6;
+
+#[tokio::test]
+async fn copies_from_a_replaced_block_are_settled_from_the_chain() {
+    let al = api("replaced");
+    let me = eth(REPLACED_HOLDER);
+    let b = REPLACED_BLOCK;
+    let of_tx = |rows: &[Row]| {
+        let mut v: Vec<_> = rows
+            .iter()
+            .filter(|r| r.hash == REPLACED_TX)
+            .map(|r| (r.log_index, r.time))
+            .collect();
+        v.sort();
+        v
+    };
+    // The WETH transfer as listed: twice, the copy with the replaced block's time.
+    let received = json!({"category": ["erc20"], "contractAddresses": [WETH],
+                          "excludeZeroValue": true, "toAddress": REPLACED_HOLDER});
+    let (rows, _) = al
+        .list(&received, Dir::Asc, Some(b), Some(b), b, PAGE_ROWS)
+        .await
+        .unwrap();
+    assert_eq!(
+        of_tx(&rows),
+        vec![(Some(831), BLOCK_TIME), (Some(1526), STALE_TIME)]
+    );
+    // Two times for one transaction: the block is read. The receipt has log 831 only.
+    assert_eq!(
+        replaced::suspect_blocks(&rows, &HashMap::new()),
+        BTreeSet::from([b])
+    );
+    let settled = al.settle(rows, &me, &mut HashMap::new()).await.unwrap();
+    assert_eq!(of_tx(&settled), vec![(Some(831), BLOCK_TIME)]);
+
+    // Its own row, alone, contradicts no other row...
+    let sent = json!({"category": ["external"], "excludeZeroValue": false,
+                      "fromAddress": REPLACED_HOLDER});
+    let (rows, _) = al
+        .list(&sent, Dir::Asc, Some(b), Some(b), b, PAGE_ROWS)
+        .await
+        .unwrap();
+    assert_eq!(of_tx(&rows), vec![(None, STALE_TIME)]);
+    assert!(replaced::suspect_blocks(&rows, &HashMap::new()).is_empty());
+    // ...but its receipt does: its logs carry the block's time. It stays, with that time.
+    let mut receipts = al
+        .receipts(&BTreeSet::from([REPLACED_TX.to_string()]))
+        .await
+        .unwrap();
+    assert_eq!(
+        replaced::suspect_blocks(&rows, &receipts),
+        BTreeSet::from([b])
+    );
+    let settled = al.settle(rows.clone(), &me, &mut receipts).await.unwrap();
+    assert_eq!(of_tx(&settled), vec![(None, BLOCK_TIME)]);
+    assert_eq!(settled.len(), rows.len());
+    // A copy of an internal transfer is not settled: what calls moved is in no receipt.
+    let mut internal = rows.clone();
+    for r in &mut internal {
+        r.cat = Cat::Internal;
+    }
+    let e = al.settle(internal, &me, &mut receipts).await.unwrap_err();
+    assert!(e.to_string().contains("not known"), "{e}");
+    // A row, in a block read, of a transaction the block does not hold: where it went is not
+    // listed.
+    let mut moved = rows.clone();
+    let mut other = rows[0].clone();
+    other.hash = SWAP.into();
+    moved.push(other);
+    let e = al.settle(moved, &me, &mut receipts).await.unwrap_err();
+    assert!(e.to_string().contains("does not hold it"), "{e}");
+
+    // A WETH page from the block lists the transfer once, at the block's time.
+    let page = al.weth_page(&me, &eth(WETH), Some(b)).await.unwrap();
+    let t: Vec<_> = page
+        .transfers
+        .iter()
+        .filter(|t| t.tx_hash == REPLACED_TX)
+        .map(|t| (t.index, t.time, t.amount.raw))
+        .collect();
+    assert_eq!(t, vec![(831, BLOCK_TIME, REPLACED_WETH)]);
+}

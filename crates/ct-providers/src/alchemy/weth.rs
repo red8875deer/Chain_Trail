@@ -73,10 +73,13 @@ impl Alchemy {
             .into_iter()
             .filter(|r| seen.insert(r.uid.clone()))
             .collect();
-        let on: Vec<&Row> = rows
+        let on: Vec<Row> = rows
             .iter()
             .filter(|r| window::on_page(dir, r.block, h))
+            .cloned()
             .collect();
+        let on = self.settle(on, address, &mut HashMap::new()).await?;
+        let on: Vec<&Row> = on.iter().collect();
         let tokens: Vec<&Row> = on.iter().copied().filter(|r| r.cat == Cat::Erc20).collect();
         let mut transfers = self.token_transfers(&tokens, &HashMap::new()).await?;
         transfers.extend(self.wraps(address, weth, &on).await?);

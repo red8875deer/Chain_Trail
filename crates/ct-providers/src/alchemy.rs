@@ -56,6 +56,7 @@ use crate::window::{self, Dir, Reach};
 mod arrivals;
 mod finalizations;
 mod reads;
+mod replaced;
 mod weth;
 pub use arrivals::underived_reason;
 pub use reads::MAX_BALANCE_TOKENS;
@@ -735,10 +736,13 @@ impl Alchemy {
                 )));
             }
         }
-        let on: Vec<&Row> = rows
+        let on: Vec<Row> = rows
             .iter()
             .filter(|r| window::on_page(Dir::Asc, r.block, h))
+            .cloned()
             .collect();
+        let on = self.settle(on, address, &mut HashMap::new()).await?;
+        let on: Vec<&Row> = on.iter().collect();
         let mut transfers = self.token_transfers(&on, &HashMap::new()).await?;
         sort(&mut transfers);
         let blocks: Vec<u64> = rows.iter().map(|r| r.block).collect();
@@ -782,7 +786,8 @@ impl Alchemy {
             .filter(|r| window::on_page(Dir::Asc, r.block, h))
             .collect();
         let hashes: BTreeSet<String> = rows.iter().map(|r| r.hash.clone()).collect();
-        let receipts = self.receipts(&hashes).await?;
+        let mut receipts = self.receipts(&hashes).await?;
+        let rows = self.settle(rows, address, &mut receipts).await?;
         // Sent transactions listed (zero-value ones included), by hash.
         let listed_sent: BTreeMap<String, u64> = rows
             .iter()

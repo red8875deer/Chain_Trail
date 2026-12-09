@@ -72,6 +72,13 @@ Observed:
   the test account is compared with what the reader reads (`tests/alchemy_verify.rs`).
 - **Before Byzantium** (block 4,370,000) receipts have no `status`: success is unavailable
   there, never guessed.
+- **Rows from replaced blocks** (found 2026-12-09, ADR-0029): the Transfers API can keep rows
+  it indexed from a block that a reorganization replaced. Block 26,022,196 was first a block of
+  the 00:05:23 slot, then of the 00:05:35 slot; for transaction `0xb508ead…`, held by both, it
+  lists a WETH transfer twice (log 831, in the receipt, at 00:05:35; log 1526, not in the
+  receipt, at 00:05:23) and the transaction's own row at 00:05:23. The reader settles such
+  copies from the chain where rows contradict each other or a receipt (receipt logs carry
+  `blockTimestamp`, hex); a lone copy is found by "Verify facts" on Infura (the block's time).
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

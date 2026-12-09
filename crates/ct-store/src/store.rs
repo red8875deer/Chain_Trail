@@ -123,6 +123,15 @@ const MIGRATIONS: &[&str] = &[
     // Arbitrum retryable tickets, and the fee a deposit states (ADR-0028): cached ones lack
     // them.
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
+    // 10: rows Alchemy's Transfers API keeps from blocks the network replaced are settled from
+    // the chain (ADR-0029): cached histories and transactions read from it may hold such copies
+    // (a token transfer twice, a replaced block's time).
+    "DELETE FROM acct_history WHERE chain LIKE 'ethereum%' OR chain LIKE 'arbitrum%'
+        OR chain LIKE 'optimism%' OR chain LIKE 'base%';
+    DELETE FROM acct_recent WHERE chain LIKE 'ethereum%' OR chain LIKE 'arbitrum%'
+        OR chain LIKE 'optimism%' OR chain LIKE 'base%';
+    DELETE FROM acct_tx WHERE chain LIKE 'ethereum%' OR chain LIKE 'arbitrum%'
+        OR chain LIKE 'optimism%' OR chain LIKE 'base%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
@@ -721,6 +730,51 @@ mod tests {
         assert_eq!(n, 1);
         conn.execute_batch("SELECT * FROM acct_history; SELECT * FROM acct_tx;")
             .unwrap();
+    }
+
+    #[test]
+    fn version_10_drops_what_was_read_from_alchemy() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..9] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 9).unwrap();
+        let chains = [
+            "ethereum@eth-mainnet.g.alchemy.com",
+            "arbitrum@arb-mainnet.g.alchemy.com",
+            "optimism@opt-mainnet.g.alchemy.com",
+            "base@base-mainnet.g.alchemy.com",
+            "tron",
+        ];
+        for chain in chains {
+            conn.execute(
+                "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, '0x1', '{}', 1)",
+                params![chain],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO acct_history (chain, address, asset, cursor, json, final, fetched_at)
+                 VALUES (?1, '0xa', '', '', '{}', 1, 1)",
+                params![chain],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO acct_recent (chain, address, cursor, json, fetched_at) VALUES (?1, '0xa', '', '{}', 1)",
+                params![chain],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        for table in ["acct_tx", "acct_history", "acct_recent"] {
+            let left: Vec<String> = conn
+                .prepare(&format!("SELECT chain FROM {table}"))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(left, vec!["tron".to_string()], "{table}");
+        }
     }
 
     #[test]

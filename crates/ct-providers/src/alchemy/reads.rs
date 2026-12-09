@@ -174,7 +174,7 @@ impl Alchemy {
             let internal = if internal_unlisted {
                 Vec::new()
             } else {
-                self.internal_moves(&hash, height).await?
+                self.internal_moves(&hash, height, time).await?
             };
             for (index, sender, recipient, raw) in internal {
                 transfers.push(at(
@@ -292,12 +292,15 @@ impl Alchemy {
         })
     }
 
-    /// The internal ether transfers of a transaction in block `block`: (index, from, to,
-    /// amount), numbered from 1 in call order (the transaction's own transfer is 0).
+    /// The internal ether transfers of a transaction in block `block` (whose time is `time`):
+    /// (index, from, to, amount), numbered from 1 in call order (the transaction's own transfer
+    /// is 0). A row with another time is from a block the network replaced (ADR-0029): what the
+    /// calls moved in the block that stayed is then not known.
     async fn internal_moves(
         &self,
         hash: &str,
         block: u64,
+        time: u64,
     ) -> Result<Vec<(u32, Address, Address, u128)>> {
         let filter = json!({"category": ["internal"], "excludeZeroValue": true});
         let (rows, _) = self
@@ -311,6 +314,12 @@ impl Alchemy {
             )
             .await?;
         let mut mine: Vec<&Row> = rows.iter().filter(|r| r.hash == hash).collect();
+        if let Some(r) = mine.iter().find(|r| r.time != time) {
+            return Err(self.unavailable(format!(
+                "Alchemy lists an internal transfer of transaction {hash} from a block the network replaced (block {block} at time {}; the block that stayed is at {time}): what its calls moved in the block that stayed is not known",
+                r.time
+            )));
+        }
         mine.sort_by(|a, b| a.path.cmp(&b.path));
         let mut out = Vec::with_capacity(mine.len());
         for (n, r) in mine.into_iter().enumerate() {
@@ -605,10 +614,13 @@ impl Alchemy {
                 RECENT_ROWS,
             )
             .await?;
-        let on: Vec<&Row> = rows
+        let on: Vec<Row> = rows
             .iter()
             .filter(|r| window::on_page(dir, r.block, h))
+            .cloned()
             .collect();
+        let on = self.settle(on, address, &mut HashMap::new()).await?;
+        let on: Vec<&Row> = on.iter().collect();
         let tokens: Vec<&Row> = on.iter().copied().filter(|r| r.cat == Cat::Erc20).collect();
         let mut transfers = self.token_transfers(&tokens, &HashMap::new()).await?;
         let eth = Asset::native(self.chain_id());
