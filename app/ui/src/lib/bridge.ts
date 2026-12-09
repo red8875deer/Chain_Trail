@@ -18,7 +18,49 @@ const PROTOCOLS: Record<string, string> = {
   linea: "Linea",
   starknet: "StarkGate",
   ronin: "Ronin",
+  zksync: "ZKsync",
 };
+
+/** Mainnet chains ZKsync's Bridgehub serves, by chain id, as ZKsync's documentation names them
+ * (mirrors `ct_core::ZKSYNC_CHAINS`): an attribution; the chain id is the record's fact. */
+export const ZKSYNC_CHAINS: Record<number, string> = {
+  232: "Lens Chain",
+  320: "ZKcandy",
+  324: "ZKsync Era Mainnet",
+  325: "GRVT Mainnet",
+  375: "zkXPLA",
+  388: "Cronos zkEVM Mainnet",
+  1345: "OpenZK Mainnet",
+  2741: "Abstract Mainnet",
+  36900: "ADI Network",
+  50104: "Sophon Mainnet",
+  51888: "Memento ZK Chain",
+  543210: "Zero Network",
+};
+
+/** The chain a deposit's record names by id (ADR-0030), as lines. */
+function chainText(d: BridgeDeposit): string[] {
+  const c = d.to_chain;
+  if (!c) return [];
+  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[c.id] : undefined;
+  const out = [
+    `Chain: ${c.id}, as the record names it (on-chain fact)${name ? `; ${name} per ZKsync's documentation (an attribution)` : ""}`,
+  ];
+  if (c.contract) {
+    out.push(
+      `Recipient and amount named by the request of ${c.contract.value}, the contract Ethereum's Bridgehub names for chain ${c.id} at that block (on-chain fact)`,
+    );
+  }
+  return out;
+}
+
+/** Where the deposit goes, for the headline: the chain the record names, if any. */
+function intoChain(d: BridgeDeposit): string {
+  const c = d.to_chain;
+  if (!c) return "";
+  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[c.id] : undefined;
+  return ` into chain ${c.id}${name ? ` (${name})` : ""}`;
+}
 
 /** The fee a deposit's record states, or says it does not (ADR-0028). */
 function feeText(d: BridgeDeposit): string[] {
@@ -97,13 +139,14 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
         kind: w ? "Bridge withdrawal" : "Bridge deposit",
         headline: w
           ? `to ${CHAIN_NAMES[w.chain]}, recorded for ${d.recipient} through ${o.destination}`
-          : `recorded for ${d.recipient} through ${o.destination}`,
+          : `recorded for ${d.recipient} through ${o.destination}${intoChain(d)}`,
         details: [
           sent,
           w
             ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} withdrawal event of contract ${d.contract.value} (log ${d.index}); known on ${CHAIN_NAMES[w.chain]} to ${w.contract} as ${w.id}`
             : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
+          ...chainText(d),
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
           ...feeText(d),
           ...(o.identical > 0 ? [`${o.identical} identical deposit(s) to the same recipient in the transaction`] : []),

@@ -887,7 +887,15 @@ export interface AccountLead {
   bridge_exits?: BridgeExit[];
 }
 
-export type BridgeProtocol = "op_stack" | "arbitrum" | "polygon_pos" | "scroll" | "linea" | "starknet" | "ronin";
+export type BridgeProtocol =
+  | "op_stack"
+  | "arbitrum"
+  | "polygon_pos"
+  | "scroll"
+  | "linea"
+  | "starknet"
+  | "ronin"
+  | "zksync";
 
 /** A deposit as the bridge contract's event records it on the chain the funds leave: an
  * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
@@ -914,6 +922,17 @@ export interface BridgeDeposit {
   arrival?: ArrivalRef | null;
   /** A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027). */
   withdrawal?: WithdrawalRef | null;
+  /** The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030). */
+  to_chain?: ToChain | null;
+}
+
+/** Mirrors `ct_core::ToChain`. */
+export interface ToChain {
+  /** The chain id the record names (on-chain fact). */
+  id: number;
+  /** The chain's contract whose request names the recipient: the one Ethereum's Bridgehub
+   * names for `id` at the deposit's block. */
+  contract?: Address | null;
 }
 
 /** Mirrors `ct_core::DepositFee`: what a deposit paid besides its amount, in the native

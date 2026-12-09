@@ -1,6 +1,6 @@
-//! The verifier's own reading of bridge deposit events (ADR-0025), apart from the trace's
-//! reader (`ct_providers::bridges`): the same rules, written again from the events' ABI, so a
-//! mistake in one is caught by the other.
+//! The verifier's own reading of bridge deposit events (ADR-0025, ADR-0028; ZKsync's in
+//! `zksync`, ADR-0030), apart from the trace's reader (`ct_providers::bridges`): the same rules,
+//! written again from the events' ABI, so a mistake in one is caught by the other.
 
 use serde_json::Value;
 use sha3::{Digest, Keccak256};
@@ -118,6 +118,8 @@ fn fact(
         fee_unstated: false,
         refund_to: None,
         withdrawal: None,
+        chain_id: None,
+        chain_contract: None,
     }
 }
 
@@ -341,7 +343,7 @@ fn one(l: &Log, all: &[Log]) -> Option<DepositFact> {
             num(d)?,
         ));
     }
-    None
+    super::zksync::one(l, all)
 }
 
 #[cfg(test)]

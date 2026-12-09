@@ -1,6 +1,6 @@
 //! Bridge deposits read from an Ethereum receipt's events (ADR-0025): OP Stack, Arbitrum and
 //! Polygon PoS canonical bridges; Scroll, Linea, Starknet (StarkGate), Ronin and Arbitrum
-//! retryable tickets carrying ether (ADR-0028).
+//! retryable tickets carrying ether (ADR-0028); ZKsync (ADR-0030, `zksync`).
 //!
 //! Every deposit event of these bridges' signatures is read, whichever contract emitted it:
 //! any contract can emit an event of the same signature, so whether the emitter is the
@@ -12,6 +12,10 @@ use serde_json::Value;
 use sha3::{Digest, Keccak256};
 
 use crate::evm::{hex_str_u128, hex_u64, word_address};
+
+mod zksync;
+
+pub use zksync::{BRIDGEHUB_GET_HYPERCHAIN, BRIDGEHUB_GET_ZK_CHAIN, ZK_BRIDGEHUB};
 
 /// OP Stack L1 standard bridge: `ETHDepositInitiated(address indexed from, address indexed
 /// to, uint256 amount, bytes extraData)`.
@@ -372,6 +376,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             amount,
             fee: Default::default(),
             arrival: None,
+            to_chain: None,
             withdrawal: None,
         })
     };
@@ -571,10 +576,18 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
                     ..DepositFee::default()
                 },
                 arrival: None,
+                to_chain: None,
                 withdrawal: None,
             })
         }
         RONIN_DEPOSIT if t.len() == 1 => ronin(l, &contract, index, all),
+        zksync::ZK_BASE_DEPOSIT | zksync::ZK_BASE_DEPOSIT_V24 => {
+            zksync::base_deposit(l, &contract, index, all)
+        }
+        zksync::ZK_PRIORITY_REQUEST => zksync::priority_deposit(l, all),
+        zksync::ZK_BRIDGE_BURN => zksync::bridge_burn(l, &contract, index, all),
+        zksync::ZK_DEPOSIT_V24 => zksync::deposit_v24(l, &contract, index),
+        zksync::ZK_LEGACY_DEPOSIT => zksync::legacy_deposit(l, &contract, index, all),
         _ => None,
     }
 }
@@ -618,6 +631,7 @@ fn ronin(l: &Value, gateway: &Address, index: u32, all: &[&Value]) -> Option<Bri
         amount: quantity,
         fee: DepositFee::default(),
         arrival: None,
+        to_chain: None,
         withdrawal: None,
     })
 }
@@ -704,6 +718,7 @@ fn arbitrum_eth(
         amount,
         fee,
         arrival: None,
+        to_chain: None,
         withdrawal: None,
     })
 }
@@ -774,8 +789,55 @@ mod tests {
                 "DepositRequested(bytes32,(uint256,uint8,(address,address,uint256),(address,address,uint256),(uint8,uint256,uint256)))",
             ),
             (ERC20_TRANSFER, "Transfer(address,address,uint256)"),
+            (
+                zksync::ZK_BASE_DEPOSIT,
+                "BridgehubDepositBaseTokenInitiated(uint256,address,bytes32,uint256)",
+            ),
+            (
+                zksync::ZK_BASE_DEPOSIT_V24,
+                "BridgehubDepositBaseTokenInitiated(uint256,address,address,uint256)",
+            ),
+            (
+                zksync::ZK_PRIORITY_REQUEST,
+                "NewPriorityRequest(uint256,bytes32,uint64,(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256[4],bytes,bytes,uint256[],bytes,bytes),bytes[])",
+            ),
+            (
+                zksync::ZK_BRIDGE_BURN,
+                "BridgeBurn(uint256,bytes32,address,address,uint256)",
+            ),
+            (
+                zksync::ZK_DEPOSIT_V24,
+                "BridgehubDepositInitiated(uint256,bytes32,address,address,address,uint256)",
+            ),
+            (
+                zksync::ZK_LEGACY_DEPOSIT,
+                "DepositInitiated(bytes32,address,address,address,uint256)",
+            ),
         ] {
             assert_eq!(topic, keccak(sig), "{sig}");
+        }
+        for (selector, sig) in [
+            (BRIDGEHUB_GET_ZK_CHAIN, "getZKChain(uint256)"),
+            (BRIDGEHUB_GET_HYPERCHAIN, "getHyperchain(uint256)"),
+        ] {
+            assert_eq!(selector, &keccak(sig)[..10], "{sig}");
+        }
+    }
+
+    #[test]
+    fn zksync_asset_ids_are_of_ethereum_tokens() {
+        for (token, id) in [
+            (zksync::ZK_ETH_TOKEN, zksync::ZK_ETH_ASSET),
+            (
+                "0xdac17f958d2ee523a2206206994597c13d831ec7",
+                "0xdde1b8f84d54bbaba65c196655baa8458cbb20c0d62f6b8ae4ff5e801456e6bd",
+            ),
+            (
+                "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+                "0x79272c08dbfbb367e07f7607be00657ae4a9c15ba0b08b12aa00fb77a0a4aa83",
+            ),
+        ] {
+            assert_eq!(zksync::token_asset_id(&bytes20(token).unwrap()), id);
         }
     }
 }

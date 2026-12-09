@@ -512,6 +512,104 @@ async fn more_bridge_deposits_read_by_the_trace_agree_with_infura() {
     );
 }
 
+/// ADR-0030: ZKsync deposits of every layout. Ether into Abstract and into Era through the
+/// Bridgehub, into Era at its own contract, through the shared bridge before the asset router
+/// and before the shared bridge; USDT into GRVT and USDC into Era (by the legacy bridge)
+/// through the token vault; a token into Cronos zkEVM before the vault; USDT through the
+/// legacy bridge before the shared bridge.
+const ZKSYNC_DEPOSITS: [&str; 8] = [
+    "0x90a9c988fe174474b1c302991f1a618931363742a1a54403e40d0c8c0fe64e10",
+    "0xe5a4bb584a9e237d1d48dcdd641dc7bb7e04b3a87d69cfb1bb393907b4660227",
+    "0xd52ce4925b24322883a1f9f242ea7127bcca52bbdd07f042f97c13a3d989ff87",
+    "0xe5aa256ac584422dd1aee7da47a59ee8649c78b355bca35adfc6589f86db1aaa",
+    "0x18aca3047aca0454cb749208adff3a980fb8c2e8d27deae4a97cb66a475acd70",
+    "0x1646210117e392add50a3466392ab03a413a1dd3f543c703e674e56b501b2c89",
+    "0xc81586afcf21ec0247c964fc85b881a06fbdbc18c635f53c6e57e9d80b215b7c",
+    "0x9829c6c715f1b33fa6c1ed984f9766c4311154258cfc1497a51e94af70c87e59",
+];
+
+#[tokio::test]
+async fn zksync_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges_zksync", &ZKSYNC_DEPOSITS, &[]).await;
+    let inf = infura("inf_bridges_zksync");
+    let mut named = (0, 0);
+    for h in ZKSYNC_DEPOSITS {
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!((ours.len(), theirs.len()), (1, 1), "{h}");
+        let (a, b) = (&ours[0], &theirs[0]);
+        let lower = |x: &ct_core::Address| x.as_str().to_ascii_lowercase();
+        assert_eq!(
+            (
+                a.index,
+                lower(&a.contract),
+                lower(&a.depositor),
+                a.recipient.as_str(),
+                a.token.as_ref().map(lower),
+                a.amount,
+                a.fee.stated,
+                a.fee.refund_to.as_deref(),
+                a.to_chain.as_ref().map(|c| c.id),
+                a.to_chain
+                    .as_ref()
+                    .and_then(|c| c.contract.as_ref())
+                    .map(lower),
+            ),
+            (
+                b.index,
+                b.contract.clone(),
+                b.depositor.clone(),
+                b.recipient.as_str(),
+                b.token.clone(),
+                b.amount,
+                b.fee,
+                b.refund_to.as_deref(),
+                b.chain_id,
+                b.chain_contract.clone(),
+            ),
+            "{h}"
+        );
+        named.0 += usize::from(b.chain_id.is_some());
+        named.1 += usize::from(b.chain_contract.is_some());
+    }
+    // Six records name their chain; in three a chain's request names the recipient.
+    assert_eq!(named, (6, 3));
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+    // Another chain than the record names, or a chain contract the Bridgehub does not name for
+    // it, is wrong.
+    let h = ZKSYNC_DEPOSITS[0];
+    for change in [
+        |c: &mut ct_core::ToChain| c.id = 324,
+        |c: &mut ct_core::ToChain| {
+            c.contract = Some(
+                ct_core::Address::parse(
+                    ct_core::Chain::Ethereum,
+                    "0x32400084c286cf3e17e7b677ea9583e60a000324",
+                )
+                .unwrap(),
+            )
+        },
+    ] {
+        let mut bad = rec.clone();
+        let d = bad
+            .txs
+            .get_mut(h)
+            .unwrap()
+            .bridge_deposits
+            .as_mut()
+            .unwrap();
+        change(d[0].to_chain.as_mut().unwrap());
+        let v = verify(&bad, &inf).await;
+        let f = about_deposits(&v);
+        assert!(
+            !f.is_empty() && f.iter().all(|f| f.severity == Severity::Mismatch),
+            "{:#?}",
+            v.findings
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_bridge_deposit_changed_missing_or_added_is_wrong() {
     let base = read_by_alchemy("al_read_bridges", &BRIDGE_DEPOSITS, &[]).await;

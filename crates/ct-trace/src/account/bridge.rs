@@ -171,6 +171,7 @@ mod tests {
             amount,
             fee: Default::default(),
             arrival: None,
+            to_chain: None,
             withdrawal: None,
         }
     }
@@ -341,6 +342,7 @@ mod tests {
             amount: 100,
             fee: Default::default(),
             arrival: None,
+            to_chain: None,
             withdrawal: Some(ct_core::WithdrawalRef {
                 chain: Chain::Ethereum,
                 contract: "0xbeb5fc579115071764c7423a4f12edde41f106ed".into(),

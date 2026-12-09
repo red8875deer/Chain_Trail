@@ -390,6 +390,28 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 "              {way} {destination} ({source}, {} confidence)",
                 destination_claim.confidence()
             )?;
+            if let Some(c) = &deposit.to_chain {
+                // The chain id is the record's (a fact); its name is the protocol's own list
+                // (an attribution, ADR-0030).
+                let name = match deposit.protocol {
+                    ct_core::BridgeProtocol::Zksync => ct_core::zksync_chain_name(c.id)
+                        .map(|n| format!(" ({n} per ZKsync's documentation, an attribution)"))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                writeln!(
+                    out,
+                    "              into chain {}{name}: the chain id the record names (on-chain fact)",
+                    c.id
+                )?;
+                if let Some(contract) = &c.contract {
+                    writeln!(
+                        out,
+                        "              recipient and amount from the request of {contract}, the contract Ethereum's Bridgehub names for chain {} at that block (on-chain fact)",
+                        c.id
+                    )?;
+                }
+            }
             if let Some(t) = &deposit.remote_token {
                 writeln!(out, "              token there {t}")?;
             }

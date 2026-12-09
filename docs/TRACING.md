@@ -395,7 +395,10 @@ matched to such a record in its transaction: OP Stack (standard bridge `ETHDepos
 deposit at the delayed inbox, a retryable ticket carrying ether without a call), Polygon PoS
 (`LockedEther`, `LockedERC20`), and (ADR-0028) Scroll (`DepositETH`, `DepositERC20`), Linea
 (`MessageSent` carrying ether without a call, `BridgingInitiated`/`BridgingInitiatedV2`), StarkGate
-(`Deposit`) and Ronin (`DepositRequested`).
+(`Deposit`) and Ronin (`DepositRequested`), and (ADR-0030) ZKsync (the asset router's or shared
+bridge's base-token record of ether paired one to one with the chain's `NewPriorityRequest`, the
+token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the legacy bridge's
+`DepositInitiated`, and Era's request alone before the shared bridge).
 
 - A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
@@ -410,6 +413,11 @@ deposit at the delayed inbox, a retryable ticket carrying ether without a call),
   is said.
 - One recipient: "recorded for 0x… through <bridge>". The recipient and amount are an on-chain
   fact; the destination is the recording contract's label (an attribution).
+- **Chain by id** (ADR-0030): ZKsync's contracts serve every chain Ethereum's Bridgehub registers,
+  so the label says only "ZKsync"; the record's chain id is the fact ("into chain 2741"), and the
+  chain's name is ZKsync's own list (an attribution). Where the recipient is named by the chain's
+  own contract (ether), that contract counts only if the Bridgehub names it for that chain id at
+  the deposit's block; otherwise the record is not read.
 - Several matching records to different recipients: ambiguous, all recipients listed, none
   chosen. No record: said, with the reason. Nothing is matched by amount and time.
 - **Arrival** (ADR-0026): for OP Mainnet, Base and Arbitrum One ether, the transaction the
@@ -419,7 +427,7 @@ deposit at the delayed inbox, a retryable ticket carrying ether without a call),
   on-chain fact of the rollup); "not delivered" when it is there but did not pay (a failed
   relay or call, where the funds are instead said); "not known" otherwise, with the reason
   (not there yet, Arbitrum token deposits and ether by retryable ticket, Polygon PoS, and the
-  chains the app does not read: Scroll, Linea, Starknet, Ronin).
+  chains the app does not read: Scroll, Linea, Starknet, Ronin, the ZKsync chains).
 - The lead stays an endpoint of this trace. Following the funds there is a new forward trace
   on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
   traced part of the deposit.

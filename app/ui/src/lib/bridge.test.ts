@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bridgeExitText } from "./bridge";
+import type { ToChain } from "../api/types";
 import type { MBridgeExit } from "./model";
 
 const exit = (outcome: MBridgeExit["outcome"], amount = 60n): MBridgeExit => ({
@@ -143,6 +144,37 @@ describe("bridge exits", () => {
     expect(unstated).toContain("Scroll deposit event");
     expect(unstated).toContain("a fee the record does not state");
     expect(deposit("scroll", {})).not.toContain("Fee:");
+  });
+
+  it("say which chain a ZKsync record names, and what names its recipient", () => {
+    const zk = (to_chain: ToChain) =>
+      bridgeExitText(
+        exit({
+          status: "recorded",
+          destination: "ZKsync (canonical bridge)",
+          destination_claim: { kind: "attribution", source: "zksync-bridge", confidence: "high", as_of: null },
+          deposit: {
+            index: 148,
+            protocol: "zksync",
+            contract: { chain: "ethereum", value: "0x8829ad80e425c646dab305381ff105169feece56" },
+            depositor: { chain: "ethereum", value: "0x85b893365f37ce0f4e11119b316b76430d813222" },
+            recipient: "0x85b893365f37ce0f4e11119b316b76430d813222",
+            amount: "60",
+            to_chain,
+          },
+          identical: 0,
+        }),
+      );
+    const t = zk({ id: 2741, contract: { chain: "ethereum", value: "0x2edc71e9991a962c7fe172212d1aa9e50480fbb9" } });
+    expect(t.headline).toContain("into chain 2741 (Abstract Mainnet)");
+    const d = t.details.join("\n");
+    expect(d).toContain("ZKsync deposit event of contract 0x8829ad80e425c646dab305381ff105169feece56 (log 148)");
+    expect(d).toContain("Chain: 2741, as the record names it (on-chain fact); Abstract Mainnet per ZKsync's documentation (an attribution)");
+    expect(d).toContain("request of 0x2edc71e9991a962c7fe172212d1aa9e50480fbb9, the contract Ethereum's Bridgehub names for chain 2741");
+    // A chain the documentation does not list is named by its id alone.
+    const u = zk({ id: 99 });
+    expect(u.headline).toMatch(/into chain 99$/);
+    expect(u.details.join("\n")).not.toContain("Bridgehub");
   });
 
   it("never pick a recipient when the records disagree", () => {

@@ -77,6 +77,11 @@ pub struct DepositFact {
     pub refund_to: Option<String>,
     /// A withdrawal from a rollup: what Ethereum knows it by (ADR-0027).
     pub withdrawal: Option<WithdrawalFact>,
+    /// The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030).
+    pub chain_id: Option<u64>,
+    /// The chain's contract whose request names the recipient, as Ethereum's Bridgehub names it
+    /// for `chain_id` at the deposit's block (ADR-0030).
+    pub chain_contract: Option<String>,
 }
 
 /// What Ethereum's portal or outbox knows a withdrawal by (ADR-0027): lowercase `0x` hex.

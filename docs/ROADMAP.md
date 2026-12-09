@@ -171,11 +171,19 @@ Dates are not committed; quality is.
         carrying ether (ADR-0028): read from the bridges' own events; the fee a record states is
         part of the match (Scroll's unstated fee only when one transfer and one record match);
         verified by a second decoder on Infura (twelve real deposits)
-  - [ ] Decode more bridges: zkSync (shared bridge, destination by chain id); Hop, Wormhole, Synapse
+  - [x] Deposits into the ZKsync chains (ADR-0030): ether, tokens and the legacy bridge, from the
+        shared bridge's records to before it; the chain named by its id (ZKsync's list names it, an
+        attribution), a chain's own request counted only where Ethereum's Bridgehub names its
+        contract for that id; verified by a second decoder and Bridgehub call on Infura (eight
+        real deposits)
+  - [ ] ZKsync deposits not read yet (ADR-0030 Consequences): base-token deposits into chains whose
+        currency is not ether (their fee is in that token); tokens of the chains bridged back
+  - [ ] Decode more bridges: Hop, Wormhole, Synapse
         (third-party: destination by chain id, depositor not always named); Starknet's legacy
         `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published
         list, so not labelled)
-  - [ ] Arrivals of those deposits: Scroll, Linea, Starknet and Ronin as account chains; Arbitrum
+  - [ ] Arrivals of those deposits: Scroll, Linea, Starknet, Ronin and the ZKsync chains as account
+        chains; Arbitrum
         retryable tickets followed to their redemption
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;
       XLSX open)

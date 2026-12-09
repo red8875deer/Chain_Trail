@@ -43,6 +43,7 @@ mod alchemy;
 mod bridges;
 mod infura;
 pub(crate) mod withdrawals;
+mod zksync;
 
 pub use infura::INFURA_API;
 
@@ -212,6 +213,11 @@ impl EthRpc {
     /// A JSON-RPC call: its result, or an error.
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let v = self.rpc(method, params).await?;
+        self.call_result(v, method)
+    }
+
+    /// A call's `result`; its `error` as the source being unavailable.
+    fn call_result(&self, v: Value, method: &str) -> Result<Value> {
         if let Some(e) = v.get("error") {
             // Pruned or archive-only history is unavailable here, not absent from the chain.
             return Err(ProviderError::Unavailable {
@@ -584,7 +590,10 @@ impl FactSource for EthRpc {
         // of the rollups' (ADR-0027).
         let logs = r["logs"].as_array().map(Vec::as_slice).unwrap_or_default();
         let deposits = match (self.chain, success) {
-            (Chain::Ethereum, true) => Some(bridges::deposits(logs)),
+            (Chain::Ethereum, true) => Some(
+                self.confirm_zk_chains(bridges::deposits(logs), height)
+                    .await?,
+            ),
             (Chain::Arbitrum | Chain::Optimism | Chain::Base, true) => {
                 Some(withdrawals::withdrawals(self.chain, logs))
             }

@@ -185,6 +185,12 @@ fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
         fee_unstated: d.fee.unstated,
         refund_to: d.fee.refund_to.as_ref().map(|r| r.to_ascii_lowercase()),
         withdrawal: d.withdrawal.as_ref().map(withdrawal_fact),
+        chain_id: d.to_chain.as_ref().map(|c| c.id),
+        chain_contract: d
+            .to_chain
+            .as_ref()
+            .and_then(|c| c.contract.as_ref())
+            .map(lower),
     }
 }
 
@@ -215,8 +221,13 @@ fn describe_deposit(d: &DepositFact) -> String {
         (None, true) => " (and a fee it does not state)".into(),
         (None, false) => String::new(),
     };
+    let chain = match (d.chain_id, &d.chain_contract) {
+        (Some(id), Some(c)) => format!(" into chain {id} (whose contract {c} names the recipient)"),
+        (Some(id), None) => format!(" into chain {id}"),
+        _ => String::new(),
+    };
     format!(
-        "{what} (log {}, contract {}) of {}{}{fee} by {} for {}",
+        "{what} (log {}, contract {}) of {}{}{fee} by {} for {}{chain}",
         d.index,
         d.contract,
         d.amount,

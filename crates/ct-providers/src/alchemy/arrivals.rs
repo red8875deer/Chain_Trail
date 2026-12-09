@@ -68,6 +68,7 @@ pub fn underived_reason(d: &BridgeDeposit) -> String {
                 .into()
         }
         BridgeProtocol::PolygonPos => "this app does not read Polygon PoS".into(),
+        BridgeProtocol::Zksync => "this app does not read the ZKsync chains".into(),
         _ => "the deposit was recorded by a contract of a chain this app does not read".into(),
     }
 }
@@ -144,7 +145,8 @@ impl Alchemy {
             | BridgeProtocol::Scroll
             | BridgeProtocol::Linea
             | BridgeProtocol::Starknet
-            | BridgeProtocol::Ronin => {
+            | BridgeProtocol::Ronin
+            | BridgeProtocol::Zksync => {
                 return Ok(ArrivalOutcome::Unknown {
                     reason: underived_reason(d),
                 });

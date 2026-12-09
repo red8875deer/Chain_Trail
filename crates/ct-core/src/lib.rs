@@ -18,8 +18,8 @@ pub use address::{Address, AddressError};
 pub use amount::Amount;
 pub use asset::Asset;
 pub use bridge::{
-    ArrivalOutcome, ArrivalRef, BridgeArrival, BridgeDeposit, BridgeProtocol, DepositFee,
-    WithdrawalRef, l1_to_l2_alias,
+    ArrivalOutcome, ArrivalRef, BridgeArrival, BridgeDeposit, BridgeProtocol, DepositFee, ToChain,
+    WithdrawalRef, ZKSYNC_CHAINS, l1_to_l2_alias, zksync_chain_name,
 };
 pub use chain::Chain;
 pub use claim::{Claim, Confidence};

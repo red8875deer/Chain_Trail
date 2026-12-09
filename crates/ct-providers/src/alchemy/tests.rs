@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use ct_core::{BridgeDeposit, BridgeProtocol, DepositFee};
+use ct_core::{BridgeDeposit, BridgeProtocol, DepositFee, ToChain};
 
 use crate::evm::WETH;
 use crate::fixtures::Fixtures;
@@ -1081,6 +1081,7 @@ async fn bridge_deposits_from_receipts() {
                 amount,
                 fee: Default::default(),
                 arrival: arrival.clone(),
+                to_chain: None,
                 withdrawal: None,
             }],
             "{hash}"
@@ -1122,6 +1123,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             amount: 4_385_310,
             fee: Default::default(),
             arrival: None,
+            to_chain: None,
             withdrawal: None,
         }]
     );
@@ -1154,6 +1156,7 @@ fn more_bridge_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             amount,
             fee,
             arrival: None,
+            to_chain: None,
             withdrawal: None,
         }
     }
@@ -1386,6 +1389,206 @@ async fn more_bridge_deposits_from_receipts() {
         .unwrap();
     let deposits = tx.bridge_deposits.unwrap();
     assert!(deposits.iter().all(|d| d.token.is_some()), "{deposits:#?}");
+}
+
+// ---- ZKsync (ADR-0030) -------------------------------------------------------------------
+
+const ZK_ASSET_ROUTER: &str = "0x8829ad80e425c646dab305381ff105169feece56";
+const ZK_SHARED_BRIDGE: &str = "0xd7f9f54194c633f36ccd5f3da84ad4a1c38cb2cb";
+const ZK_TOKEN_VAULT: &str = "0xbed1eb542f9a5aa6419ff3deb921a372681111f6";
+const ZK_LEGACY_BRIDGE: &str = "0x57891966931eb4bb6fb81430e6ce0a03aabde063";
+const ZK_ERA: &str = "0x32400084c286cf3e17e7b677ea9583e60a000324";
+const ZK_ABSTRACT: &str = "0x2edc71e9991a962c7fe172212d1aa9e50480fbb9";
+const ABSTRACT_DEPOSIT: &str = "0x90a9c988fe174474b1c302991f1a618931363742a1a54403e40d0c8c0fe64e10";
+
+/// ZKsync deposits of every layout, each with the one record its receipt holds (values read
+/// off the raw logs).
+fn zksync_deposits() -> Vec<(&'static str, BridgeDeposit)> {
+    fn zk(
+        index: u32,
+        contract: &str,
+        depositor: &str,
+        recipient: &str,
+        token: Option<&str>,
+        amount: u128,
+        to_chain: Option<(u64, Option<&str>)>,
+    ) -> BridgeDeposit {
+        BridgeDeposit {
+            index,
+            protocol: BridgeProtocol::Zksync,
+            contract: eth(contract),
+            relay: None,
+            depositor: eth(depositor),
+            recipient: recipient.into(),
+            token: token.map(eth),
+            remote_token: None,
+            amount,
+            fee: DepositFee::default(),
+            arrival: None,
+            withdrawal: None,
+            to_chain: to_chain.map(|(id, c)| ToChain {
+                id,
+                contract: c.map(eth),
+            }),
+        }
+    }
+    // Ether: what the chain's request mints beyond its value pays for it there, the rest
+    // refunded to the refund recipient.
+    let ether = |index, contract, who: &str, amount, fee, chain: Option<(u64, &str)>| {
+        let mut d = zk(
+            index,
+            contract,
+            who,
+            who,
+            None,
+            amount,
+            chain.map(|(id, c)| (id, Some(c))),
+        );
+        d.fee = DepositFee {
+            stated: Some(fee),
+            unstated: false,
+            refund_to: Some(who.into()),
+        };
+        d
+    };
+    vec![
+        // Abstract (chain 2741), through the Bridgehub: the asset router's record and
+        // Abstract's own request.
+        (
+            ABSTRACT_DEPOSIT,
+            ether(
+                148,
+                ZK_ASSET_ROUTER,
+                "0xc6bef46812be1a6ae319fc6f8d9bff89a7cbf1b4",
+                260_000_000_000_000_000,
+                122_001_646_367_165,
+                Some((2741, ZK_ABSTRACT)),
+            ),
+        ),
+        // Era, at Era's own contract (its request logged before the asset router's record).
+        (
+            "0xe5a4bb584a9e237d1d48dcdd641dc7bb7e04b3a87d69cfb1bb393907b4660227",
+            ether(
+                299,
+                ZK_ASSET_ROUTER,
+                "0x33fc2046b56497c4644c23bf26ce06a913e70429",
+                5_500_000_000_000_000_000,
+                326_469_750_000_000,
+                Some((324, ZK_ERA)),
+            ),
+        ),
+        // Era, through the Bridgehub before the asset router (the shared bridge's record).
+        (
+            "0xd52ce4925b24322883a1f9f242ea7127bcca52bbdd07f042f97c13a3d989ff87",
+            ether(
+                330,
+                ZK_SHARED_BRIDGE,
+                "0x8d25687829d6b85d9e0020b8c89e3ca24de20a89",
+                10_000_000_000_000_000,
+                154_611_490_877_805,
+                Some((324, ZK_ERA)),
+            ),
+        ),
+        // Era before the shared bridge: its contract's request alone.
+        (
+            "0xe5aa256ac584422dd1aee7da47a59ee8649c78b355bca35adfc6589f86db1aaa",
+            ether(
+                166,
+                ZK_ERA,
+                "0x0347782411d6b98108b0a90d733958005238abf7",
+                4_145_500_000_000_000_000,
+                367_151_954_618_902,
+                None,
+            ),
+        ),
+        // USDT into GRVT (chain 325, whose currency is not ether): the vault's burn.
+        (
+            "0x18aca3047aca0454cb749208adff3a980fb8c2e8d27deae4a97cb66a475acd70",
+            zk(
+                40,
+                ZK_TOKEN_VAULT,
+                "0xe17aed2fc55f4a876315376ffa49fe6358113a65",
+                "0x523049e4004ae53b2d7503ffc4a4ee6e5aa7ddc6",
+                Some(USDT),
+                10_000_000_000,
+                Some((325, None)),
+            ),
+        ),
+        // USDC into Era through the legacy bridge: the vault's burn, not again the legacy
+        // bridge's `DepositInitiated` of the same deposit.
+        (
+            "0x1646210117e392add50a3466392ab03a413a1dd3f543c703e674e56b501b2c89",
+            zk(
+                734,
+                ZK_TOKEN_VAULT,
+                "0x15ada3ed38e94f197717c3e973d8f091802097c8",
+                "0x0f9c0dcd7d751113b7d0a52c2360b099a8dcc251",
+                Some(USDC),
+                1_000_000_000,
+                Some((324, None)),
+            ),
+        ),
+        // A token into Cronos zkEVM (chain 388) before the vault: the shared bridge's record.
+        (
+            "0xc81586afcf21ec0247c964fc85b881a06fbdbc18c635f53c6e57e9d80b215b7c",
+            zk(
+                488,
+                ZK_SHARED_BRIDGE,
+                "0x3766eb5f07dbc60d39a2059a9a29fd9b7d3c356d",
+                "0xe1f5d6d5180df2eaaf9806f23f4b104866558d4c",
+                Some("0xfa59075dfce274e028b58bddfcc3d709960f594a"),
+                89_667_675_172_445_097_144_039,
+                Some((388, None)),
+            ),
+        ),
+        // USDT into Era through the legacy bridge before the shared bridge.
+        (
+            "0x9829c6c715f1b33fa6c1ed984f9766c4311154258cfc1497a51e94af70c87e59",
+            zk(
+                155,
+                ZK_LEGACY_BRIDGE,
+                "0x428ab2ba90eba0a4be7af34c9ac451ab061ac010",
+                "0x428ab2ba90eba0a4be7af34c9ac451ab061ac010",
+                Some(USDT),
+                15_648_657_948,
+                None,
+            ),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn zksync_deposits_from_receipts() {
+    let al = api("bridges-zksync");
+    for (hash, expected) in zksync_deposits() {
+        let tx = al.tx(hash).await.unwrap();
+        assert_eq!(
+            tx.bridge_deposits.unwrap(),
+            vec![expected.clone()],
+            "{hash}"
+        );
+        let paid = tx.transfers.iter().any(|t| {
+            t.asset.contract == expected.token && expected.fee.covers(expected.amount, t.amount.raw)
+        });
+        assert!(paid, "{hash}: no transfer paid for the deposit");
+    }
+}
+
+/// A chain contract the Bridgehub does not name for the record's chain id is not that chain's:
+/// its request names no recipient of this deposit.
+#[tokio::test]
+async fn a_zksync_request_of_another_contract_is_not_the_chains() {
+    let al = api("bridges-zksync");
+    let tx = al.tx(ABSTRACT_DEPOSIT).await.unwrap();
+    let real = tx.bridge_deposits.unwrap().remove(0);
+    let mut other = real.clone();
+    other.to_chain.as_mut().unwrap().contract = Some(eth(ZK_ERA));
+    let block = tx.block.as_ref().unwrap().height;
+    let kept = al
+        .confirm_zk_chains(vec![real.clone(), other], block)
+        .await
+        .unwrap();
+    assert_eq!(kept, vec![real]);
 }
 
 // ---- rollups (ADR-0026) ----------------------------------------------------------------

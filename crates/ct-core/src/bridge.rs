@@ -38,6 +38,10 @@ pub enum BridgeProtocol {
     Starknet,
     /// Ronin: the mainchain gateway's `DepositRequested` (ADR-0028).
     Ronin,
+    /// ZKsync: the shared bridge's records of a deposit into one of the chains Ethereum's
+    /// Bridgehub serves, named by chain id, or the legacy bridge's and Era's own before it
+    /// (ADR-0030).
+    Zksync,
 }
 
 impl BridgeProtocol {
@@ -50,6 +54,7 @@ impl BridgeProtocol {
             BridgeProtocol::Linea => "Linea",
             BridgeProtocol::Starknet => "StarkGate",
             BridgeProtocol::Ronin => "Ronin",
+            BridgeProtocol::Zksync => "ZKsync",
         }
     }
 }
@@ -92,6 +97,48 @@ pub struct BridgeDeposit {
     /// A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<WithdrawalRef>,
+    /// The chain the deposit goes to, where one bridge serves several and its record names
+    /// the chain by id (ZKsync's shared bridge, ADR-0030).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_chain: Option<ToChain>,
+}
+
+/// The chain a deposit goes to, as its record names it (ADR-0030).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ToChain {
+    /// The chain's id (EIP-155).
+    pub id: u64,
+    /// Where the recipient is named by that chain's own contract on Ethereum (its
+    /// `NewPriorityRequest`) rather than by the recording contract: that contract, the one
+    /// Ethereum's Bridgehub named for `id` at the deposit's block (checked when read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<Address>,
+}
+
+/// Names of the mainnet chains ZKsync's Bridgehub serves on Ethereum, by chain id, as ZKsync's
+/// own documentation lists them (`data/chains.json` of matter-labs/zksync-docs, MIT/Apache-2.0,
+/// commit f806431): an attribution, not an on-chain fact. A deposit's chain id is the fact.
+pub const ZKSYNC_CHAINS: [(u64, &str); 12] = [
+    (232, "Lens Chain"),
+    (320, "ZKcandy"),
+    (324, "ZKsync Era Mainnet"),
+    (325, "GRVT Mainnet"),
+    (375, "zkXPLA"),
+    (388, "Cronos zkEVM Mainnet"),
+    (1345, "OpenZK Mainnet"),
+    (2741, "Abstract Mainnet"),
+    (36900, "ADI Network"),
+    (50104, "Sophon Mainnet"),
+    (51888, "Memento ZK Chain"),
+    (543210, "Zero Network"),
+];
+
+/// The name ZKsync's documentation gives chain `id` ([`ZKSYNC_CHAINS`]).
+pub fn zksync_chain_name(id: u64) -> Option<&'static str> {
+    ZKSYNC_CHAINS
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, n)| *n)
 }
 
 /// What a deposit also paid its bridge in the deposited asset, beyond what the recipient is to
@@ -262,6 +309,26 @@ pub(crate) mod decimal_opt {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ui_names_the_same_zksync_chains() {
+        // `app/ui/src/lib/bridge.ts` keeps its own copy of the list for the UI.
+        let ui = include_str!("../../../app/ui/src/lib/bridge.ts");
+        let start = ui
+            .find("export const ZKSYNC_CHAINS")
+            .expect("the UI's list");
+        let list = &ui[start..start + ui[start..].find("};").expect("its end")];
+        let entries: Vec<(u64, &str)> = list
+            .lines()
+            .filter_map(|l| {
+                let (id, name) = l.trim().split_once(": \"")?;
+                Some((id.parse().ok()?, name.strip_suffix("\",")?))
+            })
+            .collect();
+        assert_eq!(entries, ZKSYNC_CHAINS.to_vec());
+        assert_eq!(zksync_chain_name(2741), Some("Abstract Mainnet"));
+        assert_eq!(zksync_chain_name(1), None);
+    }
+
     use super::*;
     use crate::Chain;
 
@@ -316,6 +383,7 @@ mod tests {
                 refund_to: None,
             },
             arrival: None,
+            to_chain: None,
             withdrawal: None,
         };
         let j = serde_json::to_value(&d).unwrap();

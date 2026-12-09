@@ -218,6 +218,7 @@ fn op_stack(chain: Chain, live: &[&Value]) -> Vec<BridgeDeposit> {
                 amount: p.value,
                 fee: Default::default(),
                 arrival: None,
+                to_chain: None,
                 withdrawal: Some(reference(&p, None)),
             });
             continue;
@@ -271,6 +272,7 @@ fn op_stack(chain: Chain, live: &[&Value]) -> Vec<BridgeDeposit> {
                     amount,
                     fee: Default::default(),
                     arrival: None,
+                    to_chain: None,
                     withdrawal: Some(reference(&p, message_hash)),
                 });
             }
@@ -315,6 +317,7 @@ fn arbitrum(l: &Value) -> Option<BridgeDeposit> {
         amount,
         fee: Default::default(),
         arrival: None,
+        to_chain: None,
         withdrawal: Some(WithdrawalRef {
             chain: Chain::Ethereum,
             contract: ARB_ONE_OUTBOX.into(),

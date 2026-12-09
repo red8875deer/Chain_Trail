@@ -79,6 +79,12 @@ Observed:
   receipt, at 00:05:23) and the transaction's own row at 00:05:23. The reader settles such
   copies from the chain where rows contradict each other or a receipt (receipt logs carry
   `blockTimestamp`, hex); a lone copy is found by "Verify facts" on Infura (the block's time).
+- **ZKsync chains by id** (ADR-0030): for a ZKsync ether deposit the reader asks Ethereum's
+  Bridgehub (`0x303a465b…`) which contract is the chain's at the deposit's block, with
+  `eth_call` (`getZKChain(uint256)`; `getHyperchain(uint256)` where that reverts, as it does at
+  blocks before 2025; both answer `0x` before the shared bridge). The verifier asks the same of
+  Infura. The chains' names are ZKsync's own list (`data/chains.json` of
+  matter-labs/zksync-docs, MIT/Apache-2.0, commit f806431), shown as an attribution.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

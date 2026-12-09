@@ -58,6 +58,7 @@ mod finalizations;
 mod reads;
 mod replaced;
 mod weth;
+mod zk_chains;
 pub use arrivals::underived_reason;
 pub use reads::MAX_BALANCE_TOKENS;
 
