@@ -141,6 +141,8 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
     // 14: and deposits into Synapse's bridge (ADR-0032).
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
+    // 15: and deposits into Wormhole's token bridge (ADR-0033).
+    "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).

@@ -318,4 +318,90 @@ describe("bridge exits", () => {
     const n = bridgeExitText(exit({ status: "not_recorded", reason: "no record" }));
     expect(n.details).toContain("no record");
   });
+
+  it("say how Wormhole's token bridge recorded and split a deposit, in Wormhole's own numbering", () => {
+    const bridge = "0x3ee18b2214aff97000d974cf647e7c347e8fa585";
+    const core = "0x98f3c9e6e3face36baad05fe09d375ef1464288b";
+    const weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    const recipient = "0x000000000000000000000000953c1ba7029c92741a1739dcd18a8a462109b618";
+    const t = bridgeExitText({
+      ...exit({
+        status: "recorded",
+        destination: "Wormhole",
+        destination_claim: { kind: "attribution", source: "wormhole", confidence: "high", as_of: null },
+        deposit: {
+          index: 194,
+          protocol: "wormhole",
+          contract: { chain: "ethereum", value: bridge },
+          relay: { chain: "ethereum", value: core },
+          recipient,
+          token: { chain: "ethereum", value: weth },
+          amount: "20000000000",
+          fee: { stated: "10000000000" },
+          to_chain: { id: 23, numbering: "wormhole" },
+          wormhole: { sequence: 711042, amount: "3", fee: "1", decimals: 18, message_fee: "0" },
+        },
+        identical: 0,
+        wrap: { weth: { chain: "ethereum", value: weth }, index: 196, credited: { chain: "ethereum", value: bridge }, others: 0, returned: "7" },
+      }),
+      amount: 30000000007n,
+      transferAmount: 30000000007n,
+    });
+    expect(t.headline).toBe(`recorded for ${recipient} through Wormhole into Wormhole chain 23 (Arbitrum)`);
+    const d = t.details.join("\n");
+    expect(d).toContain(
+      `Wormhole message of the token bridge ${bridge}, published by Wormhole's core contract ${core} (LogMessagePublished, log 194, sequence 711042)`,
+    );
+    expect(d).toContain(
+      "Chain: Wormhole chain id 23, as the record names it (on-chain fact; Wormhole's own numbering, not an EIP-155 chain id); Arbitrum per Wormhole's SDK (an attribution)",
+    );
+    expect(d).toContain("Recipient: the record's 32-byte word; if that chain is an EVM chain, the address 0x953c1ba7029c92741a1739dcd18a8a462109b618");
+    expect(d).toContain("In Wormhole's units: 3, fee 1 (the token's base units cut to 8 decimals, times 10^10 for its 18 decimals; its decimals() before and after the block, on-chain fact)");
+    expect(d).toContain("Depositor: the record names none; it wrapped the amount once and this is its only record of it");
+    expect(d).toContain(
+      `Wrap: the record is of WETH; the token bridge ${bridge} took this ether, sent 0.000000000000000007 ETH back to the sender (the part below Wormhole's units of 10^10 wei) and wrapped the rest`,
+    );
+    expect(d).toContain("for whoever redeems it on the other chain, none if the recipient redeems it itself (Wormhole's EVM token bridge code; other chains' code not read)");
+    expect(d).toContain("Wormhole's design (its whitepaper): its guardians, run off-chain, are to sign the message");
+    expect(d).not.toContain("message fee of");
+    expect(d).not.toContain("deposit event");
+
+    // A wrapped token sent with a payload by the caller the record names.
+    const w = bridgeExitText({
+      ...exit({
+        status: "recorded",
+        destination: "Wormhole",
+        destination_claim: { kind: "attribution", source: "wormhole", confidence: "high", as_of: null },
+        deposit: {
+          index: 40,
+          protocol: "wormhole_with_payload",
+          contract: { chain: "ethereum", value: bridge },
+          relay: { chain: "ethereum", value: core },
+          depositor: { chain: "ethereum", value: "0x85b893365f37ce0f4e11119b316b76430d813222" },
+          recipient: "0x26bd300df70657d40e14ee0e586bbd379644a71552b3881e8d8b557f742ec7ee",
+          token: { chain: "ethereum", value: "0x85f138bfee4ef8e540890cfb48f620571d67eda3" },
+          amount: "60",
+          to_chain: { id: 1, numbering: "wormhole" },
+          wormhole: {
+            sequence: 9,
+            amount: "60",
+            fee: "0",
+            decimals: 6,
+            origin: { chain: 6, address: "0x000000000000000000000000b31f66aa3c1e785363f0875a1b74e27b85fd66c7" },
+            payload: { len: 2, keccak: "0x7624778dedc75f8b322b9fa1632a610d40b85e106c7d9bf0e743a9ce291b9c6f" },
+          },
+        },
+        identical: 0,
+      }),
+    });
+    const e = w.details.join("\n");
+    expect(e).toContain("Recipient: the record's 32-byte word\n");
+    expect(e).toContain(
+      "Token: Wormhole's wrapped version of the token 0x000000000000000000000000b31f66aa3c1e785363f0875a1b74e27b85fd66c7 of Wormhole chain 6 (Avalanche per Wormhole's SDK, an attribution)",
+    );
+    expect(e).toContain("Depositor: the record names the token bridge's caller, 0x85b893365f37ce0f4e11119b316b76430d813222");
+    expect(e).toContain("Payload: 2 bytes for the recipient contract");
+    expect(e).toContain("Solana per Wormhole's SDK");
+    expect(e).not.toContain("Fee:");
+  });
 });

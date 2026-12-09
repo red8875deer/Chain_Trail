@@ -59,6 +59,7 @@ mod reads;
 mod replaced;
 mod synapse;
 mod weth;
+mod wormhole;
 mod zk_chains;
 pub use arrivals::underived_reason;
 pub use reads::MAX_BALANCE_TOKENS;

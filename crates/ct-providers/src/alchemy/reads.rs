@@ -215,7 +215,10 @@ impl Alchemy {
                 let read = self
                     .confirm_zk_chains(crate::bridges::bridge_deposits(logs), height)
                     .await?;
-                bridge_deposits = self.confirm_synapse(read, height).await?;
+                let mut read = self.confirm_synapse(read, height).await?;
+                read.extend(self.wormhole_deposits(logs, height).await?);
+                read.sort_by_key(|d| d.index);
+                bridge_deposits = read;
             } else if decode_deposits {
                 bridge_deposits = crate::withdrawals::rollup_withdrawals(chain, logs);
             }

@@ -18,9 +18,10 @@ pub use address::{Address, AddressError};
 pub use amount::Amount;
 pub use asset::Asset;
 pub use bridge::{
-    ArrivalOutcome, ArrivalRef, BridgeArrival, BridgeDeposit, BridgeProtocol, DepositFee,
-    HOP_CHAINS, SwapAsk, ToChain, WithdrawalRef, ZKSYNC_CHAINS, l1_to_l2_alias, to_chain_name,
-    word_decimal, zksync_chain_name,
+    ArrivalOutcome, ArrivalRef, BridgeArrival, BridgeDeposit, BridgeProtocol, ChainNumbering,
+    DepositFee, HOP_CHAINS, SwapAsk, ToChain, WORMHOLE_CHAINS, WithdrawalRef, WormholeMessage,
+    WormholeOrigin, WormholePayload, ZKSYNC_CHAINS, l1_to_l2_alias, to_chain_name, word_decimal,
+    zksync_chain_name,
 };
 pub use chain::Chain;
 pub use claim::{Claim, Confidence};

@@ -5,7 +5,7 @@
 // derive (ADR-0026), a fact of that chain. A withdrawal from a rollup is recorded on the rollup and
 // its arrival is the Ethereum transaction that finalizes it, found by what the portal or outbox
 // knows it by (ADR-0027).
-import type { ArrivalOutcome, BridgeDeposit, Wrap } from "../api/types";
+import type { ArrivalOutcome, BridgeDeposit, BridgeOutcome, Wrap } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
 import { formatUnits } from "./format";
 import type { MBridgeExit } from "./model";
@@ -23,6 +23,8 @@ const PROTOCOLS: Record<string, string> = {
   hop_cctp: "Hop CCTP",
   synapse: "Synapse",
   synapse_and_swap: "Synapse deposit-and-swap",
+  wormhole: "Wormhole",
+  wormhole_with_payload: "Wormhole transfer-with-payload",
 };
 
 /** Mainnet chains ZKsync's Bridgehub serves, by chain id, as ZKsync's documentation names them
@@ -82,6 +84,69 @@ export const SYNAPSE_CHAINS: Record<number, string> = {
   1666600000: "harmony",
 };
 
+/** Chains Wormhole serves, by Wormhole's own chain ids (not EIP-155's), as Wormhole's TypeScript
+ * SDK names them (mirrors `ct_core::WORMHOLE_CHAINS`): an attribution; the id is the record's fact. */
+export const WORMHOLE_CHAINS: Record<number, string> = {
+  1: "Solana",
+  2: "Ethereum",
+  4: "Bsc",
+  5: "Polygon",
+  6: "Avalanche",
+  8: "Algorand",
+  13: "Klaytn",
+  14: "Celo",
+  15: "Near",
+  16: "Moonbeam",
+  19: "Injective",
+  20: "Osmosis",
+  21: "Sui",
+  22: "Aptos",
+  23: "Arbitrum",
+  24: "Optimism",
+  26: "Pythnet",
+  29: "Btc",
+  30: "Base",
+  32: "Sei",
+  38: "Linea",
+  39: "Berachain",
+  40: "Seievm",
+  44: "Unichain",
+  45: "Worldchain",
+  46: "Ink",
+  47: "HyperEVM",
+  48: "Monad",
+  50: "Mezo",
+  51: "Fogo",
+  52: "Sonic",
+  53: "Converge",
+  55: "Plume",
+  57: "XRPLEVM",
+  58: "Plasma",
+  59: "CreditCoin",
+  60: "Stacks",
+  63: "Moca",
+  64: "MegaETH",
+  66: "Xrpl",
+  67: "ZeroGravity",
+  68: "Tempo",
+  69: "Nexus",
+  71: "Arc",
+  72: "Robinhood",
+  73: "Hydration",
+  74: "Elysium",
+  3104: "Wormchain",
+  4000: "Cosmoshub",
+  4001: "Evmos",
+  4002: "Kujira",
+  4003: "Neutron",
+  4004: "Celestia",
+  4005: "Stargaze",
+  4006: "Seda",
+  4007: "Dymension",
+  4008: "Provenance",
+  4009: "Noble",
+};
+
 /** The name the bridge's own list gives a chain id, and whose list it is (an attribution). */
 function chainName(d: BridgeDeposit, id: number): [string, string] | undefined {
   const hop = d.protocol === "hop" || d.protocol === "hop_cctp";
@@ -93,7 +158,9 @@ function chainName(d: BridgeDeposit, id: number): [string, string] | undefined {
         ? [HOP_CHAINS, "Hop's SDK"]
         : synapse
           ? [SYNAPSE_CHAINS, "Synapse's deployment records"]
-          : [undefined, ""];
+          : isWormhole(d)
+            ? [WORMHOLE_CHAINS, "Wormhole's SDK"]
+            : [undefined, ""];
   const name = list?.[id];
   if (!name) return undefined;
   return [name, source];
@@ -104,9 +171,11 @@ function chainText(d: BridgeDeposit): string[] {
   const c = d.to_chain;
   if (!c) return [];
   const name = chainName(d, c.id);
-  const out = [
-    `Chain: ${c.id}, as the record names it (on-chain fact)${name ? `; ${name[0]} per ${name[1]} (an attribution)` : ""}`,
-  ];
+  const id =
+    c.numbering === "wormhole"
+      ? `Wormhole chain id ${c.id}, as the record names it (on-chain fact; Wormhole's own numbering, not an EIP-155 chain id)`
+      : `${c.id}, as the record names it (on-chain fact)`;
+  const out = [`Chain: ${id}${name ? `; ${name[0]} per ${name[1]} (an attribution)` : ""}`];
   if (c.contract) {
     out.push(
       `Recipient and amount named by the request of ${c.contract.value}, the contract Ethereum's Bridgehub names for chain ${c.id} at that block (on-chain fact)`,
@@ -120,7 +189,82 @@ function intoChain(d: BridgeDeposit): string {
   const c = d.to_chain;
   if (!c) return "";
   const name = chainName(d, c.id);
-  return ` into chain ${c.id}${name ? ` (${name[0]})` : ""}`;
+  const chain = c.numbering === "wormhole" ? "Wormhole chain" : "chain";
+  return ` into ${chain} ${c.id}${name ? ` (${name[0]})` : ""}`;
+}
+
+/** A record of Wormhole's token bridge (ADR-0033). */
+function isWormhole(d: BridgeDeposit): boolean {
+  return d.protocol === "wormhole" || d.protocol === "wormhole_with_payload";
+}
+
+/** What a Wormhole record states in Wormhole's own terms, how it was paired, and what its
+ * design leaves to others (ADR-0033), as lines. */
+function wormholeText(
+  d: BridgeDeposit,
+  o: Extract<BridgeOutcome, { status: "recorded" }>,
+  symbol: string,
+): string[] {
+  const w = d.wormhole;
+  if (!w) return [];
+  const bridge = o.destination;
+  const word = d.recipient.replace(/^0x/, "");
+  const evm =
+    word.length === 64 && /^0{24}/.test(word)
+      ? `; if that chain is an EVM chain, the address 0x${word.slice(24)}`
+      : "";
+  const out = [
+    `Recipient: the record's 32-byte word${evm}`,
+    `In Wormhole's units: ${w.amount}${w.fee !== "0" ? `, fee ${w.fee}` : ""} (${
+      w.decimals > 8
+        ? `the token's base units cut to 8 decimals, times 10^${w.decimals - 8} for its ${w.decimals} decimals`
+        : `the token's own base units, its ${w.decimals} decimals being at most 8`
+    }; its decimals() before and after the block, on-chain fact)`,
+  ];
+  if (w.origin) {
+    const home = WORMHOLE_CHAINS[w.origin.chain];
+    out.push(
+      `Token: Wormhole's wrapped version of the token ${w.origin.address} of Wormhole chain ${w.origin.chain}${home ? ` (${home} per Wormhole's SDK, an attribution)` : ""}, as the record names it, which the token bridge burned (on-chain facts)`,
+    );
+  }
+  if (d.depositor) {
+    out.push(
+      `Depositor: the record names the token bridge's caller, ${d.depositor.value}; it paid the token bridge as many such amounts in the transaction as records name it, and Wormhole's contracts passed on what they took (on-chain facts)`,
+    );
+  } else {
+    const n = o.identical + 1;
+    const paired = o.wrap
+      ? o.identical === 0
+        ? `it wrapped the amount once and this is its only record of it`
+        : `it recorded ${n} identical deposits of the amount it wrapped, as many as its wraps of it, so each of those payments paid one of them`
+      : o.identical === 0
+        ? `it is this transfer's as the transaction's only transfer of this amount of ${symbol} into ${bridge} from outside it and ${bridge}'s only record of that amount`
+        : `the transaction made ${n} transfers of this amount of ${symbol} into ${bridge} from outside it and ${bridge} recorded ${n} identical deposits of it, so each of those transfers paid one of them`;
+    out.push(
+      `Depositor: the record names none; ${paired}; ${bridge}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer, per its code)`,
+    );
+  }
+  if (w.payload) {
+    out.push(
+      `Payload: ${w.payload.len} bytes for the recipient contract (keccak256 ${w.payload.keccak}); that contract's code decides what they mean`,
+    );
+  }
+  out.push(
+    "Wormhole's design (its whitepaper): its guardians, run off-chain, are to sign the message, and someone must then redeem it with Wormhole's token bridge on the other chain: nothing on Ethereum makes them, and this app does not look for it",
+  );
+  return out;
+}
+
+/** Wormhole's token bridge's split of the ether paid into it (ADR-0033). */
+function wormholeWrapText(wrap: Wrap, symbol: string, decimals: number): string {
+  const a = (v: string) => `${formatUnits(BigInt(v), decimals)} ${symbol}`;
+  const back = wrap.returned ? `, sent ${a(wrap.returned)} back to the sender (the part below Wormhole's units of 10^10 wei)` : "";
+  const fee = wrap.message_fee ? `, passed the core contract's message fee of ${a(wrap.message_fee)} (read from it at the block) on to it` : "";
+  const oneOf =
+    wrap.others > 0
+      ? `; one of ${wrap.others + 1} wraps of this amount in the transaction: which one wrapped this transfer's ether is not known`
+      : "";
+  return `Wrap: the record is of WETH; the token bridge ${wrap.credited.value} took this ether${back}${fee} and wrapped the rest, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log ${wrap.index}, contract ${wrap.weth.value}; the moves of ether as the source lists them)${oneOf}`;
 }
 
 /** The fee a deposit's record states, or says it does not (ADR-0028), in the deposited asset. */
@@ -144,7 +288,9 @@ function feeText(d: BridgeDeposit, asset: MBridgeExit["asset"]): string[] {
         ? ", the relayer's on the other chain"
         : d.protocol === "hop_cctp"
           ? ", to Hop's fee collector on Ethereum"
-          : "";
+          : isWormhole(d)
+            ? ", for whoever redeems it on the other chain, none if the recipient redeems it itself (Wormhole's EVM token bridge code; other chains' code not read)"
+            : "";
     out.push(
       `Fee: ${formatUnits(BigInt(f.stated), asset.decimals)} ${asset.symbol}, recorded with the deposit (on-chain fact), paid in the same transfer${to}${refund}`,
     );
@@ -243,10 +389,18 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
           sent,
           w
             ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} withdrawal event of contract ${d.contract.value} (log ${d.index}); known on ${CHAIN_NAMES[w.chain]} to ${w.contract} as ${w.id}`
-            : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
+            : d.wormhole
+              ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} message of the token bridge ${d.contract.value}, published by Wormhole's core contract ${d.relay?.value ?? ""} (LogMessagePublished, log ${d.index}, sequence ${d.wormhole.sequence}); Wormhole names a message by its chain (2, Ethereum), emitter (the token bridge) and sequence (its whitepaper)`
+              : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
-          ...(d.depositor ? [] : [depositorText(e.asset.symbol, o.destination, o.identical, o.wrap)]),
-          ...(o.wrap ? [wrapText(o.wrap, o.destination)] : []),
+          ...(isWormhole(d)
+            ? wormholeText(d, o, e.asset.symbol)
+            : d.depositor
+              ? []
+              : [depositorText(e.asset.symbol, o.destination, o.identical, o.wrap)]),
+          ...(o.wrap
+            ? [isWormhole(d) ? wormholeWrapText(o.wrap, e.asset.symbol, e.asset.decimals) : wrapText(o.wrap, o.destination)]
+            : []),
           ...chainText(d),
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
           ...feeText(d, e.asset),

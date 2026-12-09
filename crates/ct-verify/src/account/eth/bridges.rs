@@ -143,6 +143,8 @@ fn fact(
         chain_contract: None,
         asks_swap: false,
         swap: None,
+        wormhole_numbering: false,
+        wormhole: None,
     }
 }
 

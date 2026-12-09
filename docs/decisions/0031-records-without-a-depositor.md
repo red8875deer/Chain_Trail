@@ -152,3 +152,11 @@ readers. See ADR-0032.
   deposits arrive (Hop's message through the other chain's bridge, Circle's mint).
 - The rule is general: later bridges whose records do not name the depositor (Synapse,
   Wormhole) use it.
+
+## Amendment (2026-12-09, ADR-0033)
+Wormhole's `Transfer` records name no depositor and are paired by this rule (with ADR-0032's
+checks). Its `TransferWithPayload` records name the token bridge's caller; they are paired by
+that caller and by count (as many of the caller's transfers of the amount as records naming
+it), never by alias. Its records of WETH are paired with ether by the split its code makes of
+the ether paid in (the part below its units sent back, the core's message fee), not by amount
+alone.

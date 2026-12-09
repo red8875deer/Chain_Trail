@@ -55,6 +55,13 @@ pub enum BridgeProtocol {
     /// Synapse: the bridge's `TokenDepositAndSwap`, the same with a swap asked for on the
     /// other chain (ADR-0032).
     SynapseAndSwap,
+    /// Wormhole: the token bridge's `Transfer` message (payload 1), published through
+    /// Wormhole's core contract (its `LogMessagePublished`), which names the chain by
+    /// Wormhole's own id but not the depositor (ADR-0033).
+    Wormhole,
+    /// Wormhole: the token bridge's `TransferWithPayload` message (payload 3), which names its
+    /// caller and carries bytes for the recipient contract (ADR-0033).
+    WormholeWithPayload,
 }
 
 impl BridgeProtocol {
@@ -72,6 +79,8 @@ impl BridgeProtocol {
             BridgeProtocol::HopCctp => "Hop CCTP",
             BridgeProtocol::Synapse => "Synapse",
             BridgeProtocol::SynapseAndSwap => "Synapse deposit-and-swap",
+            BridgeProtocol::Wormhole => "Wormhole",
+            BridgeProtocol::WormholeWithPayload => "Wormhole transfer-with-payload",
         }
     }
 }
@@ -82,10 +91,12 @@ pub struct BridgeDeposit {
     /// Log index of the event that records the deposit.
     pub index: u32,
     pub protocol: BridgeProtocol,
-    /// The contract that emitted the event.
+    /// The contract that made the record: the event's emitter, or for Wormhole the token
+    /// bridge, which published it through the core contract named in `relay` (ADR-0033).
     pub contract: Address,
-    /// A second contract whose event the record also rests on (Arbitrum ether deposits: the
-    /// bridge's `MessageDelivered`, giving the message kind and sender).
+    /// A second contract the record rests on: Arbitrum ether deposits, the bridge whose
+    /// `MessageDelivered` gives the message kind and sender; Wormhole, the core contract that
+    /// emitted the record (`LogMessagePublished`, naming `contract` as its sender).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<Address>,
     /// The depositor as the event names it. Arbitrum names the sender as it appears on the
@@ -95,7 +106,8 @@ pub struct BridgeDeposit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depositor: Option<Address>,
     /// Who receives on the other chain, lowercase `0x` hex: a 20-byte address there, or on
-    /// Starknet a 32-byte account address (all 64 digits).
+    /// Starknet a 32-byte account address (all 64 digits); for Wormhole the record's 32-byte
+    /// word as it is (all 64 digits): each chain reads it in its own form (ADR-0033).
     pub recipient: String,
     /// The token deposited on this chain; `None` for ether.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +138,63 @@ pub struct BridgeDeposit {
     /// deposits, even to the same recipient (ADR-0032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap: Option<SwapAsk>,
+    /// What a Wormhole record states in Wormhole's own terms (ADR-0033); `None` for other
+    /// bridges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wormhole: Option<WormholeMessage>,
+}
+
+/// What a Wormhole record states in Wormhole's own terms (ADR-0033): the message's place in
+/// the token bridge's sequence, its amounts in Wormhole's units and how they were scaled.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WormholeMessage {
+    /// The core contract's count of the token bridge's messages (`LogMessagePublished`'s
+    /// sequence). Wormhole names a message by its chain (2), emitter (the token bridge) and
+    /// sequence (its whitepaper), as its EVM token bridge does when it redeems one. Identical
+    /// records differ in it.
+    pub sequence: u64,
+    /// The record's amount in Wormhole's units: the token's base units cut to at most 8
+    /// decimals.
+    #[serde(with = "decimal")]
+    pub amount: u128,
+    /// The record's fee in the same units (`Transfer` only; 0 when none).
+    #[serde(with = "decimal")]
+    pub fee: u128,
+    /// The token's `decimals()` at the deposit's block (read before it and after it, the same
+    /// both times), with which `amount` and `fee` were scaled to the token's base units:
+    /// multiplied by 10^(decimals − 8) when above 8, as they are otherwise.
+    pub decimals: u8,
+    /// A Wormhole-wrapped token's home, as the record names it: the token is Wormhole's
+    /// wrapped version of it, which the bridge burned; `None` for a token of Ethereum's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<WormholeOrigin>,
+    /// `TransferWithPayload`: the bytes it carries for the recipient contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<WormholePayload>,
+    /// The core contract's `messageFee()`, in wei, at the deposit's block (read before it and
+    /// after it, the same both times): the ether the token bridge's caller paid with the call,
+    /// which the bridge passed on to the core. `None` where the two reads differ or fail.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "decimal_opt")]
+    pub message_fee: Option<u128>,
+}
+
+/// A Wormhole-wrapped token's home chain and address there, as a record names them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WormholeOrigin {
+    /// Wormhole's id of the chain (not an EIP-155 chain id).
+    pub chain: u16,
+    /// The token's address there: the record's 32-byte word, lowercase `0x` hex.
+    pub address: String,
+}
+
+/// The bytes a `TransferWithPayload` carries for its recipient contract, by length and hash
+/// (the contract's own code decides what they mean).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WormholePayload {
+    /// Length in bytes.
+    pub len: u64,
+    /// keccak256 of the bytes, lowercase `0x` hex.
+    pub keccak: String,
 }
 
 /// A swap a deposit's record asks for on the chain it goes to (ADR-0032): what the record
@@ -174,13 +243,34 @@ pub fn word_decimal(word: &str) -> Option<String> {
 /// The chain a deposit goes to, as its record names it (ADR-0030).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ToChain {
-    /// The chain's id (EIP-155).
+    /// The chain's id, in the numbering `numbering` names (EIP-155 unless stated).
     pub id: u64,
+    /// Whose numbering `id` is in: EIP-155's, or Wormhole's own (ADR-0033), where a chain
+    /// has another number (Wormhole's 2 is Ethereum, whose EIP-155 id is 1).
+    #[serde(default, skip_serializing_if = "ChainNumbering::is_eip155")]
+    pub numbering: ChainNumbering,
     /// Where the recipient is named by that chain's own contract on Ethereum (its
     /// `NewPriorityRequest`) rather than by the recording contract: that contract, the one
     /// Ethereum's Bridgehub named for `id` at the deposit's block (checked when read).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<Address>,
+}
+
+/// Whose numbering a record's chain id is in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainNumbering {
+    /// EIP-155 chain ids (`eth_chainId`).
+    #[default]
+    Eip155,
+    /// Wormhole's own ids for the chains it serves (ADR-0033).
+    Wormhole,
+}
+
+impl ChainNumbering {
+    pub fn is_eip155(&self) -> bool {
+        *self == ChainNumbering::Eip155
+    }
 }
 
 /// Names of the mainnet chains ZKsync's Bridgehub serves on Ethereum, by chain id, as ZKsync's
@@ -252,6 +342,71 @@ pub const SYNAPSE_CHAINS: [(u64, &str); 22] = [
     (1666600000, "harmony"),
 ];
 
+/// Names of the chains Wormhole serves, by Wormhole's own chain ids, as Wormhole's TypeScript
+/// SDK names them (`core/base/src/constants/chains.ts` of wormhole-foundation/wormhole-sdk-ts,
+/// Apache-2.0, commit 9008e5c; its mainnet ids, without 65000, which it says Wormhole's
+/// guardians do not watch): an attribution, not an on-chain fact. These ids are not EIP-155's.
+pub const WORMHOLE_CHAINS: [(u64, &str); 58] = [
+    (1, "Solana"),
+    (2, "Ethereum"),
+    (4, "Bsc"),
+    (5, "Polygon"),
+    (6, "Avalanche"),
+    (8, "Algorand"),
+    (13, "Klaytn"),
+    (14, "Celo"),
+    (15, "Near"),
+    (16, "Moonbeam"),
+    (19, "Injective"),
+    (20, "Osmosis"),
+    (21, "Sui"),
+    (22, "Aptos"),
+    (23, "Arbitrum"),
+    (24, "Optimism"),
+    (26, "Pythnet"),
+    (29, "Btc"),
+    (30, "Base"),
+    (32, "Sei"),
+    (38, "Linea"),
+    (39, "Berachain"),
+    (40, "Seievm"),
+    (44, "Unichain"),
+    (45, "Worldchain"),
+    (46, "Ink"),
+    (47, "HyperEVM"),
+    (48, "Monad"),
+    (50, "Mezo"),
+    (51, "Fogo"),
+    (52, "Sonic"),
+    (53, "Converge"),
+    (55, "Plume"),
+    (57, "XRPLEVM"),
+    (58, "Plasma"),
+    (59, "CreditCoin"),
+    (60, "Stacks"),
+    (63, "Moca"),
+    (64, "MegaETH"),
+    (66, "Xrpl"),
+    (67, "ZeroGravity"),
+    (68, "Tempo"),
+    (69, "Nexus"),
+    (71, "Arc"),
+    (72, "Robinhood"),
+    (73, "Hydration"),
+    (74, "Elysium"),
+    (3104, "Wormchain"),
+    (4000, "Cosmoshub"),
+    (4001, "Evmos"),
+    (4002, "Kujira"),
+    (4003, "Neutron"),
+    (4004, "Celestia"),
+    (4005, "Stargaze"),
+    (4006, "Seda"),
+    (4007, "Dymension"),
+    (4008, "Provenance"),
+    (4009, "Noble"),
+];
+
 /// The name the bridge's own list gives chain `id` of a deposit's record, and whose list that
 /// is (an attribution; the id is the record's fact).
 pub fn to_chain_name(protocol: BridgeProtocol, id: u64) -> Option<(&'static str, &'static str)> {
@@ -260,6 +415,9 @@ pub fn to_chain_name(protocol: BridgeProtocol, id: u64) -> Option<(&'static str,
         BridgeProtocol::Hop | BridgeProtocol::HopCctp => (&HOP_CHAINS, "Hop's SDK"),
         BridgeProtocol::Synapse | BridgeProtocol::SynapseAndSwap => {
             (&SYNAPSE_CHAINS, "Synapse's deployment records")
+        }
+        BridgeProtocol::Wormhole | BridgeProtocol::WormholeWithPayload => {
+            (&WORMHOLE_CHAINS, "Wormhole's SDK")
         }
         _ => return None,
     };
@@ -459,6 +617,19 @@ mod tests {
         assert_eq!(ui_chains("ZKSYNC_CHAINS"), ZKSYNC_CHAINS.to_vec());
         assert_eq!(ui_chains("HOP_CHAINS"), HOP_CHAINS.to_vec());
         assert_eq!(ui_chains("SYNAPSE_CHAINS"), SYNAPSE_CHAINS.to_vec());
+        assert_eq!(ui_chains("WORMHOLE_CHAINS"), WORMHOLE_CHAINS.to_vec());
+        assert_eq!(
+            to_chain_name(BridgeProtocol::WormholeWithPayload, 23),
+            Some(("Arbitrum", "Wormhole's SDK"))
+        );
+        assert_eq!(
+            serde_json::to_string(&BridgeProtocol::WormholeWithPayload).unwrap(),
+            "\"wormhole_with_payload\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ChainNumbering::Wormhole).unwrap(),
+            "\"wormhole\""
+        );
         assert_eq!(
             to_chain_name(BridgeProtocol::SynapseAndSwap, 42161),
             Some(("arbitrum", "Synapse's deployment records"))
@@ -570,6 +741,7 @@ mod tests {
             to_chain: None,
             withdrawal: None,
             swap: None,
+            wormhole: None,
         };
         let j = serde_json::to_value(&d).unwrap();
         assert_eq!(j["amount"], u128::MAX.to_string());

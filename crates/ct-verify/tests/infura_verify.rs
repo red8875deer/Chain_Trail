@@ -1106,3 +1106,143 @@ async fn real_hop_deposits_are_paired_with_the_transfers_that_paid_them() {
     let rec = read_by_alchemy("al_read_bridges_hop_cctp", &HOP_CCTP_DEPOSITS, &[]).await;
     assert_paired(&rec, &["hop-bridge"], &HOP_CCTP_DEPOSITS);
 }
+
+/// Real deposits into Wormhole's token bridge (as `ct-providers`' reader tests, ADR-0033):
+/// tokens of Ethereum's own, ether in whole units, with a part sent back, with a relayer fee,
+/// WETH as a token, Wormhole-wrapped tokens, transfers with payload (direct and through a
+/// relayer's contract), and one under an implementation not checked, whose record is not read.
+const WORMHOLE_TXS: [&str; 13] = [
+    "0x487a0cf1f0ced5230ea7f97998a7aa164a337ce9d4d40789bdcf6601bffbed0f",
+    "0xf8b5db2f48f51edd6b41856024ffb5911f2b937a8b0bebb98be4aa385aa69a11",
+    "0x76366b10bf8aabe4f30519311dc906dcfc3a0702d12434aa3756b11698baaecb",
+    "0xddacad0f2b153f3b9e42adabba82f77dbe78d5b936c7cb933f5c4fad93cbb8f9",
+    "0xe7eab904e4cacc7884ed0b9271d039de1b27f1b11d74ce44f8923d94dbe7f1b0",
+    "0x9ec8aaebfdc3d507a9ee47b39c6366967c18c16be09eb41ee9b3fa10c1757dac",
+    "0xd40340bd4c0e04fefd2324a3d22ab795fa6803e292f191c28d8f3b8f1550b5bc",
+    "0x64a6fe6f2911fc94cad9ae80e46dcce1b0557c15ad5407b07a0b621228ff05a5",
+    "0x9979d59f16e750c1a98a0578f53e08d37e089aaad4b6c2ee268c170d87eec022",
+    "0xd5bf82f4112147dcffeef9dcbbfc803b62ad4eae2bc113eef579dc58540cd482",
+    "0xe364c6965340f13716dbea109c252a66e8cf8c64c6789ab16d742a64146487ca",
+    "0xf1bb10ddd8677b885334360ce99e28c63cd1194c130aa48160f352f4a8af89f2",
+    "0xa30fa42ea6121bcc84c70837c3b8cfc778b91ffec89df8e31224d04a4a8a443e",
+];
+
+#[tokio::test]
+async fn wormhole_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges_wormhole", &WORMHOLE_TXS, &[]).await;
+    let inf = infura("inf_bridges_wormhole");
+    let mut read = 0;
+    for h in WORMHOLE_TXS {
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!(ours.len(), theirs.len(), "{h}");
+        read += theirs.len();
+    }
+    assert_eq!(read, 12);
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+    // Any part of what the record states, in Wormhole's terms or scaled, said otherwise is
+    // wrong; so is a record the receipt does not make, or one left out.
+    let wrapped = WORMHOLE_TXS[7];
+    let with_payload = WORMHOLE_TXS[8];
+    type Change = (&'static str, fn(&mut ct_core::BridgeDeposit));
+    let changes: [Change; 12] = [
+        (wrapped, |d| d.amount += 1),
+        (wrapped, |d| d.fee.stated = None),
+        (wrapped, |d| d.wormhole.as_mut().unwrap().sequence += 1),
+        (wrapped, |d| d.wormhole.as_mut().unwrap().decimals += 1),
+        (wrapped, |d| d.wormhole.as_mut().unwrap().origin = None),
+        (wrapped, |d| d.wormhole.as_mut().unwrap().message_fee = None),
+        (wrapped, |d| {
+            d.to_chain.as_mut().unwrap().numbering = ct_core::ChainNumbering::Eip155
+        }),
+        (wrapped, |d| d.to_chain.as_mut().unwrap().id = 2),
+        (wrapped, |d| d.relay = None),
+        (with_payload, |d| {
+            d.wormhole.as_mut().unwrap().payload.as_mut().unwrap().len += 1
+        }),
+        (with_payload, |d| {
+            d.protocol = ct_core::BridgeProtocol::Wormhole
+        }),
+        (with_payload, |d| d.depositor = None),
+    ];
+    for (h, change) in changes {
+        let mut bad = rec.clone();
+        let d = bad
+            .txs
+            .get_mut(h)
+            .unwrap()
+            .bridge_deposits
+            .as_mut()
+            .unwrap();
+        change(&mut d[0]);
+        let v = verify(&bad, &inf).await;
+        let f = about_deposits(&v);
+        assert!(
+            !f.is_empty() && f.iter().all(|f| f.severity == Severity::Mismatch),
+            "{h}: {:#?}",
+            v.findings
+        );
+    }
+    // The record under the implementation not checked, read as if it were.
+    let mut bad = rec.clone();
+    let mut d = rec.txs[wrapped].bridge_deposits.clone().unwrap().remove(0);
+    d.index = 0;
+    let under = WORMHOLE_TXS[12];
+    bad.txs.get_mut(under).unwrap().bridge_deposits = Some(vec![d]);
+    let v = verify(&bad, &inf).await;
+    assert!(!about_deposits(&v).is_empty(), "{:#?}", v.findings);
+}
+
+/// The trace pairs each real Wormhole record with the transfer that paid it: a token's by its
+/// amount (or its caller, for a record naming it), ether by the token bridge's split of it.
+#[tokio::test]
+async fn real_wormhole_deposits_are_paired_with_the_transfers_that_paid_them() {
+    use ct_trace::account::BridgeOutcome;
+    let rec = read_by_alchemy("al_read_bridges_wormhole", &WORMHOLE_TXS, &[]).await;
+    let labels = pack_labels(&["wormhole"]);
+    let bridge = Address::parse(
+        Chain::Ethereum,
+        "0x3ee18b2214aff97000d974cf647e7c347e8fa585",
+    )
+    .unwrap();
+    let weth = Address::parse(Chain::Ethereum, WETH).unwrap();
+    let (mut paired, mut split) = (0, 0);
+    for h in WORMHOLE_TXS {
+        let tx = &rec.txs[h];
+        for d in tx.bridge_deposits.as_ref().unwrap() {
+            let k = d.amount + d.fee.stated.unwrap_or(0);
+            let paying: Vec<&ct_core::Transfer> = tx
+                .transfers
+                .iter()
+                .filter(|t| {
+                    // WETH's credit of the bridge's own wrap is not a payment into it.
+                    t.to == bridge
+                        && t.from != weth
+                        && ((t.asset.contract == d.token && t.amount.raw == k)
+                            || (d.token.as_ref() == Some(&weth)
+                                && t.asset.contract.is_none()
+                                && t.amount.raw - t.amount.raw % 10_000_000_000 == k))
+                })
+                .collect();
+            assert_eq!(paying.len(), 1, "{h}: {d:?}");
+            let t = paying[0];
+            let o = ct_trace::account::bridge::match_deposit(
+                tx,
+                &t.from,
+                &t.to,
+                &t.asset,
+                t.amount.raw,
+                &labels,
+            );
+            let BridgeOutcome::Recorded { deposit, wrap, .. } = &o else {
+                panic!("{h}: {t:?}: {o:?}")
+            };
+            assert_eq!(**deposit, *d, "{h}");
+            assert_eq!(wrap.is_some(), t.asset.contract.is_none(), "{h}");
+            paired += 1;
+            split += usize::from(wrap.as_ref().is_some_and(|w| w.returned.is_some()));
+        }
+    }
+    assert_eq!((paired, split), (12, 2));
+}

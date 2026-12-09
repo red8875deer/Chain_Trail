@@ -143,6 +143,8 @@ fn fact(l: &Log, depositor: [u8; 20], recipient: [u8; 20], amount: u128) -> Depo
         chain_contract: None,
         asks_swap: false,
         swap: None,
+        wormhole_numbering: false,
+        wormhole: None,
     }
 }
 

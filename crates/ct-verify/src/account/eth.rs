@@ -45,6 +45,7 @@ mod hop;
 mod infura;
 mod synapse;
 pub(crate) mod withdrawals;
+mod wormhole;
 mod zksync;
 
 pub use infura::INFURA_API;
@@ -597,7 +598,10 @@ impl FactSource for EthRpc {
                     .confirm_zk_chains(bridges::deposits(logs), height)
                     .await?;
                 let read = self.confirm_synapse(read, logs, height).await?;
-                Some(self.hop_tokens(read, height).await?)
+                let mut read = self.hop_tokens(read, height).await?;
+                read.extend(self.wormhole_deposits(logs, height).await?);
+                read.sort_by_key(|d| d.index);
+                Some(read)
             }
             (Chain::Arbitrum | Chain::Optimism | Chain::Base, true) => {
                 Some(withdrawals::withdrawals(self.chain, logs))

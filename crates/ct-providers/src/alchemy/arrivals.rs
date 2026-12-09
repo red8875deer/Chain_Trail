@@ -81,6 +81,10 @@ pub fn underived_reason(d: &BridgeDeposit) -> String {
             "Synapse's nodes, run off-chain, are to pay the recipient there in a transaction of their own, known by an id this app does not derive: not looked up"
                 .into()
         }
+        BridgeProtocol::Wormhole | BridgeProtocol::WormholeWithPayload => {
+            "by Wormhole's design (its whitepaper), its guardians, run off-chain, are to sign the message, and someone must then redeem it with Wormhole's token bridge on the other chain, in a transaction of its own that this app does not search for: not looked up"
+                .into()
+        }
         _ => "the deposit was recorded by a contract of a chain this app does not read".into(),
     }
 }
@@ -162,7 +166,9 @@ impl Alchemy {
             | BridgeProtocol::Hop
             | BridgeProtocol::HopCctp
             | BridgeProtocol::Synapse
-            | BridgeProtocol::SynapseAndSwap => {
+            | BridgeProtocol::SynapseAndSwap
+            | BridgeProtocol::Wormhole
+            | BridgeProtocol::WormholeWithPayload => {
                 return Ok(ArrivalOutcome::Unknown {
                     reason: underived_reason(d),
                 });

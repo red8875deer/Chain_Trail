@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use ct_core::{BridgeDeposit, BridgeProtocol, DepositFee, SwapAsk, ToChain};
+use ct_core::{
+    BridgeDeposit, BridgeProtocol, ChainNumbering, DepositFee, SwapAsk, ToChain, WormholeMessage,
+    WormholeOrigin, WormholePayload,
+};
 
 use crate::evm::WETH;
 use crate::fixtures::Fixtures;
@@ -1084,6 +1087,7 @@ async fn bridge_deposits_from_receipts() {
                 to_chain: None,
                 withdrawal: None,
                 swap: None,
+                wormhole: None,
             }],
             "{hash}"
         );
@@ -1127,6 +1131,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             to_chain: None,
             withdrawal: None,
             swap: None,
+            wormhole: None,
         }]
     );
 }
@@ -1161,6 +1166,7 @@ fn more_bridge_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             to_chain: None,
             withdrawal: None,
             swap: None,
+            wormhole: None,
         }
     }
     let unstated = DepositFee {
@@ -1432,8 +1438,10 @@ fn zksync_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             to_chain: to_chain.map(|(id, c)| ToChain {
                 id,
                 contract: c.map(eth),
+                numbering: Default::default(),
             }),
             swap: None,
+            wormhole: None,
         }
     }
     // Ether: what the chain's request mints beyond its value pays for it there, the rest
@@ -1621,8 +1629,10 @@ fn hop_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             to_chain: Some(ToChain {
                 id: chain,
                 contract: None,
+                numbering: Default::default(),
             }),
             swap: None,
+            wormhole: None,
         }
     };
     let deposits = vec![
@@ -1817,8 +1827,10 @@ fn hop_cctp_deposits() -> Vec<(&'static str, BridgeDeposit)> {
         to_chain: Some(ToChain {
             id: chain,
             contract: None,
+            numbering: Default::default(),
         }),
         swap: None,
+        wormhole: None,
     };
     vec![
         // To OP Mainnet, Base, Polygon and Arbitrum One, sent directly by the recipient.
@@ -1949,12 +1961,14 @@ fn synapse_deposits() -> Vec<Option<BridgeDeposit>> {
             to_chain: Some(ToChain {
                 id: chain,
                 contract: None,
+                numbering: Default::default(),
             }),
             swap: swap.map(|(indexes, min_out, deadline)| SwapAsk {
                 indexes: Some(indexes),
                 min_out: min_out.into(),
                 deadline: deadline.into(),
             }),
+            wormhole: None,
         })
     };
     let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
@@ -2098,6 +2112,359 @@ async fn synapse_records_need_a_checked_implementation() {
         .await
         .unwrap();
     assert_eq!(kept, vec![real]);
+}
+
+// ---- Wormhole (ADR-0033) ---------------------------------------------------------------
+
+/// Deposits into Wormhole's token bridge (2026-12-09), one of each kind found, under each
+/// family of its implementations: tokens of Ethereum's own (6, 8 and 18 decimals), ether
+/// (whole Wormhole units; with a part below them sent back; with a relayer fee), WETH as a
+/// token, Wormhole-wrapped tokens burned (one with a fee), transfers with payload (direct, and
+/// through a relayer's contract), and one under the implementation not verified on Sourcify
+/// (0xade0…), whose record is not read.
+const WORMHOLE_TXS: [&str; 13] = [
+    "0x487a0cf1f0ced5230ea7f97998a7aa164a337ce9d4d40789bdcf6601bffbed0f",
+    "0xf8b5db2f48f51edd6b41856024ffb5911f2b937a8b0bebb98be4aa385aa69a11",
+    "0x76366b10bf8aabe4f30519311dc906dcfc3a0702d12434aa3756b11698baaecb",
+    "0xddacad0f2b153f3b9e42adabba82f77dbe78d5b936c7cb933f5c4fad93cbb8f9",
+    "0xe7eab904e4cacc7884ed0b9271d039de1b27f1b11d74ce44f8923d94dbe7f1b0",
+    "0x9ec8aaebfdc3d507a9ee47b39c6366967c18c16be09eb41ee9b3fa10c1757dac",
+    "0xd40340bd4c0e04fefd2324a3d22ab795fa6803e292f191c28d8f3b8f1550b5bc",
+    "0x64a6fe6f2911fc94cad9ae80e46dcce1b0557c15ad5407b07a0b621228ff05a5",
+    "0x9979d59f16e750c1a98a0578f53e08d37e089aaad4b6c2ee268c170d87eec022",
+    "0xd5bf82f4112147dcffeef9dcbbfc803b62ad4eae2bc113eef579dc58540cd482",
+    "0xe364c6965340f13716dbea109c252a66e8cf8c64c6789ab16d742a64146487ca",
+    "0xf1bb10ddd8677b885334360ce99e28c63cd1194c130aa48160f352f4a8af89f2",
+    "0xa30fa42ea6121bcc84c70837c3b8cfc778b91ffec89df8e31224d04a4a8a443e",
+];
+
+/// What a Wormhole record in `WORMHOLE_TXS` says: its log, the caller it names (payload 3),
+/// the recipient's 32-byte word, the token on Ethereum, the amount and fee scaled to base units,
+/// Wormhole's chain id, the sequence, the record's own amount and fee in Wormhole's units, the
+/// token's decimals, a wrapped token's home (chain, address) and a payload (length, keccak).
+struct Wh {
+    index: u32,
+    depositor: Option<&'static str>,
+    recipient: &'static str,
+    token: &'static str,
+    amount: u128,
+    fee: Option<u128>,
+    chain: u64,
+    sequence: u64,
+    units: (u128, u128),
+    decimals: u8,
+    origin: Option<(u16, &'static str)>,
+    payload: Option<(u64, &'static str)>,
+}
+
+/// The records of `WORMHOLE_TXS`, as read on 2026-12-09 and checked against a separate
+/// decoding of the same receipts (amounts, fees and chains in Wormhole's units).
+fn wormhole_deposits() -> Vec<Option<BridgeDeposit>> {
+    let expected = [
+        Some(Wh {
+            index: 22,
+            depositor: None,
+            recipient: "0x000000000000000000000000953c1ba7029c92741a1739dcd18a8a462109b618",
+            token: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+            amount: 108379616,
+            fee: None,
+            chain: 13,
+            sequence: 703502,
+            units: (108379616, 0),
+            decimals: 6,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 475,
+            depositor: None,
+            recipient: "0x0bb313b5628e21500edbbbc5015365fd573dd3f5aee3d1919fc44a625d99e962",
+            token: "0x92d6c1e31e14520e676a687f0a93788b716beff5",
+            amount: 1985971319860000000000,
+            fee: None,
+            chain: 1,
+            sequence: 703759,
+            units: (198597131986, 0),
+            decimals: 18,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 194,
+            depositor: None,
+            recipient: "0x26bd300df70657d40e14ee0e586bbd379644a71552b3881e8d8b557f742ec7ee",
+            token: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+            amount: 5000000000000000000,
+            fee: None,
+            chain: 1,
+            sequence: 711042,
+            units: (500000000, 0),
+            decimals: 18,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 126,
+            depositor: None,
+            recipient: "0xd28c4d23b4de5cb20bba7fd76277e5804ea767cb41e806e132d8beb8112cc4ca",
+            token: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+            amount: 59709310000000000,
+            fee: None,
+            chain: 22,
+            sequence: 591432,
+            units: (5970931, 0),
+            decimals: 18,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 184,
+            depositor: None,
+            recipient: "0x000000000000000000000000692b8c626e05cd5da5e2a2f3f4ab7cbce45411aa",
+            token: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+            amount: 120000000000000000,
+            fee: Some(444930000000000),
+            chain: 5,
+            sequence: 71095,
+            units: (12044493, 44493),
+            decimals: 18,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 465,
+            depositor: None,
+            recipient: "0x7d32281dff1843b9ad34d59068b3d394d98fd4a3213b2e8abb8ce70188b6b455",
+            token: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+            amount: 7800000000000000000,
+            fee: None,
+            chain: 1,
+            sequence: 711574,
+            units: (780000000, 0),
+            decimals: 18,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 1280,
+            depositor: None,
+            recipient: "0x000000000000000000000000d847a66addd9995116e64ba2430551d60568eea6",
+            token: "0x85f138bfee4ef8e540890cfb48f620571d67eda3",
+            amount: 830000000000000000000,
+            fee: None,
+            chain: 6,
+            sequence: 703700,
+            units: (83000000000, 0),
+            decimals: 18,
+            origin: Some((
+                6,
+                "0x000000000000000000000000b31f66aa3c1e785363f0875a1b74e27b85fd66c7",
+            )),
+            payload: None,
+        }),
+        Some(Wh {
+            index: 720,
+            depositor: None,
+            recipient: "0x7d671e7edb3f496f688f297c3f2e371c5ef677e1a5568ec943893c2bf99ee289",
+            token: "0xd31a59c85ae9d8edefec411d448f90841571b89c",
+            amount: 3350000000,
+            fee: Some(55991040),
+            chain: 1,
+            sequence: 78871,
+            units: (340599104, 5599104),
+            decimals: 9,
+            origin: Some((
+                1,
+                "0x069b8857feab8184fb687f634618c035dac439dc1aeb3b5598a0f00000000001",
+            )),
+            payload: None,
+        }),
+        Some(Wh {
+            index: 68,
+            depositor: Some("0x4ac9d2161d3336c15812aab19ed33c971ad76a51"),
+            recipient: "0x08edddf3b5695d3b36c1a42b74b8d9b744ff1016977b2235d52ab8b35c94f420",
+            token: "0x6de037ef9ad2725eb40118bb1702ebb27e4aeb24",
+            amount: 111910000000000000000,
+            fee: None,
+            chain: 1,
+            sequence: 703760,
+            units: (11191000000, 0),
+            decimals: 18,
+            origin: None,
+            payload: Some((
+                33,
+                "0xa0a8e06eed80465606b438951cfda82fe728d848c526d640ff8868e5f65c2567",
+            )),
+        }),
+        Some(Wh {
+            index: 548,
+            depositor: Some("0xa8969f3f8d97b3ed89d4e2ec19b6b0cfd504b212"),
+            recipient: "0x0000000000000000000000002513515340ff71dd5af02fc1bdb9615704d91524",
+            token: "0x249130f5e2dd4cf278180c0df8273f3592ad1247",
+            amount: 10000234644,
+            fee: None,
+            chain: 4,
+            sequence: 703701,
+            units: (10000234644, 0),
+            decimals: 0,
+            origin: None,
+            payload: Some((
+                32,
+                "0x194e920b8aa8a394217f6739180c32fc60bb1864c40d6f2aa26432265df08daf",
+            )),
+        }),
+        Some(Wh {
+            index: 575,
+            depositor: None,
+            recipient: "0x349512acbca90075669860a36654d24dff9b18770aa49fc6bcabf6cc543a1f13",
+            token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            amount: 3000000000,
+            fee: None,
+            chain: 1,
+            sequence: 4318,
+            units: (3000000000, 0),
+            decimals: 6,
+            origin: None,
+            payload: None,
+        }),
+        Some(Wh {
+            index: 216,
+            depositor: None,
+            recipient: "0xa51d3cad15aba5ea235383423a2976973e9abeb43b7c93dae2d7a0be2d3ab8c8",
+            token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            amount: 2000000000,
+            fee: Some(1992032),
+            chain: 1,
+            sequence: 71099,
+            units: (2001992032, 1992032),
+            decimals: 6,
+            origin: None,
+            payload: None,
+        }),
+        None,
+    ];
+    expected
+        .into_iter()
+        .map(|w| {
+            let w = w?;
+            Some(BridgeDeposit {
+                index: w.index,
+                protocol: if w.payload.is_some() {
+                    BridgeProtocol::WormholeWithPayload
+                } else {
+                    BridgeProtocol::Wormhole
+                },
+                contract: eth("0x3ee18b2214aff97000d974cf647e7c347e8fa585"),
+                relay: Some(eth("0x98f3c9e6e3face36baad05fe09d375ef1464288b")),
+                depositor: w.depositor.map(eth),
+                recipient: w.recipient.into(),
+                token: Some(eth(w.token)),
+                remote_token: None,
+                amount: w.amount,
+                fee: DepositFee {
+                    stated: w.fee,
+                    ..DepositFee::default()
+                },
+                arrival: None,
+                withdrawal: None,
+                to_chain: Some(ToChain {
+                    id: w.chain,
+                    contract: None,
+                    numbering: ChainNumbering::Wormhole,
+                }),
+                swap: None,
+                wormhole: Some(WormholeMessage {
+                    sequence: w.sequence,
+                    amount: w.units.0,
+                    fee: w.units.1,
+                    decimals: w.decimals,
+                    origin: w.origin.map(|(chain, address)| WormholeOrigin {
+                        chain,
+                        address: address.into(),
+                    }),
+                    payload: w.payload.map(|(len, keccak)| WormholePayload {
+                        len,
+                        keccak: keccak.into(),
+                    }),
+                    // The core's fee has been 0 at every block sampled (ADR-0033).
+                    message_fee: Some(0),
+                }),
+            })
+        })
+        .collect()
+}
+
+/// Each record, and the receipt's moves the pairing reads (ADR-0033): a token's single pull
+/// into the token bridge of the record's amount with its fee (a wrapped token's then burned);
+/// for ether, the call's value into the bridge, any part below Wormhole's units sent back to
+/// the caller, and the rest wrapped (WETH9's `Deposit` crediting the bridge).
+#[tokio::test]
+async fn wormhole_deposits_from_receipts() {
+    let al = api("bridges-wormhole");
+    let bridge = eth("0x3ee18b2214aff97000d974cf647e7c347e8fa585");
+    let weth = eth(WETH);
+    for (hash, expected) in WORMHOLE_TXS.iter().zip(wormhole_deposits()) {
+        let tx = al.tx(hash).await.unwrap();
+        let read = tx.bridge_deposits.clone().unwrap();
+        let Some(d) = expected else {
+            assert!(read.is_empty(), "{hash}: {read:?}");
+            continue;
+        };
+        assert_eq!(read, vec![d.clone()], "{hash}");
+        let taken = d.amount + d.fee.stated.unwrap_or(0);
+        let into: Vec<&Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == d.token && t.to == bridge)
+            .collect();
+        assert_eq!(into.len(), 1, "{hash}: {into:?}");
+        assert_eq!(into[0].amount.raw, taken, "{hash}");
+        let ether_in: Vec<&Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract.is_none() && t.to == bridge)
+            .collect();
+        if d.token.as_ref() == Some(&weth) && into[0].from == weth {
+            // Wrapped by the bridge: the call's ether in, the part below 10^10 wei back.
+            assert_eq!(ether_in.len(), 1, "{hash}");
+            let back: u128 = tx
+                .transfers
+                .iter()
+                .filter(|t| {
+                    t.asset.contract.is_none() && t.from == bridge && t.to == ether_in[0].from
+                })
+                .map(|t| t.amount.raw)
+                .sum();
+            assert!(back < 10u128.pow(10), "{hash}");
+            assert_eq!(ether_in[0].amount.raw, taken + back, "{hash}");
+        }
+        if d.wormhole.as_ref().unwrap().origin.is_some() {
+            assert!(
+                tx.transfers.iter().any(|t| t.asset.contract == d.token
+                    && t.from == bridge
+                    && t.to.as_str() == "0x0000000000000000000000000000000000000000"
+                    && t.amount.raw == taken),
+                "{hash}: the burn"
+            );
+        }
+    }
+}
+
+/// Wormhole's records are read only where both proxies ran a checked implementation: the
+/// last transaction is from the weeks the token bridge ran 0xade0…, whose source is not on
+/// Sourcify (read before the block: no further read is needed).
+#[tokio::test]
+async fn wormhole_records_need_checked_implementations() {
+    let al = api("bridges-wormhole");
+    let tx = al.tx(WORMHOLE_TXS[12]).await.unwrap();
+    let block = tx.block.as_ref().unwrap().height;
+    assert_eq!(
+        al.implementation("0x3ee18b2214aff97000d974cf647e7c347e8fa585", block - 1)
+            .await
+            .unwrap(),
+        Some("0xade06bc75dc1fc3fb7442e0cfb8ca544b23af789".into())
+    );
+    assert!(tx.bridge_deposits.unwrap().is_empty());
 }
 
 // ---- rollups (ADR-0026) ----------------------------------------------------------------

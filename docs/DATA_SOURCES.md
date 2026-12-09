@@ -103,6 +103,16 @@ Observed:
   Sourcify (sourcify.dev, read once, 2026-12-09; the app does not call it for this). Chain names
   are the names of Synapse's deployment directories (synapsecns/synapse-contracts, MIT, commit
   60f1c25), shown as an attribution.
+- **Wormhole's token bridge** (ADR-0033): records are read only where both of Wormhole's
+  proxies (the token bridge and the core contract) ran an implementation whose source was
+  checked (Sourcify, read once, 2026-12-09), by their EIP-1967 slots at the block before the
+  transaction's and at its own; at the same blocks each record's token `decimals()` and the
+  core's `messageFee()` (selectors `0x313ce567`, `0x1a90a219`), and at the block a wrapped
+  token's address (`wrappedAsset(uint16,bytes32)`, `0x1ff1e286`) are asked of Alchemy by the
+  reader and of Infura by the verifier, which also asks the token bridge's `chainId()`
+  (`0x9a8a0592`). Chain names are Wormhole's TypeScript SDK's
+  (`core/base/src/constants/chains.ts` of wormhole-foundation/wormhole-sdk-ts, Apache-2.0,
+  commit 9008e5c), shown as an attribution.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

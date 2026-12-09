@@ -332,6 +332,131 @@ fn render_lead(out: &mut String, n: usize, l: &AccountLead, r: &AccountTraceRepo
 }
 
 /// What the bridge recorded for a transfer into it (ADR-0025).
+/// What a Wormhole record states in Wormhole's own terms and how it was paired (ADR-0033).
+fn wormhole_lines(
+    out: &mut String,
+    x: &BridgeExit,
+    deposit: &ct_core::BridgeDeposit,
+    wrap: Option<&ct_trace::account::Wrap>,
+    identical: u32,
+    destination: &str,
+) -> Result<()> {
+    let Some(w) = &deposit.wormhole else {
+        return Ok(());
+    };
+    let word = deposit.recipient.trim_start_matches("0x");
+    if word.len() == 64 && word.starts_with(&"0".repeat(24)) {
+        writeln!(
+            out,
+            "              the recipient is the record's 32-byte word; if that chain is an EVM chain, the address 0x{}",
+            &word[24..]
+        )?;
+    }
+    let fee = if w.fee > 0 {
+        format!(", fee {}", w.fee)
+    } else {
+        String::new()
+    };
+    let scale = if w.decimals > 8 {
+        format!(
+            "the token's base units cut to 8 decimals, times 10^{} for its {} decimals",
+            w.decimals - 8,
+            w.decimals
+        )
+    } else {
+        format!(
+            "the token's own base units, its {} decimals being at most 8",
+            w.decimals
+        )
+    };
+    writeln!(
+        out,
+        "              in Wormhole's units {}{fee} ({scale}; its decimals() before and after the block, on-chain fact)",
+        w.amount
+    )?;
+    if let Some(o) = &w.origin {
+        let home = ct_core::WORMHOLE_CHAINS
+            .iter()
+            .find(|(i, _)| *i == u64::from(o.chain))
+            .map(|(_, n)| format!(" ({n} per Wormhole's SDK, an attribution)"))
+            .unwrap_or_default();
+        writeln!(
+            out,
+            "              the token is Wormhole's wrapped version of the token {} of Wormhole chain {}{home}, as the record names it, which the token bridge burned (on-chain facts)",
+            o.address, o.chain
+        )?;
+    }
+    let sym = &x.asset.symbol;
+    let n = identical + 1;
+    match &deposit.depositor {
+        Some(d) => writeln!(
+            out,
+            "              the record names the token bridge's caller, {d}; it paid the token bridge as many such amounts in the transaction as records name it, and {destination}'s contracts passed on what they took (on-chain facts)"
+        )?,
+        None => {
+            let paired = match (wrap, identical) {
+                (Some(_), 0) => {
+                    "it wrapped the amount once and this is its only record of it".to_string()
+                }
+                (Some(_), _) => format!(
+                    "it recorded {n} identical deposits of the amount it wrapped, as many as its wraps of it, so each of those payments paid one of them"
+                ),
+                (None, 0) => format!(
+                    "it is this transfer's as the transaction's only transfer of this amount of {sym} into {destination} from outside it and {destination}'s only record of that amount"
+                ),
+                (None, _) => format!(
+                    "the transaction made {n} transfers of this amount of {sym} into {destination} from outside it and {destination} recorded {n} identical deposits of it, so each of those transfers paid one of them"
+                ),
+            };
+            writeln!(
+                out,
+                "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer, per its code)"
+            )?
+        }
+    }
+    if let Some(wr) = wrap {
+        let back = wr
+            .returned
+            .map(|r| {
+                format!(
+                    ", sent {} back to the sender (the part below Wormhole's units of 10^10 wei)",
+                    units(&x.asset, r)
+                )
+            })
+            .unwrap_or_default();
+        let fee = wr
+            .message_fee
+            .map(|f| {
+                format!(
+                    ", passed the core contract's message fee of {} (read from it at the block) on to it",
+                    units(&x.asset, f)
+                )
+            })
+            .unwrap_or_default();
+        let one_of = if wr.others > 0 {
+            format!(
+                "; one of {} wraps of this amount in the transaction: which one wrapped this transfer's ether is not known",
+                wr.others + 1
+            )
+        } else {
+            String::new()
+        };
+        writeln!(
+            out,
+            "              the record is of WETH: the token bridge {} took this ether{back}{fee} and wrapped the rest, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log {}, contract {}; the moves of ether as the source lists them){one_of}",
+            wr.credited, wr.index, wr.weth
+        )?;
+    }
+    if let Some(p) = &w.payload {
+        writeln!(
+            out,
+            "              the record carries {} bytes for the recipient contract (keccak256 {}); that contract's code decides what they mean",
+            p.len, p.keccak
+        )?;
+    }
+    Ok(())
+}
+
 fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
     let part = if x.amount < x.transfer_amount {
         format!(
@@ -359,7 +484,29 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 Claim::Attribution { source, .. } => format!("label from {source}"),
                 _ => "label".into(),
             };
+            let wormhole = matches!(
+                deposit.protocol,
+                ct_core::BridgeProtocol::Wormhole | ct_core::BridgeProtocol::WormholeWithPayload
+            );
             match &deposit.withdrawal {
+                None if wormhole => writeln!(
+                    out,
+                    "              deposit recorded on Ethereum for recipient {} (on-chain fact: the {} message of the token bridge {}, published by Wormhole's core contract {}: LogMessagePublished, log {}, sequence {}; Wormhole names a message by its chain, 2, its emitter, the token bridge, and its sequence, per its whitepaper)",
+                    deposit.recipient,
+                    deposit.protocol.as_str(),
+                    deposit.contract,
+                    deposit
+                        .relay
+                        .as_ref()
+                        .map(|r| r.as_str())
+                        .unwrap_or_default(),
+                    deposit.index,
+                    deposit
+                        .wormhole
+                        .as_ref()
+                        .map(|w| w.sequence)
+                        .unwrap_or_default()
+                )?,
                 None => writeln!(
                     out,
                     "              deposit recorded on Ethereum for recipient {} (on-chain fact: {} event, log {}, contract {})",
@@ -391,7 +538,9 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 "              {way} {destination} ({source}, {} confidence)",
                 destination_claim.confidence()
             )?;
-            if deposit.depositor.is_none() {
+            if wormhole {
+                wormhole_lines(out, x, deposit, wrap.as_deref(), *identical, destination)?;
+            } else if deposit.depositor.is_none() {
                 // ADR-0031, ADR-0032: paired by amount, the rule for records without a
                 // depositor; ether through the bridge's wrap into WETH.
                 let sym = &x.asset.symbol;
@@ -416,7 +565,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                     "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)"
                 )?;
             }
-            if let Some(w) = wrap {
+            if let Some(w) = wrap.as_ref().filter(|_| !wormhole) {
                 let one_of = if w.others > 0 {
                     format!(
                         "; one of {} wraps of this amount in the transaction: which one wrapped this transfer's ether is not known",
@@ -437,11 +586,19 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 let name = ct_core::to_chain_name(deposit.protocol, c.id)
                     .map(|(n, list)| format!(" ({n} per {list}, an attribution)"))
                     .unwrap_or_default();
-                writeln!(
-                    out,
-                    "              into chain {}{name}: the chain id the record names (on-chain fact)",
-                    c.id
-                )?;
+                if c.numbering == ct_core::ChainNumbering::Wormhole {
+                    writeln!(
+                        out,
+                        "              into Wormhole chain {}{name}: the chain id the record names (on-chain fact), in Wormhole's own numbering, not an EIP-155 chain id",
+                        c.id
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "              into chain {}{name}: the chain id the record names (on-chain fact)",
+                        c.id
+                    )?;
+                }
                 if let Some(contract) = &c.contract {
                     writeln!(
                         out,
@@ -464,6 +621,9 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 let to = match deposit.protocol {
                     ct_core::BridgeProtocol::Hop => ", the relayer's on the other chain",
                     ct_core::BridgeProtocol::HopCctp => ", to Hop's fee collector on Ethereum",
+                    _ if wormhole => {
+                        ", for whoever redeems it on the other chain, none if the recipient redeems it itself (Wormhole's EVM token bridge code; other chains' code not read)"
+                    }
                     _ => "",
                 };
                 writeln!(
@@ -508,6 +668,12 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                     "              Synapse's design (its contracts' notes): its nodes, run off-chain, are to pay the recipient there in Synapse's token for the asset, less a fee they choose, and to try the swap the record asks for: what arrives can differ, and nothing on Ethereum makes them pay"
                 )?,
                 _ => {}
+            }
+            if wormhole {
+                writeln!(
+                    out,
+                    "              Wormhole's design (its whitepaper): its guardians, run off-chain, are to sign the message, and someone must then redeem it with Wormhole's token bridge on the other chain: nothing on Ethereum makes them, and this app does not look for it"
+                )?;
             }
             if let Some(s) = &deposit.swap {
                 let pool = s

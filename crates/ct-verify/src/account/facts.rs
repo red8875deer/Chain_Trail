@@ -88,6 +88,26 @@ pub struct DepositFact {
     /// The swap the record asks for on the other chain (Synapse's `TokenDepositAndSwap`, Hop's
     /// minimum and deadline; ADR-0032).
     pub swap: Option<SwapFact>,
+    /// `chain_id` is in Wormhole's own numbering, not EIP-155's (ADR-0033).
+    pub wormhole_numbering: bool,
+    /// What a Wormhole record states in Wormhole's own terms (ADR-0033).
+    pub wormhole: Option<WormholeFact>,
+}
+
+/// A Wormhole message as a source reads it (ADR-0033): its sequence, whether it is a
+/// `TransferWithPayload`, its amounts in Wormhole's units, the token's decimals that scaled
+/// them, a wrapped token's home (chain, lowercase `0x` 32-byte word), the payload's length and
+/// keccak256, and the core's message fee at the block.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WormholeFact {
+    pub sequence: u64,
+    pub with_payload: bool,
+    pub amount: u128,
+    pub fee: u128,
+    pub decimals: u8,
+    pub origin: Option<(u16, String)>,
+    pub payload: Option<(u64, String)>,
+    pub message_fee: Option<u128>,
 }
 
 /// A swap a deposit's record asks for: the pool's token indexes (Synapse), the least it is to

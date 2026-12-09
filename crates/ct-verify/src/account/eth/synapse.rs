@@ -19,7 +19,7 @@ const DEPOSIT: &str = "da5273705dbef4bf1b902a131c2eac086b7e1476a8ab0cb4da08af1fe
 const DEPOSIT_AND_SWAP: &str = "79c15604b92ef54d3f61f0c40caab8857927ca3d5092367163b4562c1699eb5f";
 
 /// EIP-1967's implementation slot: keccak256("eip1967.proxy.implementation") - 1.
-const SLOT: &str = "360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+pub(super) const SLOT: &str = "360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
 /// The implementations of Synapse's bridge whose source was checked (Sourcify exact matches):
 /// their `deposit` and `depositAndSwap` record and then take the amount from the caller.
@@ -73,6 +73,8 @@ pub(super) fn one(l: &Log) -> Option<DepositFact> {
         chain_contract: None,
         asks_swap: swap,
         swap: terms,
+        wormhole_numbering: false,
+        wormhole: None,
     })
 }
 

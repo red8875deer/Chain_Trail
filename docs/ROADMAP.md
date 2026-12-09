@@ -202,8 +202,19 @@ Dates are not committed; quality is.
   - [ ] Synapse not read yet (ADR-0032 Consequences): deposits that swap first (into nUSD, paired
         with no transfer), its redeem records (burns), its CCTP router and bridge, its RFQ bridge
         (`FastBridge`), arrivals
-  - [ ] Decode more bridges: Wormhole
-        (third-party: destination by chain id, depositor not always named); Starknet's legacy
+  - [x] Wormhole's token bridge (ADR-0033): the core's `LogMessagePublished` naming the token
+        bridge (`Transfer`, `TransferWithPayload`), read only where both proxies ran
+        source-checked implementations before and after the block; amounts scaled by the
+        token's decimals read at the block, wrapped tokens named by the bridge and burned, the
+        core's message fee read; chains by Wormhole's own ids (names from its SDK); records
+        naming their caller paired by caller and count, ether by the split the bridge's code
+        makes (the part below its units sent back); verified by a second decoder and reads on
+        Infura (twelve real records)
+  - [ ] Wormhole not read yet (ADR-0033 Consequences): messages under the token bridge
+        implementation not on Sourcify (blocks 15,521,728 to 15,575,860); other apps publishing
+        through the core (NTT, relayers, its CCTP integration); deposits back to Ethereum;
+        redemptions (arrivals)
+  - [ ] Decode more bridges: Starknet's legacy
         `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published
         list, so not labelled)
   - [ ] Arrivals of those deposits: Scroll, Linea, Starknet, Ronin and the ZKsync chains as account

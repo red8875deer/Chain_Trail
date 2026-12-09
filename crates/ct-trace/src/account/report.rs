@@ -199,7 +199,7 @@ pub enum BridgeOutcome {
         /// The transfer was ether and the record is of WETH: the bridge's contract wrapped it
         /// first (ADR-0032).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        wrap: Option<Wrap>,
+        wrap: Option<Box<Wrap>>,
     },
     /// Several deposit records match the transfer and differ (in recipient, chain, amount or
     /// fee): which one is this transfer's is not known. `recipients`: theirs, each once.
@@ -223,6 +223,23 @@ pub struct Wrap {
     /// which of them is this ether's is not known.
     #[serde(default)]
     pub others: u32,
+    /// Wormhole (ADR-0033): the part of the ether below Wormhole's units (10^10 wei) that its
+    /// token bridge sent back to the sender in the same call, as its code does; listed in the
+    /// transaction.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "units::option"
+    )]
+    pub returned: Option<u128>,
+    /// Wormhole: the core contract's message fee at the block (read from it), which the token
+    /// bridge passed on to the core out of the ether in the same call.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "units::option"
+    )]
+    pub message_fee: Option<u128>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

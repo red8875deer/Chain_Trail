@@ -405,7 +405,12 @@ token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the
 L1 bridges (`TransferSentToL2`) and its CCTP bridge for USDC (`CCTPTransferSent`, read only with
 Circle's `DepositForBurn` of the same nonce burning the rest for the recipient, in the same
 receipt), and (ADR-0032) Synapse's bridge (`TokenDeposit`, `TokenDepositAndSwap`, read only where
-its proxy ran an implementation whose source was checked, both before the block and after it).
+its proxy ran an implementation whose source was checked, both before the block and after it),
+and (ADR-0033) Wormhole's token bridge (its `Transfer` and `TransferWithPayload` messages, the
+core contract's `LogMessagePublished` naming the token bridge, read only where both proxies ran
+checked implementations before and after the block; amounts in Wormhole's units, times
+10^(decimals − 8) where the token's decimals, read the same before and after the block, exceed 8;
+a wrapped token named by the bridge's `wrappedAsset` and burned).
 
 - A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
@@ -435,6 +440,18 @@ its proxy ran an implementation whose source was checked, both before the block 
   made no record of ether, and the checks above hold for ether and for WETH. The lead says the
   record is of WETH and which wrap (one of several, when several are of k). Records all of
   another asset (funds swapped first) are not paired with the transfer, and the reason says so.
+- **Wormhole** (ADR-0033): a `TransferWithPayload` names the token bridge's caller; such records
+  are a transfer's only when every record of the amount names its caller, the sender's
+  transfers of the amount into Wormhole from outside it are as many as the records naming it,
+  all such transfers are as many as the records, and exact intake holds (never by alias). A
+  `Transfer` names none and is paired by amount as above. Ether: the token bridge takes the
+  core's message fee f (read from the core at the block), sends the part of the rest below
+  10^10 wei back to its caller and wraps the rest w; ether is paired with its records of w of
+  WETH only when every move of ether into and out of the token bridge in the transaction is such
+  a split (or f alone, with a token), WETH9 credited it exactly those wraps, and the records of
+  w are paired as above. The order the source lists internal transfers in is not used. Ether of
+  f alone is the message fee, not a deposit. Records that differ only in their sequence are
+  identical.
 - **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
   stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
   StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid
@@ -457,7 +474,11 @@ its proxy ran an implementation whose source was checked, both before the block 
   (its contracts' notes) its nodes, run off-chain, are to pay the recipient there in Synapse's
   token for the asset, less a fee they choose, and to try the swap the record asks for: what
   arrives can differ, and nothing on Ethereum makes them pay. The swap a record asks for (its
-  minimum and deadline; Synapse's pool indexes) is shown as what the record states.
+  minimum and deadline; Synapse's pool indexes) is shown as what the record states. Wormhole's
+  records name the chain by Wormhole's own ids, not EIP-155's (names from Wormhole's SDK, an
+  attribution), and the recipient as a 32-byte word; by Wormhole's design (its whitepaper) its
+  guardians, run off-chain, are to sign the message and someone must redeem it there: nothing
+  on Ethereum makes them.
 - Several matching records that differ (recipient, chain, token, amount, fee or the swap they
   ask for there, ADR-0032): ambiguous,
   their recipients listed, none chosen. Several that say the same are identical deposits:
@@ -473,7 +494,7 @@ its proxy ran an implementation whose source was checked, both before the block 
   (not there yet, Arbitrum token deposits and ether by retryable ticket, Polygon PoS, and the
   chains the app does not read: Scroll, Linea, Starknet, Ronin, the ZKsync chains; Hop, whose
   message is not followed; Synapse, whose nodes' transaction there is known by an id the app
-  does not derive).
+  does not derive; Wormhole, whose redemption there is not searched for).
 - The lead stays an endpoint of this trace. Following the funds there is a new forward trace
   on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
   traced part of the deposit.

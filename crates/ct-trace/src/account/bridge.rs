@@ -8,13 +8,18 @@
 //! Synapse: ADR-0031, ADR-0032) are paired with transfers by amount, only when the
 //! transaction's transfers of that amount into the bridge from outside it are as many as the
 //! bridge's records of it and the bridge's contracts are seen to pass on what they took; ether
-//! is paired with such records of WETH when the bridge's contracts wrapped it. Anything less
-//! certain is said, not guessed: several matching records that differ are ambiguous, none is
-//! "not recorded".
+//! is paired with such records of WETH when the bridge's contracts wrapped it. Wormhole's
+//! token bridge (ADR-0033) is paired by its own code: its records that name their caller only
+//! with as many of that caller's transfers, and ether with its records of WETH by the split its
+//! code makes of the ether it is paid. Anything less certain is said, not guessed: several
+//! matching records that differ are ambiguous, none is "not recorded".
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ct_core::{AccountTx, Address, Asset, BridgeDeposit, Chain, EntityCategory, Label, Transfer};
+use ct_core::{
+    AccountTx, Address, Asset, BridgeDeposit, BridgeProtocol, Chain, EntityCategory, Label,
+    Transfer,
+};
 
 use super::report::{BridgeOutcome, Wrap};
 use crate::labels::LabelLookup;
@@ -26,29 +31,49 @@ fn bridge_label(labels: &dyn LabelLookup, a: &Address) -> Option<Label> {
         .filter(|l| l.category == EntityCategory::Bridge && !l.entity.is_empty())
 }
 
-/// Whether the record names `from` as its depositor: as it is, or (a deposit from Ethereum)
-/// as Arbitrum and OP Stack chains alias an Ethereum contract. A record that names none could
-/// be anyone's: the rule for such records decides (in [`match_deposit`]).
+/// Whether the record names `from` as its depositor: as it is, or (a deposit from Ethereum
+/// into Arbitrum or an OP Stack chain) as those chains alias an Ethereum contract. A record
+/// that names none could be anyone's: the rule for such records decides (in
+/// [`match_deposit`]).
 fn by(d: &BridgeDeposit, from: &Address) -> bool {
     let Some(depositor) = &d.depositor else {
         return true;
     };
     depositor == from
         || (d.withdrawal.is_none()
+            && !is_wormhole(d)
             && ct_core::l1_to_l2_alias(from).as_deref() == Some(depositor.as_str()))
 }
 
+/// A record of Wormhole's token bridge (ADR-0033).
+fn is_wormhole(d: &BridgeDeposit) -> bool {
+    matches!(
+        d.protocol,
+        BridgeProtocol::Wormhole | BridgeProtocol::WormholeWithPayload
+    )
+}
+
+/// Wormhole's units are 10^10 wei of ether (8 decimals): its token bridge sends the rest of
+/// the ether it is paid back to its caller (ADR-0033).
+const WORMHOLE_UNIT_WEI: u128 = 10_000_000_000;
+
 /// Whether two records say the same about a deposit: all but their position in the
 /// receipt and what each is known by on the other chain (the transaction it derives there, a
-/// withdrawal's id), which identical deposits do not share. Which of them a transfer paid is
-/// then not known: the record kept is one of them, and no arrival is read for it
-/// (`read_arrivals`).
+/// withdrawal's id, a Wormhole message's sequence), which identical deposits do not share.
+/// Which of them a transfer paid is then not known: the record kept is one of them, and no
+/// arrival is read for it (`read_arrivals`).
 fn alike(a: &BridgeDeposit, b: &BridgeDeposit) -> bool {
-    let key = |d: &BridgeDeposit| BridgeDeposit {
-        index: 0,
-        withdrawal: None,
-        arrival: None,
-        ..d.clone()
+    let key = |d: &BridgeDeposit| {
+        let mut k = BridgeDeposit {
+            index: 0,
+            withdrawal: None,
+            arrival: None,
+            ..d.clone()
+        };
+        if let Some(w) = &mut k.wormhole {
+            w.sequence = 0;
+        }
+        k
     };
     key(a) == key(b)
 }
@@ -316,7 +341,9 @@ impl<'a> Entity<'a> {
                 .any(|d| d.token.is_none() && d.contract == *c)
             {
                 return Err(format!(
-                    "{name}'s contract {c} was credited a wrap of this amount and also recorded                      a deposit of ether in the transaction: whether the ether it wrapped is this                      transfer's is not shown"
+                    "{name}'s contract {c} was credited a wrap of this amount and also recorded \
+                     a deposit of ether in the transaction: whether the ether it wrapped is this \
+                     transfer's is not shown"
                 ));
             }
             let credited = wraps.iter().filter(|t| t.to == *c).count();
@@ -357,6 +384,307 @@ impl<'a> Entity<'a> {
                 index: first.index,
                 credited: first.to.clone(),
                 others: (wraps.len() - 1) as u32,
+                returned: None,
+                message_fee: None,
+            },
+        ))
+    }
+
+    /// Wormhole's records of `token` that name their depositor (`TransferWithPayload`, ADR-0033)
+    /// which a transfer of `k` from `from` to the entity's contract `bridge` could have paid:
+    /// those naming `from`, only when `from`'s transfers of that amount of the asset into the
+    /// entity from outside it are as many, every record of that amount names its depositor, the
+    /// transaction's transfers of the amount into the entity are as many as its records of it,
+    /// and its contracts pass on what they took (exact intake).
+    fn named(
+        &self,
+        from: &Address,
+        bridge: &Address,
+        token: &Option<Address>,
+        k: u128,
+    ) -> Result<Vec<&'a BridgeDeposit>, String> {
+        let name = self.name;
+        let records: Vec<&BridgeDeposit> = self
+            .records
+            .iter()
+            .copied()
+            .filter(|d| d.token == *token && d.fee.covers(d.amount, k))
+            .collect();
+        if records.iter().any(|d| d.depositor.is_none()) {
+            return Err(format!(
+                "{name} recorded deposits of this amount of the asset in the transaction that name \
+                 the depositor and others that do not: which is this transfer's is not shown"
+            ));
+        }
+        let mine: Vec<&BridgeDeposit> = records
+            .iter()
+            .copied()
+            .filter(|d| d.depositor.as_ref() == Some(from))
+            .collect();
+        let into = self.into(token, k);
+        if !into.iter().any(|t| t.from == *from && t.to == *bridge) {
+            return Err(format!(
+                "this transfer is not among the transaction's transfers of the asset into {name} \
+                 from outside it"
+            ));
+        }
+        let own = into.iter().filter(|t| t.from == *from).count();
+        if own != mine.len() {
+            return Err(format!(
+                "{name} recorded {} deposit(s) of this amount of the asset naming this sender as \
+                 its depositor, and the sender made {own} transfer(s) of that amount into it in \
+                 the transaction: a record is paired with a transfer only when there are as many \
+                 of each",
+                mine.len()
+            ));
+        }
+        if into.len() != records.len() {
+            return Err(format!(
+                "{name} recorded {} deposit(s) of this amount of the asset in the transaction, and \
+                 the transaction made {} transfer(s) of that amount into it from outside it: a \
+                 record is paired with a transfer only when there are as many of each",
+                records.len(),
+                into.len()
+            ));
+        }
+        self.passes_on(token)?;
+        Ok(mine)
+    }
+
+    /// Wormhole's records of WETH that a transfer of `k` ether from `from` to its token bridge
+    /// `bridge` paid (ADR-0033), and the wrap. The token bridge's code takes the core's message
+    /// fee `f` (read from the core at the block) out of the ether it is paid, sends the part of
+    /// the rest below Wormhole's units back to its caller, wraps the rest, `w`, as WETH and
+    /// records that; ether of exactly `f` with a token's transfer is the fee alone. Paired only
+    /// when every move of ether into and out of the token bridge in the transaction is one of
+    /// those its code makes for the ether paid into it (whatever their order), WETH credited the
+    /// token bridge exactly the wraps that calls for, and the records of `w` of WETH are paired
+    /// as other records are: by depositor for those that name it, else by amount.
+    fn wormhole_ether(
+        &self,
+        from: &Address,
+        bridge: &Address,
+        weth: &Address,
+        k: u128,
+    ) -> Result<(Vec<&'a BridgeDeposit>, Wrap), String> {
+        let name = self.name;
+        let same = self.same;
+        let chain = self.tx.chain.display_name();
+        let wormhole: Vec<&BridgeDeposit> = self
+            .records
+            .iter()
+            .copied()
+            .filter(|d| is_wormhole(d))
+            .collect();
+        let tb = &wormhole[0].contract;
+        if wormhole.iter().any(|d| d.contract != *tb) {
+            return Err(format!(
+                "{name}'s records in the transaction were made by more than one contract: not \
+                 paired"
+            ));
+        }
+        if bridge != tb {
+            return Err(format!(
+                "{name}'s records are its token bridge's ({tb}), which wraps the ether paid into \
+                 it; this ether went to {bridge}, another of its contracts: not paired"
+            ));
+        }
+        if self.tx.internal_unlisted {
+            return Err(format!(
+                "the source lists no ether moved by contracts on {chain}: whether {name}'s token \
+                 bridge wrapped this ether is not known"
+            ));
+        }
+        if same(weth) {
+            return Err(format!(
+                "{name}'s records are of WETH, and the WETH contract is labelled as one of its \
+                 contracts: not paired"
+            ));
+        }
+        let fees: BTreeSet<Option<u128>> = wormhole
+            .iter()
+            .map(|d| d.wormhole.as_ref().and_then(|w| w.message_fee))
+            .collect();
+        let fees: Vec<Option<u128>> = fees.into_iter().collect();
+        let (Some(core), [Some(f)]) = (wormhole[0].relay.clone(), &fees[..]) else {
+            return Err(format!(
+                "the message fee of {name}'s core contract at the block was not read the same \
+                 before the block and after it: how much of the ether the token bridge passed \
+                 on to it is not known"
+            ));
+        };
+        let f = *f;
+        // The split of `a` wei paid into the token bridge: (sent back, wrapped), or `None`
+        // for ether of exactly the fee (a token's transfer) or too little to wrap.
+        let split = |a: u128| -> Option<(u128, u128)> {
+            let net = a.checked_sub(f)?;
+            let r = net % WORMHOLE_UNIT_WEI;
+            (net > r).then_some((r, net - r))
+        };
+        let moves: Vec<&Transfer> = self
+            .tx
+            .transfers
+            .iter()
+            .filter(|t| {
+                t.asset.contract.is_none() && t.from != t.to && (t.from == *tb || t.to == *tb)
+            })
+            .collect();
+        let mut expected: Vec<(&Address, u128)> = Vec::new();
+        let mut wraps: Vec<u128> = Vec::new();
+        for t in moves.iter().filter(|t| t.to == *tb) {
+            if same(&t.from) {
+                return Err(format!(
+                    "{name}'s contract {} sent ether to its token bridge in the transaction: how \
+                     the token bridge's ether was used is not shown",
+                    t.from
+                ));
+            }
+            let a = t.amount.raw;
+            if f > 0 && a == f {
+                expected.push((&core, f));
+                continue;
+            }
+            let Some((r, w)) = split(a) else {
+                return Err(format!(
+                    "{name}'s token bridge was paid {a} wei by {} in the transaction, which it \
+                     does not wrap (not more than one of Wormhole's units, 10^10 wei, beyond the \
+                     core's message fee of {f} wei): how its ether was used is not shown",
+                    t.from
+                ));
+            };
+            if r > 0 {
+                expected.push((&t.from, r));
+            }
+            expected.push((weth, w));
+            if f > 0 {
+                expected.push((&core, f));
+            }
+            wraps.push(w);
+        }
+        let mut sent: Vec<(&Address, u128)> = moves
+            .iter()
+            .filter(|t| t.from == *tb)
+            .map(|t| (&t.to, t.amount.raw))
+            .collect();
+        expected.sort_unstable();
+        sent.sort_unstable();
+        if expected != sent {
+            return Err(format!(
+                "{name}'s token bridge's moves of ether in the transaction are not those its code \
+                 makes for the ether paid into it (to each caller the part below Wormhole's \
+                 units of 10^10 wei, the core's message fee of {f} wei to the core, the rest to \
+                 WETH): how its ether was used is not shown"
+            ));
+        }
+        // WETH9's `Deposit(dst, wad)`, which the reader lists as WETH moved from the WETH
+        // contract to `dst` (it never sends WETH of its own).
+        let token = Some(weth.clone());
+        let credits: Vec<&Transfer> = self
+            .tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == token && t.from == *weth && same(&t.to))
+            .collect();
+        let mut credited: Vec<u128> = credits.iter().map(|t| t.amount.raw).collect();
+        credited.sort_unstable();
+        wraps.sort_unstable();
+        if credited != wraps || credits.iter().any(|t| t.to != *tb) {
+            return Err(format!(
+                "{name}'s contracts were credited {} wrap(s) by WETH in the transaction, not the \
+                 {} its token bridge's code makes of the ether paid into it, of the same amounts: \
+                 what it wrapped is not shown",
+                credits.len(),
+                wraps.len()
+            ));
+        }
+        if f > 0 && k == f {
+            return Err(format!(
+                "this ether is the message fee of {name}'s core contract at the block ({f} wei, \
+                 read from it), which the token bridge passed on to the core with a transfer of \
+                 a token: not a deposit"
+            ));
+        }
+        let (r, w) = split(k).expect("each ether paid in is split above");
+        let records: Vec<&BridgeDeposit> = wormhole
+            .iter()
+            .copied()
+            .filter(|d| d.token == token && d.fee.covers(d.amount, w))
+            .collect();
+        let wrapped = if r > 0 {
+            format!("{name}'s token bridge sent {r} wei of this ether back and wrapped {w} wei")
+        } else {
+            format!("{name}'s token bridge wrapped {w} wei of this ether")
+        };
+        if records.is_empty() {
+            return Err(format!(
+                "{wrapped} as WETH, and none of its records in the transaction is of that amount \
+                 of WETH (with its fee)"
+            ));
+        }
+        let into = self.into(&token, w);
+        let paired = if records.iter().any(|d| d.depositor.is_some()) {
+            if records.iter().any(|d| d.depositor.is_none()) {
+                return Err(format!(
+                    "{wrapped} as WETH, and {name} recorded deposits of that amount of WETH that \
+                     name the depositor and others that do not: which is this transfer's is not \
+                     shown"
+                ));
+            }
+            let mine: Vec<&BridgeDeposit> = records
+                .iter()
+                .copied()
+                .filter(|d| d.depositor.as_ref() == Some(from))
+                .collect();
+            let wrapped_for = self
+                .tx
+                .transfers
+                .iter()
+                .filter(|t| {
+                    t.asset.contract.is_none()
+                        && t.from == *from
+                        && t.to == *tb
+                        && split(t.amount.raw).map(|s| s.1) == Some(w)
+                })
+                .count();
+            let own = into.iter().filter(|t| t.from == *from).count() + wrapped_for;
+            if own != mine.len() {
+                return Err(format!(
+                    "{wrapped} as WETH, and {name} recorded {} deposit(s) of that amount of WETH \
+                     naming this sender as its depositor, which paid it {own} such amount(s) of \
+                     ether or WETH in the transaction: a record is paired only when there are as \
+                     many of each",
+                    mine.len()
+                ));
+            }
+            mine
+        } else {
+            records.clone()
+        };
+        if into.len() != records.len() {
+            return Err(format!(
+                "{wrapped} as WETH, and {name} recorded {} deposit(s) of that amount of WETH in \
+                 the transaction, which made {} transfer(s) of that amount of WETH into it from \
+                 outside it (its wraps among them): a record is paired only when there are as \
+                 many of each",
+                records.len(),
+                into.len()
+            ));
+        }
+        self.passes_on(&token)?;
+        let mine: Vec<&&Transfer> = credits.iter().filter(|t| t.amount.raw == w).collect();
+        let first = mine
+            .iter()
+            .min_by_key(|t| t.index)
+            .expect("a wrap of w was credited");
+        Ok((
+            paired,
+            Wrap {
+                weth: weth.clone(),
+                index: first.index,
+                credited: tb.clone(),
+                others: (mine.len() - 1) as u32,
+                returned: (r > 0).then_some(r),
+                message_fee: (f > 0).then_some(f),
             },
         ))
     }
@@ -426,11 +754,32 @@ pub fn match_deposit(
             Err(reason) => return not(reason),
         }
     }
+    // Wormhole's records that name their depositor: by depositor and count (ADR-0033).
+    if matching
+        .iter()
+        .any(|d| is_wormhole(d) && d.depositor.is_some())
+    {
+        match entity.named(from, bridge, &asset.contract, transfer_amount) {
+            Ok(records) => matching = records,
+            Err(reason) => return not(reason),
+        }
+    }
     // Ether into a bridge that records WETH (Synapse): its contract wrapped the ether first
-    // (ADR-0032 point 3).
+    // (ADR-0032 point 3). Wormhole's token bridge wraps by its own split (ADR-0033).
     let weth = weth9(tx.chain).filter(|_| asset.contract.is_none());
     let mut wrap = None;
     if let Some(weth) = &weth
+        && matching.is_empty()
+        && of_bridge.iter().any(|d| is_wormhole(d))
+    {
+        match entity.wormhole_ether(from, bridge, weth, transfer_amount) {
+            Ok((records, w)) => {
+                matching = records;
+                wrap = Some(Box::new(w));
+            }
+            Err(reason) => return not(reason),
+        }
+    } else if let Some(weth) = &weth
         && matching.is_empty()
         && of_bridge.iter().any(|d| {
             d.token.as_ref() == Some(weth)
@@ -441,7 +790,7 @@ pub fn match_deposit(
         match entity.wrapped(from, bridge, weth, transfer_amount) {
             Ok((records, w)) => {
                 matching = records;
-                wrap = Some(w);
+                wrap = Some(Box::new(w));
             }
             Err(reason) => return not(reason),
         }
@@ -478,9 +827,9 @@ pub fn match_deposit(
                 target.entity
             ),
             (_, n) if !of_bridge.iter().any(in_asset) => format!(
-                "{}'s {n} deposit record(s) in the transaction are all of another asset than \
-                 this transfer's: a deposit of funds converted first (a swap) is not paired \
-                 with the transfer",
+                "{}'s {n} deposit record(s) in the transaction that this app read are all of \
+                 another asset than this transfer's: a deposit of funds converted first (a swap) \
+                 is not paired with the transfer",
                 target.entity
             ),
             (_, n) => format!(
@@ -568,6 +917,7 @@ mod tests {
             to_chain: None,
             withdrawal: None,
             swap: None,
+            wormhole: None,
         }
     }
 
@@ -746,6 +1096,7 @@ mod tests {
                 message: None,
             }),
             swap: None,
+            wormhole: None,
         };
         let mut t = tx(vec![d.clone()]);
         t.chain = Chain::Optimism;
@@ -889,9 +1240,11 @@ mod tests {
             to_chain: Some(ct_core::ToChain {
                 id: 42170,
                 contract: None,
+                numbering: Default::default(),
             }),
             withdrawal: None,
             swap: None,
+            wormhole: None,
         }
     }
 
@@ -935,6 +1288,7 @@ mod tests {
         d.to_chain = Some(ct_core::ToChain {
             id: chain,
             contract: None,
+            numbering: Default::default(),
         });
         d
     }
@@ -1225,9 +1579,11 @@ mod tests {
             to_chain: Some(ct_core::ToChain {
                 id: 42161,
                 contract: None,
+                numbering: Default::default(),
             }),
             withdrawal: None,
             swap: None,
+            wormhole: None,
         }
     }
 
@@ -1282,12 +1638,14 @@ mod tests {
         };
         assert_eq!(**deposit, synapse_weth(100));
         assert_eq!(
-            wrap,
-            &Some(Wrap {
+            wrap.as_deref(),
+            Some(&Wrap {
                 weth: eth(WETH),
                 index: 176,
                 credited: eth(SYN_ZAP),
                 others: 0,
+                returned: None,
+                message_fee: None,
             })
         );
         // Another amount is not this record's.
@@ -1461,5 +1819,304 @@ mod tests {
         let mut t = tx(vec![d]);
         t.transfers = vec![ether(USER, SYN_ZAP, 100)];
         assert!(zap_refused(&t).contains("another asset"));
+    }
+    // Wormhole's token bridge and core (one entity), as the `wormhole` pack labels them.
+    const WH_BRIDGE: &str = "0x3ee18b2214aff97000d974cf647e7c347e8fa585";
+    const WH_CORE: &str = "0x98f3c9e6e3face36baad05fe09d375ef1464288b";
+    const UNIT: u128 = 10_000_000_000;
+
+    fn wormhole_labels() -> MemoryLabels {
+        MemoryLabels::new([label(WH_BRIDGE, "Wormhole"), label(WH_CORE, "Wormhole")])
+    }
+
+    /// The token bridge's record of `amount` of `token` (with its `fee`), naming `depositor`
+    /// (a `TransferWithPayload`) or none (a `Transfer`); the core's message fee `message_fee`.
+    fn wh_record(
+        token: &str,
+        amount: u128,
+        fee: u128,
+        depositor: Option<&str>,
+        message_fee: Option<u128>,
+    ) -> BridgeDeposit {
+        BridgeDeposit {
+            index: 40,
+            protocol: if depositor.is_some() {
+                BridgeProtocol::WormholeWithPayload
+            } else {
+                BridgeProtocol::Wormhole
+            },
+            contract: eth(WH_BRIDGE),
+            relay: Some(eth(WH_CORE)),
+            depositor: depositor.map(eth),
+            recipient: format!("0x{:0>64}", &USER[2..]),
+            token: Some(eth(token)),
+            remote_token: None,
+            amount,
+            fee: ct_core::DepositFee {
+                stated: (fee > 0).then_some(fee),
+                ..Default::default()
+            },
+            arrival: None,
+            to_chain: Some(ct_core::ToChain {
+                id: 23,
+                contract: None,
+                numbering: ct_core::ChainNumbering::Wormhole,
+            }),
+            withdrawal: None,
+            swap: None,
+            wormhole: Some(ct_core::WormholeMessage {
+                sequence: 7,
+                amount: amount / UNIT,
+                fee: fee / UNIT,
+                decimals: 18,
+                origin: None,
+                payload: depositor.map(|_| ct_core::WormholePayload {
+                    len: 1,
+                    keccak: "0x00".into(),
+                }),
+                message_fee,
+            }),
+        }
+    }
+
+    fn pendle_moved(from: &str, to: &str, amount: u128, index: u32) -> ct_core::Transfer {
+        let mut t = ether(from, to, amount);
+        t.asset = pendle();
+        t.kind = ct_core::TransferKind::Token;
+        t.index = index;
+        t
+    }
+
+    fn wh_outcome(t: &AccountTx, from: &str, asset: &Asset, amount: u128) -> BridgeOutcome {
+        match_deposit(
+            t,
+            &eth(from),
+            &eth(WH_BRIDGE),
+            asset,
+            amount,
+            &wormhole_labels(),
+        )
+    }
+
+    fn wh_refused(t: &AccountTx, from: &str, asset: &Asset, amount: u128) -> String {
+        let o = wh_outcome(t, from, asset, amount);
+        let BridgeOutcome::NotRecorded { reason } = o else {
+            panic!("{o:?}")
+        };
+        reason
+    }
+
+    #[test]
+    fn a_wormhole_transfer_of_a_token_is_paired_by_amount() {
+        let k = 5 * UNIT;
+        let mut t = tx(vec![wh_record(PENDLE, 4 * UNIT, UNIT, None, Some(0))]);
+        t.transfers = vec![pendle_moved(USER, WH_BRIDGE, k, 3)];
+        let o = wh_outcome(&t, USER, &pendle(), k);
+        assert!(
+            matches!(
+                o,
+                BridgeOutcome::Recorded {
+                    identical: 0,
+                    wrap: None,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+        // A Wormhole-wrapped token: pulled, then burned by the bridge.
+        t.transfers.push(pendle_moved(WH_BRIDGE, ZERO, k, 4));
+        assert!(matches!(
+            wh_outcome(&t, USER, &pendle(), k),
+            BridgeOutcome::Recorded { .. }
+        ));
+        // Another transfer of the amount into the bridge: which paid the record is not shown.
+        t.transfers.push(pendle_moved(ZERO_ONE, WH_BRIDGE, k, 5));
+        assert!(wh_refused(&t, USER, &pendle(), k).contains("2 transfer(s)"));
+    }
+
+    const ZERO: &str = "0x0000000000000000000000000000000000000000";
+    const ZERO_ONE: &str = "0x0000000000000000000000000000000000000001";
+
+    #[test]
+    fn a_wormhole_record_naming_its_caller_needs_as_many_of_its_transfers() {
+        let k = 5 * UNIT;
+        let mut t = tx(vec![wh_record(PENDLE, k, 0, Some(USER), Some(0))]);
+        t.transfers = vec![pendle_moved(USER, WH_BRIDGE, k, 3)];
+        assert!(matches!(
+            wh_outcome(&t, USER, &pendle(), k),
+            BridgeOutcome::Recorded { .. }
+        ));
+        // Naming another caller (a router that called the bridge): not this sender's.
+        let mut other = t.clone();
+        other.bridge_deposits.as_mut().unwrap()[0].depositor = Some(eth(ZERO_ONE));
+        assert!(wh_refused(&other, USER, &pendle(), k).contains("none of"));
+        // Not by the alias Arbitrum and OP Stack chains give an Ethereum contract.
+        let alias = ct_core::l1_to_l2_alias(&eth(USER)).unwrap();
+        other.bridge_deposits.as_mut().unwrap()[0].depositor = Some(eth(&alias));
+        assert!(wh_refused(&other, USER, &pendle(), k).contains("none of"));
+        // Two transfers of the amount by the sender, one record naming it.
+        t.transfers.push(pendle_moved(USER, WH_BRIDGE, k, 6));
+        let reason = wh_refused(&t, USER, &pendle(), k);
+        assert!(
+            reason.contains("1 deposit(s)") && reason.contains("2 transfer(s)"),
+            "{reason}"
+        );
+        // A record naming the sender and one naming none, of one amount: not decided.
+        let mut t = tx(vec![
+            wh_record(PENDLE, k, 0, Some(USER), Some(0)),
+            wh_record(PENDLE, k, 0, None, Some(0)),
+        ]);
+        t.transfers = vec![
+            pendle_moved(USER, WH_BRIDGE, k, 3),
+            pendle_moved(ZERO_ONE, WH_BRIDGE, k, 6),
+        ];
+        assert!(wh_refused(&t, USER, &pendle(), k).contains("others that do not"));
+    }
+
+    /// `wrapAndTransferETH` paid `k` wei by `from`, with the core's fee `f`: the call's ether
+    /// in, the part below Wormhole's units back, the rest into WETH9, the fee to the core,
+    /// WETH9's `Deposit` crediting the bridge at log `log`, and the record (`fee` of it the
+    /// relayer's).
+    fn wh_ether(from: &str, k: u128, f: u128, fee: u128, log: u32) -> AccountTx {
+        let r = (k - f) % UNIT;
+        let w = k - f - r;
+        let mut t = tx(vec![wh_record(WETH, w - fee, fee, None, Some(f))]);
+        t.transfers = vec![ether(from, WH_BRIDGE, k)];
+        if r > 0 {
+            t.transfers.push(ether(WH_BRIDGE, from, r));
+        }
+        t.transfers.push(ether(WH_BRIDGE, WETH, w));
+        if f > 0 {
+            t.transfers.push(ether(WH_BRIDGE, WH_CORE, f));
+        }
+        t.transfers.push(weth(WETH, WH_BRIDGE, w, log));
+        t
+    }
+
+    fn native() -> Asset {
+        Asset::native(Chain::Ethereum)
+    }
+
+    #[test]
+    fn ether_wormhole_wrapped_is_paired_by_its_split() {
+        let k = 3 * UNIT + 7;
+        let t = wh_ether(USER, k, 0, UNIT, 41);
+        let o = wh_outcome(&t, USER, &native(), k);
+        let BridgeOutcome::Recorded { deposit, wrap, .. } = &o else {
+            panic!("{o:?}")
+        };
+        assert_eq!(deposit.amount, 2 * UNIT);
+        assert_eq!(
+            wrap.as_deref(),
+            Some(&Wrap {
+                weth: eth(WETH),
+                index: 41,
+                credited: eth(WH_BRIDGE),
+                others: 0,
+                returned: Some(7),
+                message_fee: None,
+            })
+        );
+        // Whatever the order the moves are listed in.
+        let mut shuffled = t.clone();
+        shuffled.transfers.reverse();
+        assert_eq!(wh_outcome(&shuffled, USER, &native(), k), o);
+        // No part to send back, and a message fee paid on to the core.
+        let f = 1000;
+        let t = wh_ether(USER, 3 * UNIT + f, f, 0, 41);
+        let o = wh_outcome(&t, USER, &native(), 3 * UNIT + f);
+        let BridgeOutcome::Recorded { wrap: Some(w), .. } = &o else {
+            panic!("{o:?}")
+        };
+        assert_eq!((w.returned, w.message_fee), (None, Some(f)));
+    }
+
+    #[test]
+    fn ether_wormhole_did_not_split_as_its_code_does_is_not_paired() {
+        let k = 3 * UNIT + 7;
+        let refused = |t: &AccountTx| wh_refused(t, USER, &native(), k);
+        // The part below its units not sent back, or sent to another.
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        t.transfers.remove(1);
+        assert!(refused(&t).contains("not those its code makes"));
+        t.transfers.push(ether(WH_BRIDGE, ZERO_ONE, 7));
+        assert!(refused(&t).contains("not those its code makes"));
+        // Ether sent to the bridge that it did not wrap (its `receive`).
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        t.transfers.push(ether(ZERO_ONE, WH_BRIDGE, 5 * UNIT));
+        assert!(refused(&t).contains("not those its code makes"));
+        // WETH did not credit the bridge the wrap.
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        t.transfers.pop();
+        assert!(refused(&t).contains("credited 0 wrap(s)"));
+        // The core's fee not read the same before and after the block.
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        t.bridge_deposits.as_mut().unwrap()[0]
+            .wormhole
+            .as_mut()
+            .unwrap()
+            .message_fee = None;
+        assert!(refused(&t).contains("message fee"));
+        // Ether moved by contracts not listed.
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        t.internal_unlisted = true;
+        assert!(refused(&t).contains("not known"));
+        // A record of another amount of WETH.
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        t.bridge_deposits.as_mut().unwrap()[0].amount = UNIT;
+        assert!(refused(&t).contains("none of its records"));
+    }
+
+    #[test]
+    fn ether_of_the_message_fee_alone_is_not_a_deposit() {
+        let f = 1000;
+        let k = 5 * UNIT;
+        let mut t = tx(vec![wh_record(PENDLE, k, 0, None, Some(f))]);
+        t.transfers = vec![
+            ether(USER, WH_BRIDGE, f),
+            ether(WH_BRIDGE, WH_CORE, f),
+            pendle_moved(USER, WH_BRIDGE, k, 3),
+        ];
+        assert!(wh_refused(&t, USER, &native(), f).contains("is the message fee"));
+        // And the token is paired as ever.
+        assert!(matches!(
+            wh_outcome(&t, USER, &pendle(), k),
+            BridgeOutcome::Recorded { .. }
+        ));
+    }
+
+    #[test]
+    fn ether_wormhole_wrapped_for_a_named_caller() {
+        let k = 3 * UNIT + 7;
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        let d = &mut t.bridge_deposits.as_mut().unwrap()[0];
+        d.depositor = Some(eth(USER));
+        d.protocol = BridgeProtocol::WormholeWithPayload;
+        assert!(matches!(
+            wh_outcome(&t, USER, &native(), k),
+            BridgeOutcome::Recorded { .. }
+        ));
+        t.bridge_deposits.as_mut().unwrap()[0].depositor = Some(eth(ZERO_ONE));
+        assert!(wh_refused(&t, USER, &native(), k).contains("naming this sender"));
+    }
+
+    #[test]
+    fn identical_wormhole_records_differ_only_in_sequence() {
+        let k = 3 * UNIT;
+        let mut t = wh_ether(USER, k, 0, 0, 41);
+        let second = wh_ether(ZERO_ONE, k, 0, 0, 45);
+        let mut d = second.bridge_deposits.clone().unwrap().remove(0);
+        d.index = 46;
+        d.wormhole.as_mut().unwrap().sequence = 8;
+        t.bridge_deposits.as_mut().unwrap().push(d);
+        t.transfers.extend(second.transfers);
+        let o = wh_outcome(&t, USER, &native(), k);
+        let BridgeOutcome::Recorded {
+            identical, wrap, ..
+        } = &o
+        else {
+            panic!("{o:?}")
+        };
+        assert_eq!((*identical, wrap.as_ref().map(|w| w.others)), (1, Some(1)));
     }
 }

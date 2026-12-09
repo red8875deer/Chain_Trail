@@ -899,7 +899,9 @@ export type BridgeProtocol =
   | "hop"
   | "hop_cctp"
   | "synapse"
-  | "synapse_and_swap";
+  | "synapse_and_swap"
+  | "wormhole"
+  | "wormhole_with_payload";
 
 /** A deposit as the bridge contract's event records it on the chain the funds leave: an
  * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
@@ -933,6 +935,26 @@ export interface BridgeDeposit {
   /** The swap the record asks for on the chain it goes to (Synapse's `TokenDepositAndSwap`,
    * Hop's minimum and deadline; ADR-0032): what the record states, not what happens there. */
   swap?: SwapAsk | null;
+  /** What a Wormhole record states in Wormhole's own terms (ADR-0033). */
+  wormhole?: WormholeMessage | null;
+}
+
+/** Mirrors `ct_core::WormholeMessage` (ADR-0033). */
+export interface WormholeMessage {
+  /** The core contract's count of the token bridge's messages. */
+  sequence: number;
+  /** The record's amount and fee in Wormhole's units (the token's base units cut to at most 8
+   * decimals). */
+  amount: Units;
+  fee: Units;
+  /** The token's `decimals()` at the block, which scaled them to base units. */
+  decimals: number;
+  /** A Wormhole-wrapped token's home: Wormhole's chain id and the token's 32-byte word there. */
+  origin?: { chain: number; address: string } | null;
+  /** The bytes a transfer-with-payload carries for its recipient contract. */
+  payload?: { len: number; keccak: string } | null;
+  /** The core contract's message fee at the block, in wei (read before and after it). */
+  message_fee?: Units | null;
 }
 
 /** Mirrors `ct_core::SwapAsk`: decimal strings of the record's 256-bit words. */
@@ -949,6 +971,8 @@ export interface SwapAsk {
 export interface ToChain {
   /** The chain id the record names (on-chain fact). */
   id: number;
+  /** Whose numbering `id` is in: EIP-155's (absent) or Wormhole's own (ADR-0033). */
+  numbering?: "eip155" | "wormhole";
   /** The chain's contract whose request names the recipient: the one Ethereum's Bridgehub
    * names for `id` at the deposit's block. */
   contract?: Address | null;
@@ -1018,6 +1042,10 @@ export interface Wrap {
   credited: Address;
   /** Other wraps of the same amount crediting the bridge: which is this ether's is not known. */
   others: number;
+  /** Wormhole: the part below its units (10^10 wei) its token bridge sent back to the sender. */
+  returned?: Units | null;
+  /** Wormhole: the core's message fee at the block, passed on to the core out of the ether. */
+  message_fee?: Units | null;
 }
 
 export type BridgeOutcome =

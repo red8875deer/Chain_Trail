@@ -1,14 +1,18 @@
 //! Bridge deposits read from an Ethereum receipt's events (ADR-0025): OP Stack, Arbitrum and
 //! Polygon PoS canonical bridges; Scroll, Linea, Starknet (StarkGate), Ronin and Arbitrum
 //! retryable tickets carrying ether (ADR-0028); ZKsync (ADR-0030, `zksync`); Hop's L1 bridges
-//! and its CCTP bridge for USDC (ADR-0031, `hop`); Synapse's bridge (ADR-0032, `synapse`).
+//! and its CCTP bridge for USDC (ADR-0031, `hop`); Synapse's bridge (ADR-0032, `synapse`);
+//! Wormhole's token bridge (ADR-0033, `wormhole`, read apart: see below).
 //!
 //! Every deposit event of these bridges' signatures is read, whichever contract emitted it:
 //! any contract can emit an event of the same signature, so whether the emitter is the
 //! bridge is decided by the caller from the contract's label, never here. An event that does
 //! not have exactly the layout of the bridge's own is not a deposit. Hop's events are the
 //! exception: they do not name the token, which is the bridge's own, so only Hop's listed
-//! bridges are read.
+//! bridges are read. Wormhole's records are read only from its listed core contract naming its
+//! listed token bridge, and only by the reader, which needs the chain's state at the block to
+//! finish them (the token's decimals, a wrapped token's address): `bridge_deposits` leaves
+//! them out.
 
 use ct_core::{Address, ArrivalRef, BridgeDeposit, BridgeProtocol, Chain, DepositFee};
 use serde_json::Value;
@@ -18,6 +22,7 @@ use crate::evm::{hex_str_u128, hex_u64, word_address};
 
 mod hop;
 mod synapse;
+pub(crate) mod wormhole;
 mod zksync;
 
 pub(crate) use synapse::{IMPLEMENTATION_SLOT, SYNAPSE_IMPLEMENTATIONS};
@@ -385,6 +390,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             to_chain: None,
             withdrawal: None,
             swap: None,
+            wormhole: None,
         })
     };
     match sig.as_str() {
@@ -586,6 +592,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
                 to_chain: None,
                 withdrawal: None,
                 swap: None,
+                wormhole: None,
             })
         }
         RONIN_DEPOSIT if t.len() == 1 => ronin(l, &contract, index, all),
@@ -647,6 +654,7 @@ fn ronin(l: &Value, gateway: &Address, index: u32, all: &[&Value]) -> Option<Bri
         to_chain: None,
         withdrawal: None,
         swap: None,
+        wormhole: None,
     })
 }
 
@@ -735,6 +743,7 @@ fn arbitrum_eth(
         to_chain: None,
         withdrawal: None,
         swap: None,
+        wormhole: None,
     })
 }
 

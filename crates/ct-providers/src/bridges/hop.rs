@@ -163,8 +163,13 @@ pub(super) fn cctp_sent(
         },
         arrival: None,
         withdrawal: None,
-        to_chain: Some(ToChain { id, contract: None }),
+        to_chain: Some(ToChain {
+            id,
+            contract: None,
+            numbering: Default::default(),
+        }),
         swap: None,
+        wormhole: None,
     })
 }
 
@@ -210,8 +215,13 @@ pub(super) fn sent_to_l2(l: &Value, contract: &Address, index: u32) -> Option<Br
         },
         arrival: None,
         withdrawal: None,
-        to_chain: Some(ToChain { id, contract: None }),
+        to_chain: Some(ToChain {
+            id,
+            contract: None,
+            numbering: Default::default(),
+        }),
         swap,
+        wormhole: None,
     })
 }
 
@@ -261,7 +271,8 @@ mod tests {
             d.to_chain,
             Some(ToChain {
                 id: 100,
-                contract: None
+                contract: None,
+                numbering: Default::default(),
             })
         );
         assert_eq!(d.recipient, "0x824b61d425105bc76311ccdf9d1f323d8ad027d0");

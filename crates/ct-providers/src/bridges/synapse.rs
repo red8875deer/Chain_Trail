@@ -95,8 +95,13 @@ pub(super) fn token_deposit(
         fee: DepositFee::default(),
         arrival: None,
         withdrawal: None,
-        to_chain: Some(ToChain { id, contract: None }),
+        to_chain: Some(ToChain {
+            id,
+            contract: None,
+            numbering: Default::default(),
+        }),
         swap: swap_ask,
+        wormhole: None,
     })
 }
 

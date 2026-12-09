@@ -197,6 +197,26 @@ fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
             min_out: s.min_out.clone(),
             deadline: s.deadline.clone(),
         }),
+        wormhole_numbering: d
+            .to_chain
+            .as_ref()
+            .is_some_and(|c| c.numbering == ct_core::ChainNumbering::Wormhole),
+        wormhole: d.wormhole.as_ref().map(|w| super::facts::WormholeFact {
+            sequence: w.sequence,
+            with_payload: d.protocol == ct_core::BridgeProtocol::WormholeWithPayload,
+            amount: w.amount,
+            fee: w.fee,
+            decimals: w.decimals,
+            origin: w
+                .origin
+                .as_ref()
+                .map(|o| (o.chain, o.address.to_ascii_lowercase())),
+            payload: w
+                .payload
+                .as_ref()
+                .map(|p| (p.len, p.keccak.to_ascii_lowercase())),
+            message_fee: w.message_fee,
+        }),
     }
 }
 
@@ -237,6 +257,31 @@ fn describe_deposit(d: &DepositFact) -> String {
         .as_ref()
         .map(|a| format!(" by {a}"))
         .unwrap_or_else(|| " (no depositor named)".into());
+    let chain = match &d.wormhole {
+        Some(w) => format!(
+            "{} in Wormhole's numbering; Wormhole message {}{}: {} and {} in its units at {} \
+             decimals{}{}, the core's message fee {}",
+            chain,
+            w.sequence,
+            if w.with_payload { " with payload" } else { "" },
+            w.amount,
+            w.fee,
+            w.decimals,
+            w.origin
+                .as_ref()
+                .map(|(c, a)| format!(", wrapped from chain {c} token {a}"))
+                .unwrap_or_default(),
+            w.payload
+                .as_ref()
+                .map(|(n, k)| format!(", payload of {n} bytes keccak {k}"))
+                .unwrap_or_default(),
+            w.message_fee
+                .map(|f| f.to_string())
+                .unwrap_or_else(|| "not read the same before and after the block".into())
+        ),
+        None if d.wormhole_numbering => format!("{chain} in Wormhole's numbering"),
+        None => chain,
+    };
     format!(
         "{what} (log {}, contract {}) of {}{}{fee}{by} for {}{chain}",
         d.index,
