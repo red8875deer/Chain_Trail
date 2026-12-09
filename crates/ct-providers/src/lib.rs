@@ -19,6 +19,7 @@ pub mod sourcify;
 pub mod trongrid;
 pub mod tronscan;
 mod window;
+pub mod withdrawals;
 
 pub use account::{AccountProvider, FallbackAccount, KeySource};
 pub use alchemy::{ALCHEMY_HOST, ALCHEMY_URL, Alchemy, KEY_REQUIRED};

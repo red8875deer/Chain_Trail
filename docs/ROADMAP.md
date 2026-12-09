@@ -151,6 +151,12 @@ Dates are not committed; quality is.
   - [x] Arbitrum and OP Mainnet: unlisted ether placed by balance at blocks (ADR-0026 point 9), so
         a forward or continued trace goes past wallets that contracts also paid; every balance
         recorded and verified on Infura
+  - [x] Ether withdrawals from Arbitrum One, OP Mainnet and Base back to Ethereum (ADR-0027): the
+        rollup's record (OP Stack standard bridge and message passer, hash recomputed; Arbitrum
+        ArbSys) matched at the rollup's labelled bridge; its finalization on Ethereum found by the
+        portal's or outbox's flag (bisected) and that block's event, and what it paid; "not
+        finalized yet" said; "Continue on Ethereum"; verified by a second decoder on Infura
+  - [ ] Token withdrawals from the rollups (burned on the rollup: matched at the burn, not at a bridge)
   - [ ] Backward traces through unlisted ether on Arbitrum and OP Mainnet (a placed piece as a
         source "paid by a contract, not listed")
   - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum

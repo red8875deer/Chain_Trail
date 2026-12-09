@@ -1,7 +1,8 @@
 //! Where a bridge deposit arrived (ADR-0026): each deposit a trace recorded is looked up on
 //! the chain it went to by the transaction its own records derive (`BridgeDeposit::arrival`),
-//! never by amount or time. An arrival is a fact of that chain; the trace there is a new
-//! trace, started at the recipient.
+//! never by amount or time. A withdrawal from a rollup is looked up on Ethereum by what its
+//! portal or outbox knows it by (`BridgeDeposit::withdrawal`, ADR-0027). An arrival is a fact
+//! of that chain; the trace there is a new trace, started at the recipient.
 
 use async_trait::async_trait;
 use ct_core::{ArrivalOutcome, BridgeArrival, BridgeDeposit, Chain};
@@ -16,30 +17,46 @@ pub trait ArrivalReader: Send + Sync {
     async fn arrival(&self, deposit: &BridgeDeposit) -> ArrivalOutcome;
 }
 
-/// Readers of the rollups, one per chain (Alchemy, ADR-0026).
-pub struct RollupArrivals {
+/// Readers of the chains bridged funds reach, one per chain (Alchemy): the rollups for
+/// deposits from Ethereum (ADR-0026), Ethereum for withdrawals (ADR-0027).
+pub struct BridgeArrivals {
     readers: Vec<ct_providers::Alchemy>,
 }
 
-impl RollupArrivals {
+impl BridgeArrivals {
     pub fn new(readers: Vec<ct_providers::Alchemy>) -> Self {
-        RollupArrivals { readers }
+        BridgeArrivals { readers }
+    }
+
+    fn reader(&self, chain: Chain) -> Option<&ct_providers::Alchemy> {
+        self.readers
+            .iter()
+            .find(|a| ct_providers::AccountProvider::chain(*a) == chain)
     }
 }
 
 #[async_trait]
-impl ArrivalReader for RollupArrivals {
+impl ArrivalReader for BridgeArrivals {
     async fn arrival(&self, d: &BridgeDeposit) -> ArrivalOutcome {
+        if let Some(w) = &d.withdrawal {
+            let Some(reader) = self.reader(w.chain) else {
+                return ArrivalOutcome::Unknown {
+                    reason: format!("{} is not read here", w.chain.display_name()),
+                };
+            };
+            return match reader.finalization(d).await {
+                Ok(o) => o,
+                Err(e) => ArrivalOutcome::Unknown {
+                    reason: format!("{} could not be read: {e}", w.chain.display_name()),
+                },
+            };
+        }
         let Some(r) = &d.arrival else {
             return ArrivalOutcome::Unknown {
                 reason: ct_providers::alchemy::underived_reason(d),
             };
         };
-        let Some(reader) = self
-            .readers
-            .iter()
-            .find(|a| ct_providers::AccountProvider::chain(*a) == r.chain)
-        else {
+        let Some(reader) = self.reader(r.chain) else {
             return ArrivalOutcome::Unknown {
                 reason: format!("{} is not read here", r.chain.display_name()),
             };
@@ -82,6 +99,7 @@ pub async fn read_arrivals(
 pub fn arrival_chains(chain: Chain) -> &'static [Chain] {
     match chain {
         Chain::Ethereum => &Chain::ROLLUPS,
+        Chain::Arbitrum | Chain::Optimism | Chain::Base => &[Chain::Ethereum],
         _ => &[],
     }
 }

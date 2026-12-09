@@ -1,7 +1,8 @@
 //! Which deposit a bridge recorded for a transfer into it (ADR-0025, TRACING.md §2).
 //!
 //! The deposit transaction's receipt holds the bridge contracts' deposit records
-//! (`AccountTx::bridge_deposits`). A record is this transfer's only when it was made by a
+//! (`AccountTx::bridge_deposits`): on Ethereum, deposits into the rollups and Polygon; on a
+//! rollup, withdrawals to Ethereum (ADR-0027), matched the same way. A record is this transfer's only when it was made by a
 //! contract of the same bridge as the address the funds reached (both labelled, same entity),
 //! in the same asset and amount, for the same depositor. Anything less certain is said, not
 //! guessed: several records with different recipients are ambiguous, none is "not recorded".
@@ -18,10 +19,12 @@ fn bridge_label(labels: &dyn LabelLookup, a: &Address) -> Option<Label> {
         .filter(|l| l.category == EntityCategory::Bridge && !l.entity.is_empty())
 }
 
-/// Whether the record names `from` as its depositor: as it is, or as Arbitrum and OP Stack
-/// chains alias an Ethereum contract.
+/// Whether the record names `from` as its depositor: as it is, or (a deposit from Ethereum)
+/// as Arbitrum and OP Stack chains alias an Ethereum contract.
 fn by(d: &BridgeDeposit, from: &Address) -> bool {
-    d.depositor == *from || ct_core::l1_to_l2_alias(from).as_deref() == Some(d.depositor.as_str())
+    d.depositor == *from
+        || (d.withdrawal.is_none()
+            && ct_core::l1_to_l2_alias(from).as_deref() == Some(d.depositor.as_str()))
 }
 
 /// The deposit the bridge recorded for `transfer_amount` of `asset` sent by `from` to
@@ -35,8 +38,11 @@ pub fn match_deposit(
     labels: &dyn LabelLookup,
 ) -> BridgeOutcome {
     let not = |reason: String| BridgeOutcome::NotRecorded { reason };
-    if tx.chain != Chain::Ethereum {
-        return not("bridge deposit records are read on Ethereum only".into());
+    if tx.chain != Chain::Ethereum && !Chain::ROLLUPS.contains(&tx.chain) {
+        return not(format!(
+            "bridge records are not read on {}",
+            tx.chain.display_name()
+        ));
     }
     let Some(target) = bridge_label(labels, bridge) else {
         return not(format!("{bridge} is not a labelled bridge"));
@@ -141,6 +147,7 @@ mod tests {
             remote_token: None,
             amount,
             arrival: None,
+            withdrawal: None,
         }
     }
 
@@ -283,6 +290,55 @@ mod tests {
             panic!()
         };
         assert!(reason.contains("read without"), "{reason}");
+    }
+
+    #[test]
+    fn a_withdrawal_on_a_rollup_is_matched_like_a_deposit() {
+        // OP Mainnet's L2 standard bridge and message passer (one entity), as the
+        // `op-stack-l2-bridges` pack labels them.
+        let op = |a: &str| Address::parse(Chain::Optimism, a).unwrap();
+        const L2_BRIDGE: &str = "0x4200000000000000000000000000000000000010";
+        const PASSER: &str = "0x4200000000000000000000000000000000000016";
+        let entity = "OP Mainnet (canonical bridge, OP Stack)";
+        let mut l = label(L2_BRIDGE, entity);
+        l.address = op(L2_BRIDGE);
+        let mut p = label(PASSER, entity);
+        p.address = op(PASSER);
+        let labels = MemoryLabels::new([l, p]);
+        let d = BridgeDeposit {
+            index: 49,
+            protocol: BridgeProtocol::OpStack,
+            contract: op(L2_BRIDGE),
+            relay: Some(op(PASSER)),
+            depositor: op(USER),
+            recipient: USER.into(),
+            token: None,
+            remote_token: None,
+            amount: 100,
+            arrival: None,
+            withdrawal: Some(ct_core::WithdrawalRef {
+                chain: Chain::Ethereum,
+                contract: "0xbeb5fc579115071764c7423a4f12edde41f106ed".into(),
+                id: "0xc6".into(),
+                message: None,
+            }),
+        };
+        let mut t = tx(vec![d.clone()]);
+        t.chain = Chain::Optimism;
+        let native = Asset::native(Chain::Optimism);
+        let o = match_deposit(&t, &op(USER), &op(L2_BRIDGE), &native, 100, &labels);
+        let BridgeOutcome::Recorded { deposit, .. } = &o else {
+            panic!("{o:?}")
+        };
+        assert_eq!(**deposit, d);
+        // A contract's withdrawal names the contract itself: no alias on the way out.
+        let alias = ct_core::l1_to_l2_alias(&eth(USER)).unwrap();
+        let mut aliased = d;
+        aliased.depositor = op(&alias);
+        let mut t = tx(vec![aliased]);
+        t.chain = Chain::Optimism;
+        let o = match_deposit(&t, &op(USER), &op(L2_BRIDGE), &native, 100, &labels);
+        assert!(matches!(o, BridgeOutcome::NotRecorded { .. }), "{o:?}");
     }
 
     #[test]

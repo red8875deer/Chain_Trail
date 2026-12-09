@@ -36,8 +36,9 @@ impl Alchemy {
         let chain = self.chain_id();
         let hash = normalize_tx_hash(chain, hash)?;
         let internal_unlisted = !self.net.lists_internal;
-        // Bridge deposits are decoded on Ethereum only (the canonical bridges' L1 side).
-        let decode_deposits = chain == Chain::Ethereum;
+        // Bridge deposits are decoded on Ethereum (the canonical bridges' L1 side, ADR-0025),
+        // withdrawals to Ethereum on the rollups (ADR-0027).
+        let decode_deposits = chain == Chain::Ethereum || Chain::ROLLUPS.contains(&chain);
         let mut both = self
             .batch(&[
                 ("eth_getTransactionByHash", json!([hash])),
@@ -210,8 +211,10 @@ impl Alchemy {
                     ));
                 }
             }
-            if decode_deposits {
+            if chain == Chain::Ethereum {
                 bridge_deposits = crate::bridges::bridge_deposits(logs);
+            } else if decode_deposits {
+                bridge_deposits = crate::withdrawals::rollup_withdrawals(chain, logs);
             }
             let mut skipped = 0usize;
             for l in logs {

@@ -181,12 +181,28 @@ fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
         token: d.token.as_ref().map(lower),
         remote_token: d.remote_token.as_ref().map(|t| t.to_ascii_lowercase()),
         amount: d.amount,
+        withdrawal: d.withdrawal.as_ref().map(withdrawal_fact),
+    }
+}
+
+pub(crate) fn withdrawal_fact(w: &ct_core::WithdrawalRef) -> super::facts::WithdrawalFact {
+    super::facts::WithdrawalFact {
+        contract: w.contract.to_ascii_lowercase(),
+        id: w.id.to_ascii_lowercase(),
+        message: w.message.as_ref().map(|m| m.to_ascii_lowercase()),
     }
 }
 
 fn describe_deposit(d: &DepositFact) -> String {
+    let what = match &d.withdrawal {
+        Some(w) => format!(
+            "a withdrawal (known on Ethereum to {} as {})",
+            w.contract, w.id
+        ),
+        None => "a bridge deposit".into(),
+    };
     format!(
-        "a bridge deposit (log {}, contract {}) of {}{} by {} for {}",
+        "{what} (log {}, contract {}) of {}{} by {} for {}",
         d.index,
         d.contract,
         d.amount,

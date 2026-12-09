@@ -196,17 +196,18 @@ pub async fn account_trace(
     if show_progress {
         eprint!("\r{:70}\r", "");
     }
-    // Each deposit a bridge recorded, looked up on the rollup it went to (ADR-0026), read
-    // live with the same Alchemy key.
-    let arrivals = match (chain, crate::verify_cmd::alchemy_key()) {
-        (Chain::Ethereum, Some(key)) => {
+    // Each deposit a bridge recorded, looked up on the rollup it went to (ADR-0026), and each
+    // withdrawal from a rollup on Ethereum (ADR-0027), read live with the same Alchemy key.
+    let reach = ct_trace::account::arrival_chains(chain);
+    let arrivals = match crate::verify_cmd::alchemy_key() {
+        Some(key) if !reach.is_empty() => {
             let http = ct_providers::default_http_client()?;
             let key: ct_providers::KeySource = std::sync::Arc::new(move || Some(key.clone()));
-            let readers = Chain::ROLLUPS
+            let readers = reach
                 .iter()
                 .filter_map(|c| ct_providers::evm_provider(*c, http.clone(), key.clone()))
                 .collect();
-            let reader = ct_trace::account::RollupArrivals::new(readers);
+            let reader = ct_trace::account::BridgeArrivals::new(readers);
             ct_trace::account::read_arrivals(&mut report, &reader).await
         }
         _ => Vec::new(),
@@ -357,17 +358,36 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 Claim::Attribution { source, .. } => format!("label from {source}"),
                 _ => "label".into(),
             };
+            match &deposit.withdrawal {
+                None => writeln!(
+                    out,
+                    "              deposit recorded on Ethereum for recipient {} (on-chain fact: {} event, log {}, contract {})",
+                    deposit.recipient,
+                    deposit.protocol.as_str(),
+                    deposit.index,
+                    deposit.contract
+                )?,
+                Some(w) => writeln!(
+                    out,
+                    "              withdrawal to {} recorded on {} for recipient {} (on-chain fact: {} event, log {}, contract {}; known there to {} as {})",
+                    w.chain.display_name(),
+                    deposit.contract.chain().display_name(),
+                    deposit.recipient,
+                    deposit.protocol.as_str(),
+                    deposit.index,
+                    deposit.contract,
+                    w.contract,
+                    w.id
+                )?,
+            }
+            let way = if deposit.withdrawal.is_some() {
+                "through"
+            } else {
+                "to"
+            };
             writeln!(
                 out,
-                "              deposit recorded on Ethereum for recipient {} (on-chain fact: {} event, log {}, contract {})",
-                deposit.recipient,
-                deposit.protocol.as_str(),
-                deposit.index,
-                deposit.contract
-            )?;
-            writeln!(
-                out,
-                "              to {destination} ({source}, {} confidence)",
+                "              {way} {destination} ({source}, {} confidence)",
                 destination_claim.confidence()
             )?;
             if let Some(t) = &deposit.remote_token {
@@ -392,9 +412,15 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
     }
     match &x.arrival {
         Some(ArrivalOutcome::Arrived(a)) => {
+            let found_by = match &x.outcome {
+                BridgeOutcome::Recorded { deposit, .. } if deposit.withdrawal.is_some() => {
+                    "the transaction in which the portal or outbox finalized this withdrawal"
+                }
+                _ => "the transaction this deposit's records derive",
+            };
             writeln!(
                 out,
-                "      arrived {} to {} on {} in {} (block {}; on-chain fact of {}: the transaction this deposit's records derive)",
+                "      arrived {} to {} on {} in {} (block {}; on-chain fact of {}: {found_by})",
                 units(&a.asset, a.amount),
                 a.recipient,
                 a.chain.display_name(),

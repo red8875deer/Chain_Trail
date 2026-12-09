@@ -145,7 +145,7 @@ function LeadRow({
         const a = e.arrival?.status === "arrived" ? e.arrival : null;
         return (
           <div key={k} className="lead-bridge small" title={x.details.join("\n")}>
-            <span className="muted">Bridge deposit: </span>
+            <span className="muted">{x.kind}: </span>
             <span>{x.headline}</span>
             {x.arrival && (
               <div className={a ? undefined : "muted"} title={x.arrival}>

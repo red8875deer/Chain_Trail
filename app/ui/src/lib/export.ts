@@ -227,12 +227,12 @@ export function plainShare(part: number | bigint, total: number | bigint): strin
  * Tron: every row says its asset (and token contract), the amount in that asset, its seed
  * equivalent and the allocation rule.
  */
-/** A lead's bridge deposits (ADR-0025), each as its headline and how it is known. */
+/** A lead's bridge deposits (ADR-0025) and withdrawals (ADR-0027), each as its headline and how it is known. */
 function bridgeCell(exits: MBridgeExit[] | undefined): string {
   return (exits ?? [])
     .map((e) => {
       const x = bridgeExitText(e);
-      return [`Bridge deposit ${x.headline}`, ...x.details].join("; ");
+      return [`${x.kind} ${x.headline}`, ...x.details].join("; ");
     })
     .join(" | ");
 }

@@ -1765,6 +1765,7 @@ fn bridge_deposit(depositor: u16, amount: u128) -> ct_core::BridgeDeposit {
         remote_token: None,
         amount,
         arrival: None,
+        withdrawal: None,
     }
 }
 
@@ -1845,6 +1846,7 @@ impl ct_trace::account::ArrivalReader for OnBase {
                 asset: ct_core::Asset::native(r.chain),
                 amount: d.amount,
                 event_index: None,
+                withdrawal: None,
             }),
             None => ct_core::ArrivalOutcome::Unknown {
                 reason: "not derived".into(),

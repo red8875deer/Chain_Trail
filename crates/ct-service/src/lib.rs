@@ -128,11 +128,12 @@ impl AppService {
         }
         service.method_names = Some(Arc::new(ct_providers::Sourcify::new(http.clone())));
         // Arrivals are read live, not from the cache: a deposit not there yet may be later.
-        let rollups = Chain::ROLLUPS
+        let readers = [Chain::Ethereum]
             .iter()
+            .chain(Chain::ROLLUPS.iter())
             .filter_map(|c| ct_providers::evm_provider(*c, http.clone(), key.clone()))
             .collect();
-        service.arrivals = Some(Arc::new(ct_trace::account::RollupArrivals::new(rollups)));
+        service.arrivals = Some(Arc::new(ct_trace::account::BridgeArrivals::new(readers)));
         let tron = cached(Box::new(ct_providers::tron_provider(http)));
         service = service.with_account_provider(tron);
         service
@@ -750,9 +751,10 @@ impl AppService {
         let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);
         let mut report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
-        // Each deposit a bridge recorded, looked up on the chain it went to (ADR-0026).
-        let arrivals = match (&self.arrivals, chain) {
-            (Some(reader), Chain::Ethereum) => {
+        // Each deposit a bridge recorded, looked up on the chain it went to (ADR-0026), and each
+        // withdrawal from a rollup on Ethereum (ADR-0027).
+        let arrivals = match &self.arrivals {
+            Some(reader) if !ct_trace::account::arrival_chains(chain).is_empty() => {
                 ct_trace::account::read_arrivals(&mut report, reader.as_ref()).await
             }
             _ => Vec::new(),

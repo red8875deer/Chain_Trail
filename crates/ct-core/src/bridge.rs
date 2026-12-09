@@ -5,6 +5,10 @@
 //! asset and how much. That record is an on-chain fact about what the contract recorded.
 //! Which chain the bridge leads to comes from the contract's label (an attribution), and the
 //! arrival on the other chain is a separate fact, read there (ADR-0026).
+//!
+//! A withdrawal from a rollup back to Ethereum is recorded the same way, by the rollup's own
+//! bridge contracts (ADR-0027): it is a [`BridgeDeposit`] read on the rollup, with the
+//! [`WithdrawalRef`] that Ethereum's portal or outbox knows it by.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -67,6 +71,31 @@ pub struct BridgeDeposit {
     /// receipt's own records (ADR-0026); `None` where this app cannot derive it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrival: Option<ArrivalRef>,
+    /// A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawal: Option<WithdrawalRef>,
+}
+
+/// What a withdrawal from a rollup is known by on Ethereum, computed from the rollup's own
+/// records (ADR-0027), never searched for by amount or time. The withdrawal is finalized on
+/// Ethereum by the transaction in which `contract` records `id` as finalized (OP Stack: the
+/// portal's `WithdrawalFinalized`; Arbitrum: the outbox's `OutBoxTransactionExecuted`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WithdrawalRef {
+    /// Where it is finalized (Ethereum).
+    pub chain: Chain,
+    /// The portal (OP Stack) or outbox (Arbitrum) of the rollup, a protocol constant;
+    /// lowercase `0x` hex.
+    pub contract: String,
+    /// OP Stack: the withdrawal hash, as the rollup's `MessagePassed` names it and this app
+    /// recomputes from its fields. Arbitrum: the outbox position of `L2ToL1Tx`. A 32-byte
+    /// word, lowercase `0x` hex.
+    pub id: String,
+    /// OP Stack withdrawals through the cross-domain messenger: the hash under which the
+    /// Ethereum messenger relays the message (`RelayedMessage`), keccak256 of the message
+    /// the withdrawal carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// The transaction a deposit creates on another chain, as the protocol derives it from the
@@ -115,10 +144,16 @@ pub struct BridgeArrival {
     #[serde(with = "decimal")]
     pub amount: u128,
     /// The event there that records the delivery (log index), when a contract passed the
-    /// funds on (the OP Stack standard bridge's `ETHBridgeFinalized` or `ERC20BridgeFinalized`);
+    /// funds on (the OP Stack standard bridge's `ETHBridgeFinalized` or `ERC20BridgeFinalized`;
+    /// for withdrawals, Ethereum's standard bridge's `ETHBridgeFinalized`, the portal's
+    /// `WithdrawalFinalized` of a successful call, or Arbitrum's `BridgeCallTriggered`);
     /// `None` when the transaction itself carried them to the recipient.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_index: Option<u32>,
+    /// For a withdrawal from a rollup: the withdrawal this Ethereum transaction finalizes
+    /// (ADR-0027).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawal: Option<Box<WithdrawalRef>>,
 }
 
 /// The address an L1 contract acts as on an Arbitrum or OP Stack chain: the address plus
@@ -205,6 +240,7 @@ mod tests {
             remote_token: None,
             amount: u128::MAX,
             arrival: None,
+            withdrawal: None,
         };
         let j = serde_json::to_value(&d).unwrap();
         assert_eq!(j["amount"], u128::MAX.to_string());

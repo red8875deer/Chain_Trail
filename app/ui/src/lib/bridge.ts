@@ -2,7 +2,9 @@
 // panel, the PDF report and the CSV. The deposit record is an on-chain fact about what the
 // contract recorded; which chain the bridge leads to is the recording contract's label (an
 // attribution); the arrival on that chain is read there by the transaction the deposit's records
-// derive (ADR-0026), a fact of that chain.
+// derive (ADR-0026), a fact of that chain. A withdrawal from a rollup is recorded on the rollup and
+// its arrival is the Ethereum transaction that finalizes it, found by what the portal or outbox
+// knows it by (ADR-0027).
 import type { ArrivalOutcome } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
 import { formatUnits } from "./format";
@@ -15,6 +17,8 @@ const PROTOCOLS: Record<string, string> = {
 };
 
 export interface BridgeExitText {
+  /** "Bridge deposit", or "Bridge withdrawal" for a withdrawal from a rollup (ADR-0027). */
+  kind: string;
   /** One line: where the bridge recorded the funds going, or why that is not known. */
   headline: string;
   /** How each part is known. */
@@ -45,7 +49,10 @@ export function arrivalText(a: ArrivalOutcome | null): string | undefined {
         a.event_index != null
           ? `its bridge's delivery event (log ${a.event_index})`
           : "the transaction's own transfer";
-      return `Arrived on ${CHAIN_NAMES[a.chain]}: ${formatUnits(BigInt(a.amount), a.asset.decimals)} ${a.asset.symbol} to ${a.recipient.value} in transaction ${a.tx_hash} (on-chain fact of ${CHAIN_NAMES[a.chain]}: the transaction the deposit's records derive, and ${how})`;
+      const which = a.withdrawal
+        ? `the transaction in which ${a.withdrawal.contract} finalizes withdrawal ${a.withdrawal.id}`
+        : "the transaction the deposit's records derive";
+      return `Arrived on ${CHAIN_NAMES[a.chain]}: ${formatUnits(BigInt(a.amount), a.asset.decimals)} ${a.asset.symbol} to ${a.recipient.value} in transaction ${a.tx_hash} (on-chain fact of ${CHAIN_NAMES[a.chain]}: ${which}, and ${how})`;
     }
     case "not_delivered":
       return `Not delivered on ${CHAIN_NAMES[a.chain]} (transaction ${a.tx_hash}): ${a.reason}`;
@@ -66,11 +73,17 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
     case "recorded": {
       const c = o.destination_claim;
       const d = o.deposit;
+      const w = d.withdrawal;
       return {
-        headline: `recorded for ${d.recipient} through ${o.destination}`,
+        kind: w ? "Bridge withdrawal" : "Bridge deposit",
+        headline: w
+          ? `to ${CHAIN_NAMES[w.chain]}, recorded for ${d.recipient} through ${o.destination}`
+          : `recorded for ${d.recipient} through ${o.destination}`,
         details: [
           sent,
-          `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
+          w
+            ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} withdrawal event of contract ${d.contract.value} (log ${d.index}); known on ${CHAIN_NAMES[w.chain]} to ${w.contract} as ${w.id}`
+            : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
           ...(o.identical > 0 ? [`${o.identical} identical deposit(s) to the same recipient in the transaction`] : []),
@@ -81,11 +94,12 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
     }
     case "ambiguous":
       return {
+        kind: "Bridge deposit",
         headline: `not known which: ${o.recipients.length} deposit records match, to different recipients`,
         details: [sent, `Recipients: ${o.recipients.join(", ")}`],
       };
     case "not_recorded":
-      return { headline: "no deposit record read for this transfer", details: [sent, o.reason] };
+      return { kind: "Bridge deposit", headline: "no deposit record read for this transfer", details: [sent, o.reason] };
   }
 }
 

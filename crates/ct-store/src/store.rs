@@ -115,6 +115,10 @@ const MIGRATIONS: &[&str] = &[
         fetched_at INTEGER NOT NULL,
         PRIMARY KEY (chain, address, block)
     );",
+    // 8: rollup transactions carry the withdrawals to Ethereum their receipts record
+    // (ADR-0027): cached ones lack them.
+    "DELETE FROM acct_tx WHERE chain LIKE 'arbitrum%' OR chain LIKE 'optimism%'
+        OR chain LIKE 'base%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).

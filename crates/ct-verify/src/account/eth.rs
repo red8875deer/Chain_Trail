@@ -42,6 +42,7 @@ const WITHDRAWAL_TOPIC: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3
 mod alchemy;
 mod bridges;
 mod infura;
+pub(crate) mod withdrawals;
 
 pub use infura::INFURA_API;
 
@@ -579,12 +580,17 @@ impl FactSource for EthRpc {
         } else {
             Vec::new()
         };
-        // Bridge deposits are records of Ethereum's side (ADR-0025).
+        // Bridge deposits are records of Ethereum's side (ADR-0025), withdrawals to Ethereum
+        // of the rollups' (ADR-0027).
+        let logs = r["logs"].as_array().map(Vec::as_slice).unwrap_or_default();
         let deposits = match (self.chain, success) {
-            (Chain::Ethereum, true) => Some(bridges::deposits(
-                r["logs"].as_array().map(Vec::as_slice).unwrap_or_default(),
-            )),
-            (Chain::Ethereum, false) => Some(Vec::new()),
+            (Chain::Ethereum, true) => Some(bridges::deposits(logs)),
+            (Chain::Arbitrum | Chain::Optimism | Chain::Base, true) => {
+                Some(withdrawals::withdrawals(self.chain, logs))
+            }
+            (Chain::Ethereum | Chain::Arbitrum | Chain::Optimism | Chain::Base, false) => {
+                Some(Vec::new())
+            }
             _ => None,
         };
         moves.extend(internal.into_iter().flatten());
@@ -612,6 +618,31 @@ impl FactSource for EthRpc {
         // An account delegating to code (EIP-7702) is still a key holder's account.
         let delegated = code.starts_with("0xef0100") && code.len() == 2 + 46;
         Ok(code != "0x" && !delegated)
+    }
+
+    async fn receipt_logs(&self, hash: &str) -> Result<Vec<Value>> {
+        let hash = check_hash(hash)?;
+        let r = self
+            .call("eth_getTransactionReceipt", json!([hash]))
+            .await?;
+        if r.is_null() {
+            return Err(ProviderError::Unavailable {
+                source_name: self.name.clone(),
+                detail: format!("{hash}: no receipt here"),
+            });
+        }
+        if r["transactionHash"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+            != Some(hash.as_str())
+        {
+            return Err(self.bad(format!(
+                "{hash}: the node answered for {}",
+                r["transactionHash"]
+            )));
+        }
+        Ok(r["logs"].as_array().cloned().unwrap_or_default())
     }
 
     async fn bridge_delivery(&self, hash: &str, index: u32) -> Result<Option<Delivery>> {

@@ -910,6 +910,20 @@ export interface BridgeDeposit {
   /** The transaction the deposit creates on the chain it goes to, derived from this
    * receipt's records (ADR-0026); absent where the app cannot derive it. */
   arrival?: ArrivalRef | null;
+  /** A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027). */
+  withdrawal?: WithdrawalRef | null;
+}
+
+/** Mirrors `ct_core::WithdrawalRef`: computed from the rollup's records, never searched for. */
+export interface WithdrawalRef {
+  /** Where it is finalized (Ethereum). */
+  chain: Chain;
+  /** The rollup's portal (OP Stack) or outbox (Arbitrum) there. */
+  contract: string;
+  /** The OP Stack withdrawal hash, or Arbitrum's outbox position (32-byte hex). */
+  id: string;
+  /** OP Stack withdrawals through the messenger: the hash Ethereum's messenger relays it under. */
+  message?: string | null;
 }
 
 /** Mirrors `ct_core::ArrivalRef`: computed from the deposit's records, never searched for. */
@@ -928,9 +942,12 @@ export interface BridgeArrival {
   recipient: Address;
   asset: Asset;
   amount: Units;
-  /** The OP Stack L2 standard bridge's delivery event (log index), when a contract passed the funds
-   * on; absent when the transaction itself carried them. */
+  /** The event that records the delivery (log index), when a contract passed the funds on (the OP
+   * Stack standard bridges, the portal, Arbitrum's bridge); absent when the transaction itself
+   * carried them. */
   event_index?: number | null;
+  /** For a withdrawal: the one this Ethereum transaction finalizes (ADR-0027). */
+  withdrawal?: WithdrawalRef | null;
 }
 
 /** What the chain a deposit went to shows for it (mirrors `ct_core::ArrivalOutcome`). */

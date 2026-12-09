@@ -51,6 +51,7 @@ const ACCOUNT = [
   accountCase("Ethereum WETH unwrapped into ether: swaps (real)", "eth_trace_weth.json"),
   accountCase("Ethereum WETH unwrapped, Poison rule (real)", "eth_trace_weth_poison.json", "&rule=poison"),
   accountCase("Ethereum ether into the Polygon PoS and OP Mainnet bridges (real)", "eth_trace_bridge.json"),
+  accountCase("OP Mainnet ether withdrawn to Ethereum and finalized there (real)", "op_trace_withdrawal.json"),
   accountCase("Ethereum forward through a swap and a deposit address", "synthetic-eth_trace_forward.json"),
   accountCase("Ethereum forward, Poison rule (upper bound)", "synthetic-eth_trace_forward_poison.json", "&rule=poison"),
   accountCase("Ethereum backward through a swap", "synthetic-eth_trace_backward.json"),
@@ -158,6 +159,10 @@ try {
       for (const o of account.bridges)
         if (o.status === "recorded" && !bridges.some((t) => t.includes(o.deposit.recipient)))
           fail(`the deposit for ${o.deposit.recipient} is not shown`);
+      // A withdrawal from a rollup (ADR-0027) is said to be one, to Ethereum.
+      for (const o of account.bridges)
+        if (o.status === "recorded" && o.deposit.withdrawal && !bridges.some((t) => t.includes("Bridge withdrawal: to Ethereum")))
+          fail(`the withdrawal for ${o.deposit.recipient} is not called one`);
       // Each arrival read on the other chain (ADR-0026) is shown with a link that continues
       // the trace there, at the recipient, from the transaction the deposit created.
       for (const a of account.arrivals) {

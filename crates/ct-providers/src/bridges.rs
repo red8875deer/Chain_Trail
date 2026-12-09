@@ -65,7 +65,7 @@ pub(crate) const POLYGON_LOCKED_ETHER: &str =
 pub(crate) const POLYGON_LOCKED_ERC20: &str =
     "0x9b217a401a5ddf7c4d474074aff9958a18d48690d77cc2151c4706aa7348b401";
 
-fn topics(log: &Value) -> Vec<&str> {
+pub(crate) fn topics(log: &Value) -> Vec<&str> {
     log["topics"]
         .as_array()
         .into_iter()
@@ -75,7 +75,7 @@ fn topics(log: &Value) -> Vec<&str> {
 }
 
 /// The data's 32-byte words (`None` unless whole words of hex).
-fn words(log: &Value) -> Option<Vec<String>> {
+pub(crate) fn words(log: &Value) -> Option<Vec<String>> {
     let d = log["data"].as_str()?.strip_prefix("0x")?;
     if d.len() % 64 != 0 || !d.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -87,21 +87,21 @@ fn words(log: &Value) -> Option<Vec<String>> {
     )
 }
 
-fn data_bytes(log: &Value) -> Option<Vec<u8>> {
+pub(crate) fn data_bytes(log: &Value) -> Option<Vec<u8>> {
     hex::decode(log["data"].as_str()?.strip_prefix("0x")?).ok()
 }
 
-fn word_u128(w: &str) -> Option<u128> {
+pub(crate) fn word_u128(w: &str) -> Option<u128> {
     hex_str_u128(w)
 }
 
-fn hex_address(a: &Address) -> String {
+pub(crate) fn hex_address(a: &Address) -> String {
     a.as_str().to_ascii_lowercase()
 }
 
 /// The `bytes` value an event's data holds as its only dynamic field at word `at` (its
 /// offset), checked to end within the data.
-fn dynamic_bytes(data: &[u8], at: usize) -> Option<&[u8]> {
+pub(crate) fn dynamic_bytes(data: &[u8], at: usize) -> Option<&[u8]> {
     let word = |i: usize| data.get(i..i + 32);
     let small = |w: &[u8]| -> Option<usize> {
         w[..24]
@@ -114,7 +114,7 @@ fn dynamic_bytes(data: &[u8], at: usize) -> Option<&[u8]> {
     data.get(offset + 32..offset.checked_add(32)?.checked_add(len)?)
 }
 
-fn u128_of(b: &[u8]) -> Option<u128> {
+pub(crate) fn u128_of(b: &[u8]) -> Option<u128> {
     if b.len() != 32 || b[..16].iter().any(|x| *x != 0) {
         return None;
     }
@@ -139,11 +139,11 @@ pub fn bridge_deposits(logs: &[Value]) -> Vec<BridgeDeposit> {
 
 // ---- the transaction a deposit creates on the other chain (ADR-0026) ----------------------
 
-fn keccak(b: &[u8]) -> [u8; 32] {
+pub(crate) fn keccak(b: &[u8]) -> [u8; 32] {
     Keccak256::digest(b).into()
 }
 
-fn hex32(b: &[u8; 32]) -> String {
+pub(crate) fn hex32(b: &[u8; 32]) -> String {
     format!("0x{}", hex::encode(b))
 }
 
@@ -182,7 +182,7 @@ fn rlp_len(len: usize, offset: u8) -> Vec<u8> {
     out
 }
 
-fn bytes20(word: &str) -> Option<Vec<u8>> {
+pub(crate) fn bytes20(word: &str) -> Option<Vec<u8>> {
     let b = hex::decode(word.strip_prefix("0x")?).ok()?;
     match b.len() {
         20 => Some(b),
@@ -332,6 +332,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             remote_token,
             amount,
             arrival: None,
+            withdrawal: None,
         })
     };
     match sig.as_str() {
@@ -485,6 +486,7 @@ fn arbitrum_eth(
         remote_token: None,
         amount,
         arrival: None,
+        withdrawal: None,
     })
 }
 

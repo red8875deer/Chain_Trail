@@ -69,6 +69,16 @@ pub struct DepositFact {
     pub token: Option<String>,
     pub remote_token: Option<String>,
     pub amount: u128,
+    /// A withdrawal from a rollup: what Ethereum knows it by (ADR-0027).
+    pub withdrawal: Option<WithdrawalFact>,
+}
+
+/// What Ethereum's portal or outbox knows a withdrawal by (ADR-0027): lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WithdrawalFact {
+    pub contract: String,
+    pub id: String,
+    pub message: Option<String>,
 }
 
 /// A range of blocks, both ends included. The times (Unix seconds) are those of the two end
@@ -201,6 +211,15 @@ pub trait FactSource: Send + Sync {
     /// What the event at log `index` of transaction `hash` records as delivered when it is an
     /// OP Stack L2 standard bridge's `ETHBridgeFinalized` or `ERC20BridgeFinalized` (ADR-0026);
     /// `None` when that log is not one.
+    /// The logs of transaction `hash`'s receipt (ADR-0027: a withdrawal's finalization on
+    /// Ethereum, read by the verifier's own decoder). `Unavailable` when there is no receipt.
+    async fn receipt_logs(&self, hash: &str) -> Result<Vec<serde_json::Value>> {
+        let _ = hash;
+        Err(ProviderError::Unsupported(format!(
+            "{}: receipt logs",
+            self.name()
+        )))
+    }
     async fn bridge_delivery(&self, hash: &str, index: u32) -> Result<Option<Delivery>> {
         let _ = (hash, index);
         Err(ProviderError::Unsupported(format!(

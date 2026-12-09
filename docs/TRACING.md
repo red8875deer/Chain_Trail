@@ -44,7 +44,7 @@ busy-wallet check), contract checks and labels are those current when the trace 
 | Exchange / custodial service | Label match; or behaviour (deposit sweeps, huge consolidation txs, very high counterparty count) |
 | Token issuer | Label match (e.g. the owner of the USDT contract, read from the ledger): redeemed tokens end there, so the issuer can be asked for records |
 | Mixer / tumbler | Label match (e.g. Tornado Cash pools); CoinJoin transaction patterns |
-| Bridge | Known bridge contracts / deposit addresses; the deposit the bridge recorded is read, and its arrival on Arbitrum One, OP Mainnet or Base, from where a new trace continues (§4.4) |
+| Bridge | Known bridge contracts / deposit addresses; the deposit the bridge recorded is read, and its arrival on Arbitrum One, OP Mainnet or Base, from where a new trace continues; withdrawals from those rollups are followed to their finalization on Ethereum (§4.4) |
 | DeFi protocol / DEX | Known contracts; for swaps, value continues in the output asset |
 | Sanctioned | OFAC SDN list match |
 | Darknet market, gambling, payment processor, wallet service | Label match |
@@ -387,7 +387,7 @@ end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the
 contract: its `Deposit` and `Withdrawal` events are read as WETH from and to the contract
 (ADR-0021), never as a mint or a burn.
 
-### 4.4 Bridge deposits
+### 4.4 Bridge deposits and withdrawals
 A canonical bridge records each deposit in an event of its own contract on the chain the funds
 leave (ADR-0025). Forward, each transfer into a labelled bridge that carried traced funds is
 matched to such a record in its transaction: OP Stack (standard bridge `ETHDepositInitiated`,
@@ -412,6 +412,18 @@ deposit at the delayed inbox), Polygon PoS (`LockedEther`, `LockedERC20`).
 - The lead stays an endpoint of this trace. Following the funds there is a new forward trace
   on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
   traced part of the deposit.
+- **Withdrawals** (ADR-0027): on Arbitrum One, OP Mainnet and Base, a transfer into the
+  rollup's labelled bridge (the L2 standard bridge, the message passer, ArbSys) is matched the
+  same way to the rollup's withdrawal record (ether only): "withdrawal to Ethereum recorded for
+  0x… through <bridge>". The record names what Ethereum's portal or outbox knows it by (the OP
+  Stack withdrawal hash, recomputed from the event; Arbitrum's outbox position). Its arrival is
+  the Ethereum transaction in which that contract finalizes it, found by the contract's own
+  flag (the first block where it is set) and that block's event naming it, never by amount or
+  time: "arrived" when that transaction pays the recipient the amount (Ethereum's standard
+  bridge after its messenger relays the withdrawal's message, the portal's successful call, or
+  Arbitrum's bridge call); "not delivered" when the relay or call failed (where the ether is
+  instead said); "not known" when it is not finalized yet (many never are). "Continue on
+  Ethereum" starts a forward trace there.
 
 ## 5. Allocation in mixed wallets
 

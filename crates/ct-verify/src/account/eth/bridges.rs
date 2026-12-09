@@ -22,18 +22,18 @@ const L2_MESSENGER: [u8; 20] = [
 ];
 
 /// One log as bytes: emitter, topics (32 bytes each), data, log index.
-struct Log {
-    address: [u8; 20],
-    topics: Vec<[u8; 32]>,
-    data: Vec<u8>,
-    index: u32,
+pub(super) struct Log {
+    pub(super) address: [u8; 20],
+    pub(super) topics: Vec<[u8; 32]>,
+    pub(super) data: Vec<u8>,
+    pub(super) index: u32,
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
     hex::decode(s.strip_prefix("0x")?).ok()
 }
 
-fn parse(l: &Value) -> Option<Log> {
+pub(super) fn parse(l: &Value) -> Option<Log> {
     if l["removed"] == true {
         return None;
     }
@@ -49,33 +49,33 @@ fn parse(l: &Value) -> Option<Log> {
     })
 }
 
-fn is(topic: &[u8; 32], sig: &str) -> bool {
+pub(super) fn is(topic: &[u8; 32], sig: &str) -> bool {
     hex::encode(topic) == sig
 }
 
 /// An address held right-aligned in a 32-byte word (the rest zero).
-fn addr(w: &[u8]) -> Option<[u8; 20]> {
+pub(super) fn addr(w: &[u8]) -> Option<[u8; 20]> {
     (w.len() == 32 && w[..12].iter().all(|b| *b == 0)).then(|| w[12..].try_into().expect("20"))
 }
 
 /// A number in a 32-byte word that fits 128 bits.
-fn num(w: &[u8]) -> Option<u128> {
+pub(super) fn num(w: &[u8]) -> Option<u128> {
     (w.len() == 32 && w[..16].iter().all(|b| *b == 0))
         .then(|| u128::from_be_bytes(w[16..].try_into().expect("16")))
 }
 
-fn word(d: &[u8], i: usize) -> Option<&[u8]> {
+pub(super) fn word(d: &[u8], i: usize) -> Option<&[u8]> {
     d.get(i * 32..i * 32 + 32)
 }
 
 /// The `bytes` whose offset is in word `i`.
-fn bytes_at(d: &[u8], i: usize) -> Option<&[u8]> {
+pub(super) fn bytes_at(d: &[u8], i: usize) -> Option<&[u8]> {
     let off = usize::try_from(num(word(d, i)?)?).ok()?;
     let len = usize::try_from(num(d.get(off..off + 32)?)?).ok()?;
     d.get(off + 32..off + 32 + len)
 }
 
-fn hx(a: &[u8]) -> String {
+pub(super) fn hx(a: &[u8]) -> String {
     format!("0x{}", hex::encode(a))
 }
 
@@ -96,6 +96,7 @@ fn fact(
         token: token.map(|t| hx(&t)),
         remote_token: remote.map(|t| hx(&t)),
         amount,
+        withdrawal: None,
     }
 }
 

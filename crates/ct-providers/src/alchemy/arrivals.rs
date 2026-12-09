@@ -182,6 +182,7 @@ impl Alchemy {
                 asset,
                 amount: d.amount,
                 event_index,
+                withdrawal: None,
             })
         };
         let not_delivered = |reason: String| ArrivalOutcome::NotDelivered {

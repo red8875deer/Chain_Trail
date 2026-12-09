@@ -72,6 +72,51 @@ describe("bridge exits", () => {
     expect(u.arrival).toBe("Arrival not known: not there yet");
   });
 
+  it("say a withdrawal is recorded on the rollup and finalized on Ethereum", () => {
+    // The OP Mainnet withdrawal 0x34c7e0a3… and its finalization 0x0dff5265… (ADR-0027).
+    const withdrawal = {
+      chain: "ethereum" as const,
+      contract: "0xbeb5fc579115071764c7423a4f12edde41f106ed",
+      id: "0xc6059cb1da4d3e376566e4830c43d21b24136615da7032fadd4b199cdda9331e",
+      message: "0x0330865e2e917fea29931fe832804f7042e5d16ff8459d12c4dd8561beda4543",
+    };
+    const t = bridgeExitText({
+      ...exit({
+        status: "recorded",
+        destination: "OP Mainnet (canonical bridge, OP Stack)",
+        destination_claim: { kind: "attribution", source: "op-stack-l2-bridges", confidence: "high", as_of: null },
+        deposit: {
+          index: 49,
+          protocol: "op_stack",
+          contract: { chain: "optimism", value: "0x4200000000000000000000000000000000000010" },
+          relay: { chain: "optimism", value: "0x4200000000000000000000000000000000000016" },
+          depositor: { chain: "optimism", value: "0x11fc92f8f1777fbe407eef51b8807f8540528568" },
+          recipient: "0x11fc92f8f1777fbe407eef51b8807f8540528568",
+          amount: "64372468703371777392",
+          withdrawal,
+        },
+        identical: 0,
+      }),
+      arrival: {
+        status: "arrived",
+        chain: "ethereum",
+        tx_hash: "0x0dff5265a8c5fc0be1a09bfbc29b010a1a4e46778e4b0c26b45a3f0c9c23d9b3",
+        block_height: 26044465,
+        time: 1790218331,
+        recipient: { chain: "ethereum", value: "0x11fc92f8f1777fbe407eef51b8807f8540528568" },
+        asset: { chain: "ethereum", symbol: "ETH", decimals: 18, contract: null },
+        amount: "64372468703371777392",
+        event_index: 53,
+        withdrawal,
+      },
+    });
+    expect(t.kind).toBe("Bridge withdrawal");
+    expect(t.headline).toMatch(/^to Ethereum, recorded for 0x11fc/);
+    expect(t.details.join("\n")).toContain("withdrawal event of contract 0x4200000000000000000000000000000000000010 (log 49)");
+    expect(t.arrival).toContain("Arrived on Ethereum: 64.372468703371777392 ETH");
+    expect(t.arrival).toContain("finalizes withdrawal 0xc6059cb1");
+  });
+
   it("never pick a recipient when the records disagree", () => {
     const t = bridgeExitText(exit({ status: "ambiguous", recipients: ["0xaa", "0xbb"] }, 30n));
     expect(t.headline).toContain("not known");

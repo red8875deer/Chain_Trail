@@ -292,7 +292,7 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
           ...(l.mixed_in ? [{ label: "Mixed in", value: l.mixed_in, mono: true }] : []),
           ...(l.bridgeExits ?? []).map((e) => {
             const x = bridgeExitText(e);
-            return { label: "Bridge deposit", value: [cap(x.headline), ...x.details.map((d) => `- ${d}`)].join("\n") };
+            return { label: x.kind, value: [cap(x.headline), ...x.details.map((d) => `- ${d}`)].join("\n") };
           }),
           {
             label: "Path",

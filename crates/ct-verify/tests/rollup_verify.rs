@@ -138,7 +138,9 @@ async fn an_arbitrum_deposit_and_its_recipient_agree_with_infura() {
     let inf = infura(Chain::Arbitrum, "inf_arb_deposit");
     let f = inf.tx(ARB_DEPOSIT, None).await.unwrap().unwrap();
     assert_eq!(f.fee, Some(0));
-    assert_eq!(f.deposits, None);
+    // A deposit arriving, not a withdrawal leaving (ADR-0027: withdrawals are read on the
+    // rollups).
+    assert_eq!(f.deposits, Some(Vec::new()));
     let v = verify(&rec, &inf).await;
     assert!(v.passed(), "{:#?} {:?}", v.findings, v.gaps);
 }
@@ -295,4 +297,81 @@ async fn an_op_bridge_payout_is_confirmed_by_the_bridge_event() {
         v.findings
     );
     assert!(!v.passed());
+}
+
+/// Ether withdrawals from each rollup (ADR-0027), as the app reads them: the record on the
+/// rollup and its finalization on Ethereum. OP Mainnet and Base: one through the standard
+/// bridge, one straight at the message passer; Arbitrum One: ArbSys.
+const WITHDRAWALS: [(Chain, &[&str]); 3] = [
+    (
+        Chain::Optimism,
+        &[
+            "0x34c7e0a3363c79220e0683d651e091ea096fc80856b0e3f65ac8f61d83fdc05a",
+            "0x0d59914ae9edd64aca2799d467c069520ae9cf0fb0ff88fe15aeef1a2740bf44",
+        ],
+    ),
+    (
+        Chain::Base,
+        &[
+            "0x854381c021ae16f0a19fd7bfe0b6eb834122494af9144c9092af8d81fdc9fe78",
+            "0x69568dc60d5b4472fc1c609d20a7d4ca342fbc23f71c5397c16614e89607f83a",
+        ],
+    ),
+    (
+        Chain::Arbitrum,
+        &["0xce69623890f8f605395af6c8ec575b4fc75c508296620d22d58622bee67fc7f7"],
+    ),
+];
+
+#[tokio::test]
+async fn withdrawals_and_their_finalization_agree_with_infura() {
+    let eth_reader = common::alchemy_reader("al_read_finalizations");
+    let eth = infura(Chain::Ethereum, "inf_finalizations");
+    for (chain, hashes) in WITHDRAWALS {
+        let net = Network::of(chain).unwrap();
+        let set = format!("al_read_withdrawals_{}", chain.as_str());
+        let mut rec = read_by_alchemy_on(net, &set, hashes, &[]).await;
+        for h in hashes {
+            let d = rec.txs[*h].bridge_deposits.clone().unwrap().remove(0);
+            match eth_reader.finalization(&d).await.unwrap() {
+                ct_core::ArrivalOutcome::Arrived(a) => rec.arrivals.push(a),
+                o => panic!("{h}: {o:?}"),
+            }
+        }
+        // The records on the rollup, read again by the verifier's own decoder from Infura's
+        // receipts; each finalization from Infura's Ethereum receipt.
+        let rollup = infura(chain, &format!("inf_withdrawals_{}", chain.as_str()));
+        let sources: [&dyn FactSource; 2] = [&rollup, &eth];
+        let mut v = verify(&rec, &rollup).await;
+        ct_verify::account::verify_arrivals(&rec, &sources, &mut v).await;
+        assert_eq!(
+            v.transactions.agreed,
+            2 * hashes.len() as u32,
+            "{chain:?}: {:#?} {:?}",
+            v.findings,
+            v.gaps
+        );
+        assert!(v.passed(), "{chain:?}: {:#?} {:?}", v.findings, v.gaps);
+
+        // Another paying event, or a withdrawal the trace did not read: wrong.
+        let mut changed = rec.clone();
+        changed.arrivals[0].event_index = changed.arrivals[0].event_index.map(|i| i + 1);
+        let v = check(&changed, &sources).await;
+        assert_eq!(
+            v.count(Severity::Mismatch),
+            1,
+            "{chain:?}: {:#?}",
+            v.findings
+        );
+        let mut changed = rec.clone();
+        let w = changed.arrivals[0].withdrawal.as_mut().unwrap();
+        w.id = format!("{}0", &w.id[..w.id.len() - 1]);
+        let v = check(&changed, &sources).await;
+        assert_eq!(
+            v.count(Severity::Mismatch),
+            1,
+            "{chain:?}: {:#?}",
+            v.findings
+        );
+    }
 }

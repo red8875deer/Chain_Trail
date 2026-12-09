@@ -1080,6 +1080,7 @@ async fn bridge_deposits_from_receipts() {
                 remote_token: remote.map(str::to_string),
                 amount,
                 arrival: arrival.clone(),
+                withdrawal: None,
             }],
             "{hash}"
         );
@@ -1119,6 +1120,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             remote_token: None,
             amount: 4_385_310,
             arrival: None,
+            withdrawal: None,
         }]
     );
 }
@@ -1192,7 +1194,8 @@ async fn op_stack_deposits_credit_their_sender_and_the_balance_agrees() {
     let tx = al.tx(BASE_DEPOSIT).await.unwrap();
     assert_eq!(tx.fee, 0);
     assert!(!tx.internal_unlisted);
-    assert_eq!(tx.bridge_deposits, None);
+    // No withdrawal in it (ADR-0027: read on the rollups).
+    assert_eq!(tx.bridge_deposits, Some(Vec::new()));
     let read: Vec<(u32, &Address, u128)> = tx
         .transfers
         .iter()
@@ -1399,4 +1402,234 @@ async fn arrivals_are_read_on_the_rollup() {
         panic!("derived")
     };
     assert!(reason.contains("retryable ticket"), "{reason}");
+}
+
+// ---- withdrawals to Ethereum (ADR-0027) -----------------------------------------------------
+
+/// Ether withdrawals read on the rollups: (chain, transaction, log index, protocol, contract,
+/// relay, sender, recipient, wei, Ethereum contract, id). Ids as the events name them
+/// (`MessagePassed`'s withdrawal hash, `L2ToL1Tx`'s position), read with a separate script
+/// on 2026-12-08.
+type Withdrawal<'a> = (
+    Chain,
+    &'a str,
+    u32,
+    BridgeProtocol,
+    &'a str,
+    Option<&'a str>,
+    &'a str,
+    &'a str,
+    u128,
+    &'a str,
+    &'a str,
+);
+const OP_BRIDGE_WITHDRAWAL: &str =
+    "0x34c7e0a3363c79220e0683d651e091ea096fc80856b0e3f65ac8f61d83fdc05a";
+const WITHDRAWALS: [Withdrawal; 5] = [
+    // OP Mainnet: 64.37 ether through the L2 standard bridge (`withdraw`), to the sender.
+    (
+        Chain::Optimism,
+        OP_BRIDGE_WITHDRAWAL,
+        49,
+        BridgeProtocol::OpStack,
+        "0x4200000000000000000000000000000000000010",
+        Some("0x4200000000000000000000000000000000000016"),
+        "0x11fc92f8f1777fbe407eef51b8807f8540528568",
+        "0x11fc92f8f1777fbe407eef51b8807f8540528568",
+        64_372_468_703_371_777_392,
+        "0xbeb5fc579115071764c7423a4f12edde41f106ed",
+        "0xc6059cb1da4d3e376566e4830c43d21b24136615da7032fadd4b199cdda9331e",
+    ),
+    // OP Mainnet: 1.0997 ether sent straight to the message passer.
+    (
+        Chain::Optimism,
+        "0x0d59914ae9edd64aca2799d467c069520ae9cf0fb0ff88fe15aeef1a2740bf44",
+        0,
+        BridgeProtocol::OpStack,
+        "0x4200000000000000000000000000000000000016",
+        None,
+        "0x832f1ff1fe40efd3df1a34d0fd250f38a9b2d3ed",
+        "0x832f1ff1fe40efd3df1a34d0fd250f38a9b2d3ed",
+        1_099_700_000_000_000_000,
+        "0xbeb5fc579115071764c7423a4f12edde41f106ed",
+        "0xb16731c82db6a8993a9e5fed536b6cd3f5e7b0b79d22950f01127a9fea866bb0",
+    ),
+    // Base: 0.05 ether through the L2 standard bridge.
+    (
+        Chain::Base,
+        "0x854381c021ae16f0a19fd7bfe0b6eb834122494af9144c9092af8d81fdc9fe78",
+        12,
+        BridgeProtocol::OpStack,
+        "0x4200000000000000000000000000000000000010",
+        Some("0x4200000000000000000000000000000000000016"),
+        "0xced3420927c3febe1d7dcc7374f236d7c9ebc03e",
+        "0xced3420927c3febe1d7dcc7374f236d7c9ebc03e",
+        50_000_000_000_000_000,
+        "0x49048044d57e1c92a77f79988d21fa8faf74e97e",
+        "0xb6078e1d4a3fe3b79c9682be5499108947979887ad4a5d8f35c7bced5936956a",
+    ),
+    // Base: 0.0094 ether straight to the message passer.
+    (
+        Chain::Base,
+        "0x69568dc60d5b4472fc1c609d20a7d4ca342fbc23f71c5397c16614e89607f83a",
+        55,
+        BridgeProtocol::OpStack,
+        "0x4200000000000000000000000000000000000016",
+        None,
+        "0x0705c6fa357939e6a948de9bf23c2ce0152f2383",
+        "0x0705c6fa357939e6a948de9bf23c2ce0152f2383",
+        9_400_000_000_000_000,
+        "0x49048044d57e1c92a77f79988d21fa8faf74e97e",
+        "0xc0c2b079fc6305ef990ebcbd3746d6aea46064b93944d2be62d7cb3022d696e5",
+    ),
+    // Arbitrum One: 16.0 ether through ArbSys (`withdrawEth`), to the sender.
+    (
+        Chain::Arbitrum,
+        "0xce69623890f8f605395af6c8ec575b4fc75c508296620d22d58622bee67fc7f7",
+        2,
+        BridgeProtocol::Arbitrum,
+        "0x0000000000000000000000000000000000000064",
+        None,
+        "0x3423bfffcdac347ecf2d0375cbe101bb762ccf8c",
+        "0x3423bfffcdac347ecf2d0375cbe101bb762ccf8c",
+        16_004_816_846_942_919_337,
+        "0x0b9857ae2d4a3dbe74ffe1d7df045bb7f96e4840",
+        "0x0000000000000000000000000000000000000000000000000000000000028ad2",
+    ),
+];
+
+fn rollup_net(chain: Chain) -> Network {
+    match chain {
+        Chain::Arbitrum => network::ARBITRUM,
+        Chain::Optimism => network::OPTIMISM,
+        _ => network::BASE,
+    }
+}
+
+/// The withdrawal `WITHDRAWALS` records for `hash` on `chain`, as the rollup's reader
+/// decodes it.
+async fn withdrawal_of(chain: Chain, hash: &str) -> BridgeDeposit {
+    let tx = rollup_api(rollup_net(chain), "withdrawals")
+        .tx(hash)
+        .await
+        .unwrap();
+    tx.bridge_deposits.unwrap().remove(0)
+}
+
+#[tokio::test]
+async fn rollup_withdrawals_from_receipts() {
+    for (chain, hash, index, protocol, contract, relay, sender, recipient, amount, at, id) in
+        WITHDRAWALS
+    {
+        let tx = rollup_api(rollup_net(chain), "withdrawals")
+            .tx(hash)
+            .await
+            .unwrap();
+        let w = tx.bridge_deposits.unwrap();
+        assert_eq!(w.len(), 1, "{hash}: {w:?}");
+        let w = &w[0];
+        assert_eq!(
+            (
+                w.index,
+                w.protocol,
+                w.contract.as_str(),
+                w.relay.as_ref().map(|r| r.as_str()),
+                w.depositor.as_str(),
+                w.recipient.as_str(),
+                w.token.as_ref(),
+                w.amount,
+                w.arrival.as_ref(),
+            ),
+            (
+                index, protocol, contract, relay, sender, recipient, None, amount, None
+            ),
+            "{hash}"
+        );
+        let r = w.withdrawal.as_ref().unwrap();
+        assert_eq!(
+            (r.chain, r.contract.as_str(), r.id.as_str()),
+            (Chain::Ethereum, at, id),
+            "{hash}"
+        );
+        // Through the bridge, the message Ethereum's messenger relays it under.
+        assert_eq!(r.message.is_some(), relay.is_some(), "{hash}");
+    }
+    // The hash under which Ethereum's messenger relayed the OP Mainnet bridge withdrawal
+    // (its `RelayedMessage` in transaction 0x0dff5265…, block 26,044,465).
+    let w = withdrawal_of(Chain::Optimism, OP_BRIDGE_WITHDRAWAL).await;
+    assert_eq!(
+        w.withdrawal.unwrap().message.as_deref(),
+        Some("0x0330865e2e917fea29931fe832804f7042e5d16ff8459d12c4dd8561beda4543")
+    );
+}
+
+#[tokio::test]
+async fn withdrawals_are_found_where_ethereum_finalized_them() {
+    let eth = api("finalizations");
+    let mut found = Vec::new();
+    for (chain, hash, ..) in WITHDRAWALS {
+        let d = withdrawal_of(chain, hash).await;
+        let o = eth.finalization(&d).await.unwrap();
+        let ct_core::ArrivalOutcome::Arrived(a) = o else {
+            panic!("{hash}: {o:?}")
+        };
+        assert_eq!(
+            (
+                a.chain,
+                a.recipient.as_str(),
+                a.amount,
+                a.asset.contract.as_ref()
+            ),
+            (Chain::Ethereum, d.recipient.as_str(), d.amount, None),
+            "{hash}"
+        );
+        found.push((a.tx_hash, a.block_height, a.event_index));
+    }
+    // Each finalization and the event that pays the recipient there, read with a separate
+    // script on 2026-12-08 (the OP Mainnet bridge withdrawal: the L1 standard bridge's
+    // `ETHBridgeFinalized` after the messenger's `RelayedMessage` of its message; straight
+    // withdrawals: the portal's `WithdrawalFinalized`; Arbitrum: the bridge's
+    // `BridgeCallTriggered`).
+    let expected = [
+        (
+            "0x0dff5265a8c5fc0be1a09bfbc29b010a1a4e46778e4b0c26b45a3f0c9c23d9b3",
+            26_044_465,
+            53,
+        ),
+        (
+            "0xb238821df4959d582b81f87235be65b6b2c8402da95f09c5fca507fd0018a134",
+            26_351_389,
+            486,
+        ),
+        (
+            "0x80d17dcc6e2c8fd1824fc8f02e8340059b3260fd410bafb7096bfa27f6377eb5",
+            26_573_994,
+            1580,
+        ),
+        (
+            "0xffbbfdca6ab2398d1c9855731072c9efa1383c36fb4562eea9c51b6904764cd4",
+            26_266_518,
+            468,
+        ),
+        (
+            "0xf823dd7bfbcc2d9f80a263fb1b1af6a93cfb8a995919145348607dac7a613cd8",
+            26_168_484,
+            186,
+        ),
+    ];
+    for (f, (hash, block, index)) in found.iter().zip(expected) {
+        assert_eq!(*f, (hash.to_string(), block, Some(index)));
+    }
+
+    // A Base withdrawal of 5,000 ether through the bridge that was never finalized.
+    let tx = rollup_api(network::BASE, "withdrawals")
+        .tx("0x81d9b12eace5c539e847a933c1ed279704bf9765c4f69025294037c352d8f3d4")
+        .await
+        .unwrap();
+    let d = tx.bridge_deposits.unwrap().remove(0);
+    assert_eq!(d.amount, 5_000_000_000_000_000_000_000);
+    let ct_core::ArrivalOutcome::Unknown { reason } = eth.finalization(&d).await.unwrap() else {
+        panic!("finalized")
+    };
+    assert!(reason.contains("not finalized on Ethereum"), "{reason}");
 }
