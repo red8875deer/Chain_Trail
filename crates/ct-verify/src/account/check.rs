@@ -385,6 +385,23 @@ fn compare(
                 ));
             }
         }
+        // As many times each: pairing counts records (ADR-0031, ADR-0033), so one read twice
+        // is wrong too.
+        let mut times: BTreeMap<&DepositFact, (usize, usize)> = BTreeMap::new();
+        for d in &ours {
+            times.entry(d).or_default().0 += 1;
+        }
+        for d in source {
+            times.entry(d).or_default().1 += 1;
+        }
+        for (d, (n, m)) in times {
+            if n > 0 && m > 0 && n != m {
+                wrong.push(format!(
+                    "records {} {n} times (source: {m})",
+                    describe_deposit(d)
+                ));
+            }
+        }
     }
     // A failed transaction moves nothing, but an OP Stack deposit's mint (which the source
     // lists as a move of the transaction).

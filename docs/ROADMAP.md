@@ -205,7 +205,7 @@ Dates are not committed; quality is.
   - [x] Wormhole's token bridge (ADR-0033): the core's `LogMessagePublished` naming the token
         bridge (`Transfer`, `TransferWithPayload`), read only where both proxies ran
         source-checked implementations before and after the block; amounts scaled by the
-        token's decimals read at the block, wrapped tokens named by the bridge and burned, the
+        token's decimals read before and after it, wrapped tokens named by the bridge and burned, the
         core's message fee read; chains by Wormhole's own ids (names from its SDK); records
         naming their caller paired by caller and count, ether by the split the bridge's code
         makes (the part below its units sent back); verified by a second decoder and reads on

@@ -135,7 +135,9 @@ impl Alchemy {
     }
 
     /// The one 32-byte word (64 lowercase hex digits) an `eth_call` of `data` to `to` at
-    /// `block` returns; `None` where it reverts or returns anything else.
+    /// `block` returns; `None` where the called code fails in the EVM ([`failed_in_evm`]) or
+    /// returns anything else. A token's `decimals()` is any contract's code: its failure leaves
+    /// that record out, not the transaction; the node's own errors still fail the read.
     async fn call_word(&self, to: &str, data: &str, block: u64) -> Result<Option<String>> {
         let body = json!({
             "jsonrpc": "2.0",
@@ -145,11 +147,7 @@ impl Alchemy {
         });
         let v = self.post(&body, cost("eth_call")).await?;
         if let Some(e) = v.get("error") {
-            let reverted = e["code"].as_i64() == Some(3)
-                || e["message"]
-                    .as_str()
-                    .is_some_and(|m| m.contains("execution reverted"));
-            if reverted {
+            if failed_in_evm(e) {
                 return Ok(None);
             }
             return Err(self.bad(format!("eth_call {to} {data} at {block}: {e}")));
@@ -162,5 +160,59 @@ impl Alchemy {
             return Ok(None);
         }
         Ok(Some(h.to_ascii_lowercase()))
+    }
+}
+
+/// Whether an `eth_call`'s `error` is the called code's own failure in the EVM: a revert
+/// (code 3, "execution reverted"), or a halt as Alchemy words it ("EVM error: …", "out of
+/// gas: …", its code -32003) or as geth does ("invalid opcode: …", "invalid jump
+/// destination", "stack underflow …", …). Not the node's errors ("block not found", "header
+/// not found", a refused request, a timeout), which say nothing about the code.
+fn failed_in_evm(e: &Value) -> bool {
+    const HALTS: [&str; 9] = [
+        "EVM error: ",
+        "out of gas",
+        "invalid opcode",
+        "invalid jump destination",
+        "stack underflow",
+        "stack limit reached",
+        "return data out of bounds",
+        "write protection",
+        "max call depth exceeded",
+    ];
+    let m = e["message"].as_str().unwrap_or_default();
+    e["code"].as_i64() == Some(3)
+        || m.contains("execution reverted")
+        || HALTS.iter().any(|h| m.starts_with(h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Alchemy's own answers (2026-12-09): the code's failures in the EVM are told apart from
+    /// the node's errors and from an answer.
+    #[test]
+    fn a_failure_of_the_called_code_is_told_apart_from_the_nodes() {
+        let f: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/alchemy/eth-call-failures.json"
+        ))
+        .unwrap();
+        let failed = |case: &str| {
+            let r = &f["cases"][case]["response"];
+            assert!(r.is_object(), "{case}");
+            r.get("error").map(failed_in_evm)
+        };
+        for case in [
+            "invalid_jump",
+            "invalid_opcode",
+            "out_of_gas",
+            "reverted",
+            "stack_underflow",
+        ] {
+            assert_eq!(failed(case), Some(true), "{case}");
+        }
+        assert_eq!(failed("unknown_block"), Some(false));
+        assert_eq!(failed("answered"), None);
     }
 }

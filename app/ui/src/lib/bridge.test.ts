@@ -367,7 +367,7 @@ describe("bridge exits", () => {
     expect(d).not.toContain("deposit event");
 
     // Whole Wormhole units: nothing sent back, all of it wrapped.
-    const whole = (deposit: Partial<BridgeDeposit>, wrap: Wrap | null, amount: bigint) =>
+    const whole = (deposit: Partial<BridgeDeposit>, wrap: Wrap | null, amount: bigint, identical = 0) =>
       bridgeExitText({
         ...exit({
           status: "recorded",
@@ -386,7 +386,7 @@ describe("bridge exits", () => {
             wormhole: { sequence: 711042, amount: "3", fee: "0", decimals: 18, message_fee: "0" },
             ...deposit,
           },
-          identical: 0,
+          identical,
           wrap,
         }),
         amount,
@@ -395,6 +395,13 @@ describe("bridge exits", () => {
     const all = whole({}, { weth: { chain: "ethereum", value: weth }, index: 196, credited: { chain: "ethereum", value: bridge }, others: 0 }, 30000000000n);
     expect(all).toContain(`Wrap: the record is of WETH; the token bridge ${bridge} took this ether and wrapped it, as its code does`);
     expect(all).not.toContain("back to the sender");
+    expect(all).toContain("it wrapped the amount once and this is its only record of it");
+    expect(all).toContain("the token bridge takes each record's amount from its caller in one transfer, or wraps it from the ether of one call, per its code)");
+    // Identical records of the amount it wrapped: counted against the transfers of that WETH.
+    const two = whole({}, { weth: { chain: "ethereum", value: weth }, index: 196, credited: { chain: "ethereum", value: bridge }, others: 0 }, 30000000000n, 1);
+    expect(two).toContain(
+      "it recorded 2 identical deposits of the amount it wrapped, as many as the transaction's transfers of that amount of WETH into Wormhole from outside it (its wraps among them), so each of those transfers paid one of them",
+    );
     // A token of 6 decimals is in its own base units: nothing is scaled.
     const usdt = whole(
       {
@@ -407,6 +414,7 @@ describe("bridge exits", () => {
     );
     expect(usdt).toContain("In Wormhole's units: 108379616 (the token's own base units, its 6 decimals being at most 8; its decimals() before and after the block, on-chain fact)");
     expect(usdt).not.toContain("times 10^");
+    expect(usdt).not.toContain("wraps it from the ether");
 
     // A wrapped token sent with a payload by the caller the record names.
     const w = bridgeExitText({

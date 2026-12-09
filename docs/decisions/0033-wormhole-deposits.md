@@ -99,9 +99,11 @@ recipient, and ether pairing that rested on the order of internal transfers).
    receipt burns the record's amount with its fee of that token from the bridge exactly once
    since the bridge's previous message in it (the wrapped token's own code, the bridge's token
    implementation, is not checked: its `Transfer` logs are taken as the pull and the burn).
-   Amounts: the token's `decimals()` read before and
-   after the block, the same both times (else no record); amount and fee multiplied by
-   10^(decimals − 8) when decimals are above 8, without overflow; WETH9 must answer 18. The
+   Amounts: the token's `decimals()` read before and after the block, the same both times
+   (else no record: a `decimals()` whose code fails in the EVM, a revert or a halt as each node
+   words it, answers nothing and leaves that record out, not the transaction; a node's own
+   error still fails the read); amount and fee multiplied by 10^(decimals − 8) when decimals
+   are above 8, without overflow; WETH9 must answer 18. The
    record keeps Wormhole's own terms (`BridgeDeposit::wormhole`): the sequence, the amount and
    fee in Wormhole's units, the decimals, a wrapped token's home (its chain and 32-byte
    address), a payload's length and keccak256, and the core's `messageFee()` read before and
@@ -133,8 +135,11 @@ recipient, and ether pairing that rested on the order of internal transfers).
    This rests on the transfer into the bridge, the code's arithmetic, the message fee read from
    the chain, WETH9's `Deposit` log and the record, not on the order the source lists internal
    transfers in. The transfers back and to the core are listed by the reader's source alone;
-   "Verify facts" checks them only where balance arithmetic can. Ether of exactly `f` with a
-   token's records is said to be the core's message fee, not a deposit. Anything else is
+   "Verify facts" checks them only where balance arithmetic can. The traced transfer must be
+   one of the transaction's transfers of ether into the token bridge. Ether of exactly `f` (with
+   `f` above 0) is said to be the core's message fee, passed on to the core as the token bridge
+   does with any message it publishes, not a deposit; which message it paid for (a token's
+   transfer, or a token's attestation, which records nothing) is not said. Anything else is
    refused with the reason.
 
 6. **What the trace shows.** The message (its contract, the core that published it, its log and

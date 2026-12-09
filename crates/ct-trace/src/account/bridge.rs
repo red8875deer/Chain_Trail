@@ -455,7 +455,7 @@ impl<'a> Entity<'a> {
     /// `bridge` paid (ADR-0033), and the wrap. The token bridge's code takes the core's message
     /// fee `f` (read from the core at the block) out of the ether it is paid, sends the part of
     /// the rest below Wormhole's units back to its caller, wraps the rest, `w`, as WETH and
-    /// records that; ether of exactly `f` with a token's transfer is the fee alone. Paired only
+    /// records that; ether of exactly `f` is the fee alone, passed on to the core. Paired only
     /// when every move of ether into and out of the token bridge in the transaction is one of
     /// those its code makes for the ether paid into it (whatever their order), WETH credited the
     /// token bridge exactly the wraps that calls for, and the records of `w` of WETH are paired
@@ -515,7 +515,7 @@ impl<'a> Entity<'a> {
         };
         let f = *f;
         // The split of `a` wei paid into the token bridge: (sent back, wrapped), or `None`
-        // for ether of exactly the fee (a token's transfer) or too little to wrap.
+        // for too little to wrap (ether of exactly the fee is told apart before it).
         let split = |a: u128| -> Option<(u128, u128)> {
             let net = a.checked_sub(f)?;
             let r = net % WORMHOLE_UNIT_WEI;
@@ -597,14 +597,25 @@ impl<'a> Entity<'a> {
                 wraps.len()
             ));
         }
+        // Every transfer into the token bridge was split above, so this one, once among them,
+        // is either the fee alone or split, and its wrap was credited.
+        if !moves
+            .iter()
+            .any(|t| t.from == *from && t.to == *tb && t.amount.raw == k)
+        {
+            return Err(format!(
+                "this transfer is not among the transaction's transfers of ether into {name}'s \
+                 token bridge: not paired"
+            ));
+        }
         if f > 0 && k == f {
             return Err(format!(
                 "this ether is the message fee of {name}'s core contract at the block ({f} wei, \
-                 read from it), which the token bridge passed on to the core with a transfer of \
-                 a token: not a deposit"
+                 read from it), which the token bridge passed on to the core, as it does with a \
+                 message it publishes: not a deposit"
             ));
         }
-        let (r, w) = split(k).expect("each ether paid in is split above");
+        let (r, w) = split(k).expect("each ether paid into the token bridge is split above");
         let records: Vec<&BridgeDeposit> = wormhole
             .iter()
             .copied()
@@ -675,7 +686,7 @@ impl<'a> Entity<'a> {
         let first = mine
             .iter()
             .min_by_key(|t| t.index)
-            .expect("a wrap of w was credited");
+            .expect("this transfer's wrap of w is among the credits, checked above");
         Ok((
             paired,
             Wrap {
@@ -2065,6 +2076,26 @@ mod tests {
         let mut t = wh_ether(USER, k, 0, 0, 41);
         t.bridge_deposits.as_mut().unwrap()[0].amount = UNIT;
         assert!(refused(&t).contains("none of its records"));
+    }
+
+    #[test]
+    fn ether_wormhole_transfer_not_in_the_transaction_is_not_paired() {
+        // Another payer's wrap and record: a transfer of the sender's that the transaction read
+        // does not hold is paired with nothing, whatever its amount (none panics).
+        let t = wh_ether(ZERO_ONE, UNIT, 0, 0, 41);
+        for k in [UNIT, 5, 2 * UNIT + 3] {
+            assert!(
+                wh_refused(&t, USER, &native(), k).contains("not among"),
+                "{k}"
+            );
+        }
+        let t = wh_ether(ZERO_ONE, UNIT + 1000, 1000, 0, 41);
+        for k in [1000, UNIT, 5] {
+            assert!(
+                wh_refused(&t, USER, &native(), k).contains("not among"),
+                "{k}"
+            );
+        }
     }
 
     #[test]

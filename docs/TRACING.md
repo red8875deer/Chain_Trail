@@ -447,11 +447,13 @@ a wrapped token named by the bridge's `wrappedAsset` and burned).
   `Transfer` names none and is paired by amount as above. Ether: the token bridge takes the
   core's message fee f (read from the core at the block), sends the part of the rest below
   10^10 wei back to its caller and wraps the rest w; ether is paired with its records of w of
-  WETH only when every move of ether into and out of the token bridge in the transaction is such
-  a split (or f alone, with a token), WETH9 credited it exactly those wraps, and the records of
-  w are paired as above. The order the source lists internal transfers in is not used. Ether of
-  f alone is the message fee, not a deposit. Records that differ only in their sequence are
-  identical.
+  WETH only when this transfer is one of the transaction's transfers of ether into the token
+  bridge, every move of ether into and out of the token bridge in the transaction is such a
+  split (or f alone, passed on to the core), WETH9 credited it exactly those wraps, and the
+  records of w are paired as above. The order the source lists internal transfers in is not
+  used. Ether of f alone is the message fee, passed on to the core as with any message the
+  token bridge publishes (what that message was is not said), not a deposit. Records that differ
+  only in their sequence are identical.
 - **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
   stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
   StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid

@@ -158,24 +158,39 @@ fn scale(decimals: u8) -> Option<u128> {
     10u128.checked_pow(u32::from(decimals.saturating_sub(8)))
 }
 
-fn reverted(v: &Value) -> bool {
+/// Whether an `eth_call`'s answer `v` is an error the called code made in the EVM: a revert
+/// (code 3, "execution reverted"), or a halt as geth words it (Infura: "invalid opcode: …",
+/// "invalid jump destination", "stack underflow …", "out of gas", …) or reth does (the public
+/// node: "EVM error: …", "out of gas: …"). The node's own errors ("header not found", "block
+/// not found", a refused request, a timeout) are not: they say nothing about the code.
+fn failed_in_evm(v: &Value) -> bool {
+    const HALTS: [&str; 9] = [
+        "invalid opcode",
+        "invalid jump destination",
+        "stack underflow",
+        "stack limit reached",
+        "out of gas",
+        "return data out of bounds",
+        "write protection",
+        "max call depth exceeded",
+        "EVM error: ",
+    ];
     v.get("error").is_some_and(|e| {
-        e["code"] == 3
-            || e["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("execution reverted"))
+        let m = e["message"].as_str().unwrap_or_default();
+        e["code"] == 3 || m.contains("execution reverted") || HALTS.iter().any(|h| m.starts_with(h))
     })
 }
 
 impl EthRpc {
-    /// `data` called on `to` at `block`: the one 32-byte word answered, `None` where the call
-    /// reverted or answered anything else.
+    /// `data` called on `to` at `block`: the one 32-byte word answered, `None` where the called
+    /// code failed in the EVM ([`failed_in_evm`]: a token's `decimals()` is any contract's code,
+    /// and its failure leaves that record out) or answered anything else.
     async fn word_at(&self, to: &str, data: &str, block: u64) -> Result<Option<[u8; 32]>> {
         let call = json!({"to": format!("0x{to}"), "data": format!("0x{data}")});
         let v = self
             .rpc("eth_call", json!([call, format!("0x{block:x}")]))
             .await?;
-        if reverted(&v) {
+        if failed_in_evm(&v) {
             return Ok(None);
         }
         let r = self.call_result(v, "eth_call")?;
@@ -324,6 +339,37 @@ impl EthRpc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Infura's and the public node's own answers (2026-12-09): the code's failures in the EVM
+    /// are told apart from the node's errors and from an answer, in both nodes' words.
+    #[test]
+    fn a_failure_of_the_called_code_is_told_apart_from_the_nodes() {
+        let f: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/eth_call_failures.json"
+        ))
+        .unwrap();
+        for node in ["infura", "publicnode"] {
+            let failed = |case: &str| {
+                let r = &f[node][case]["response"];
+                assert!(r.is_object(), "{node} {case}");
+                failed_in_evm(r)
+            };
+            for case in [
+                "invalid_jump",
+                "invalid_opcode",
+                "out_of_gas",
+                "reverted",
+                "stack_underflow",
+            ] {
+                assert!(failed(case), "{node} {case}");
+            }
+            assert!(!failed("unknown_block"), "{node}");
+            assert!(!failed("answered"), "{node}");
+        }
+        assert!(!failed_in_evm(
+            &f["publicnode"]["archive_refused"]["response"]
+        ));
+    }
 
     fn w(v: u128) -> Vec<u8> {
         let mut b = vec![0u8; 32];

@@ -1,0 +1,136 @@
+{
+ "cases": {
+  "answered": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0x1406f40"
+   ],
+   "response": {
+    "jsonrpc": "2.0",
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+   }
+  },
+  "invalid_jump": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x600056"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "EVM error: InvalidJump"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "invalid_opcode": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0xfe"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "EVM error: InvalidFEOpcode"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "out_of_gas": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "gas": "0x5300",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0x1406f40"
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "out of gas: gas required exceeds: 21248"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "reverted": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x60006000fd"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": 3,
+     "data": "0x",
+     "message": "execution reverted"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "stack_underflow": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x01"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "EVM error: StackUnderflow"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "unknown_block": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0xfffffff"
+   ],
+   "response": {
+    "error": {
+     "code": -32001,
+     "message": "block not found: 0xfffffff"
+    },
+    "jsonrpc": "2.0"
+   }
+  }
+ },
+ "what": "Alchemy's answers to eth_call where the called code fails in the EVM (a code set by a state override: 0xfe, a bad jump, a stack underflow, a revert; USDT's decimals() with too little gas), where it answers, and where the block is unknown (the node's error), recorded 2026-12-09"
+}

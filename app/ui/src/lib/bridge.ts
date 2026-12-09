@@ -236,12 +236,12 @@ function wormholeText(
     const paired = o.wrap
       ? o.identical === 0
         ? `it wrapped the amount once and this is its only record of it`
-        : `it recorded ${n} identical deposits of the amount it wrapped, as many as its wraps of it, so each of those payments paid one of them`
+        : `it recorded ${n} identical deposits of the amount it wrapped, as many as the transaction's transfers of that amount of WETH into ${bridge} from outside it (its wraps among them), so each of those transfers paid one of them`
       : o.identical === 0
         ? `it is this transfer's as the transaction's only transfer of this amount of ${symbol} into ${bridge} from outside it and ${bridge}'s only record of that amount`
         : `the transaction made ${n} transfers of this amount of ${symbol} into ${bridge} from outside it and ${bridge} recorded ${n} identical deposits of it, so each of those transfers paid one of them`;
     out.push(
-      `Depositor: the record names none; ${paired}; ${bridge}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer, per its code)`,
+      `Depositor: the record names none; ${paired}; ${bridge}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer${o.wrap ? ", or wraps it from the ether of one call" : ""}, per its code)`,
     );
   }
   if (w.payload) {

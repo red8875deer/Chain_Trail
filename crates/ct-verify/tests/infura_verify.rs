@@ -1184,6 +1184,24 @@ async fn wormhole_deposits_read_by_the_trace_agree_with_infura() {
             v.findings
         );
     }
+    // A record read twice: pairing counts records, so that is wrong too.
+    let mut bad = rec.clone();
+    let d = bad
+        .txs
+        .get_mut(wrapped)
+        .unwrap()
+        .bridge_deposits
+        .as_mut()
+        .unwrap();
+    d.push(d[0].clone());
+    let v = verify(&bad, &inf).await;
+    let f = about_deposits(&v);
+    assert!(
+        f.len() == 1 && f[0].severity == Severity::Mismatch,
+        "{:#?}",
+        v.findings
+    );
+    assert!(f[0].detail.contains("2 times (source: 1)"), "{:#?}", f[0]);
     // The record under the implementation not checked, read as if it were.
     let mut bad = rec.clone();
     let mut d = rec.txs[wrapped].bridge_deposits.clone().unwrap().remove(0);

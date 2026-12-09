@@ -399,7 +399,7 @@ fn wormhole_lines(
                     "it wrapped the amount once and this is its only record of it".to_string()
                 }
                 (Some(_), _) => format!(
-                    "it recorded {n} identical deposits of the amount it wrapped, as many as its wraps of it, so each of those payments paid one of them"
+                    "it recorded {n} identical deposits of the amount it wrapped, as many as the transaction's transfers of that amount of WETH into {destination} from outside it (its wraps among them), so each of those transfers paid one of them"
                 ),
                 (None, 0) => format!(
                     "it is this transfer's as the transaction's only transfer of this amount of {sym} into {destination} from outside it and {destination}'s only record of that amount"
@@ -408,9 +408,14 @@ fn wormhole_lines(
                     "the transaction made {n} transfers of this amount of {sym} into {destination} from outside it and {destination} recorded {n} identical deposits of it, so each of those transfers paid one of them"
                 ),
             };
+            let takes = if wrap.is_some() {
+                ", or wraps it from the ether of one call"
+            } else {
+                ""
+            };
             writeln!(
                 out,
-                "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer, per its code)"
+                "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer{takes}, per its code)"
             )?
         }
     }
