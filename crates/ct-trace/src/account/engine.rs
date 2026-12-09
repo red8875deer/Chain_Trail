@@ -190,9 +190,10 @@ struct KeyState {
     /// Ether the address's balance shows moving that its history does not list (ADR-0026),
     /// in pieces as narrow as placing it needed.
     unlisted: Vec<UnlistedNative>,
-    /// Unlisted ether placed by balance that is none of the traced inflows: untraced
-    /// inflows (the last block they arrived by, amount).
-    other_unlisted: Vec<(u64, u128)>,
+    /// Unlisted ether placed by balance that is none of the traced inflows (forward:
+    /// untraced inflows; backward: sources that cannot be followed), each arrived between
+    /// two of the address's listed movements.
+    other_unlisted: Vec<UnlistedNative>,
     /// The address's native balance after each block read so far.
     balances: HashMap<u64, u128>,
     balance_reads: u32,
@@ -635,17 +636,31 @@ impl<'a> AccountTracer<'a> {
         r.ok().map(|s| s.is_contract)
     }
 
-    /// Forward: place the key's unlisted ether by its balance (ADR-0026, `unlisted.rs`), so
-    /// the replay can count what is none of the traced funds as untraced inflows. Why the
-    /// history cannot be replayed, if it cannot. Only for an address that is not a contract:
-    /// its ether leaves only by its own (listed) transactions, so all its unlisted ether
-    /// arrived; a contract's could also have left unlisted, and is not placed
-    /// ([`Self::unlisted_stop`]).
+    /// Place the key's unlisted ether by its balance (ADR-0026, `unlisted.rs`), so the
+    /// replay can count it where it arrived: forward, what is none of the traced funds as
+    /// untraced inflows; backward, each piece as a source of its own that cannot be followed
+    /// (who paid it is not listed). Why the history cannot be replayed, if it cannot. Only
+    /// for an address that is not a contract: its ether leaves only by its own (listed)
+    /// transactions, so all its unlisted ether arrived; a contract's could also have left
+    /// unlisted, and is not placed ([`Self::unlisted_stop`]).
     async fn place_unlisted(&mut self, key: &Key) -> Option<String> {
         if self.keys[key].unlisted.is_empty() || key.1.is_some() {
             return None;
         }
-        let colours = self.keys[key].colours.clone();
+        // Backward there are no traced inflows; each inflow is a source of its own, so where
+        // unlisted ether arrived among them matters too unless the rule only looks at what
+        // the address held at each payment (pro rata, poison).
+        let backward = self.config.direction == Direction::Backward;
+        let colours = if backward {
+            Vec::new()
+        } else {
+            self.keys[key].colours.clone()
+        };
+        let inflows_order = backward
+            && !matches!(
+                self.config.rule,
+                AllocationRule::ProRata | AllocationRule::Poison
+            );
         if self.is_contract(&key.0).await != Some(false) {
             return self.unlisted_stop(key, &colours);
         }
@@ -656,7 +671,7 @@ impl<'a> AccountTracer<'a> {
                 HKind::In(_) => unlisted::Listed {
                     block: e.pos.block_height,
                     net: e.amount as i128,
-                    marker: false,
+                    marker: inflows_order,
                 },
                 HKind::Out(_) | HKind::Fee => unlisted::Listed {
                     block: e.pos.block_height,
@@ -1347,15 +1362,15 @@ impl<'a> AccountTracer<'a> {
         // Unlisted ether placed by balance that is none of the traced inflows: untraced,
         // after everything in the last block it arrived by (nothing it could be confused
         // with is in its blocks).
-        for (block, amount) in self.keys[key].other_unlisted.clone() {
+        for u in self.keys[key].other_unlisted.clone() {
             timeline.push((
                 ChainPosition {
-                    block_height: block,
+                    block_height: u.to_block,
                     tx_index: u32::MAX,
                     index: u32::MAX,
                 },
                 Event::In {
-                    amount,
+                    amount: u.amount,
                     colour: None,
                 },
                 None,
@@ -1788,14 +1803,20 @@ impl<'a> AccountTracer<'a> {
         if !self.ensure_history(key, false).await {
             return;
         }
-        // Backward every inflow counts: none may be unlisted.
-        if let Some(why) = self.unlisted_stop(key, &[]) {
+        // Backward every inflow counts: unlisted ether is placed by the balance where it
+        // arrived, or the trace stops here.
+        if let Some(why) = self.place_unlisted(key).await {
             self.terminate(key, Terminate::Unexplored(StopReason::Unlisted(why)));
             return;
         }
         let asset = self.key_asset(key);
         let history = self.keys[key].history.clone().unwrap_or_default();
-        // Every inflow is its own colour; the replay splits each outflow by where it came from.
+        let mut others = self.keys[key].other_unlisted.clone();
+        others.sort_by_key(|u| u.to_block);
+        // Every inflow is its own colour; the replay splits each outflow by where it came
+        // from. The history's inflows come first, then the unlisted ether placed by balance,
+        // each after everything in the last block it arrived by (nothing it could be
+        // confused with is in its blocks).
         let inflows: Vec<usize> = history
             .iter()
             .enumerate()
@@ -1804,18 +1825,30 @@ impl<'a> AccountTracer<'a> {
             .collect();
         let colour_of: HashMap<usize, usize> =
             inflows.iter().enumerate().map(|(c, i)| (*i, c)).collect();
-        let events: Vec<Event> = history
-            .iter()
-            .enumerate()
-            .map(|(i, e)| match e.kind {
+        let mut events: Vec<Event> = Vec::with_capacity(history.len() + others.len());
+        // The event of each history entry.
+        let mut event_of: Vec<usize> = Vec::with_capacity(history.len());
+        let mut next = 0;
+        let unlisted_in = |o: usize| Event::In {
+            amount: others[o].amount,
+            colour: Some(inflows.len() + o),
+        };
+        for (i, e) in history.iter().enumerate() {
+            while next < others.len() && others[next].to_block < e.pos.block_height {
+                events.push(unlisted_in(next));
+                next += 1;
+            }
+            event_of.push(events.len());
+            events.push(match e.kind {
                 HKind::In(_) => Event::In {
                     amount: e.amount,
                     colour: colour_of.get(&i).copied(),
                 },
                 _ => Event::Out { amount: e.amount },
-            })
-            .collect();
-        let alloc = allocate(&events, inflows.len(), self.config.rule);
+            });
+        }
+        events.extend((next..others.len()).map(unlisted_in));
+        let alloc = allocate(&events, inflows.len() + others.len(), self.config.rule);
         // Per source inflow (lazily): the least of each outflow that came from it, whatever
         // the rule.
         let mut from_source: HashMap<usize, Vec<u128>> = HashMap::new();
@@ -1884,7 +1917,7 @@ impl<'a> AccountTracer<'a> {
                 );
                 continue;
             };
-            let parts = &alloc.parts[ei];
+            let parts = &alloc.parts[event_of[ei]];
             let funded: u128 = parts.iter().map(|(_, a)| a).sum();
             let out_amount = history[ei].amount;
             // Part of the outflow came from credits the history does not show.
@@ -1892,9 +1925,34 @@ impl<'a> AccountTracer<'a> {
             weights.push(out_amount.saturating_sub(funded));
             let amounts = apportion(da, &weights);
             let equivs = apportion(de, &weights);
-            let mixed = alloc.mixed[ei] || parts.len() > 1;
+            let mixed = alloc.mixed[event_of[ei]] || parts.len() > 1;
             for (j, (c, _)) in parts.iter().enumerate() {
                 if amounts[j] == 0 && equivs[j] == 0 {
+                    continue;
+                }
+                let mixed_at = target
+                    .mixed_at
+                    .clone()
+                    .or_else(|| mixed.then(|| history[ei].tx_hash.clone()));
+                // Of the sure part of the outflow, at least what the source must have paid
+                // into it beyond the rest of the outflow came from this source.
+                let certain = (dc + least_from(*c, event_of[ei]))
+                    .saturating_sub(out_amount)
+                    .min(amounts[j]);
+                if let Some(u) = c.checked_sub(inflows.len()) {
+                    // Below the threshold: counted, not listed (it has no transfer to list).
+                    if equivs[j] < self.min_amount {
+                        self.stats.below_threshold += equivs[j];
+                        continue;
+                    }
+                    let lead = UnlistedLead {
+                        piece: &others[u],
+                        amount: amounts[j],
+                        equiv: equivs[j],
+                        certain,
+                        mixed_at,
+                    };
+                    self.unlisted_source(key, &asset, &target, lead);
                     continue;
                 }
                 let e = &history[inflows[*c]];
@@ -1904,15 +1962,6 @@ impl<'a> AccountTracer<'a> {
                 if path.last() != Some(&e.tx_hash) {
                     path.push(e.tx_hash.clone());
                 }
-                let mixed_at = target
-                    .mixed_at
-                    .clone()
-                    .or_else(|| mixed.then(|| history[ei].tx_hash.clone()));
-                // Of the sure part of the outflow, at least what the source must have paid
-                // into it beyond the rest of the outflow came from this source.
-                let certain = (dc + least_from(*c, ei))
-                    .saturating_sub(out_amount)
-                    .min(amounts[j]);
                 if equivs[j] < self.min_amount {
                     self.stats.below_threshold += equivs[j];
                     self.small.push(AccountSmallBranch {
@@ -2126,8 +2175,56 @@ impl<'a> AccountTracer<'a> {
         });
     }
 
-    /// Sums leads that stand for the same thing (one per key already) and drops swaps' lead
-    /// placeholders.
+    /// Backward: the part of a traced payment that came from unlisted ether placed by the
+    /// balance (ADR-0026). Who paid it is not listed, so it is not followed: a lead at the
+    /// address, one per piece of unlisted ether (several payments can draw on one piece).
+    fn unlisted_source(&mut self, key: &Key, asset: &Asset, target: &Colour, l: UnlistedLead) {
+        let why = self.unlisted_text(key, l.piece) + ", so who paid it is unknown";
+        let title = format!("Not followed: {why}");
+        if let Some(prev) = self.leads.iter_mut().find(|p| {
+            p.address.as_ref() == Some(&key.0)
+                && p.asset.contract == asset.contract
+                && p.title == title
+        }) {
+            prev.amount += l.amount;
+            prev.seed_equivalent += l.equiv;
+            prev.certain += l.certain;
+            prev.hops = prev.hops.min(target.hop);
+            prev.first_time = match (prev.first_time, target.time) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if prev.mixed_in.is_none() && l.mixed_at.is_some() {
+                prev.mixed_in = l.mixed_at;
+                prev.claim = amount_claim(&prev.mixed_in, self.config.rule);
+                prev.confidence = prev.claim.confidence();
+            }
+            return;
+        }
+        let claim = amount_claim(&l.mixed_at, self.config.rule);
+        self.leads.push(AccountLead {
+            kind: LeadKind::Unexplored {
+                stop: StopReason::Unlisted(why),
+            },
+            title,
+            category: None,
+            address: Some(key.0.clone()),
+            via: target.from.clone(),
+            tx_hash: Some(target.tx_hash.clone()),
+            asset: asset.clone(),
+            amount: l.amount,
+            seed_equivalent: l.equiv,
+            certain: l.certain,
+            first_time: target.time,
+            hops: target.hop,
+            confidence: claim.confidence(),
+            claim,
+            path: target.path.clone(),
+            mixed_in: l.mixed_at,
+            bridge_exits: Vec::new(),
+        });
+    }
+
     /// Forward: for each lead at a labelled bridge, the deposit the bridge recorded for each
     /// transfer into it that carried traced funds (ADR-0025). Reads each deposit transaction
     /// once (usually already read).
@@ -2262,6 +2359,15 @@ impl<'a> AccountTracer<'a> {
                 .then(a.hops.cmp(&b.hops))
         });
     }
+}
+
+/// The part of one traced payment that came from one piece of unlisted ether.
+struct UnlistedLead<'a> {
+    piece: &'a UnlistedNative,
+    amount: u128,
+    equiv: u128,
+    certain: u128,
+    mixed_at: Option<String>,
 }
 
 /// How a key ends.

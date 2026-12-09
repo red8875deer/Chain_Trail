@@ -157,8 +157,16 @@ Dates are not committed; quality is.
         portal's or outbox's flag (bisected) and that block's event, and what it paid; "not
         finalized yet" said; "Continue on Ethereum"; verified by a second decoder on Infura
   - [ ] Token withdrawals from the rollups (burned on the rollup: matched at the burn, not at a bridge)
-  - [ ] Backward traces through unlisted ether on Arbitrum and OP Mainnet (a placed piece as a
-        source "paid by a contract, not listed")
+  - [ ] Withdrawals not read yet (ADR-0027 Consequences): OP Stack messages carrying ether through
+        the messenger other than the standard bridge's; a withdrawal whose relay failed and was
+        replayed later (followed to the replay); Arbitrum Nova; withdrawals before OP Mainnet's
+        Bedrock and Arbitrum's Nitro
+  - [x] Backward traces through unlisted ether on Arbitrum and OP Mainnet (ADR-0026 point 10): each
+        placed piece a source of its own, "Not followed" at the wallet (who paid it is not listed);
+        the listed sources followed as usual
+  - [ ] Unlisted ether in the same block as the wallet's own transaction (a swap or withdrawal paying
+        it ether): balances cannot order them within the block, so the branch stops there; a
+        transaction's own internal transfers (receipt logs, or a trace API on a free plan) could
   - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
         retryable tickets carrying ether
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;

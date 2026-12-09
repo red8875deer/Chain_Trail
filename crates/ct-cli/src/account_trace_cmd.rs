@@ -587,8 +587,13 @@ fn render(r: &AccountTraceReport, source: &str) -> Result<String> {
     if r.stats.unlisted_placed > 0 {
         writeln!(
             out,
-            "Note        at {} address(es) ether the source does not list (paid by contracts) was placed by the balance at blocks: what is not traced funds counts as untraced funds there",
-            r.stats.unlisted_placed
+            "Note        at {} address(es) ether the source does not list (paid by contracts) was placed by the balance at blocks: {}",
+            r.stats.unlisted_placed,
+            match r.direction {
+                Direction::Forward => "what is not traced funds counts as untraced funds there",
+                Direction::Backward =>
+                    "what the traced funds took from it ends there, since who paid it is not listed",
+            }
         )?;
     }
     if r.stats.budget_exhausted {

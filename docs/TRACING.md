@@ -540,8 +540,10 @@ Each case file quotes the document and states exactly what is and is not verifie
   other funds. The branch stops ("Not followed", with how much and in which block or
   blocks) where unlisted ether shares a block with the wallet's own movement or a traced
   arrival, at contracts holding unlisted ether, and past 200 balance reads for one
-  address (`MAX_BALANCE_READS`). Backward, any unlisted ether stops the branch. Tokens and
-  Base are unaffected.
+  address (`MAX_BALANCE_READS`). Backward (ADR-0026 point 10), each placed piece is a source
+  of its own (split also at the wallet's listed inflows, except under pro rata and poison):
+  what a traced payment took from it is "Not followed" at the wallet, since who paid it is not
+  listed; the listed sources are followed as usual. Tokens and Base are unaffected.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

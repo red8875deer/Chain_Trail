@@ -43,9 +43,9 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
 5. **Balance check.** Every native history page on a rollup is checked: the address's balance
    after the page's last block minus its balance before its first must equal what the page
    lists (in − out − fees). A difference is `HistoryPage::unlisted` (blocks, direction,
-   amount). Forward, the trace engine places it by the balance (point 9); backward, any
-   unlisted ether stops the branch with `StopReason::Unlisted` saying how much moved unlisted,
-   in which blocks, and why. Transactions read there carry `internal_unlisted`; the app says
+   amount). The trace engine places it by the balance (points 9 and 10); where it cannot, the
+   branch stops with `StopReason::Unlisted` saying how much moved unlisted, in which blocks,
+   and why. Transactions read there carry `internal_unlisted`; the app says
    so on the transaction page.
 6. **Finality.** Cached data counts as final 30 minutes behind the tip (batches on Ethereum
    and final there): 7,200 Arbitrum blocks, 900 OP Stack blocks.
@@ -125,12 +125,29 @@ rather than refuse ether on those chains or trace it marked as possibly incomple
    Mainnet trace continued from a standard-bridge arrival at `0xdc72…188e` (6.92 ETH paid by
    contracts over its life) placed it with 57 balance reads and went on three hops; Infura
    agreed with every balance.
+10. **Backward through unlisted ether** (added 2026-12-09). Backward, each inflow of the
+    address is a source of its own, and so is each piece of unlisted ether placed as in point 9
+    (there are no traced inflows; the blocks it is split at are the address's outflows and
+    fees, and also its listed inflows unless the rule is pro rata or poison, which look only at
+    what the address held at each payment, not at the order it arrived in). The replay puts each
+    piece after everything in its last block, as forward. What a traced payment took from a
+    piece is not followed: who paid it is not listed. It ends at the address as a "Not followed"
+    lead (`StopReason::Unlisted`: how much reached the address unlisted, in which blocks, "so who
+    paid it is unknown"), one per piece; parts under the trace's threshold count as small
+    branches, without a transfer to list. The listed inflows are followed as usual. Its amount is
+    a fact when nothing else was held, else an allocation under the rule like any other. Where
+    the pieces cannot be placed (point 9's reasons) or at a contract, the branch stops as before.
+    Checked live on 2026-12-09: OP Mainnet `0x6c61…3bba` (0.0398 ETH from `0xdc72…188e` to
+    `0x7ea8…2556`) traced back to one piece of 0.0398 ETH that reached it unlisted in blocks
+    136,259,911 to 136,295,336 (dust from three earlier pieces below the threshold), in 59
+    requests; Infura agreed with every fact read.
 
 ## Consequences
 - Ether traces on Arbitrum One and OP Mainnet run through ordinary wallets, also those that
   contracts paid (point 9), and stop, with the reason, at contracts that hold unlisted ether
-  and where contract-paid ether shares a block with the wallet's own movements. Backward
-  traces stop at any unlisted ether. Token traces are unaffected. Base is read as fully as
+  and where contract-paid ether shares a block with the wallet's own movements. Backward,
+  what traced funds took from contract-paid ether ends at the wallet (point 10): who paid it
+  is not listed. Token traces are unaffected. Base is read as fully as
   Ethereum.
 - Two `eth_getBalance` calls per history page on a rollup (40 compute units); three calls per
   recorded bridge deposit after an Ethereum trace.

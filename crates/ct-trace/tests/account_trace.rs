@@ -2016,15 +2016,102 @@ async fn unlisted_ether_the_trace_cannot_place_stops_it_with_the_reason() {
         "{why}"
     );
     assert!(why.contains("order within the block is unknown"), "{why}");
-    // Backward, every inflow counts: the contract's unlisted payments stop it too.
+    // Backward, every inflow counts: the unlisted ether in the payment's block stops it too.
     let b = run(&p, seed_ether(3, 2), back()).await;
+    assert_eq!(b.leads.len(), 1, "{b:#?}");
+    let LeadKind::Unexplored {
+        stop: StopReason::Unlisted(why),
+    } = &b.leads[0].kind
+    else {
+        panic!("{b:#?}");
+    };
+    assert!(why.contains("order within the block is unknown"), "{why}");
+}
+
+/// Backward from 2's payment to 3: the ether 2 paid came from unlisted ether (a contract
+/// paid it), placed by the balance; that part ends at 2, its payer not listed.
+#[tokio::test]
+async fn backward_unlisted_ether_placed_by_balance_is_a_source_not_followed() {
+    let p = paid_by_a_contract(None);
+    let r = run(&p, seed_ether(3, 2), back()).await;
+    assert_eq!(r.leads.len(), 1, "{r:#?}");
+    let l = &r.leads[0];
+    assert_eq!(l.address.as_ref(), Some(&eth(2)));
+    assert_eq!(l.amount, ETH);
+    assert_eq!(l.certain, ETH, "nothing else was there: {l:#?}");
+    assert_eq!(l.claim, Claim::Fact);
+    let LeadKind::Unexplored {
+        stop: StopReason::Unlisted(why),
+    } = &l.kind
+    else {
+        panic!("{l:#?}");
+    };
     assert!(
-        b.leads.iter().any(|l| matches!(
-            &l.kind,
-            LeadKind::Unexplored {
-                stop: StopReason::Unlisted(_)
-            }
-        )),
-        "{b:#?}"
+        why.contains("1 ETH more reached this address in blocks 0 to 109"),
+        "{why}"
     );
+    assert!(why.ends_with("so who paid it is unknown"), "{why}");
+    assert_eq!(r.stats.unlisted_placed, 1);
+    assert!(p.call_count("balance_at") > 0);
+}
+
+/// 2 holds 1 ETH paid by a contract (unlisted, block 100) and 1 ETH from 4 (listed, block
+/// 105) when it pays 3 1 ETH (block 110): the rule says which part came from which, and
+/// the listed part is followed back to 4.
+#[tokio::test]
+async fn backward_splits_a_payment_between_unlisted_and_listed_sources() {
+    let mut txs = vec![
+        atx(
+            1,
+            100,
+            0,
+            &eth(8),
+            0,
+            &[(eth(8), eth(9), ether(), 1), (eth(9), eth(2), ether(), ETH)],
+        ),
+        atx(5, 105, 0, &eth(4), 0, &[(eth(4), eth(2), ether(), ETH)]),
+        atx(2, 110, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH)]),
+    ];
+    txs.push(atx(6, 90, 0, &eth(7), 0, &[(eth(7), eth(4), ether(), ETH)]));
+    let p = MemoryAccount::new(txs)
+        .with_contract(&eth(9), None)
+        .without_internal();
+    let unlisted_part = |r: &AccountTraceReport| -> u128 {
+        r.leads
+            .iter()
+            .filter(|l| {
+                l.address == Some(eth(2))
+                    && matches!(
+                        &l.kind,
+                        LeadKind::Unexplored {
+                            stop: StopReason::Unlisted(_)
+                        }
+                    )
+            })
+            .map(|l| l.amount)
+            .sum()
+    };
+    let to = |r: &AccountTraceReport, n: u16| -> u128 {
+        r.flows
+            .iter()
+            .filter(|f| f.from == eth(n) && f.to == eth(2))
+            .map(|f| f.amount)
+            .sum()
+    };
+    // Pro rata: half and half; the unlisted half is an allocation under the rule.
+    let r = run(&p, seed_ether(3, 2), back()).await;
+    assert_eq!(unlisted_part(&r), ETH / 2, "{r:#?}");
+    assert_eq!(to(&r, 4), ETH / 2, "{r:#?}");
+    let l = r.leads.iter().find(|l| l.address == Some(eth(2))).unwrap();
+    assert!(l.mixed_in.is_some() && l.claim != Claim::Fact, "{l:#?}");
+    // First in, first out: all of it from the contract's ether (block 100).
+    let rule = |rule| AccountTraceConfig { rule, ..back() };
+    let r = run(&p, seed_ether(3, 2), rule(AllocationRule::Fifo)).await;
+    assert_eq!(unlisted_part(&r), ETH, "{r:#?}");
+    assert_eq!(to(&r, 4), 0, "{r:#?}");
+    // Last in, first out: all of it from 4 (block 105), followed back to 7.
+    let r = run(&p, seed_ether(3, 2), rule(AllocationRule::Lifo)).await;
+    assert_eq!(unlisted_part(&r), 0, "{r:#?}");
+    assert_eq!(to(&r, 4), ETH, "{r:#?}");
+    assert!(r.flows.iter().any(|f| f.from == eth(7)), "{r:#?}");
 }

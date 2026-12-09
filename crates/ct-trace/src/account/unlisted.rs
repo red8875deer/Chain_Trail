@@ -56,11 +56,11 @@ pub(super) enum Why {
     TooMany,
 }
 
-/// The outcome of placing: untraced inflows (the last block of their piece, amount) and the
-/// pieces as split (to start from next time).
+/// The outcome of placing: the pieces that are none of the traced inflows (each arrived
+/// between two markers) and all pieces as split (to start from next time).
 #[derive(Debug, Default)]
 pub(super) struct Placement {
-    pub other: Vec<(u64, u128)>,
+    pub other: Vec<UnlistedNative>,
     pub pieces: Vec<UnlistedNative>,
 }
 
@@ -163,7 +163,7 @@ impl Placer<'_> {
                 .filter(|b| range.contains(b))
                 .collect();
             if inside.is_empty() {
-                out.other.push((p.to_block, p.amount));
+                out.other.push(p.clone());
                 out.pieces.push(p);
                 continue;
             }

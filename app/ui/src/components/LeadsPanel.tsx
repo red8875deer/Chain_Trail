@@ -829,7 +829,7 @@ export function LeadsPanel({
           {acct.stats.shortfalls > 0 &&
             ` ${acct.stats.shortfalls} time${acct.stats.shortfalls === 1 ? "" : "s"} an address paid out more than its history shows it received (rewards, withdrawals or other credits that are not transfers): those amounts count as other funds, and amounts from there are allocations.`}
           {(acct.stats.unlisted_placed ?? 0) > 0 &&
-            ` At ${acct.stats.unlisted_placed} address${acct.stats.unlisted_placed === 1 ? "" : "es"}, ether the data source does not list (paid by contracts) was placed by the address's balance at blocks: what is not traced funds counts as other funds there.`}
+            ` At ${acct.stats.unlisted_placed} address${acct.stats.unlisted_placed === 1 ? "" : "es"}, ether the data source does not list (paid by contracts) was placed by the address's balance at blocks: ${forward ? "what is not traced funds counts as other funds there." : "what the traced funds took from it ends there, since who paid it is not listed."}`}
         </p>
       )}
     </>
