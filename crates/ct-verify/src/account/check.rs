@@ -176,7 +176,7 @@ fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
         index: d.index,
         contract: lower(&d.contract),
         relay: d.relay.as_ref().map(lower),
-        depositor: lower(&d.depositor),
+        depositor: d.depositor.as_ref().map(lower),
         recipient: d.recipient.to_ascii_lowercase(),
         token: d.token.as_ref().map(lower),
         remote_token: d.remote_token.as_ref().map(|t| t.to_ascii_lowercase()),
@@ -226,8 +226,13 @@ fn describe_deposit(d: &DepositFact) -> String {
         (Some(id), None) => format!(" into chain {id}"),
         _ => String::new(),
     };
+    let by = d
+        .depositor
+        .as_ref()
+        .map(|a| format!(" by {a}"))
+        .unwrap_or_else(|| " (no depositor named)".into());
     format!(
-        "{what} (log {}, contract {}) of {}{}{fee} by {} for {}{chain}",
+        "{what} (log {}, contract {}) of {}{}{fee}{by} for {}{chain}",
         d.index,
         d.contract,
         d.amount,
@@ -235,7 +240,6 @@ fn describe_deposit(d: &DepositFact) -> String {
             .as_ref()
             .map(|t| format!(" of {t}"))
             .unwrap_or_default(),
-        d.depositor,
         d.recipient
     )
 }

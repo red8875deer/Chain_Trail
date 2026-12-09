@@ -41,6 +41,7 @@ const WITHDRAWAL_TOPIC: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3
 
 mod alchemy;
 mod bridges;
+mod hop;
 mod infura;
 pub(crate) mod withdrawals;
 mod zksync;
@@ -590,10 +591,12 @@ impl FactSource for EthRpc {
         // of the rollups' (ADR-0027).
         let logs = r["logs"].as_array().map(Vec::as_slice).unwrap_or_default();
         let deposits = match (self.chain, success) {
-            (Chain::Ethereum, true) => Some(
-                self.confirm_zk_chains(bridges::deposits(logs), height)
-                    .await?,
-            ),
+            (Chain::Ethereum, true) => {
+                let read = self
+                    .confirm_zk_chains(bridges::deposits(logs), height)
+                    .await?;
+                Some(self.hop_tokens(read, height).await?)
+            }
             (Chain::Arbitrum | Chain::Optimism | Chain::Base, true) => {
                 Some(withdrawals::withdrawals(self.chain, logs))
             }

@@ -895,7 +895,8 @@ export type BridgeProtocol =
   | "linea"
   | "starknet"
   | "ronin"
-  | "zksync";
+  | "zksync"
+  | "hop";
 
 /** A deposit as the bridge contract's event records it on the chain the funds leave: an
  * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
@@ -907,8 +908,9 @@ export interface BridgeDeposit {
   contract: Address;
   /** A second contract whose event the record rests on (Arbitrum ether deposits). */
   relay?: Address | null;
-  /** As the event names it (Arbitrum names a contract by its alias). */
-  depositor: Address;
+  /** As the event names it (Arbitrum names a contract by its alias); absent where the record
+   * names none (Hop, ADR-0031): it is then the transfer's by the rule for such records. */
+  depositor?: Address | null;
   /** Who receives on the other chain (an address there). */
   recipient: string;
   token?: Address | null;
@@ -922,7 +924,8 @@ export interface BridgeDeposit {
   arrival?: ArrivalRef | null;
   /** A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027). */
   withdrawal?: WithdrawalRef | null;
-  /** The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030). */
+  /** The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030;
+   * Hop, ADR-0031). */
   to_chain?: ToChain | null;
 }
 
@@ -935,8 +938,8 @@ export interface ToChain {
   contract?: Address | null;
 }
 
-/** Mirrors `ct_core::DepositFee`: what a deposit paid besides its amount, in the native
- * currency of the chain it leaves (ADR-0028). */
+/** Mirrors `ct_core::DepositFee`: what a deposit paid besides its amount, in the deposited
+ * asset (ADR-0028; Hop's relayer fee, ADR-0031). */
 export interface DepositFee {
   /** Stated by the record: the transfer into the bridge is the amount plus this. */
   stated?: Units;

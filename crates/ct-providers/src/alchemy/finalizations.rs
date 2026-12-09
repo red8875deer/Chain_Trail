@@ -367,8 +367,9 @@ impl Alchemy {
                         from(l) == *bridge
                             && t.len() == 3
                             && t[0] == ETH_BRIDGE_FINALIZED
-                            && word_hex(&t[1]).as_deref()
-                                == Some(&d.depositor.as_str().to_ascii_lowercase())
+                            && d.depositor.as_ref().is_some_and(|a| {
+                                word_hex(&t[1]).as_deref() == Some(&a.as_str().to_ascii_lowercase())
+                            })
                             && word_hex(&t[2]).as_deref() == Some(d.recipient.as_str())
                             && data_word(l, 0).as_deref().and_then(hex_str_u128) == Some(d.amount)
                     })

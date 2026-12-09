@@ -85,6 +85,12 @@ Observed:
   blocks before 2025; both answer `0x` before the shared bridge). The verifier asks the same of
   Infura. The chains' names are ZKsync's own list (`data/chains.json` of
   matter-labs/zksync-docs, MIT/Apache-2.0, commit f806431), shown as an attribution.
+- **Hop's bridges** (ADR-0031): Hop's records do not name the token, which is the bridge's own;
+  the reader takes it from Hop's SDK list (`packages/sdk/src/addresses/mainnet.ts` of
+  hop-protocol/hop, MIT, commit 3ae90ba), checked once against each bridge's
+  `l1CanonicalToken()`; the verifier asks Infura for it at each deposit's block (`eth_call`,
+  selector `0xb7a0bda6`; the ether bridge reverts). Chain names are Hop's SDK's
+  (`chains/networks/mainnet.ts`, `shared.ts`), shown as an attribution.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

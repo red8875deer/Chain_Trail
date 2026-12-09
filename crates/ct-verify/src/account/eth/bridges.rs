@@ -1,5 +1,5 @@
 //! The verifier's own reading of bridge deposit events (ADR-0025, ADR-0028; ZKsync's in
-//! `zksync`, ADR-0030), apart from the trace's reader (`ct_providers::bridges`): the same rules,
+//! `zksync`, ADR-0030; Hop's in `hop`, ADR-0031), apart from the trace's reader (`ct_providers::bridges`): the same rules,
 //! written again from the events' ABI, so a mistake in one is caught by the other.
 
 use serde_json::Value;
@@ -109,7 +109,7 @@ fn fact(
         index: l.index,
         contract: hx(&l.address),
         relay: None,
-        depositor: hx(&depositor),
+        depositor: Some(hx(&depositor)),
         recipient: hx(&recipient),
         token: token.map(|t| hx(&t)),
         remote_token: remote.map(|t| hx(&t)),
@@ -343,7 +343,7 @@ fn one(l: &Log, all: &[Log]) -> Option<DepositFact> {
             num(d)?,
         ));
     }
-    super::zksync::one(l, all)
+    super::zksync::one(l, all).or_else(|| super::hop::one(l))
 }
 
 #[cfg(test)]

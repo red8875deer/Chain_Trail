@@ -178,7 +178,13 @@ Dates are not committed; quality is.
         real deposits)
   - [ ] ZKsync deposits not read yet (ADR-0030 Consequences): base-token deposits into chains whose
         currency is not ether (their fee is in that token); tokens of the chains bridged back
-  - [ ] Decode more bridges: Hop, Wormhole, Synapse
+  - [x] Records that do not name the depositor, and Hop's L1 bridges (ADR-0031): matched only as
+        the transaction's one transfer of the asset into the bridge and its one record of it; token
+        from Hop's list (the verifier asks each bridge), relayer fee stated, chain by id (Hop's
+        names, an attribution); verified by a second decoder on Infura (seven real deposits)
+  - [ ] Hop not read yet (ADR-0031 Consequences): its CCTP bridge for USDC; two deposits of one
+        asset in one transaction; arrivals (Hop's message through the other chain's bridge)
+  - [ ] Decode more bridges: Wormhole, Synapse
         (third-party: destination by chain id, depositor not always named); Starknet's legacy
         `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published
         list, so not labelled)

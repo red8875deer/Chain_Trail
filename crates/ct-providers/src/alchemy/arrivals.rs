@@ -69,6 +69,10 @@ pub fn underived_reason(d: &BridgeDeposit) -> String {
         }
         BridgeProtocol::PolygonPos => "this app does not read Polygon PoS".into(),
         BridgeProtocol::Zksync => "this app does not read the ZKsync chains".into(),
+        BridgeProtocol::Hop => {
+            "Hop delivers by a message through the other chain's own bridge, which this app does not follow yet"
+                .into()
+        }
         _ => "the deposit was recorded by a contract of a chain this app does not read".into(),
     }
 }
@@ -146,7 +150,8 @@ impl Alchemy {
             | BridgeProtocol::Linea
             | BridgeProtocol::Starknet
             | BridgeProtocol::Ronin
-            | BridgeProtocol::Zksync => {
+            | BridgeProtocol::Zksync
+            | BridgeProtocol::Hop => {
                 return Ok(ArrivalOutcome::Unknown {
                     reason: underived_reason(d),
                 });
@@ -220,7 +225,8 @@ impl Alchemy {
             return Ok(arrived(Asset::native(chain), None));
         }
         // The standard bridge: its event of the delivery.
-        let from = lower(&d.depositor);
+        // Standard-bridge records always name the depositor; none matches nothing.
+        let from = d.depositor.as_ref().map(lower).unwrap_or_default();
         let mut found: Vec<(u32, Asset)> = Vec::new();
         for l in &logs {
             if l["address"]

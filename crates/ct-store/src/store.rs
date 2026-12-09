@@ -135,6 +135,8 @@ const MIGRATIONS: &[&str] = &[
     // 11: Ethereum transactions carry deposits into the ZKsync chains (ADR-0030): cached ones
     // lack them.
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
+    // 12: and deposits into Hop's bridges (ADR-0031).
+    "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
@@ -736,31 +738,38 @@ mod tests {
     }
 
     #[test]
-    fn version_11_drops_ethereum_transactions() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        for sql in &MIGRATIONS[..10] {
-            conn.execute_batch(sql).unwrap();
+    fn versions_11_and_12_drop_ethereum_transactions() {
+        for from in [10, 11] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            for sql in &MIGRATIONS[..from] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", from as i64)
+                .unwrap();
+            for chain in [
+                "ethereum@eth-mainnet.g.alchemy.com",
+                "arbitrum@arb-mainnet.g.alchemy.com",
+            ] {
+                conn.execute(
+                    "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, '0x1', '{}', 1)",
+                    params![chain],
+                )
+                .unwrap();
+            }
+            migrate(&mut conn).unwrap();
+            let left: Vec<String> = conn
+                .prepare("SELECT chain FROM acct_tx")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(
+                left,
+                vec!["arbitrum@arb-mainnet.g.alchemy.com".to_string()],
+                "from {from}"
+            );
         }
-        conn.pragma_update(None, "user_version", 10).unwrap();
-        for chain in [
-            "ethereum@eth-mainnet.g.alchemy.com",
-            "arbitrum@arb-mainnet.g.alchemy.com",
-        ] {
-            conn.execute(
-                "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, '0x1', '{}', 1)",
-                params![chain],
-            )
-            .unwrap();
-        }
-        migrate(&mut conn).unwrap();
-        let left: Vec<String> = conn
-            .prepare("SELECT chain FROM acct_tx")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(left, vec!["arbitrum@arb-mainnet.g.alchemy.com".to_string()]);
     }
 
     #[test]

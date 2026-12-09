@@ -5,8 +5,8 @@
 // derive (ADR-0026), a fact of that chain. A withdrawal from a rollup is recorded on the rollup and
 // its arrival is the Ethereum transaction that finalizes it, found by what the portal or outbox
 // knows it by (ADR-0027).
-import type { AccountChain, ArrivalOutcome, BridgeDeposit } from "../api/types";
-import { CHAIN_NAMES, NATIVE } from "./assets";
+import type { ArrivalOutcome, BridgeDeposit } from "../api/types";
+import { CHAIN_NAMES } from "./assets";
 import { formatUnits } from "./format";
 import type { MBridgeExit } from "./model";
 
@@ -19,6 +19,7 @@ const PROTOCOLS: Record<string, string> = {
   starknet: "StarkGate",
   ronin: "Ronin",
   zksync: "ZKsync",
+  hop: "Hop",
 };
 
 /** Mainnet chains ZKsync's Bridgehub serves, by chain id, as ZKsync's documentation names them
@@ -38,13 +39,33 @@ export const ZKSYNC_CHAINS: Record<number, string> = {
   543210: "Zero Network",
 };
 
+/** Chains Hop's Ethereum bridges send to, by chain id, as Hop's SDK names them (mirrors
+ * `ct_core::HOP_CHAINS`): an attribution; the chain id is the record's fact. */
+export const HOP_CHAINS: Record<number, string> = {
+  10: "Optimism",
+  100: "Gnosis",
+  137: "Polygon",
+  1101: "Polygon zkEVM",
+  8453: "Base",
+  42161: "Arbitrum One",
+  42170: "Arbitrum Nova",
+  59144: "Linea",
+};
+
+/** The name the bridge's own list gives a chain id, and whose list it is (an attribution). */
+function chainName(d: BridgeDeposit, id: number): [string, string] | undefined {
+  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[id] : d.protocol === "hop" ? HOP_CHAINS[id] : undefined;
+  if (!name) return undefined;
+  return [name, d.protocol === "zksync" ? "ZKsync's documentation" : "Hop's SDK"];
+}
+
 /** The chain a deposit's record names by id (ADR-0030), as lines. */
 function chainText(d: BridgeDeposit): string[] {
   const c = d.to_chain;
   if (!c) return [];
-  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[c.id] : undefined;
+  const name = chainName(d, c.id);
   const out = [
-    `Chain: ${c.id}, as the record names it (on-chain fact)${name ? `; ${name} per ZKsync's documentation (an attribution)` : ""}`,
+    `Chain: ${c.id}, as the record names it (on-chain fact)${name ? `; ${name[0]} per ${name[1]} (an attribution)` : ""}`,
   ];
   if (c.contract) {
     out.push(
@@ -58,19 +79,19 @@ function chainText(d: BridgeDeposit): string[] {
 function intoChain(d: BridgeDeposit): string {
   const c = d.to_chain;
   if (!c) return "";
-  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[c.id] : undefined;
-  return ` into chain ${c.id}${name ? ` (${name})` : ""}`;
+  const name = chainName(d, c.id);
+  return ` into chain ${c.id}${name ? ` (${name[0]})` : ""}`;
 }
 
-/** The fee a deposit's record states, or says it does not (ADR-0028). */
-function feeText(d: BridgeDeposit): string[] {
+/** The fee a deposit's record states, or says it does not (ADR-0028), in the deposited asset. */
+function feeText(d: BridgeDeposit, asset: MBridgeExit["asset"]): string[] {
   const out: string[] = [];
   const f = d.fee;
   if (f?.stated != null) {
-    const n = NATIVE[d.contract.chain as AccountChain];
     const refund = f.refund_to ? `; what it does not use is refunded to ${f.refund_to}` : "";
+    const to = d.protocol === "hop" ? ", the relayer's on the other chain" : "";
     out.push(
-      `Fee: ${formatUnits(BigInt(f.stated), n.decimals)} ${n.symbol}, recorded with the deposit (on-chain fact), paid in the same transfer${refund}`,
+      `Fee: ${formatUnits(BigInt(f.stated), asset.decimals)} ${asset.symbol}, recorded with the deposit (on-chain fact), paid in the same transfer${to}${refund}`,
     );
   }
   if (f?.unstated) out.push("Fee: the transfer also paid a fee the record does not state");
@@ -146,10 +167,20 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
             ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} withdrawal event of contract ${d.contract.value} (log ${d.index}); known on ${CHAIN_NAMES[w.chain]} to ${w.contract} as ${w.id}`
             : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
+          ...(d.depositor
+            ? []
+            : [
+                `Depositor: the record names none; it is this transfer's as the transaction's only transfer of ${e.asset.symbol} into ${o.destination} and ${o.destination}'s only record of it (on-chain facts)`,
+              ]),
           ...chainText(d),
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
-          ...feeText(d),
+          ...feeText(d, e.asset),
           ...(o.identical > 0 ? [`${o.identical} identical deposit(s) to the same recipient in the transaction`] : []),
+          ...(d.protocol === "hop"
+            ? [
+                "There Hop mints its own token for the recipient, swapped in Hop's pool for the chain's token when the deposit asks for a swap: what arrives can differ (Hop's contracts)",
+              ]
+            : []),
           arrivalText(e.arrival) ?? "Arrival on the other chain not checked",
         ],
         arrival: arrivalText(e.arrival),

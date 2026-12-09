@@ -1,11 +1,14 @@
 //! Bridge deposits read from an Ethereum receipt's events (ADR-0025): OP Stack, Arbitrum and
 //! Polygon PoS canonical bridges; Scroll, Linea, Starknet (StarkGate), Ronin and Arbitrum
-//! retryable tickets carrying ether (ADR-0028); ZKsync (ADR-0030, `zksync`).
+//! retryable tickets carrying ether (ADR-0028); ZKsync (ADR-0030, `zksync`); Hop's L1 bridges
+//! (ADR-0031, `hop`).
 //!
 //! Every deposit event of these bridges' signatures is read, whichever contract emitted it:
 //! any contract can emit an event of the same signature, so whether the emitter is the
 //! bridge is decided by the caller from the contract's label, never here. An event that does
-//! not have exactly the layout of the bridge's own is not a deposit.
+//! not have exactly the layout of the bridge's own is not a deposit. Hop's events are the
+//! exception: they do not name the token, which is the bridge's own, so only Hop's listed
+//! bridges are read.
 
 use ct_core::{Address, ArrivalRef, BridgeDeposit, BridgeProtocol, Chain, DepositFee};
 use serde_json::Value;
@@ -13,6 +16,7 @@ use sha3::{Digest, Keccak256};
 
 use crate::evm::{hex_str_u128, hex_u64, word_address};
 
+mod hop;
 mod zksync;
 
 pub use zksync::{BRIDGEHUB_GET_HYPERCHAIN, BRIDGEHUB_GET_ZK_CHAIN, ZK_BRIDGEHUB};
@@ -297,7 +301,7 @@ fn arb_deposit_tx(message_num: &str, d: &BridgeDeposit) -> Option<ArrivalRef> {
     let fields = vec![
         rlp_uint(&ARB_ONE_CHAIN_ID.to_be_bytes()),
         rlp_bytes(&request),
-        rlp_bytes(&bytes20(d.depositor.as_str())?),
+        rlp_bytes(&bytes20(d.depositor.as_ref()?.as_str())?),
         rlp_bytes(&bytes20(&d.recipient)?),
         rlp_uint(&d.amount.to_be_bytes()),
     ];
@@ -369,7 +373,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             protocol,
             contract: contract.clone(),
             relay: None,
-            depositor,
+            depositor: Some(depositor),
             recipient: hex_address(&recipient),
             token,
             remote_token,
@@ -566,7 +570,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
                 protocol: BridgeProtocol::Starknet,
                 contract: contract.clone(),
                 relay: None,
-                depositor: word_address(Chain::Ethereum, t[1])?,
+                depositor: Some(word_address(Chain::Ethereum, t[1])?),
                 recipient,
                 token: (!ether).then_some(token),
                 remote_token: None,
@@ -588,6 +592,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
         zksync::ZK_BRIDGE_BURN => zksync::bridge_burn(l, &contract, index, all),
         zksync::ZK_DEPOSIT_V24 => zksync::deposit_v24(l, &contract, index),
         zksync::ZK_LEGACY_DEPOSIT => zksync::legacy_deposit(l, &contract, index, all),
+        hop::HOP_SENT_TO_L2 => hop::sent_to_l2(l, &contract, index),
         _ => None,
     }
 }
@@ -624,7 +629,7 @@ fn ronin(l: &Value, gateway: &Address, index: u32, all: &[&Value]) -> Option<Bri
         protocol: BridgeProtocol::Ronin,
         contract: gateway.clone(),
         relay: None,
-        depositor,
+        depositor: Some(depositor),
         recipient: hex_address(&word_address(Chain::Ethereum, &w[6])?),
         token: (!ether).then_some(token),
         remote_token: Some(hex_address(&word_address(Chain::Ethereum, &w[7])?)),
@@ -711,7 +716,7 @@ fn arbitrum_eth(
         protocol: BridgeProtocol::Arbitrum,
         contract: inbox.clone(),
         relay: Some(relay),
-        depositor: word_address(Chain::Ethereum, &w[2])?,
+        depositor: Some(word_address(Chain::Ethereum, &w[2])?),
         recipient,
         token: None,
         remote_token: None,
@@ -812,6 +817,10 @@ mod tests {
             (
                 zksync::ZK_LEGACY_DEPOSIT,
                 "DepositInitiated(bytes32,address,address,address,uint256)",
+            ),
+            (
+                hop::HOP_SENT_TO_L2,
+                "TransferSentToL2(uint256,address,uint256,uint256,uint256,address,uint256)",
             ),
         ] {
             assert_eq!(topic, keccak(sig), "{sig}");

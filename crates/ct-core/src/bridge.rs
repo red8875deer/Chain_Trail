@@ -42,6 +42,9 @@ pub enum BridgeProtocol {
     /// Bridgehub serves, named by chain id, or the legacy bridge's and Era's own before it
     /// (ADR-0030).
     Zksync,
+    /// Hop: an L1 bridge's `TransferSentToL2`, which names the chain by id but not the
+    /// depositor (ADR-0031).
+    Hop,
 }
 
 impl BridgeProtocol {
@@ -55,6 +58,7 @@ impl BridgeProtocol {
             BridgeProtocol::Starknet => "StarkGate",
             BridgeProtocol::Ronin => "Ronin",
             BridgeProtocol::Zksync => "ZKsync",
+            BridgeProtocol::Hop => "Hop",
         }
     }
 }
@@ -72,8 +76,11 @@ pub struct BridgeDeposit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<Address>,
     /// The depositor as the event names it. Arbitrum names the sender as it appears on the
-    /// other chain: a contract's address is aliased there (see [`l1_to_l2_alias`]).
-    pub depositor: Address,
+    /// other chain: a contract's address is aliased there (see [`l1_to_l2_alias`]). `None`
+    /// where the record does not name one (Hop, ADR-0031): the record is then a transfer's
+    /// only by the rule for such records (TRACING.md §4.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depositor: Option<Address>,
     /// Who receives on the other chain, lowercase `0x` hex: a 20-byte address there, or on
     /// Starknet a 32-byte account address (all 64 digits).
     pub recipient: String,
@@ -98,7 +105,7 @@ pub struct BridgeDeposit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<WithdrawalRef>,
     /// The chain the deposit goes to, where one bridge serves several and its record names
-    /// the chain by id (ZKsync's shared bridge, ADR-0030).
+    /// the chain by id (ZKsync's shared bridge, ADR-0030; Hop, ADR-0031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_chain: Option<ToChain>,
 }
@@ -141,13 +148,41 @@ pub fn zksync_chain_name(id: u64) -> Option<&'static str> {
         .map(|(_, n)| *n)
 }
 
+/// Names of the chains Hop's Ethereum bridges send to, by chain id, as Hop's own SDK names
+/// them (`packages/sdk/src/chains/networks/mainnet.ts` and `shared.ts` of hop-protocol/hop, MIT,
+/// commit 3ae90ba): an attribution, not an on-chain fact. A deposit's chain id is the fact.
+pub const HOP_CHAINS: [(u64, &str); 8] = [
+    (10, "Optimism"),
+    (100, "Gnosis"),
+    (137, "Polygon"),
+    (1101, "Polygon zkEVM"),
+    (8453, "Base"),
+    (42161, "Arbitrum One"),
+    (42170, "Arbitrum Nova"),
+    (59144, "Linea"),
+];
+
+/// The name the bridge's own list gives chain `id` of a deposit's record, and whose list that
+/// is (an attribution; the id is the record's fact).
+pub fn to_chain_name(protocol: BridgeProtocol, id: u64) -> Option<(&'static str, &'static str)> {
+    let (list, source): (&[(u64, &str)], _) = match protocol {
+        BridgeProtocol::Zksync => (&ZKSYNC_CHAINS, "ZKsync's documentation"),
+        BridgeProtocol::Hop => (&HOP_CHAINS, "Hop's SDK"),
+        _ => return None,
+    };
+    list.iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, n)| (*n, source))
+}
+
 /// What a deposit also paid its bridge in the deposited asset, beyond what the recipient is to
 /// receive (ADR-0028). The transfer into the bridge was `amount + fee` when the record states
 /// the fee, and at least `amount` when it does not.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DepositFee {
     /// The fee the record states: Linea's and StarkGate's message fee, an Arbitrum retryable
-    /// ticket's deposit beyond its call value (submission and gas on Arbitrum).
+    /// ticket's deposit beyond its call value (submission and gas on Arbitrum), Hop's relayer
+    /// fee (paid to the relayer on the other chain out of the deposited amount).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "decimal_opt")]
     pub stated: Option<u128>,
     /// The bridge took a fee the record does not state (Scroll's ether deposits: its messenger
@@ -309,24 +344,38 @@ pub(crate) mod decimal_opt {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_ui_names_the_same_zksync_chains() {
-        // `app/ui/src/lib/bridge.ts` keeps its own copy of the list for the UI.
+    /// The UI's copy of a list of chains (`app/ui/src/lib/bridge.ts`).
+    fn ui_chains(name: &str) -> Vec<(u64, &'static str)> {
         let ui = include_str!("../../../app/ui/src/lib/bridge.ts");
         let start = ui
-            .find("export const ZKSYNC_CHAINS")
+            .find(&format!("export const {name}"))
             .expect("the UI's list");
         let list = &ui[start..start + ui[start..].find("};").expect("its end")];
-        let entries: Vec<(u64, &str)> = list
-            .lines()
+        list.lines()
             .filter_map(|l| {
                 let (id, name) = l.trim().split_once(": \"")?;
                 Some((id.parse().ok()?, name.strip_suffix("\",")?))
             })
-            .collect();
-        assert_eq!(entries, ZKSYNC_CHAINS.to_vec());
+            .collect()
+    }
+
+    #[test]
+    fn the_ui_names_the_same_chains() {
+        // `app/ui/src/lib/bridge.ts` keeps its own copy of the lists for the UI.
+        assert_eq!(ui_chains("ZKSYNC_CHAINS"), ZKSYNC_CHAINS.to_vec());
+        assert_eq!(ui_chains("HOP_CHAINS"), HOP_CHAINS.to_vec());
         assert_eq!(zksync_chain_name(2741), Some("Abstract Mainnet"));
         assert_eq!(zksync_chain_name(1), None);
+        assert_eq!(
+            to_chain_name(BridgeProtocol::Hop, 100),
+            Some(("Gnosis", "Hop's SDK"))
+        );
+        assert_eq!(
+            to_chain_name(BridgeProtocol::Zksync, 324),
+            Some(("ZKsync Era Mainnet", "ZKsync's documentation"))
+        );
+        assert_eq!(to_chain_name(BridgeProtocol::Hop, 324), None);
+        assert_eq!(to_chain_name(BridgeProtocol::OpStack, 10), None);
     }
 
     use super::*;
@@ -368,11 +417,13 @@ mod tests {
             )
             .unwrap(),
             relay: None,
-            depositor: Address::parse(
-                Chain::Ethereum,
-                "0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e",
-            )
-            .unwrap(),
+            depositor: Some(
+                Address::parse(
+                    Chain::Ethereum,
+                    "0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e",
+                )
+                .unwrap(),
+            ),
             recipient: "0xdc72cbcb44dcbeca444d4db1d7f4d9e47cdd188e".into(),
             token: None,
             remote_token: None,
@@ -397,6 +448,16 @@ mod tests {
             ..d
         };
         assert!(serde_json::to_value(&plain).unwrap().get("fee").is_none());
+        // No depositor named (Hop): nothing written, and read back as none.
+        let unnamed = BridgeDeposit {
+            depositor: None,
+            protocol: BridgeProtocol::Hop,
+            ..plain
+        };
+        let j = serde_json::to_value(&unnamed).unwrap();
+        assert!(j.get("depositor").is_none());
+        assert_eq!(j["protocol"], "hop");
+        assert_eq!(serde_json::from_value::<BridgeDeposit>(j).unwrap(), unnamed);
     }
 
     #[test]

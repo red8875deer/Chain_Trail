@@ -130,7 +130,7 @@ fn fact(l: &Log, depositor: [u8; 20], recipient: [u8; 20], amount: u128) -> Depo
         index: l.index,
         contract: hx(&l.address),
         relay: None,
-        depositor: hx(&depositor),
+        depositor: Some(hx(&depositor)),
         recipient: hx(&recipient),
         token: None,
         remote_token: None,

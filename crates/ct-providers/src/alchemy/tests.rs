@@ -1074,7 +1074,7 @@ async fn bridge_deposits_from_receipts() {
                 protocol,
                 contract: eth(contract),
                 relay: relay.map(eth),
-                depositor: eth(depositor),
+                depositor: Some(eth(depositor)),
                 recipient: recipient.to_string(),
                 token: token.map(eth),
                 remote_token: remote.map(str::to_string),
@@ -1116,7 +1116,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             protocol: BridgeProtocol::Arbitrum,
             contract: eth("0xa3a7b6f88361f48403514059f1f16c8e78d60eec"),
             relay: None,
-            depositor: eth("0xc186fa914353c44b2e33ebe05f21846f1048beda"),
+            depositor: Some(eth("0xc186fa914353c44b2e33ebe05f21846f1048beda")),
             recipient: "0xe35e9842fceaca96570b734083f4a58e8f7c5f2a".into(),
             token: Some(eth("0x2260fac5e5542a773aa44fbcfedf7c193bc2c599")),
             remote_token: None,
@@ -1149,7 +1149,7 @@ fn more_bridge_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             protocol,
             contract: eth(contract),
             relay: None,
-            depositor: eth(depositor),
+            depositor: Some(eth(depositor)),
             recipient: recipient.into(),
             token: token.map(eth),
             remote_token: remote.map(str::to_string),
@@ -1418,7 +1418,7 @@ fn zksync_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             protocol: BridgeProtocol::Zksync,
             contract: eth(contract),
             relay: None,
-            depositor: eth(depositor),
+            depositor: Some(eth(depositor)),
             recipient: recipient.into(),
             token: token.map(eth),
             remote_token: None,
@@ -1589,6 +1589,157 @@ async fn a_zksync_request_of_another_contract_is_not_the_chains() {
         .await
         .unwrap();
     assert_eq!(kept, vec![real]);
+}
+
+// ---- Hop (ADR-0031) -------------------------------------------------------------------
+
+const HOP_ETH: &str = "0xb8901acb165ed027e32754e0ffe830802919727f";
+
+/// Real deposits into Hop's Ethereum bridges, and what their records say (2026-12-09).
+fn hop_deposits() -> Vec<(&'static str, BridgeDeposit)> {
+    let hop = |index, bridge: &str, recipient: &str, token: Option<&str>, amount, fee, chain| {
+        BridgeDeposit {
+            index,
+            protocol: BridgeProtocol::Hop,
+            contract: eth(bridge),
+            relay: None,
+            depositor: None,
+            recipient: recipient.into(),
+            token: token.map(eth),
+            remote_token: None,
+            amount,
+            fee: DepositFee {
+                stated: (fee > 0).then_some(fee),
+                ..DepositFee::default()
+            },
+            arrival: None,
+            withdrawal: None,
+            to_chain: Some(ToChain {
+                id: chain,
+                contract: None,
+            }),
+        }
+    };
+    vec![
+        // Ether to Arbitrum Nova, sent directly (with Arbitrum's inbox records of Hop's
+        // message, which are not a deposit of ether).
+        (
+            "0x118962444151a07f61cd2ea1350b5d138757d8ce4ec74683e3143c195653a215",
+            hop(
+                362,
+                HOP_ETH,
+                "0x824b61d425105bc76311ccdf9d1f323d8ad027d0",
+                None,
+                100_000_000_000_000,
+                0,
+                42170,
+            ),
+        ),
+        // Ether to Polygon through a router (the bridge's caller is the router).
+        (
+            "0xafcf201d07e3b7065ecf14196d27d2f7e54ca370d19dd3141833d2e0650fe56d",
+            hop(
+                297,
+                HOP_ETH,
+                "0xa4d840c5861bd43dff4a29fb84cf92ccc421f11b",
+                None,
+                1_039_827_924_748_313,
+                0,
+                137,
+            ),
+        ),
+        // Ether to Polygon zkEVM.
+        (
+            "0x0e6a920b3b1883a5e9eb3d35bdeafc2c6eb0cecf29281ee217fdcf8a55a25a39",
+            hop(
+                1212,
+                HOP_ETH,
+                "0x7e7984eb55f963d67c396780ea2ad1a60f6fe616",
+                None,
+                3_500_000_000_000_000,
+                0,
+                1101,
+            ),
+        ),
+        // USDC to Gnosis for another recipient, through a contract, with a relayer fee of
+        // 0.01 USDC out of 299.703769.
+        (
+            "0x1a141d0f64150f73b08ad2cdf9359aedd0a46bc0e5f2b819ea23bcce714b45ca",
+            hop(
+                394,
+                "0x3666f603cc164936c1b87e207f36beba4ac5f18a",
+                "0x641e4ddecb022690bf3d628ffc893e4638d7889e",
+                Some(USDC),
+                299_693_769,
+                10_000,
+                100,
+            ),
+        ),
+        // USDT to Polygon after a swap through an aggregator.
+        (
+            "0xf16139e0fb8c7e5ff2585b988b8fea5ff735925a17a74f0cfaad8818790f81b8",
+            hop(
+                109,
+                "0x3e4a3a4796d16c0cd582c382691998f7c06420b6",
+                "0x45749a6e737775728f829301bc6fe55437eeb49f",
+                Some(USDT),
+                436_963,
+                0,
+                137,
+            ),
+        ),
+        // DAI to Gnosis.
+        (
+            "0x98d219b4228c40093edff01a72facb8a9d6092682aac0606f39213bedf6131e5",
+            hop(
+                395,
+                "0x3d4cc8a61c7528fd86c55cfe061a78dcba48edd1",
+                "0x25d35319c82ce73b2a700173344d96addf1cb1e5",
+                Some("0x6b175474e89094c44da98b954eedeac495271d0f"),
+                62_993_942_473_360_956_661,
+                0,
+                100,
+            ),
+        ),
+        // HOP to Base.
+        (
+            "0xb247c67efdcf465863ce3079363e8079d2eb893ac889eb7ce38422887e6d63cb",
+            hop(
+                336,
+                "0x914f986a44acb623a277d6bd17368171fcbe4273",
+                "0x6dc557ac0a20cd894a011c57f6d743565b6d0537",
+                Some("0xc5102fe9359fd9a28f877a67e36b0f050d81a3cc"),
+                310_065_198_656_014_218_456_898,
+                0,
+                8453,
+            ),
+        ),
+    ]
+}
+
+/// Each record, and the transaction's one transfer of its asset into the bridge, which paid
+/// it: the record's amount and fee (the rule for records without a depositor, ADR-0031).
+#[tokio::test]
+async fn hop_deposits_from_receipts() {
+    let al = api("bridges-hop");
+    for (hash, expected) in hop_deposits() {
+        let tx = al.tx(hash).await.unwrap();
+        assert_eq!(
+            tx.bridge_deposits.unwrap(),
+            vec![expected.clone()],
+            "{hash}"
+        );
+        let into: Vec<&Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == expected.token && t.to == expected.contract)
+            .collect();
+        assert_eq!(into.len(), 1, "{hash}: {into:?}");
+        assert!(
+            expected.fee.covers(expected.amount, into[0].amount.raw),
+            "{hash}"
+        );
+    }
 }
 
 // ---- rollups (ADR-0026) ----------------------------------------------------------------
@@ -2000,14 +2151,22 @@ async fn rollup_withdrawals_from_receipts() {
                 w.protocol,
                 w.contract.as_str(),
                 w.relay.as_ref().map(|r| r.as_str()),
-                w.depositor.as_str(),
+                w.depositor.as_ref().map(|a| a.as_str()),
                 w.recipient.as_str(),
                 w.token.as_ref(),
                 w.amount,
                 w.arrival.as_ref(),
             ),
             (
-                index, protocol, contract, relay, sender, recipient, None, amount, None
+                index,
+                protocol,
+                contract,
+                relay,
+                Some(sender),
+                recipient,
+                None,
+                amount,
+                None
             ),
             "{hash}"
         );

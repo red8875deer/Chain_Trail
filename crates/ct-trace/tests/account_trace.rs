@@ -1759,7 +1759,7 @@ fn bridge_deposit(depositor: u16, amount: u128) -> ct_core::BridgeDeposit {
         protocol: ct_core::BridgeProtocol::Arbitrum,
         contract: eth(3),
         relay: None,
-        depositor: eth(depositor),
+        depositor: Some(eth(depositor)),
         recipient: "0x00000000000000000000000000000000000000aa".into(),
         token: Some(eth(500)),
         remote_token: None,

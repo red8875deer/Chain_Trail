@@ -4,8 +4,10 @@
 //! (`AccountTx::bridge_deposits`): on Ethereum, deposits into the rollups and Polygon; on a
 //! rollup, withdrawals to Ethereum (ADR-0027), matched the same way. A record is this transfer's only when it was made by a
 //! contract of the same bridge as the address the funds reached (both labelled, same entity),
-//! in the same asset and amount, for the same depositor. Anything less certain is said, not
-//! guessed: several records with different recipients are ambiguous, none is "not recorded".
+//! in the same asset and amount, for the same depositor; a record that names no depositor
+//! (Hop, ADR-0031) only when it and the transfer are the transaction's only ones of the asset
+//! into the bridge. Anything less certain is said, not guessed: several records with
+//! different recipients are ambiguous, none is "not recorded".
 
 use ct_core::{AccountTx, Address, Asset, BridgeDeposit, Chain, EntityCategory, Label};
 
@@ -20,11 +22,15 @@ fn bridge_label(labels: &dyn LabelLookup, a: &Address) -> Option<Label> {
 }
 
 /// Whether the record names `from` as its depositor: as it is, or (a deposit from Ethereum)
-/// as Arbitrum and OP Stack chains alias an Ethereum contract.
+/// as Arbitrum and OP Stack chains alias an Ethereum contract. A record that names none could
+/// be anyone's: the rule for such records decides (in [`match_deposit`]).
 fn by(d: &BridgeDeposit, from: &Address) -> bool {
-    d.depositor == *from
+    let Some(depositor) = &d.depositor else {
+        return true;
+    };
+    depositor == from
         || (d.withdrawal.is_none()
-            && ct_core::l1_to_l2_alias(from).as_deref() == Some(d.depositor.as_str()))
+            && ct_core::l1_to_l2_alias(from).as_deref() == Some(depositor.as_str()))
 }
 
 /// The deposit the bridge recorded for `transfer_amount` of `asset` sent by `from` to
@@ -82,6 +88,43 @@ pub fn match_deposit(
                  which record is this transfer's is not shown",
                 target.entity,
                 matching.len()
+            ));
+        }
+    }
+    // A record that does not name the depositor (ADR-0031) is this transfer's only when the
+    // transaction has no other transfer of the asset into the bridge and the bridge no other
+    // record of the asset: the bridge took the record's amount from its caller in the same
+    // call, so the one transfer in is the one it took.
+    if matching.iter().any(|d| d.depositor.is_none()) {
+        if asset.contract.is_none() && tx.internal_unlisted {
+            return not(format!(
+                "{}'s record does not name the depositor, and the source lists no ether moved \
+                 by contracts on {}: whether this is the transaction's only transfer into it \
+                 is not known",
+                target.entity,
+                tx.chain.display_name()
+            ));
+        }
+        let into: Vec<&ct_core::Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == asset.contract && same(&t.to))
+            .collect();
+        let records = of_bridge
+            .iter()
+            .filter(|d| d.token == asset.contract)
+            .count();
+        let this = |t: &ct_core::Transfer| {
+            t.from == *from && t.to == *bridge && t.amount.raw == transfer_amount
+        };
+        if records != 1 || !matches!(into.as_slice(), [t] if this(t)) {
+            return not(format!(
+                "{} recorded {records} deposit(s) of the asset in the transaction, not naming \
+                 the depositor, and the transaction made {} transfer(s) of the asset into it: \
+                 a record that does not name the depositor is a transfer's only when there is \
+                 one of each",
+                target.entity,
+                into.len()
             ));
         }
     }
@@ -164,7 +207,7 @@ mod tests {
             protocol: BridgeProtocol::Arbitrum,
             contract: eth(contract),
             relay: None,
-            depositor: eth(depositor),
+            depositor: Some(eth(depositor)),
             recipient: recipient.into(),
             token: Some(eth(PENDLE)),
             remote_token: None,
@@ -335,7 +378,7 @@ mod tests {
             protocol: BridgeProtocol::OpStack,
             contract: op(L2_BRIDGE),
             relay: Some(op(PASSER)),
-            depositor: op(USER),
+            depositor: Some(op(USER)),
             recipient: USER.into(),
             token: None,
             remote_token: None,
@@ -361,7 +404,7 @@ mod tests {
         // A contract's withdrawal names the contract itself: no alias on the way out.
         let alias = ct_core::l1_to_l2_alias(&eth(USER)).unwrap();
         let mut aliased = d;
-        aliased.depositor = op(&alias);
+        aliased.depositor = Some(op(&alias));
         let mut t = tx(vec![aliased]);
         t.chain = Chain::Optimism;
         let o = match_deposit(&t, &op(USER), &op(L2_BRIDGE), &native, 100, &labels);
@@ -457,6 +500,121 @@ mod tests {
         assert!(matches!(
             ether_outcome(&t, 300),
             BridgeOutcome::NotRecorded { .. }
+        ));
+    }
+
+    // Hop's ether bridge and DAI bridge (one entity), as the `hop-bridge` pack labels them.
+    const HOP_ETH: &str = "0xb8901acb165ed027e32754e0ffe830802919727f";
+    const HOP_DAI: &str = "0x3d4cc8a61c7528fd86c55cfe061a78dcba48edd1";
+    const ROUTER: &str = "0x86350bde995f5f6a174ddef3cd02f22e44764e41";
+
+    fn hop_labels() -> MemoryLabels {
+        MemoryLabels::new([
+            label(HOP_ETH, "Hop Protocol (bridge)"),
+            label(HOP_DAI, "Hop Protocol (bridge)"),
+        ])
+    }
+
+    /// Hop's record of `amount` of ether, `fee` of it the relayer's: no depositor named.
+    fn hop_record(amount: u128, fee: u128) -> BridgeDeposit {
+        BridgeDeposit {
+            index: 362,
+            protocol: BridgeProtocol::Hop,
+            contract: eth(HOP_ETH),
+            relay: None,
+            depositor: None,
+            recipient: USER.into(),
+            token: None,
+            remote_token: None,
+            amount: amount - fee,
+            fee: ct_core::DepositFee {
+                stated: (fee > 0).then_some(fee),
+                ..Default::default()
+            },
+            arrival: None,
+            to_chain: Some(ct_core::ToChain {
+                id: 42170,
+                contract: None,
+            }),
+            withdrawal: None,
+        }
+    }
+
+    fn hop_outcome(t: &AccountTx, from: &str, amount: u128) -> BridgeOutcome {
+        let native = Asset::native(Chain::Ethereum);
+        match_deposit(t, &eth(from), &eth(HOP_ETH), &native, amount, &hop_labels())
+    }
+
+    #[test]
+    fn a_record_without_a_depositor_is_the_one_transfer_in() {
+        let mut t = tx(vec![hop_record(100, 10)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100)];
+        let o = hop_outcome(&t, USER, 100);
+        let BridgeOutcome::Recorded {
+            deposit, identical, ..
+        } = &o
+        else {
+            panic!("{o:?}")
+        };
+        assert_eq!((deposit.depositor.as_ref(), *identical), (None, 0));
+        // Whoever sent it: a router passing the caller's ether on.
+        let mut t = tx(vec![hop_record(100, 0)]);
+        t.transfers = vec![ether(USER, ROUTER, 100), ether(ROUTER, HOP_ETH, 100)];
+        assert!(matches!(
+            hop_outcome(&t, ROUTER, 100),
+            BridgeOutcome::Recorded { .. }
+        ));
+        // The amount still has to be the record's with its fee.
+        let mut t = tx(vec![hop_record(100, 10)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 90)];
+        assert!(matches!(
+            hop_outcome(&t, USER, 90),
+            BridgeOutcome::NotRecorded { .. }
+        ));
+    }
+
+    #[test]
+    fn a_record_without_a_depositor_needs_one_transfer_and_one_record() {
+        let not = |t: &AccountTx, from: &str| {
+            let o = hop_outcome(t, from, 100);
+            let BridgeOutcome::NotRecorded { reason } = o else {
+                panic!("{o:?}")
+            };
+            reason
+        };
+        // Two transfers in, of which the record could be either's.
+        let other = "0x00000000000000000000000000000000000000aa";
+        let mut t = tx(vec![hop_record(100, 0)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_ETH, 100)];
+        let reason = not(&t, USER);
+        assert!(
+            reason.contains("1 deposit(s)") && reason.contains("2 transfer(s)"),
+            "{reason}"
+        );
+        // One into another of the bridge's contracts counts too.
+        t.transfers = vec![ether(USER, HOP_ETH, 100), ether(other, HOP_DAI, 7)];
+        assert!(not(&t, USER).contains("2 transfer(s)"));
+        // Two records, one transfer.
+        let mut t = tx(vec![hop_record(100, 0), hop_record(50, 0)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100)];
+        assert!(not(&t, USER).contains("2 deposit(s)"));
+        // The transaction's one transfer in is not this one (the transfer was not read).
+        let mut t = tx(vec![hop_record(100, 0)]);
+        t.transfers = vec![ether(other, HOP_ETH, 100)];
+        assert!(not(&t, USER).contains("1 transfer(s)"));
+        // Ether moved by contracts not listed: whether it is the only one is not known.
+        let mut t = tx(vec![hop_record(100, 0)]);
+        t.transfers = vec![ether(USER, HOP_ETH, 100)];
+        t.internal_unlisted = true;
+        assert!(not(&t, USER).contains("not known"));
+        // A token transfer does not count for ether, nor a transfer out of the bridge.
+        let mut t = tx(vec![hop_record(100, 0)]);
+        let mut dai = ether(other, HOP_ETH, 5);
+        dai.asset = pendle();
+        t.transfers = vec![ether(USER, HOP_ETH, 100), dai, ether(HOP_ETH, other, 3)];
+        assert!(matches!(
+            hop_outcome(&t, USER, 100),
+            BridgeOutcome::Recorded { .. }
         ));
     }
 }

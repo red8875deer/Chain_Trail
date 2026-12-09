@@ -177,6 +177,39 @@ describe("bridge exits", () => {
     expect(u.details.join("\n")).not.toContain("Bridgehub");
   });
 
+  it("say how a Hop record that names no depositor is this transfer's", () => {
+    const usdc = { symbol: "USDC", decimals: 6, contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" };
+    const t = bridgeExitText({
+      ...exit({
+        status: "recorded",
+        destination: "Hop Protocol (bridge)",
+        destination_claim: { kind: "attribution", source: "hop-bridge", confidence: "high", as_of: null },
+        deposit: {
+          index: 394,
+          protocol: "hop",
+          contract: { chain: "ethereum", value: "0x3666f603cc164936c1b87e207f36beba4ac5f18a" },
+          recipient: "0x641e4ddecb022690bf3d628ffc893e4638d7889e",
+          token: { chain: "ethereum", value: usdc.contract },
+          amount: "299693769",
+          fee: { stated: "10000" },
+          to_chain: { id: 100 },
+        },
+        identical: 0,
+      }),
+      asset: usdc,
+      amount: 299703769n,
+      transferAmount: 299703769n,
+    });
+    expect(t.headline).toBe("recorded for 0x641e4ddecb022690bf3d628ffc893e4638d7889e through Hop Protocol (bridge) into chain 100 (Gnosis)");
+    const d = t.details.join("\n");
+    expect(d).toContain("Hop deposit event of contract 0x3666f603cc164936c1b87e207f36beba4ac5f18a (log 394)");
+    expect(d).toContain("Depositor: the record names none; it is this transfer's as the transaction's only transfer of USDC into Hop Protocol (bridge)");
+    expect(d).toContain("Chain: 100, as the record names it (on-chain fact); Gnosis per Hop's SDK (an attribution)");
+    // The relayer's fee is in the deposited token, not ether.
+    expect(d).toContain("Fee: 0.01 USDC, recorded with the deposit (on-chain fact), paid in the same transfer, the relayer's on the other chain");
+    expect(d).toContain("Hop mints its own token for the recipient");
+  });
+
   it("never pick a recipient when the records disagree", () => {
     const t = bridgeExitText(exit({ status: "ambiguous", recipients: ["0xaa", "0xbb"] }, 30n));
     expect(t.headline).toContain("not known");

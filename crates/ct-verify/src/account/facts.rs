@@ -64,7 +64,8 @@ pub struct DepositFact {
     pub index: u32,
     pub contract: String,
     pub relay: Option<String>,
-    pub depositor: String,
+    /// `None` where the record names no depositor (Hop, ADR-0031).
+    pub depositor: Option<String>,
     pub recipient: String,
     pub token: Option<String>,
     pub remote_token: Option<String>,

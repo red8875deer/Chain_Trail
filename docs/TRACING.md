@@ -398,15 +398,23 @@ deposit at the delayed inbox, a retryable ticket carrying ether without a call),
 (`Deposit`) and Ronin (`DepositRequested`), and (ADR-0030) ZKsync (the asset router's or shared
 bridge's base-token record of ether paired one to one with the chain's `NewPriorityRequest`, the
 token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the legacy bridge's
-`DepositInitiated`, and Era's request alone before the shared bridge).
+`DepositInitiated`, and Era's request alone before the shared bridge), and (ADR-0031) Hop's
+L1 bridges (`TransferSentToL2`).
 
 - A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
   Arbitrum/OP alias, the address plus `0x1111…1111`). An unlabelled contract emitting the same
   event is not the bridge.
+- **No depositor named** (ADR-0031): Hop's record does not say who paid it. Such a record is
+  the transfer's only when the transaction has exactly one transfer of the asset into the
+  bridge's contracts (this one, from anywhere, the bridge's own contracts included) and the
+  bridge exactly one record of the asset, which covers the transfer; for ether, only where the
+  source lists ether moved by contracts. Otherwise no record is chosen and the counts are said.
+  The lead says the record was matched this way.
 - **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
   stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
-  StarkGate's ether fee, a retryable ticket's submission cost and gas). Scroll's ether gateways
+  StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid
+  in the deposited asset to the relayer on the other chain). Scroll's ether gateways
   keep a fee their event does not state: such a record matches a transfer of at least its
   amount only when the depositor made exactly one transfer of the asset into the bridge in the
   transaction and exactly one such record matches; otherwise no record is chosen and the reason
@@ -417,7 +425,9 @@ token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the
   so the label says only "ZKsync"; the record's chain id is the fact ("into chain 2741"), and the
   chain's name is ZKsync's own list (an attribution). Where the recipient is named by the chain's
   own contract (ether), that contract counts only if the Bridgehub names it for that chain id at
-  the deposit's block; otherwise the record is not read.
+  the deposit's block; otherwise the record is not read. Hop's records name the chain the same
+  way (names from Hop's SDK); Hop gives the recipient its own token there, swapped in its pool
+  for the chain's token when the deposit asks, so what arrives can differ.
 - Several matching records to different recipients: ambiguous, all recipients listed, none
   chosen. No record: said, with the reason. Nothing is matched by amount and time.
 - **Arrival** (ADR-0026): for OP Mainnet, Base and Arbitrum One ether, the transaction the
@@ -427,7 +437,8 @@ token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the
   on-chain fact of the rollup); "not delivered" when it is there but did not pay (a failed
   relay or call, where the funds are instead said); "not known" otherwise, with the reason
   (not there yet, Arbitrum token deposits and ether by retryable ticket, Polygon PoS, and the
-  chains the app does not read: Scroll, Linea, Starknet, Ronin, the ZKsync chains).
+  chains the app does not read: Scroll, Linea, Starknet, Ronin, the ZKsync chains; Hop, whose
+  message is not followed).
 - The lead stays an endpoint of this trace. Following the funds there is a new forward trace
   on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
   traced part of the deposit.

@@ -390,15 +390,20 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 "              {way} {destination} ({source}, {} confidence)",
                 destination_claim.confidence()
             )?;
+            if deposit.depositor.is_none() {
+                // ADR-0031: matched by the rule for records without a depositor.
+                writeln!(
+                    out,
+                    "              the record does not name the depositor: it is this transfer's as the transaction's only transfer of {} into {destination} and {destination}'s only record of it (on-chain facts)",
+                    x.asset.symbol
+                )?;
+            }
             if let Some(c) = &deposit.to_chain {
                 // The chain id is the record's (a fact); its name is the protocol's own list
-                // (an attribution, ADR-0030).
-                let name = match deposit.protocol {
-                    ct_core::BridgeProtocol::Zksync => ct_core::zksync_chain_name(c.id)
-                        .map(|n| format!(" ({n} per ZKsync's documentation, an attribution)"))
-                        .unwrap_or_default(),
-                    _ => String::new(),
-                };
+                // (an attribution, ADR-0030, ADR-0031).
+                let name = ct_core::to_chain_name(deposit.protocol, c.id)
+                    .map(|(n, list)| format!(" ({n} per {list}, an attribution)"))
+                    .unwrap_or_default();
                 writeln!(
                     out,
                     "              into chain {}{name}: the chain id the record names (on-chain fact)",
@@ -422,10 +427,15 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                     .as_ref()
                     .map(|r| format!("; what it does not use is refunded to {r}"))
                     .unwrap_or_default();
+                // The fee is in the deposited asset (ADR-0028, ADR-0031).
+                let to = match deposit.protocol {
+                    ct_core::BridgeProtocol::Hop => ", the relayer's on the other chain",
+                    _ => "",
+                };
                 writeln!(
                     out,
-                    "              fee {} recorded with the deposit (paid in the same transfer{refund})",
-                    units(&Asset::native(deposit.contract.chain()), f)
+                    "              fee {} recorded with the deposit (paid in the same transfer{to}{refund})",
+                    units(&x.asset, f)
                 )?;
             }
             if deposit.fee.unstated {
@@ -438,6 +448,12 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 writeln!(
                     out,
                     "              {identical} identical deposit(s) to the same recipient in the transaction"
+                )?;
+            }
+            if deposit.protocol == ct_core::BridgeProtocol::Hop {
+                writeln!(
+                    out,
+                    "              there Hop mints its own token for the recipient, swapped in Hop's pool for the chain's token when the deposit asks for a swap: what arrives can differ (Hop's contracts)"
                 )?;
             }
         }

@@ -405,7 +405,7 @@ async fn bridge_deposits_read_by_the_trace_agree_with_infura() {
                 a.index,
                 a.contract.as_str(),
                 a.relay.as_ref().map(|r| r.as_str()),
-                a.depositor.as_str(),
+                a.depositor.as_ref().map(|d| d.as_str()),
                 a.recipient.as_str(),
                 a.token.as_ref().map(|t| t.as_str()),
                 a.remote_token.as_deref(),
@@ -415,7 +415,7 @@ async fn bridge_deposits_read_by_the_trace_agree_with_infura() {
                 b.index,
                 b.contract.as_str(),
                 b.relay.as_deref(),
-                b.depositor.as_str(),
+                b.depositor.as_deref(),
                 b.recipient.as_str(),
                 b.token.as_deref(),
                 b.remote_token.as_deref(),
@@ -461,7 +461,7 @@ async fn more_bridge_deposits_read_by_the_trace_agree_with_infura() {
                 a.index,
                 a.contract.as_str(),
                 a.relay.as_ref().map(|r| r.as_str()),
-                a.depositor.as_str(),
+                a.depositor.as_ref().map(|d| d.as_str()),
                 a.recipient.as_str(),
                 a.token.as_ref().map(|t| t.as_str()),
                 a.remote_token.as_deref(),
@@ -474,7 +474,7 @@ async fn more_bridge_deposits_read_by_the_trace_agree_with_infura() {
                 b.index,
                 b.contract.as_str(),
                 b.relay.as_deref(),
-                b.depositor.as_str(),
+                b.depositor.as_deref(),
                 b.recipient.as_str(),
                 b.token.as_deref(),
                 b.remote_token.as_deref(),
@@ -543,7 +543,7 @@ async fn zksync_deposits_read_by_the_trace_agree_with_infura() {
             (
                 a.index,
                 lower(&a.contract),
-                lower(&a.depositor),
+                a.depositor.as_ref().map(lower),
                 a.recipient.as_str(),
                 a.token.as_ref().map(lower),
                 a.amount,
@@ -600,6 +600,97 @@ async fn zksync_deposits_read_by_the_trace_agree_with_infura() {
             .as_mut()
             .unwrap();
         change(d[0].to_chain.as_mut().unwrap());
+        let v = verify(&bad, &inf).await;
+        let f = about_deposits(&v);
+        assert!(
+            !f.is_empty() && f.iter().all(|f| f.severity == Severity::Mismatch),
+            "{:#?}",
+            v.findings
+        );
+    }
+}
+
+/// ADR-0031: deposits into Hop's Ethereum bridges, which name no depositor. Ether to
+/// Arbitrum Nova, to Polygon through a router and to Polygon zkEVM; USDC to Gnosis with a
+/// relayer fee; USDT to Polygon through an aggregator; DAI to Gnosis; HOP to Base.
+const HOP_DEPOSITS: [&str; 7] = [
+    "0x118962444151a07f61cd2ea1350b5d138757d8ce4ec74683e3143c195653a215",
+    "0xafcf201d07e3b7065ecf14196d27d2f7e54ca370d19dd3141833d2e0650fe56d",
+    "0x0e6a920b3b1883a5e9eb3d35bdeafc2c6eb0cecf29281ee217fdcf8a55a25a39",
+    "0x1a141d0f64150f73b08ad2cdf9359aedd0a46bc0e5f2b819ea23bcce714b45ca",
+    "0xf16139e0fb8c7e5ff2585b988b8fea5ff735925a17a74f0cfaad8818790f81b8",
+    "0x98d219b4228c40093edff01a72facb8a9d6092682aac0606f39213bedf6131e5",
+    "0xb247c67efdcf465863ce3079363e8079d2eb893ac889eb7ce38422887e6d63cb",
+];
+
+#[tokio::test]
+async fn hop_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges_hop", &HOP_DEPOSITS, &[]).await;
+    let inf = infura("inf_bridges_hop");
+    let mut tokens = 0;
+    for h in HOP_DEPOSITS {
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!((ours.len(), theirs.len()), (1, 1), "{h}");
+        let (a, b) = (&ours[0], &theirs[0]);
+        let lower = |x: &ct_core::Address| x.as_str().to_ascii_lowercase();
+        // The token from the reader's list, and from the bridge itself on Infura.
+        assert_eq!(
+            (
+                a.index,
+                lower(&a.contract),
+                a.depositor.as_ref().map(lower),
+                a.recipient.as_str(),
+                a.token.as_ref().map(lower),
+                a.amount,
+                a.fee.stated,
+                a.to_chain.as_ref().map(|c| c.id),
+            ),
+            (
+                b.index,
+                b.contract.clone(),
+                None,
+                b.recipient.as_str(),
+                b.token.clone(),
+                b.amount,
+                b.fee,
+                b.chain_id,
+            ),
+            "{h}"
+        );
+        tokens += usize::from(b.token.is_some());
+    }
+    assert_eq!(tokens, 4);
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+    // Another token, chain, fee or a depositor the record does not name is wrong.
+    let usdc = HOP_DEPOSITS[3];
+    for change in [
+        |d: &mut ct_core::BridgeDeposit| d.token = None,
+        |d: &mut ct_core::BridgeDeposit| d.to_chain.as_mut().unwrap().id = 137,
+        |d: &mut ct_core::BridgeDeposit| {
+            d.amount += 10_000;
+            d.fee.stated = None
+        },
+        |d: &mut ct_core::BridgeDeposit| {
+            d.depositor = Some(
+                ct_core::Address::parse(
+                    ct_core::Chain::Ethereum,
+                    "0x3a23f943181408eac424116af7b7790c94cb97a5",
+                )
+                .unwrap(),
+            )
+        },
+    ] {
+        let mut bad = rec.clone();
+        let d = bad
+            .txs
+            .get_mut(usdc)
+            .unwrap()
+            .bridge_deposits
+            .as_mut()
+            .unwrap();
+        change(&mut d[0]);
         let v = verify(&bad, &inf).await;
         let f = about_deposits(&v);
         assert!(

@@ -170,7 +170,10 @@ async fn finalizes(
     match super::eth::withdrawals::finalization(
         &logs,
         &super::check::withdrawal_fact(w),
-        &d.depositor.as_str().to_ascii_lowercase(),
+        &d.depositor
+            .as_ref()
+            .map(|a| a.as_str().to_ascii_lowercase())
+            .unwrap_or_default(),
         &recipient,
         d.amount,
     ) {
