@@ -187,8 +187,11 @@ Dates are not committed; quality is.
         only when they say the same (chain and fee too), else ambiguous
   - [x] A trace whose starting transfer goes into a bridge reads the deposit record (a starting
         address that is a contract ends at its label, like any contract)
-  - [ ] Hop not read yet (ADR-0031 Consequences): its CCTP bridge for USDC; arrivals (Hop's message
-        through the other chain's bridge)
+  - [x] Hop's CCTP bridge for USDC (ADR-0031 amendment): read only with Circle's burn of the rest
+        for the recipient in the same receipt; fee to Hop's fee collector stated; verified by a
+        second decoder and the bridge's `nativeToken()` on Infura (five real deposits)
+  - [ ] Hop not read yet (ADR-0031 Consequences): arrivals (Hop's message through the other
+        chain's bridge, Circle's mint for CCTP); deposits from the other chains to Ethereum
   - [ ] Decode more bridges: Wormhole, Synapse
         (third-party: destination by chain id, depositor not always named); Starknet's legacy
         `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published

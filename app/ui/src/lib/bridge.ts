@@ -20,6 +20,7 @@ const PROTOCOLS: Record<string, string> = {
   ronin: "Ronin",
   zksync: "ZKsync",
   hop: "Hop",
+  hop_cctp: "Hop CCTP",
 };
 
 /** Mainnet chains ZKsync's Bridgehub serves, by chain id, as ZKsync's documentation names them
@@ -54,7 +55,8 @@ export const HOP_CHAINS: Record<number, string> = {
 
 /** The name the bridge's own list gives a chain id, and whose list it is (an attribution). */
 function chainName(d: BridgeDeposit, id: number): [string, string] | undefined {
-  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[id] : d.protocol === "hop" ? HOP_CHAINS[id] : undefined;
+  const hop = d.protocol === "hop" || d.protocol === "hop_cctp";
+  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[id] : hop ? HOP_CHAINS[id] : undefined;
   if (!name) return undefined;
   return [name, d.protocol === "zksync" ? "ZKsync's documentation" : "Hop's SDK"];
 }
@@ -89,7 +91,12 @@ function feeText(d: BridgeDeposit, asset: MBridgeExit["asset"]): string[] {
   const f = d.fee;
   if (f?.stated != null) {
     const refund = f.refund_to ? `; what it does not use is refunded to ${f.refund_to}` : "";
-    const to = d.protocol === "hop" ? ", the relayer's on the other chain" : "";
+    const to =
+      d.protocol === "hop"
+        ? ", the relayer's on the other chain"
+        : d.protocol === "hop_cctp"
+          ? ", to Hop's fee collector on Ethereum"
+          : "";
     out.push(
       `Fee: ${formatUnits(BigInt(f.stated), asset.decimals)} ${asset.symbol}, recorded with the deposit (on-chain fact), paid in the same transfer${to}${refund}`,
     );
@@ -188,6 +195,11 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
           ...(d.protocol === "hop"
             ? [
                 "There Hop mints its own token for the recipient, swapped in Hop's pool for the chain's token when the deposit asks for a swap: what arrives can differ (Hop's contracts)",
+              ]
+            : []),
+          ...(d.protocol === "hop_cctp"
+            ? [
+                "The rest is burned through Circle's CCTP for the recipient there (Circle's DepositForBurn in the same transaction, an on-chain fact)",
               ]
             : []),
           arrivalText(e.arrival) ?? "Arrival on the other chain not checked",

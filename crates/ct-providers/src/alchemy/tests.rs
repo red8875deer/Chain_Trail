@@ -1742,6 +1742,112 @@ async fn hop_deposits_from_receipts() {
     }
 }
 
+/// Real deposits into Hop's CCTP bridge for USDC, and what their records say (2026-12-09):
+/// the amount less Hop's fee is what Circle burns for the recipient.
+fn hop_cctp_deposits() -> Vec<(&'static str, BridgeDeposit)> {
+    let cctp = |index, recipient: &str, amount, fee, chain| BridgeDeposit {
+        index,
+        protocol: BridgeProtocol::HopCctp,
+        contract: eth("0x7e77461ca2a9d82d26fd5e0da2243bf72ea45747"),
+        relay: None,
+        depositor: None,
+        recipient: recipient.into(),
+        token: Some(eth(USDC)),
+        remote_token: None,
+        amount,
+        fee: DepositFee {
+            stated: Some(fee),
+            ..DepositFee::default()
+        },
+        arrival: None,
+        withdrawal: None,
+        to_chain: Some(ToChain {
+            id: chain,
+            contract: None,
+        }),
+    };
+    vec![
+        // To OP Mainnet, Base, Polygon and Arbitrum One, sent directly by the recipient.
+        (
+            "0x7935f422e57b9409850c8d6a63b41021d5c30946db46da0a7a962804416c67d4",
+            cctp(
+                1053,
+                "0x946a89180365d054677d10b1a73235c0bee6734f",
+                1_990_000,
+                10_000,
+                10,
+            ),
+        ),
+        (
+            "0x619bea6267e5a48586f341a97f89224076149f59cf1ab555a2e9f42b31ec5ab6",
+            cctp(
+                127,
+                "0xcf2272205cc0cf96cfbb9dd740bd681d1e86901e",
+                90_000,
+                10_000,
+                8453,
+            ),
+        ),
+        (
+            "0xddeaade58d1f14f59ecb6c71cef4da89cd287b834f6aacb12901d390f74cae05",
+            cctp(
+                602,
+                "0x2bf6ade2711d3285778ac9b6a17d09b36a0baf9c",
+                218_519_062,
+                10_123,
+                137,
+            ),
+        ),
+        (
+            "0x60c9842c6be7e66e056f50fff80eb872dd71b6de81c17fec45bfca2b1cf2f65a",
+            cctp(
+                429,
+                "0xb552fad4e2d40d4174d4b564e82b7632eda81263",
+                99_989_877,
+                10_123,
+                42161,
+            ),
+        ),
+        // To Base through an aggregator's contract, which paid the bridge after taking its
+        // own fee.
+        (
+            "0x2ba23b18ef8fec8055e92b0392aea9484c53ad3fe2e803375e2a418a48dcdb0a",
+            cctp(
+                583,
+                "0xa851a68474717014cf77d7c4ca428293dad84a95",
+                149_240_000,
+                10_000,
+                8453,
+            ),
+        ),
+    ]
+}
+
+/// Each CCTP record, read with Circle's burn in its receipt, and the transaction's one transfer
+/// of USDC into the bridge, which paid it (ADR-0031).
+#[tokio::test]
+async fn hop_cctp_deposits_from_receipts() {
+    let al = api("bridges-hop-cctp");
+    for (hash, expected) in hop_cctp_deposits() {
+        let tx = al.tx(hash).await.unwrap();
+        assert_eq!(
+            tx.bridge_deposits.unwrap(),
+            vec![expected.clone()],
+            "{hash}"
+        );
+        let into: Vec<&Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == expected.token && t.to == expected.contract)
+            .collect();
+        assert_eq!(into.len(), 1, "{hash}: {into:?}");
+        assert!(
+            expected.fee.covers(expected.amount, into[0].amount.raw),
+            "{hash}"
+        );
+    }
+}
+
 // ---- rollups (ADR-0026) ----------------------------------------------------------------
 
 /// The reader of `net` on the saved answers of `set`.

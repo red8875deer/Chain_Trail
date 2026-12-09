@@ -221,6 +221,37 @@ describe("bridge exits", () => {
     expect(two).toContain("1 other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them");
   });
 
+  it("say that Hop's CCTP bridge pays its fee on Ethereum and burns the rest through Circle", () => {
+    const usdc = { symbol: "USDC", decimals: 6, contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" };
+    const t = bridgeExitText({
+      ...exit({
+        status: "recorded",
+        destination: "Hop Protocol (bridge)",
+        destination_claim: { kind: "attribution", source: "hop-bridge", confidence: "high", as_of: null },
+        deposit: {
+          index: 1053,
+          protocol: "hop_cctp",
+          contract: { chain: "ethereum", value: "0x7e77461ca2a9d82d26fd5e0da2243bf72ea45747" },
+          recipient: "0x946a89180365d054677d10b1a73235c0bee6734f",
+          token: { chain: "ethereum", value: usdc.contract },
+          amount: "1990000",
+          fee: { stated: "10000" },
+          to_chain: { id: 10 },
+        },
+        identical: 0,
+      }),
+      asset: usdc,
+      amount: 2000000n,
+      transferAmount: 2000000n,
+    });
+    expect(t.headline).toBe("recorded for 0x946a89180365d054677d10b1a73235c0bee6734f through Hop Protocol (bridge) into chain 10 (Optimism)");
+    const d = t.details.join("\n");
+    expect(d).toContain("Hop CCTP deposit event of contract 0x7e77461ca2a9d82d26fd5e0da2243bf72ea45747 (log 1053)");
+    expect(d).toContain("Fee: 0.01 USDC, recorded with the deposit (on-chain fact), paid in the same transfer, to Hop's fee collector on Ethereum");
+    expect(d).toContain("burned through Circle's CCTP for the recipient");
+    expect(d).not.toContain("Hop mints its own token");
+  });
+
   it("never pick a recipient when the records disagree", () => {
     const t = bridgeExitText(exit({ status: "ambiguous", recipients: ["0xaa", "0xbb"] }, 30n));
     expect(t.headline).toBe("not known which: the deposit records that match it differ");

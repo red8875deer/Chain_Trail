@@ -726,6 +726,86 @@ async fn hop_deposits_read_by_the_trace_agree_with_infura() {
     }
 }
 
+/// Real deposits into Hop's CCTP bridge for USDC (as `ct-providers`' reader tests): to OP
+/// Mainnet, Base, Polygon and Arbitrum One, and to Base through an aggregator's contract.
+const HOP_CCTP_DEPOSITS: [&str; 5] = [
+    "0x7935f422e57b9409850c8d6a63b41021d5c30946db46da0a7a962804416c67d4",
+    "0x619bea6267e5a48586f341a97f89224076149f59cf1ab555a2e9f42b31ec5ab6",
+    "0xddeaade58d1f14f59ecb6c71cef4da89cd287b834f6aacb12901d390f74cae05",
+    "0x60c9842c6be7e66e056f50fff80eb872dd71b6de81c17fec45bfca2b1cf2f65a",
+    "0x2ba23b18ef8fec8055e92b0392aea9484c53ad3fe2e803375e2a418a48dcdb0a",
+];
+
+#[tokio::test]
+async fn hop_cctp_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges_hop_cctp", &HOP_CCTP_DEPOSITS, &[]).await;
+    let inf = infura("inf_bridges_hop_cctp");
+    for h in HOP_CCTP_DEPOSITS {
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!((ours.len(), theirs.len()), (1, 1), "{h}");
+        let (a, b) = (&ours[0], &theirs[0]);
+        let lower = |x: &ct_core::Address| x.as_str().to_ascii_lowercase();
+        // The token from the reader's constant, and from the bridge itself on Infura (the
+        // token Circle burned).
+        assert_eq!(
+            (
+                a.index,
+                lower(&a.contract),
+                a.depositor.as_ref().map(lower),
+                a.recipient.as_str(),
+                a.token.as_ref().map(lower),
+                a.amount,
+                a.fee.stated,
+                a.to_chain.as_ref().map(|c| c.id),
+            ),
+            (
+                b.index,
+                b.contract.clone(),
+                None,
+                b.recipient.as_str(),
+                b.token.clone(),
+                b.amount,
+                b.fee,
+                b.chain_id,
+            ),
+            "{h}"
+        );
+        assert_eq!(
+            b.token.as_deref(),
+            Some("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")
+        );
+    }
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+    // Another recipient, chain or fee split is wrong.
+    for change in [
+        |d: &mut ct_core::BridgeDeposit| d.recipient = format!("0x{}", "11".repeat(20)),
+        |d: &mut ct_core::BridgeDeposit| d.to_chain.as_mut().unwrap().id = 42161,
+        |d: &mut ct_core::BridgeDeposit| {
+            d.amount += 10_000;
+            d.fee.stated = None
+        },
+    ] {
+        let mut bad = rec.clone();
+        let d = bad
+            .txs
+            .get_mut(HOP_CCTP_DEPOSITS[0])
+            .unwrap()
+            .bridge_deposits
+            .as_mut()
+            .unwrap();
+        change(&mut d[0]);
+        let v = verify(&bad, &inf).await;
+        let f = about_deposits(&v);
+        assert!(
+            !f.is_empty() && f.iter().all(|f| f.severity == Severity::Mismatch),
+            "{:#?}",
+            v.findings
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_bridge_deposit_changed_missing_or_added_is_wrong() {
     let base = read_by_alchemy("al_read_bridges", &BRIDGE_DEPOSITS, &[]).await;

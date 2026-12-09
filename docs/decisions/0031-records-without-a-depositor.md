@@ -98,6 +98,33 @@ transfer's is not known". A trace's exit can stand for several transfers of one 
 sender in one transaction (they are kept together), so the text says each of those transfers
 paid one of the records, not that this one did.
 
+**Amendment (2026-12-09): Hop's CCTP bridge for USDC.** Hop's list names a second bridge for
+USDC on Ethereum, `cctpL1Bridge` (0x7e77461ca2a9d82d26fd5e0da2243bf72ea45747, labelled with Hop's
+other bridges). Its verified source on Sourcify (`L1_HopCCTPImplementation`, an exact match, so
+not a proxy) has one function that moves funds, `send(chainId, recipient, amount, bonderFee)`:
+it takes `amount` of its immutable `nativeToken` (USDC) from its caller in one `transferFrom`,
+pays `bonderFee` of it to Hop's fee collector, burns the rest through Circle's TokenMessenger
+(`depositForBurn`, CCTP v1) for the recipient into Circle's domain for the chain, and records
+`CCTPTransferSent(uint64 indexed cctpNonce, uint256 indexed chainId, address indexed recipient,
+uint256 amount, uint256 bonderFee)`. The pairing rule's property holds, so the record is read as
+the L1 bridges' are (no depositor: Circle's `DepositForBurn` names Hop's bridge as its depositor,
+not the caller), with:
+- amount `amount - bonderFee`, what Circle burns; the fee `bonderFee`, stated, paid on Ethereum
+  in the same transfer to Hop's fee collector (Hop's SDK sizes it to pay Hop's relaying on the
+  other chain: an inference the CLI and the app do not make);
+- the chain by id, named from Hop's SDK as for the L1 bridges;
+- read only with Circle's burn in the same receipt: exactly one `DepositForBurn` of Circle's
+  TokenMessenger (0xbd3fa81b58ba92a82136038b25adec7066af3155) with the record's nonce, burning
+  USDC with Hop's bridge as depositor, of the record's amount, for its recipient, into the
+  domain Hop's SDK gives its chain (OP Mainnet 2, Arbitrum One 3, Base 6, Polygon 7; another
+  chain id is not read).
+
+The verifier decodes both events itself and asks the bridge for `nativeToken()` at the
+deposit's block (Infura, `eth_call`, selector `0xe1758bd8`); a token other than the one Circle
+burned is not the record's. Ethereum transactions cached before this are read again (cache
+migration 13). Where the USDC arrives is not looked up: Circle mints it on the other chain when
+anyone relays the burn's message, later, in a transaction this one does not derive.
+
 ## Consequences
 - A forward trace into Hop says which chain the deposit goes to (by id, with Hop's name for
   it), who receives there, and the relayer's fee, in the CLI, the app, the PDF report and the
@@ -109,7 +136,10 @@ paid one of the records, not that this one did.
   each as the transfer's of its amount; two of the same amount are identical or ambiguous
   (amendment above).
 - The verifier costs one `eth_call` per Hop record.
-- Not read: Hop's CCTP bridge for USDC (`CCTPTransferSent`, a different layout and flow);
-  deposits sent from the other chains back to Ethereum through Hop.
+- Hop's CCTP bridge for USDC is read too (amendment above): both decoders agree on five real
+  deposits (to OP Mainnet, Base, Polygon and Arbitrum One, and to Base through an aggregator's
+  contract); the verifier costs one more `eth_call` per record.
+- Not read: deposits sent from the other chains back to Ethereum through Hop; where Hop's
+  deposits arrive (Hop's message through the other chain's bridge, Circle's mint).
 - The rule is general: later bridges whose records do not name the depositor (Synapse,
   Wormhole) use it.

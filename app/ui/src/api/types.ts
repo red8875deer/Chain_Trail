@@ -896,7 +896,8 @@ export type BridgeProtocol =
   | "starknet"
   | "ronin"
   | "zksync"
-  | "hop";
+  | "hop"
+  | "hop_cctp";
 
 /** A deposit as the bridge contract's event records it on the chain the funds leave: an
  * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */

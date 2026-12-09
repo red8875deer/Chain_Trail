@@ -45,6 +45,10 @@ pub enum BridgeProtocol {
     /// Hop: an L1 bridge's `TransferSentToL2`, which names the chain by id but not the
     /// depositor (ADR-0031).
     Hop,
+    /// Hop's CCTP bridge for USDC: `CCTPTransferSent`, which names the chain by id but not
+    /// the depositor, read only with Circle's `DepositForBurn` of the rest for the recipient
+    /// in the same receipt (ADR-0031).
+    HopCctp,
 }
 
 impl BridgeProtocol {
@@ -59,6 +63,7 @@ impl BridgeProtocol {
             BridgeProtocol::Ronin => "Ronin",
             BridgeProtocol::Zksync => "ZKsync",
             BridgeProtocol::Hop => "Hop",
+            BridgeProtocol::HopCctp => "Hop CCTP",
         }
     }
 }
@@ -167,7 +172,7 @@ pub const HOP_CHAINS: [(u64, &str); 8] = [
 pub fn to_chain_name(protocol: BridgeProtocol, id: u64) -> Option<(&'static str, &'static str)> {
     let (list, source): (&[(u64, &str)], _) = match protocol {
         BridgeProtocol::Zksync => (&ZKSYNC_CHAINS, "ZKsync's documentation"),
-        BridgeProtocol::Hop => (&HOP_CHAINS, "Hop's SDK"),
+        BridgeProtocol::Hop | BridgeProtocol::HopCctp => (&HOP_CHAINS, "Hop's SDK"),
         _ => return None,
     };
     list.iter()
@@ -182,7 +187,8 @@ pub fn to_chain_name(protocol: BridgeProtocol, id: u64) -> Option<(&'static str,
 pub struct DepositFee {
     /// The fee the record states: Linea's and StarkGate's message fee, an Arbitrum retryable
     /// ticket's deposit beyond its call value (submission and gas on Arbitrum), Hop's relayer
-    /// fee (paid to the relayer on the other chain out of the deposited amount).
+    /// fee (paid to the relayer on the other chain out of the deposited amount; by Hop's CCTP
+    /// bridge, to Hop's fee collector on Ethereum in the same call).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "decimal_opt")]
     pub stated: Option<u128>,
     /// The bridge took a fee the record does not state (Scroll's ether deposits: its messenger
@@ -369,6 +375,14 @@ mod tests {
         assert_eq!(
             to_chain_name(BridgeProtocol::Hop, 100),
             Some(("Gnosis", "Hop's SDK"))
+        );
+        assert_eq!(
+            to_chain_name(BridgeProtocol::HopCctp, 10),
+            Some(("Optimism", "Hop's SDK"))
+        );
+        assert_eq!(
+            serde_json::to_string(&BridgeProtocol::HopCctp).unwrap(),
+            "\"hop_cctp\""
         );
         assert_eq!(
             to_chain_name(BridgeProtocol::Zksync, 324),

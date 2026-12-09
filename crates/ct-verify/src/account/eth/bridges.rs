@@ -343,7 +343,9 @@ fn one(l: &Log, all: &[Log]) -> Option<DepositFact> {
             num(d)?,
         ));
     }
-    super::zksync::one(l, all).or_else(|| super::hop::one(l))
+    super::zksync::one(l, all)
+        .or_else(|| super::hop::one(l))
+        .or_else(|| super::hop::cctp(l, all))
 }
 
 #[cfg(test)]

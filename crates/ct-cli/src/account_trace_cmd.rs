@@ -440,6 +440,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 // The fee is in the deposited asset (ADR-0028, ADR-0031).
                 let to = match deposit.protocol {
                     ct_core::BridgeProtocol::Hop => ", the relayer's on the other chain",
+                    ct_core::BridgeProtocol::HopCctp => ", to Hop's fee collector on Ethereum",
                     _ => "",
                 };
                 writeln!(
@@ -458,6 +459,12 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 writeln!(
                     out,
                     "              {identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known"
+                )?;
+            }
+            if deposit.protocol == ct_core::BridgeProtocol::HopCctp {
+                writeln!(
+                    out,
+                    "              the rest is burned through Circle's CCTP for the recipient there (Circle's DepositForBurn in the same transaction, an on-chain fact)"
                 )?;
             }
             if deposit.protocol == ct_core::BridgeProtocol::Hop {

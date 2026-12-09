@@ -1,7 +1,7 @@
 //! Bridge deposits read from an Ethereum receipt's events (ADR-0025): OP Stack, Arbitrum and
 //! Polygon PoS canonical bridges; Scroll, Linea, Starknet (StarkGate), Ronin and Arbitrum
 //! retryable tickets carrying ether (ADR-0028); ZKsync (ADR-0030, `zksync`); Hop's L1 bridges
-//! (ADR-0031, `hop`).
+//! and its CCTP bridge for USDC (ADR-0031, `hop`).
 //!
 //! Every deposit event of these bridges' signatures is read, whichever contract emitted it:
 //! any contract can emit an event of the same signature, so whether the emitter is the
@@ -593,6 +593,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
         zksync::ZK_DEPOSIT_V24 => zksync::deposit_v24(l, &contract, index),
         zksync::ZK_LEGACY_DEPOSIT => zksync::legacy_deposit(l, &contract, index, all),
         hop::HOP_SENT_TO_L2 => hop::sent_to_l2(l, &contract, index),
+        hop::HOP_CCTP_SENT => hop::cctp_sent(l, &contract, index, all),
         _ => None,
     }
 }
@@ -821,6 +822,14 @@ mod tests {
             (
                 hop::HOP_SENT_TO_L2,
                 "TransferSentToL2(uint256,address,uint256,uint256,uint256,address,uint256)",
+            ),
+            (
+                hop::HOP_CCTP_SENT,
+                "CCTPTransferSent(uint64,uint256,address,uint256,uint256)",
+            ),
+            (
+                hop::DEPOSIT_FOR_BURN,
+                "DepositForBurn(uint64,address,uint256,address,bytes32,uint32,bytes32,bytes32)",
             ),
         ] {
             assert_eq!(topic, keccak(sig), "{sig}");

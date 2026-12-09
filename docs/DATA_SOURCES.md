@@ -90,7 +90,12 @@ Observed:
   hop-protocol/hop, MIT, commit 3ae90ba), checked once against each bridge's
   `l1CanonicalToken()`; the verifier asks Infura for it at each deposit's block (`eth_call`,
   selector `0xb7a0bda6`; the ether bridge reverts). Chain names are Hop's SDK's
-  (`chains/networks/mainnet.ts`, `shared.ts`), shown as an attribution.
+  (`chains/networks/mainnet.ts`, `shared.ts`), shown as an attribution. Hop's CCTP bridge for
+  USDC (`cctpL1Bridge` in the same list; source verified on Sourcify) is read with Circle's
+  burn in the same receipt: Circle's TokenMessenger address (CCTP v1, as Hop's node
+  configuration names it) and the chain-to-domain map of Hop's SDK
+  (`packages/sdk/src/utils/getCctpDomain.ts`, same commit) are constants of the reader; the
+  verifier asks the bridge's `nativeToken()` (selector `0xe1758bd8`).
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

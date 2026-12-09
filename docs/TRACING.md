@@ -402,7 +402,9 @@ deposit at the delayed inbox, a retryable ticket carrying ether without a call),
 bridge's base-token record of ether paired one to one with the chain's `NewPriorityRequest`, the
 token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the legacy bridge's
 `DepositInitiated`, and Era's request alone before the shared bridge), and (ADR-0031) Hop's
-L1 bridges (`TransferSentToL2`).
+L1 bridges (`TransferSentToL2`) and its CCTP bridge for USDC (`CCTPTransferSent`, read only with
+Circle's `DepositForBurn` of the same nonce burning the rest for the recipient, in the same
+receipt).
 
 - A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
@@ -420,7 +422,8 @@ L1 bridges (`TransferSentToL2`).
 - **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
   stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
   StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid
-  in the deposited asset to the relayer on the other chain). Scroll's ether gateways
+  in the deposited asset to the relayer on the other chain; Hop's CCTP fee, paid on Ethereum
+  to Hop's fee collector). Scroll's ether gateways
   keep a fee their event does not state: such a record matches a transfer of at least its
   amount only when the depositor made exactly one transfer of the asset into the bridge in the
   transaction and exactly one such record matches; otherwise no record is chosen and the reason

@@ -12,6 +12,14 @@
 //! or the call's value for ether) and sends the other chain a message; there the relayer is
 //! minted `relayerFee` and the recipient `amount - relayerFee` of Hop's h-token, swapped in
 //! Hop's AMM for the chain's token when the deposit sets a minimum or deadline.
+//!
+//! Hop's CCTP bridge for USDC (`L1_HopCCTPImplementation`, its verified source on Sourcify,
+//! an exact match) records `CCTPTransferSent`: `send` takes `amount` of its immutable
+//! `nativeToken` from the caller, pays `bonderFee` of it to Hop's fee collector and burns the
+//! rest through Circle's TokenMessenger (`depositForBurn`) for the recipient on the chain
+//! Circle's domain names. The record is read only with that burn in the same receipt: Circle's
+//! `DepositForBurn` by the same nonce, of the rest, for the recipient, into the domain Hop's
+//! SDK gives the record's chain.
 
 use ct_core::{Address, BridgeDeposit, BridgeProtocol, Chain, DepositFee, ToChain};
 use serde_json::Value;
@@ -64,6 +72,98 @@ pub(crate) const HOP_L1_BRIDGES: [(&str, Option<&str>); 10] = [
         Some("0xb0c7a3ba49c7a6eaba6cd4a96c55a1391070ac9a"),
     ),
 ];
+
+/// `CCTPTransferSent(uint64 indexed cctpNonce, uint256 indexed chainId, address indexed
+/// recipient, uint256 amount, uint256 bonderFee)`.
+pub(crate) const HOP_CCTP_SENT: &str =
+    "0x10bf4019e09db5876a05d237bfcc676cd84eee2c23f820284906dd7cfa70d2c4";
+
+/// Hop's CCTP bridge on Ethereum and its token, USDC (Hop's SDK: `cctpL1Bridge` and
+/// `l1CanonicalToken` of USDC on Ethereum; the bridge's `nativeToken()` answers the same),
+/// lowercase.
+pub(crate) const HOP_CCTP: (&str, &str) = (
+    "0x7e77461ca2a9d82d26fd5e0da2243bf72ea45747",
+    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+);
+
+/// Circle's TokenMessenger on Ethereum (CCTP v1; Hop's node configuration names it), whose
+/// `DepositForBurn(uint64 indexed nonce, address indexed burnToken, uint256 amount, address
+/// indexed depositor, bytes32 mintRecipient, uint32 destinationDomain, bytes32
+/// destinationTokenMessenger, bytes32 destinationCaller)` burns the deposit.
+const TOKEN_MESSENGER: &str = "0xbd3fa81b58ba92a82136038b25adec7066af3155";
+pub(crate) const DEPOSIT_FOR_BURN: &str =
+    "0x2fa9ca894982930190727e75500a97d8dc500233a5065e0f3126c48fbe0343c0";
+
+/// Circle's domain of each chain Hop's CCTP bridge sends to, as Hop's SDK maps them
+/// (`packages/sdk/src/utils/getCctpDomain.ts`, commit 3ae90ba): OP Mainnet, Arbitrum One,
+/// Base, Polygon.
+const HOP_CCTP_DOMAINS: [(u64, u128); 4] = [(10, 2), (42161, 3), (8453, 6), (137, 7)];
+
+/// The deposit Hop's CCTP bridge records with `CCTPTransferSent`: to the recipient, the amount
+/// less Hop's fee (what Circle burns for it); the fee stated; the chain by id. Only with
+/// Circle's burn of it in the receipt (exactly one), else not read. No depositor: neither
+/// event names the caller (Circle's names Hop's bridge).
+pub(super) fn cctp_sent(
+    l: &Value,
+    contract: &Address,
+    index: u32,
+    all: &[&Value],
+) -> Option<BridgeDeposit> {
+    let t = topics(l);
+    let w = words(l)?;
+    // cctpNonce, chainId and recipient are indexed; amount (with the fee) and bonderFee.
+    if t.len() != 4 || w.len() != 2 || hex_address(contract) != HOP_CCTP.0 {
+        return None;
+    }
+    let id = u64::try_from(word_u128(t[2])?).ok()?;
+    let recipient = word_address(Chain::Ethereum, t[3])?;
+    let (amount, fee) = (word_u128(&w[0])?, word_u128(&w[1])?);
+    let burned = amount.checked_sub(fee).filter(|b| *b > 0)?;
+    let domain = HOP_CCTP_DOMAINS.iter().find(|(c, _)| *c == id)?.1;
+    let burn = |b: &Value| {
+        let bt = topics(b);
+        let Some(bw) = words(b) else {
+            return false;
+        };
+        let at = |w: &str, a: &str| {
+            word_address(Chain::Ethereum, w).is_some_and(|x| hex_address(&x) == a)
+        };
+        b["address"]
+            .as_str()
+            .is_some_and(|a| a.eq_ignore_ascii_case(TOKEN_MESSENGER))
+            && bt.len() == 4
+            && bt[0].eq_ignore_ascii_case(DEPOSIT_FOR_BURN)
+            && bt[1].eq_ignore_ascii_case(t[1])
+            && at(bt[2], HOP_CCTP.1)
+            && at(bt[3], HOP_CCTP.0)
+            // amount, mintRecipient, destinationDomain, destinationTokenMessenger, caller
+            && bw.len() == 5
+            && word_u128(&bw[0]) == Some(burned)
+            && word_address(Chain::Ethereum, &bw[1]).as_ref() == Some(&recipient)
+            && word_u128(&bw[2]) == Some(domain)
+    };
+    if all.iter().filter(|b| burn(b)).count() != 1 {
+        return None;
+    }
+    Some(BridgeDeposit {
+        index,
+        protocol: BridgeProtocol::HopCctp,
+        contract: contract.clone(),
+        relay: None,
+        depositor: None,
+        recipient: hex_address(&recipient),
+        token: Some(Address::parse(Chain::Ethereum, HOP_CCTP.1).ok()?),
+        remote_token: None,
+        amount: burned,
+        fee: DepositFee {
+            stated: (fee > 0).then_some(fee),
+            ..DepositFee::default()
+        },
+        arrival: None,
+        withdrawal: None,
+        to_chain: Some(ToChain { id, contract: None }),
+    })
+}
 
 /// The deposit a listed bridge's `TransferSentToL2` records: to the recipient, the amount less
 /// the relayer's fee; the fee stated; the chain by id. No depositor: the event names none.
