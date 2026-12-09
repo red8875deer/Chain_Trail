@@ -167,8 +167,16 @@ Dates are not committed; quality is.
   - [ ] Unlisted ether in the same block as the wallet's own transaction (a swap or withdrawal paying
         it ether): balances cannot order them within the block, so the branch stops there; a
         transaction's own internal transfers (receipt logs, or a trace API on a free plan) could
-  - [ ] Decode more bridges: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin; Arbitrum
-        retryable tickets carrying ether
+  - [x] Deposits into Scroll, Linea, Starknet (StarkGate) and Ronin, and Arbitrum retryable tickets
+        carrying ether (ADR-0028): read from the bridges' own events; the fee a record states is
+        part of the match (Scroll's unstated fee only when one transfer and one record match);
+        verified by a second decoder on Infura (twelve real deposits)
+  - [ ] Decode more bridges: zkSync (shared bridge, destination by chain id); Hop, Wormhole, Synapse
+        (third-party: destination by chain id, depositor not always named); Starknet's legacy
+        `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published
+        list, so not labelled)
+  - [ ] Arrivals of those deposits: Scroll, Linea, Starknet and Ronin as account chains; Arbitrum
+        retryable tickets followed to their redemption
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;
       XLSX open)
 - [x] Case reproducibility (pinned block heights and label version): every trace records the chain tip when it

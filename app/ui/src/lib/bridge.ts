@@ -5,8 +5,8 @@
 // derive (ADR-0026), a fact of that chain. A withdrawal from a rollup is recorded on the rollup and
 // its arrival is the Ethereum transaction that finalizes it, found by what the portal or outbox
 // knows it by (ADR-0027).
-import type { ArrivalOutcome } from "../api/types";
-import { CHAIN_NAMES } from "./assets";
+import type { AccountChain, ArrivalOutcome, BridgeDeposit } from "../api/types";
+import { CHAIN_NAMES, NATIVE } from "./assets";
 import { formatUnits } from "./format";
 import type { MBridgeExit } from "./model";
 
@@ -14,7 +14,26 @@ const PROTOCOLS: Record<string, string> = {
   op_stack: "OP Stack",
   arbitrum: "Arbitrum",
   polygon_pos: "Polygon PoS",
+  scroll: "Scroll",
+  linea: "Linea",
+  starknet: "StarkGate",
+  ronin: "Ronin",
 };
+
+/** The fee a deposit's record states, or says it does not (ADR-0028). */
+function feeText(d: BridgeDeposit): string[] {
+  const out: string[] = [];
+  const f = d.fee;
+  if (f?.stated != null) {
+    const n = NATIVE[d.contract.chain as AccountChain];
+    const refund = f.refund_to ? `; what it does not use is refunded to ${f.refund_to}` : "";
+    out.push(
+      `Fee: ${formatUnits(BigInt(f.stated), n.decimals)} ${n.symbol}, recorded with the deposit (on-chain fact), paid in the same transfer${refund}`,
+    );
+  }
+  if (f?.unstated) out.push("Fee: the transfer also paid a fee the record does not state");
+  return out;
+}
 
 export interface BridgeExitText {
   /** "Bridge deposit", or "Bridge withdrawal" for a withdrawal from a rollup (ADR-0027). */
@@ -86,6 +105,7 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
             : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
+          ...feeText(d),
           ...(o.identical > 0 ? [`${o.identical} identical deposit(s) to the same recipient in the transaction`] : []),
           arrivalText(e.arrival) ?? "Arrival on the other chain not checked",
         ],

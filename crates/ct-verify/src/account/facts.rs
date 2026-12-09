@@ -69,6 +69,12 @@ pub struct DepositFact {
     pub token: Option<String>,
     pub remote_token: Option<String>,
     pub amount: u128,
+    /// The fee the record states, beyond `amount` (ADR-0028).
+    pub fee: Option<u128>,
+    /// The bridge took a fee its record does not state (ADR-0028).
+    pub fee_unstated: bool,
+    /// Where the record says the unused fee is refunded on the other chain.
+    pub refund_to: Option<String>,
     /// A withdrawal from a rollup: what Ethereum knows it by (ADR-0027).
     pub withdrawal: Option<WithdrawalFact>,
 }

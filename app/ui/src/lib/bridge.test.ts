@@ -117,6 +117,34 @@ describe("bridge exits", () => {
     expect(t.arrival).toContain("finalizes withdrawal 0xc6059cb1");
   });
 
+  it("say what fee a deposit's record states, or that it states none", () => {
+    const deposit = (protocol: "arbitrum" | "scroll", fee: object) =>
+      bridgeExitText(
+        exit({
+          status: "recorded",
+          destination: "Arbitrum One",
+          destination_claim: { kind: "attribution", source: "arbitrum-bridge", confidence: "high", as_of: null },
+          deposit: {
+            index: 43,
+            protocol,
+            contract: { chain: "ethereum", value: "0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f" },
+            depositor: { chain: "ethereum", value: "0x85b893365f37ce0f4e11119b316b76430d813222" },
+            recipient: "0x85b893365f37ce0f4e11119b316b76430d813222",
+            amount: "60",
+            fee,
+          },
+          identical: 0,
+        }),
+      ).details.join("\n");
+    const stated = deposit("arbitrum", { stated: "4351174685600", refund_to: "0x99e8" });
+    expect(stated).toContain("Fee: 0.0000043511746856 ETH, recorded with the deposit (on-chain fact)");
+    expect(stated).toContain("refunded to 0x99e8");
+    const unstated = deposit("scroll", { unstated: true });
+    expect(unstated).toContain("Scroll deposit event");
+    expect(unstated).toContain("a fee the record does not state");
+    expect(deposit("scroll", {})).not.toContain("Fee:");
+  });
+
   it("never pick a recipient when the records disagree", () => {
     const t = bridgeExitText(exit({ status: "ambiguous", recipients: ["0xaa", "0xbb"] }, 30n));
     expect(t.headline).toContain("not known");

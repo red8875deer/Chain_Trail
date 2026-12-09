@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use ct_core::{BridgeDeposit, BridgeProtocol};
+use ct_core::{BridgeDeposit, BridgeProtocol, DepositFee};
 
 use crate::evm::WETH;
 use crate::fixtures::Fixtures;
@@ -1079,6 +1079,7 @@ async fn bridge_deposits_from_receipts() {
                 token: token.map(eth),
                 remote_token: remote.map(str::to_string),
                 amount,
+                fee: Default::default(),
                 arrival: arrival.clone(),
                 withdrawal: None,
             }],
@@ -1119,10 +1120,272 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             token: Some(eth("0x2260fac5e5542a773aa44fbcfedf7c193bc2c599")),
             remote_token: None,
             amount: 4_385_310,
+            fee: Default::default(),
             arrival: None,
             withdrawal: None,
         }]
     );
+}
+
+/// One real deposit into each kind of bridge record ADR-0028 adds, as the receipt's event
+/// records it, read from the receipts by hand (2026-12-09).
+fn more_bridge_deposits() -> Vec<(&'static str, BridgeDeposit)> {
+    #[allow(clippy::too_many_arguments)]
+    fn d(
+        index: u32,
+        protocol: BridgeProtocol,
+        contract: &str,
+        depositor: &str,
+        recipient: &str,
+        token: Option<&str>,
+        remote: Option<&str>,
+        amount: u128,
+        fee: DepositFee,
+    ) -> BridgeDeposit {
+        BridgeDeposit {
+            index,
+            protocol,
+            contract: eth(contract),
+            relay: None,
+            depositor: eth(depositor),
+            recipient: recipient.into(),
+            token: token.map(eth),
+            remote_token: remote.map(str::to_string),
+            amount,
+            fee,
+            arrival: None,
+            withdrawal: None,
+        }
+    }
+    let unstated = DepositFee {
+        unstated: true,
+        ..DepositFee::default()
+    };
+    let stated = |f: u128| DepositFee {
+        stated: Some(f),
+        ..DepositFee::default()
+    };
+    const SCROLL_ETH: &str = "0x7f2b8c31f88b6006c382775eea88297ec1e3e905";
+    const RONIN: &str = "0x64192819ac13ef72bf6b5ae239ac672b43a9af08";
+    const RONIN_WETH: &str = "0xc99a6a985ed2cac1ef41640596c5a5f9f4e19ef5";
+    let mut retryable = d(
+        43,
+        BridgeProtocol::Arbitrum,
+        "0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f",
+        // The sender as the bridge names it (aliased); the refund address too.
+        "0x99e8d252b614606cf2a0b063b94ef593314cc3b6",
+        "0x88d7d252b614606cf2a0b063b94ef593314cb2a5",
+        None,
+        None,
+        2_000_000_000_000_000,
+        DepositFee {
+            stated: Some(4_351_174_685_600),
+            unstated: false,
+            refund_to: Some("0x99e8d252b614606cf2a0b063b94ef593314cc3b6".into()),
+        },
+    );
+    retryable.relay = Some(eth("0x8315177ab297ba92a06054ce80a67ed4dbd7ed3a"));
+    vec![
+        // Scroll: ether through the gateway router (the event names the depositor, not the
+        // router); the transfer also paid the messaging fee, the rest refunded.
+        (
+            "0x59f2c947f79ac1cd534b331917a6c25ead145dffaf43eb2a950a8c011ca02173",
+            d(
+                195,
+                BridgeProtocol::Scroll,
+                SCROLL_ETH,
+                "0x31c77d9fd5b5a15f402733e5c571da529fd797e8",
+                "0x31c77d9fd5b5a15f402733e5c571da529fd797e8",
+                None,
+                None,
+                10_537_079_138_522_130,
+                unstated.clone(),
+            ),
+        ),
+        // Scroll: ether at the ether gateway itself, for another recipient.
+        (
+            "0x91ca03f79456915dd8b5bc17fa284c13d648aee0ec6e80e6a72663fe939360b6",
+            d(
+                243,
+                BridgeProtocol::Scroll,
+                SCROLL_ETH,
+                "0xcba6efccec3ee12f078f78eee8c0d7505b0941b2",
+                "0xe218e382f28a094f9f64e903ee3cb1750a7f204b",
+                None,
+                None,
+                1_000_000_000_000_000,
+                unstated.clone(),
+            ),
+        ),
+        // Scroll: USDT through the router to the standard token gateway.
+        (
+            "0x1286afaca20032cfb180cccbebc5c29753dd0a98fe32d561eb2c2b7d178d5356",
+            d(
+                163,
+                BridgeProtocol::Scroll,
+                "0xd8a791fe2be73eb6e6cf1eb0cb3f36adc9b3f8f9",
+                "0xb73bff9616752a17928400554d463e1b3e66691c",
+                "0xb73bff9616752a17928400554d463e1b3e66691c",
+                Some(USDT),
+                Some("0xf55bec9cafdbe8730f096aa55dad6d22d44099df"),
+                1_300_000_000,
+                DepositFee::default(),
+            ),
+        ),
+        // Scroll: WETH through the WETH gateway.
+        (
+            "0xedc2857fa3763c4b94977cfaf010b900c29ffe1eaa03f200ef9c9cabe76d107e",
+            d(
+                580,
+                BridgeProtocol::Scroll,
+                "0x7ac440cae8eb6328de4fa621163a792c1ea9d4fe",
+                "0xfcfcc3065204b7b31928d1f548892ecf80550bbc",
+                "0xfcfcc3065204b7b31928d1f548892ecf80550bbc",
+                Some(WETH),
+                Some("0x5300000000000000000000000000000000000004"),
+                14_000_000_000_000_000,
+                DepositFee::default(),
+            ),
+        ),
+        // Linea: 3 ether through the message service, no fee.
+        (
+            "0x9ac5ae5267ad26adaaa7fcbf7b5e907522d8d86006d468b833fbe48328c00ddb",
+            d(
+                568,
+                BridgeProtocol::Linea,
+                "0xd19d4b5d358258f05d7b411e21a1460d11b0876f",
+                "0x092de8b45b1fa8715bef661220b9ad16434da111",
+                "0x092de8b45b1fa8715bef661220b9ad16434da111",
+                None,
+                None,
+                3_000_000_000_000_000_000,
+                DepositFee::default(),
+            ),
+        ),
+        // Linea: WBTC through the token bridge (its message to the L2 token bridge carries no
+        // ether and is not a second deposit).
+        (
+            "0x8189d2f3ba34dd1c3765ad4e6851bb7066e5e600d6a53c6047df29963fb7ae6d",
+            d(
+                128,
+                BridgeProtocol::Linea,
+                "0x051f1d88f0af5763fb888ec4378b4d8b29ea3319",
+                "0x07ae8551be970cb1cca11dd7a11f47ae82e70e67",
+                "0x07ae8551be970cb1cca11dd7a11f47ae82e70e67",
+                Some("0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"),
+                None,
+                9_969,
+                DepositFee::default(),
+            ),
+        ),
+        // Starknet: ether through StarkGate, the message fee paid with it.
+        (
+            "0xcd883815866bac84ad35afaec9480685b99efd2f47a9e2aa482204daea8b8428",
+            d(
+                110,
+                BridgeProtocol::Starknet,
+                "0xae0ee0a63a2ce6baeeffe56e7714fb4efe48d419",
+                "0xad848540b42a960aacedc057c25a9a29f8be182c",
+                "0x0312ad9da7b2ed73951926b9a948e2faec59afc0bdfdbf84860b40aa6663c57a",
+                None,
+                None,
+                165_018_241_861_808_260,
+                stated(50_000_000_000_000),
+            ),
+        ),
+        // Starknet: USDC through its StarkGate bridge (the fee paid in ether, apart).
+        (
+            "0x2d86e1c27fc696058345543f65acaf875f3cca0cb0dbfb2d440dce36128847f9",
+            d(
+                374,
+                BridgeProtocol::Starknet,
+                "0xf6080d9fbeebcd44d89affbfd42f098cbff92816",
+                "0x6aa99b850f71fb9f5d3bc3a9d87791be13fd64b7",
+                "0x00b372639785ba592bd52ecdc085726ce1516fe122bcd592a2fcba452be332a0",
+                Some(USDC),
+                None,
+                96_384_217,
+                DepositFee::default(),
+            ),
+        ),
+        // Ronin: 50 ether, for another recipient (the gateway names WETH; paid in ether).
+        (
+            "0x40af201108925168e2fe3303357b856f7eebaeab8e50b021866d3ba49e061bff",
+            d(
+                487,
+                BridgeProtocol::Ronin,
+                RONIN,
+                "0xb497070466dc15fa6420b4781bb0352257146495",
+                "0xd53000053e91597add02e491536628c40c9072d8",
+                None,
+                Some(RONIN_WETH),
+                50_000_000_000_000_000_000,
+                DepositFee::default(),
+            ),
+        ),
+        // Ronin: 1 WETH, paid in WETH.
+        (
+            "0xcaac5fc1d5f24803e68625194fc58fb7ff1a7e88bc5cefb744400f568d7cf4eb",
+            d(
+                354,
+                BridgeProtocol::Ronin,
+                RONIN,
+                "0xe69f81b825d7dc31ee9becef4dbeab5cf30e3abb",
+                "0xe69f81b825d7dc31ee9becef4dbeab5cf30e3abb",
+                Some(WETH),
+                Some(RONIN_WETH),
+                1_000_000_000_000_000_000,
+                DepositFee::default(),
+            ),
+        ),
+        // Ronin: USDC.
+        (
+            "0xcf7c15978c210988ee54538d72da9c7bae9faf23235092e9234a604277c66530",
+            d(
+                71,
+                BridgeProtocol::Ronin,
+                RONIN,
+                "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+                "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+                Some(USDC),
+                Some("0x0b7007c13325c48911f73a2dad5fa5dcbf808adc"),
+                10_990_981_160,
+                DepositFee::default(),
+            ),
+        ),
+        // Arbitrum One: a retryable ticket carrying 0.002 ether to its sender, calling
+        // nothing.
+        (
+            "0x422f6d428ce26cffd150fec74f9f06de9193f7d6777e2bd00801292b2a97d2b5",
+            retryable,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn more_bridge_deposits_from_receipts() {
+    let al = api("bridges-more");
+    for (hash, expected) in more_bridge_deposits() {
+        let tx = al.tx(hash).await.unwrap();
+        assert_eq!(
+            tx.bridge_deposits.unwrap(),
+            vec![expected.clone()],
+            "{hash}"
+        );
+        // A transfer into the bridge of the deposit's asset paid for it.
+        let paid = tx.transfers.iter().any(|t| {
+            t.asset.contract == expected.token && expected.fee.covers(expected.amount, t.amount.raw)
+        });
+        assert!(paid, "{hash}: no transfer paid for the deposit");
+    }
+    // A retryable ticket that calls a contract (the WETH gateway's, carrying the ether it
+    // unwrapped): not ether for its `to`; only the gateway's own record is a deposit.
+    let tx = al
+        .tx("0x2152242b64f9eeb0e01b784a0eb199bc4df90f2e70b69b9880ccdf3cb7680d83")
+        .await
+        .unwrap();
+    let deposits = tx.bridge_deposits.unwrap();
+    assert!(deposits.iter().all(|d| d.token.is_some()), "{deposits:#?}");
 }
 
 // ---- rollups (ADR-0026) ----------------------------------------------------------------

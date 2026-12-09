@@ -42,7 +42,7 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   Alchemy, the user's free key required (`alchemy.rs` histories, paging, nonce completeness;
   `alchemy/reads.rs` transactions, address facts, balances; contract and method names from Sourcify,
   `sourcify.rs`, ADR-0024; `alchemy/weth.rs` WETH wraps from ether
-  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts, ADR-0025; `withdrawals.rs` rollup withdrawals to Ethereum from rollup receipts and `alchemy/finalizations.rs` their finalization on Ethereum (portal/outbox flag bisected, one-block log), ADR-0027; Arbitrum, OP Mainnet and Base from the same reader with the same key, per `network.rs` (host, WETH9, internal listed), native pages checked against the balance, ADR-0026; bridge arrivals on the rollups from the deposit's derived transaction, `alchemy/arrivals.rs`, read after Ethereum traces by `ct_trace::account::read_arrivals` and checked by `ct_verify::account::verify_arrivals`; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
+  moves + receipts, ADR-0021; `bridges.rs` bridge deposit events from receipts (OP Stack, Arbitrum, Polygon PoS, ADR-0025; Scroll, Linea, StarkGate, Ronin, retryable ether, deposit fees, ADR-0028); `withdrawals.rs` rollup withdrawals to Ethereum from rollup receipts and `alchemy/finalizations.rs` their finalization on Ethereum (portal/outbox flag bisected, one-block log), ADR-0027; Arbitrum, OP Mainnet and Base from the same reader with the same key, per `network.rs` (host, WETH9, internal listed), native pages checked against the balance, ADR-0026; bridge arrivals on the rollups from the deposit's derived transaction, `alchemy/arrivals.rs`, read after Ethereum traces by `ct_trace::account::read_arrivals` and checked by `ct_verify::account::verify_arrivals`; shared EVM parsing in `evm.rs`; ADR-0023; no `eth_getLogs`: the free plan
   allows 10 blocks); without a key Ethereum fails with `KeyRequired`
 - `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
@@ -55,7 +55,7 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   `eth/infura.rs`, ADR-0023; the rollups against Infura's node for each, ADR-0026: transactions from its own node, internal transfers and native histories by
   balance/nonce arithmetic in `check.rs`, token histories by `eth_getLogs` or token balance; activity
   bands by Infura's nonce, Sourcify names by its own request + Infura's code hash, ADR-0024; Alchemy,
-  `eth/alchemy.rs`, checks traces read before ADR-0023; bridge deposits by its own decoder, `eth/bridges.rs`; rollup withdrawals and their Ethereum finalization by `eth/withdrawals.rs`, ADR-0027); own request/parsing code, never the cache; tests
+  `eth/alchemy.rs`, checks traces read before ADR-0023; bridge deposits by its own decoder, `eth/bridges.rs` (ADR-0025, ADR-0028); rollup withdrawals and their Ethereum finalization by `eth/withdrawals.rs`, ADR-0027); own request/parsing code, never the cache; tests
   on saved real responses (`tests/fixtures`)
 - `crates/ct-cli` – `chaintrail` binary
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`

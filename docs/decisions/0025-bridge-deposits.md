@@ -52,6 +52,7 @@ the destination chains next (2026-12-08).
   agree on seven real deposits read from Alchemy and Infura.
 - Not decoded: zkSync, Linea, Scroll, Starknet, Wormhole, Hop, Synapse, Ronin and the Arbitrum
   retryable tickets that carry ether to another address; their leads say no record was read.
+  (Linea, Scroll, Starknet, Ronin and retryable tickets: ADR-0028.)
   Bridges without a permissively licensed official address list (Across, Stargate, Celer,
   Allbridge) are not labelled at all (ROADMAP Phase 2).
 - **Next:** add Arbitrum, OP Mainnet and Base as account chains (both keys serve them) and

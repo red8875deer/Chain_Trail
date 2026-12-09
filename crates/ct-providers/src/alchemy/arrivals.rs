@@ -59,6 +59,10 @@ fn lower(a: &Address) -> String {
 /// Why a deposit has no derived transaction on the other chain.
 pub fn underived_reason(d: &BridgeDeposit) -> String {
     match d.protocol {
+        BridgeProtocol::Arbitrum if d.fee.refund_to.is_some() => {
+            "ether carried by an Arbitrum retryable ticket arrives when the ticket is redeemed, which this app does not follow yet"
+                .into()
+        }
         BridgeProtocol::Arbitrum if d.token.is_some() => {
             "Arbitrum token deposits arrive by a retryable ticket, which this app does not follow yet"
                 .into()
@@ -136,7 +140,11 @@ impl Alchemy {
         let expected = match d.protocol {
             BridgeProtocol::OpStack => evm::OP_DEPOSIT_TYPE,
             BridgeProtocol::Arbitrum => evm::ARB_DEPOSIT_TYPE,
-            BridgeProtocol::PolygonPos => {
+            BridgeProtocol::PolygonPos
+            | BridgeProtocol::Scroll
+            | BridgeProtocol::Linea
+            | BridgeProtocol::Starknet
+            | BridgeProtocol::Ronin => {
                 return Ok(ArrivalOutcome::Unknown {
                     reason: underived_reason(d),
                 });

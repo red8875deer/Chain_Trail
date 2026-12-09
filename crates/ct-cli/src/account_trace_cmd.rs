@@ -393,6 +393,25 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
             if let Some(t) = &deposit.remote_token {
                 writeln!(out, "              token there {t}")?;
             }
+            if let Some(f) = deposit.fee.stated {
+                let refund = deposit
+                    .fee
+                    .refund_to
+                    .as_ref()
+                    .map(|r| format!("; what it does not use is refunded to {r}"))
+                    .unwrap_or_default();
+                writeln!(
+                    out,
+                    "              fee {} recorded with the deposit (paid in the same transfer{refund})",
+                    units(&Asset::native(deposit.contract.chain()), f)
+                )?;
+            }
+            if deposit.fee.unstated {
+                writeln!(
+                    out,
+                    "              the transfer also paid a fee the record does not state"
+                )?;
+            }
             if *identical > 0 {
                 writeln!(
                     out,

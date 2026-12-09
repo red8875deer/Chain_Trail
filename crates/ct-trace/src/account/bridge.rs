@@ -57,11 +57,34 @@ pub fn match_deposit(
         .iter()
         .filter(|d| same(&d.contract) && d.relay.as_ref().is_none_or(same))
         .collect();
+    // The transfer paid for the record: its amount, plus the fee the record states; or at
+    // least its amount where the bridge's fee is not stated (ADR-0028).
     let matching: Vec<&BridgeDeposit> = of_bridge
         .iter()
         .copied()
-        .filter(|d| d.token == asset.contract && d.amount == transfer_amount && by(d, from))
+        .filter(|d| {
+            d.token == asset.contract && d.fee.covers(d.amount, transfer_amount) && by(d, from)
+        })
         .collect();
+    // A record that does not state the fee is matched by the depositor alone: only when this
+    // is the depositor's one transfer of the asset into the bridge in the transaction, and
+    // the one record it could be.
+    if matching.iter().any(|d| d.fee.unstated) {
+        let into = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == asset.contract && t.from == *from && same(&t.to))
+            .count();
+        if into > 1 || matching.len() > 1 {
+            return not(format!(
+                "{} recorded {} deposit(s) by this sender without stating its fee, and the \
+                 sender made {into} transfer(s) of the asset into it in the transaction: \
+                 which record is this transfer's is not shown",
+                target.entity,
+                matching.len()
+            ));
+        }
+    }
     let Some(first) = matching.first() else {
         return not(match (deposits.len(), of_bridge.len()) {
             (0, _) => "the transaction has no deposit record this app reads (a bridge or \
@@ -146,6 +169,7 @@ mod tests {
             token: Some(eth(PENDLE)),
             remote_token: None,
             amount,
+            fee: Default::default(),
             arrival: None,
             withdrawal: None,
         }
@@ -315,6 +339,7 @@ mod tests {
             token: None,
             remote_token: None,
             amount: 100,
+            fee: Default::default(),
             arrival: None,
             withdrawal: Some(ct_core::WithdrawalRef {
                 chain: Chain::Ethereum,
@@ -347,6 +372,88 @@ mod tests {
         t.chain = Chain::Tron;
         assert!(matches!(
             outcome(&t, USER, 100),
+            BridgeOutcome::NotRecorded { .. }
+        ));
+    }
+
+    /// An ether transfer from `from` to `to` in the test transaction.
+    fn ether(from: &str, to: &str, amount: u128) -> ct_core::Transfer {
+        let asset = Asset::native(Chain::Ethereum);
+        ct_core::Transfer {
+            tx_hash: "0x251b".into(),
+            index: 0,
+            block_height: 1,
+            tx_index: 0,
+            time: 0,
+            from: eth(from),
+            to: eth(to),
+            amount: ct_core::Amount::new(amount, asset.decimals),
+            asset,
+            kind: ct_core::TransferKind::Native,
+        }
+    }
+
+    fn ether_deposit(fee: ct_core::DepositFee) -> BridgeDeposit {
+        let mut d = deposit(GATEWAY, USER, USER, 100);
+        d.token = None;
+        d.fee = fee;
+        d
+    }
+
+    fn ether_outcome(t: &AccountTx, amount: u128) -> BridgeOutcome {
+        let native = Asset::native(Chain::Ethereum);
+        match_deposit(t, &eth(USER), &eth(GATEWAY), &native, amount, &labels())
+    }
+
+    #[test]
+    fn a_stated_fee_is_part_of_the_transfer() {
+        let d = ether_deposit(ct_core::DepositFee {
+            stated: Some(5),
+            ..Default::default()
+        });
+        let t = tx(vec![d]);
+        assert!(matches!(
+            ether_outcome(&t, 105),
+            BridgeOutcome::Recorded { .. }
+        ));
+        for amount in [100, 104, 106] {
+            assert!(
+                matches!(ether_outcome(&t, amount), BridgeOutcome::NotRecorded { .. }),
+                "{amount}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unstated_fee_needs_the_one_transfer_and_the_one_record() {
+        let d = ether_deposit(ct_core::DepositFee {
+            unstated: true,
+            ..Default::default()
+        });
+        let mut t = tx(vec![d.clone()]);
+        t.transfers = vec![ether(USER, GATEWAY, 130)];
+        assert!(matches!(
+            ether_outcome(&t, 130),
+            BridgeOutcome::Recorded { .. }
+        ));
+        // Less than the deposit: not this transfer's.
+        assert!(matches!(
+            ether_outcome(&t, 99),
+            BridgeOutcome::NotRecorded { .. }
+        ));
+        // Two transfers into the bridge (one to another of its contracts): which paid is
+        // not shown.
+        t.transfers.push(ether(USER, INBOX, 130));
+        let o = ether_outcome(&t, 130);
+        let BridgeOutcome::NotRecorded { reason } = &o else {
+            panic!("{o:?}")
+        };
+        assert!(reason.contains("2 transfer(s)"), "{reason}");
+        // One transfer, two records it could be.
+        let mut t = tx(vec![d.clone(), d]);
+        t.transfers = vec![ether(USER, GATEWAY, 300)];
+        assert!(matches!(
+            ether_outcome(&t, 300),
             BridgeOutcome::NotRecorded { .. }
         ));
     }

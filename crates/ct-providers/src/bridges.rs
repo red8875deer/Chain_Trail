@@ -1,12 +1,13 @@
 //! Bridge deposits read from an Ethereum receipt's events (ADR-0025): OP Stack, Arbitrum and
-//! Polygon PoS canonical bridges.
+//! Polygon PoS canonical bridges; Scroll, Linea, Starknet (StarkGate), Ronin and Arbitrum
+//! retryable tickets carrying ether (ADR-0028).
 //!
 //! Every deposit event of these bridges' signatures is read, whichever contract emitted it:
 //! any contract can emit an event of the same signature, so whether the emitter is the
 //! bridge is decided by the caller from the contract's label, never here. An event that does
 //! not have exactly the layout of the bridge's own is not a deposit.
 
-use ct_core::{Address, ArrivalRef, BridgeDeposit, BridgeProtocol, Chain};
+use ct_core::{Address, ArrivalRef, BridgeDeposit, BridgeProtocol, Chain, DepositFee};
 use serde_json::Value;
 use sha3::{Digest, Keccak256};
 
@@ -56,6 +57,43 @@ pub(crate) const ARB_MESSAGE_DELIVERED: &str =
     "0x5e3c1311ea442664e8b1611bfabef659120ea7a0a2cfc0667700bebc69cbffe1";
 /// Arbitrum's message kind for an ether deposit (`L1MessageType_ethDeposit`).
 pub(crate) const ARB_KIND_ETH_DEPOSIT: u128 = 12;
+/// Arbitrum's message kind for a retryable ticket (`L1MessageType_submitRetryableTx`).
+pub(crate) const ARB_KIND_RETRYABLE: u128 = 9;
+/// Scroll's L1 ether gateway: `DepositETH(address indexed from, address indexed to, uint256
+/// amount, bytes data)`.
+pub(crate) const SCROLL_DEPOSIT_ETH: &str =
+    "0x6670de856ec8bf5cb2b7e957c5dc24759716056f79d97ea5e7c939ca0ba5a675";
+/// Scroll's L1 token gateways: `DepositERC20(address indexed l1Token, address indexed
+/// l2Token, address indexed from, address to, uint256 amount, bytes data)`.
+pub(crate) const SCROLL_DEPOSIT_ERC20: &str =
+    "0x31cd3b976e4d654022bf95c68a2ce53f1d5d94afabe0454d2832208eeb40af25";
+/// Linea's message service: `MessageSent(address indexed _from, address indexed _to, uint256
+/// _fee, uint256 _value, uint256 _nonce, bytes _calldata, bytes32 indexed _messageHash)`.
+pub(crate) const LINEA_MESSAGE_SENT: &str =
+    "0xe856c2b8bd4eb0027ce32eeaf595c21b0b6b4644b326e5b7bd80a1cf8db72e6c";
+/// Linea's token bridge: `BridgingInitiatedV2(address indexed sender, address indexed
+/// recipient, address indexed token, uint256 amount)`.
+pub(crate) const LINEA_BRIDGING_V2: &str =
+    "0x8780a94875b70464f8ac6c28851501d32e7fd4ee574e4b94beb28923a3c42d9c";
+/// Linea's token bridge before V2: `BridgingInitiated(address indexed sender, address
+/// recipient, address indexed token, uint256 indexed amount)`.
+pub(crate) const LINEA_BRIDGING_V1: &str =
+    "0xde5fcf0a1aebed387067eb25655de732ccfc43fe5b5a3d91d367c26e773fcd1c";
+/// StarkGate bridges: `Deposit(address indexed sender, address indexed token, uint256 amount,
+/// uint256 indexed l2Recipient, uint256 nonce, uint256 fee)`.
+pub(crate) const STARKGATE_DEPOSIT: &str =
+    "0x5f971bd00bf3ffbca8a6d72cdd4fd92cfd4f62636161921d1e5a64f0b64ccb6d";
+/// The "token" StarkGate names for ether (`StarkgateConstants.ETH`).
+pub(crate) const STARKGATE_ETH: &str = "0x0000000000000000000000000000000000455448";
+/// Ronin's mainchain gateway: `DepositRequested(bytes32 receiptHash, (uint256 id, uint8 kind,
+/// (address addr, address tokenAddr, uint256 chainId) mainchain, (…) ronin, (uint8 erc,
+/// uint256 id, uint256 quantity) info) receipt)`.
+pub(crate) const RONIN_DEPOSIT: &str =
+    "0xd7b25068d9dc8d00765254cfb7f5070f98d263c8d68931d937c7362fa738048b";
+/// Ethereum's WETH9, which Ronin's gateway names for ether deposits, and its `Transfer`.
+pub(crate) const ETH_WETH9: &str = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+pub(crate) const ERC20_TRANSFER: &str =
+    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 /// Polygon PoS ether predicate: `LockedEther(address indexed depositor, address indexed
 /// depositReceiver, uint256 amount)`.
 pub(crate) const POLYGON_LOCKED_ETHER: &str =
@@ -307,7 +345,8 @@ fn arrival(l: &Value, d: &BridgeDeposit, all: &[&Value]) -> Option<ArrivalRef> {
             None
         }
         (BridgeProtocol::Arbitrum, ARB_INBOX_MESSAGE)
-            if d.relay.as_ref().map(hex_address).as_deref() == Some(ARB_ONE_BRIDGE) =>
+            if d.relay.as_ref().map(hex_address).as_deref() == Some(ARB_ONE_BRIDGE)
+                && d.fee.is_empty() =>
         {
             arb_deposit_tx(topics(l)[1], d)
         }
@@ -331,6 +370,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             token,
             remote_token,
             amount,
+            fee: Default::default(),
             arrival: None,
             withdrawal: None,
         })
@@ -430,14 +470,167 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
                 word_u128(&w[0])?,
             )
         }
+        SCROLL_DEPOSIT_ETH if t.len() == 3 => {
+            let w = words(l)?;
+            // amount, offset of data, its length, …
+            (w.len() >= 3).then_some(())?;
+            let mut x = d(
+                BridgeProtocol::Scroll,
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
+                None,
+                None,
+                word_u128(&w[0])?,
+            )?;
+            // The messenger keeps a messaging fee and refunds the rest to the depositor; the
+            // event states neither.
+            x.fee.unstated = true;
+            Some(x)
+        }
+        SCROLL_DEPOSIT_ERC20 if t.len() == 4 => {
+            let w = words(l)?;
+            // to, amount, offset of data, its length, …
+            (w.len() >= 4).then_some(())?;
+            d(
+                BridgeProtocol::Scroll,
+                word_address(Chain::Ethereum, t[3])?,
+                word_address(Chain::Ethereum, &w[0])?,
+                Some(word_address(Chain::Ethereum, t[1])?),
+                Some(hex_address(&word_address(Chain::Ethereum, t[2])?)),
+                word_u128(&w[1])?,
+            )
+        }
+        LINEA_MESSAGE_SENT if t.len() == 4 => {
+            // fee, value, nonce, offset of calldata, its length, …: ether for `_to` only when
+            // the message carries some and calls nothing (the token bridge's messages carry
+            // none).
+            let data = data_bytes(l)?;
+            let w = words(l)?;
+            (w.len() >= 5).then_some(())?;
+            let (fee, value) = (word_u128(&w[0])?, word_u128(&w[1])?);
+            if value == 0 || !dynamic_bytes(&data, 3)?.is_empty() {
+                return None;
+            }
+            let mut x = d(
+                BridgeProtocol::Linea,
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
+                None,
+                None,
+                value,
+            )?;
+            x.fee.stated = (fee > 0).then_some(fee);
+            Some(x)
+        }
+        LINEA_BRIDGING_V2 if t.len() == 4 => {
+            let w = words(l)?;
+            (w.len() == 1).then_some(())?;
+            d(
+                BridgeProtocol::Linea,
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, t[2])?,
+                Some(word_address(Chain::Ethereum, t[3])?),
+                None,
+                word_u128(&w[0])?,
+            )
+        }
+        LINEA_BRIDGING_V1 if t.len() == 4 => {
+            let w = words(l)?;
+            (w.len() == 1).then_some(())?;
+            d(
+                BridgeProtocol::Linea,
+                word_address(Chain::Ethereum, t[1])?,
+                word_address(Chain::Ethereum, &w[0])?,
+                Some(word_address(Chain::Ethereum, t[2])?),
+                None,
+                word_u128(t[3])?,
+            )
+        }
+        STARKGATE_DEPOSIT if t.len() == 4 => {
+            // amount, nonce, fee. Ether is named by StarkGate's constant and its fee is paid
+            // with it; a token's fee is paid in ether, apart from the token.
+            let w = words(l)?;
+            (w.len() == 3).then_some(())?;
+            let token = word_address(Chain::Ethereum, t[2])?;
+            let ether = hex_address(&token) == STARKGATE_ETH;
+            let recipient = t[3].to_ascii_lowercase();
+            (recipient.len() == 66 && recipient.starts_with("0x")).then_some(())?;
+            let fee = word_u128(&w[2])?;
+            Some(BridgeDeposit {
+                index,
+                protocol: BridgeProtocol::Starknet,
+                contract: contract.clone(),
+                relay: None,
+                depositor: word_address(Chain::Ethereum, t[1])?,
+                recipient,
+                token: (!ether).then_some(token),
+                remote_token: None,
+                amount: word_u128(&w[0])?,
+                fee: DepositFee {
+                    stated: (ether && fee > 0).then_some(fee),
+                    ..DepositFee::default()
+                },
+                arrival: None,
+                withdrawal: None,
+            })
+        }
+        RONIN_DEPOSIT if t.len() == 1 => ronin(l, &contract, index, all),
         _ => None,
     }
 }
 
-/// An Arbitrum ether deposit: the inbox's `InboxMessageDelivered` whose message is the
-/// recipient (20 bytes) and amount (32 bytes), with exactly one `MessageDelivered` of the
-/// same message number naming this inbox, kind 12 (ether deposit) and the hash of that
-/// message. The sender it names is the depositor.
+/// A Ronin deposit: the receipt (receipt hash, id, kind, mainchain owner, ronin owner, token
+/// info), all static, twelve words. Only ERC-20 deposits (kind 0, standard 0) of a non-zero
+/// quantity. The gateway names WETH for ether too: it is WETH only when the receipt has
+/// WETH's `Transfer` of that quantity from the depositor to the gateway.
+fn ronin(l: &Value, gateway: &Address, index: u32, all: &[&Value]) -> Option<BridgeDeposit> {
+    let w = words(l)?;
+    (w.len() == 12).then_some(())?;
+    let (kind, erc, quantity) = (word_u128(&w[2])?, word_u128(&w[9])?, word_u128(&w[11])?);
+    if kind != 0 || erc != 0 || quantity == 0 {
+        return None;
+    }
+    let depositor = word_address(Chain::Ethereum, &w[3])?;
+    let token = word_address(Chain::Ethereum, &w[4])?;
+    let paid_in_weth = all.iter().any(|m| {
+        let mt = topics(m);
+        m["address"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+            == Some(ETH_WETH9)
+            && mt.len() == 3
+            && mt[0].eq_ignore_ascii_case(ERC20_TRANSFER)
+            && word_address(Chain::Ethereum, mt[1]).as_ref() == Some(&depositor)
+            && word_address(Chain::Ethereum, mt[2]).as_ref() == Some(gateway)
+            && words(m).is_some_and(|x| x.len() == 1 && word_u128(&x[0]) == Some(quantity))
+    });
+    let ether = hex_address(&token) == ETH_WETH9 && !paid_in_weth;
+    Some(BridgeDeposit {
+        index,
+        protocol: BridgeProtocol::Ronin,
+        contract: gateway.clone(),
+        relay: None,
+        depositor,
+        recipient: hex_address(&word_address(Chain::Ethereum, &w[6])?),
+        token: (!ether).then_some(token),
+        remote_token: Some(hex_address(&word_address(Chain::Ethereum, &w[7])?)),
+        amount: quantity,
+        fee: DepositFee::default(),
+        arrival: None,
+        withdrawal: None,
+    })
+}
+
+/// Ether an Arbitrum inbox message carries: the inbox's `InboxMessageDelivered`, with exactly
+/// one `MessageDelivered` of the same message number naming this inbox, the message's kind
+/// and the hash of the message. The sender it names is the depositor.
+/// - kind 12 (ether deposit): the message is the recipient (20 bytes) and amount (32 bytes).
+/// - kind 9 (retryable ticket, ADR-0028): nine words, to, call value, deposit, submission
+///   cost, excess-fee refund address, call-value refund address, gas limit, gas price, data
+///   length 0 (a ticket that calls nothing: its call value is ether for `to`). The deposit
+///   beyond the call value pays the ticket's submission and gas, what is unused refunded to
+///   the excess-fee refund address on Arbitrum.
 fn arbitrum_eth(
     l: &Value,
     t: &[&str],
@@ -448,11 +641,35 @@ fn arbitrum_eth(
     let num = t[1].to_ascii_lowercase();
     let data = data_bytes(l)?;
     let msg = dynamic_bytes(&data, 0)?;
-    if msg.len() != 52 {
-        return None;
-    }
-    let recipient = format!("0x{}", hex::encode(&msg[..20]));
-    let amount = u128_of(&msg[20..52])?;
+    let word = |i: usize| msg.get(i * 32..i * 32 + 32);
+    let address = |i: usize| {
+        let w = word(i)?;
+        w[..12]
+            .iter()
+            .all(|b| *b == 0)
+            .then(|| format!("0x{}", hex::encode(&w[12..])))
+    };
+    let (kind, recipient, amount, fee) = match msg.len() {
+        52 => (
+            ARB_KIND_ETH_DEPOSIT,
+            format!("0x{}", hex::encode(&msg[..20])),
+            u128_of(&msg[20..52])?,
+            DepositFee::default(),
+        ),
+        288 if u128_of(word(8)?)? == 0 => {
+            let (value, deposit) = (u128_of(word(1)?)?, u128_of(word(2)?)?);
+            if value == 0 {
+                return None;
+            }
+            let fee = DepositFee {
+                stated: Some(deposit.checked_sub(value)?),
+                unstated: false,
+                refund_to: Some(address(4)?),
+            };
+            (ARB_KIND_RETRYABLE, address(0)?, value, fee)
+        }
+        _ => return None,
+    };
     let hash = format!("0x{}", hex::encode(Keccak256::digest(msg)));
     let delivered: Vec<&&Value> = all
         .iter()
@@ -469,7 +686,7 @@ fn arbitrum_eth(
     let w = words(m)?;
     if w.len() != 6
         || hex_address(&word_address(Chain::Ethereum, &w[0])?) != hex_address(inbox)
-        || word_u128(&w[1]) != Some(ARB_KIND_ETH_DEPOSIT)
+        || word_u128(&w[1]) != Some(kind)
         || w[3] != hash
     {
         return None;
@@ -485,6 +702,7 @@ fn arbitrum_eth(
         token: None,
         remote_token: None,
         amount,
+        fee,
         arrival: None,
         withdrawal: None,
     })
@@ -527,6 +745,35 @@ mod tests {
                 POLYGON_LOCKED_ERC20,
                 "LockedERC20(address,address,address,uint256)",
             ),
+            (
+                SCROLL_DEPOSIT_ETH,
+                "DepositETH(address,address,uint256,bytes)",
+            ),
+            (
+                SCROLL_DEPOSIT_ERC20,
+                "DepositERC20(address,address,address,address,uint256,bytes)",
+            ),
+            (
+                LINEA_MESSAGE_SENT,
+                "MessageSent(address,address,uint256,uint256,uint256,bytes,bytes32)",
+            ),
+            (
+                LINEA_BRIDGING_V2,
+                "BridgingInitiatedV2(address,address,address,uint256)",
+            ),
+            (
+                LINEA_BRIDGING_V1,
+                "BridgingInitiated(address,address,address,uint256)",
+            ),
+            (
+                STARKGATE_DEPOSIT,
+                "Deposit(address,address,uint256,uint256,uint256,uint256)",
+            ),
+            (
+                RONIN_DEPOSIT,
+                "DepositRequested(bytes32,(uint256,uint8,(address,address,uint256),(address,address,uint256),(uint8,uint256,uint256)))",
+            ),
+            (ERC20_TRANSFER, "Transfer(address,address,uint256)"),
         ] {
             assert_eq!(topic, keccak(sig), "{sig}");
         }

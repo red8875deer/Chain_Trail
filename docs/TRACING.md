@@ -392,12 +392,22 @@ A canonical bridge records each deposit in an event of its own contract on the c
 leave (ADR-0025). Forward, each transfer into a labelled bridge that carried traced funds is
 matched to such a record in its transaction: OP Stack (standard bridge `ETHDepositInitiated`,
 `ERC20DepositInitiated`, a direct portal deposit), Arbitrum (gateway `DepositInitiated`, an ether
-deposit at the delayed inbox), Polygon PoS (`LockedEther`, `LockedERC20`).
+deposit at the delayed inbox, a retryable ticket carrying ether without a call), Polygon PoS
+(`LockedEther`, `LockedERC20`), and (ADR-0028) Scroll (`DepositETH`, `DepositERC20`), Linea
+(`MessageSent` carrying ether without a call, `BridgingInitiated`/`BridgingInitiatedV2`), StarkGate
+(`Deposit`) and Ronin (`DepositRequested`).
 
 - A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
   Arbitrum/OP alias, the address plus `0x1111…1111`). An unlabelled contract emitting the same
   event is not the bridge.
+- **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
+  stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
+  StarkGate's ether fee, a retryable ticket's submission cost and gas). Scroll's ether gateways
+  keep a fee their event does not state: such a record matches a transfer of at least its
+  amount only when the depositor made exactly one transfer of the asset into the bridge in the
+  transaction and exactly one such record matches; otherwise no record is chosen and the reason
+  is said.
 - One recipient: "recorded for 0x… through <bridge>". The recipient and amount are an on-chain
   fact; the destination is the recording contract's label (an attribution).
 - Several matching records to different recipients: ambiguous, all recipients listed, none
@@ -408,7 +418,8 @@ deposit at the delayed inbox), Polygon PoS (`LockedEther`, `LockedERC20`).
   the recipient the amount, itself or through the OP Stack L2 bridge's delivery event (an
   on-chain fact of the rollup); "not delivered" when it is there but did not pay (a failed
   relay or call, where the funds are instead said); "not known" otherwise, with the reason
-  (not there yet, Arbitrum token deposits by retryable ticket, Polygon PoS).
+  (not there yet, Arbitrum token deposits and ether by retryable ticket, Polygon PoS, and the
+  chains the app does not read: Scroll, Linea, Starknet, Ronin).
 - The lead stays an endpoint of this trace. Following the funds there is a new forward trace
   on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
   traced part of the deposit.

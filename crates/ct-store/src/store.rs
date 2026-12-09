@@ -119,6 +119,10 @@ const MIGRATIONS: &[&str] = &[
     // (ADR-0027): cached ones lack them.
     "DELETE FROM acct_tx WHERE chain LIKE 'arbitrum%' OR chain LIKE 'optimism%'
         OR chain LIKE 'base%';",
+    // 9: Ethereum transactions carry deposits into Scroll, Linea, Starknet and Ronin, ether in
+    // Arbitrum retryable tickets, and the fee a deposit states (ADR-0028): cached ones lack
+    // them.
+    "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).

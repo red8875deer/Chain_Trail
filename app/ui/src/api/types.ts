@@ -887,7 +887,7 @@ export interface AccountLead {
   bridge_exits?: BridgeExit[];
 }
 
-export type BridgeProtocol = "op_stack" | "arbitrum" | "polygon_pos";
+export type BridgeProtocol = "op_stack" | "arbitrum" | "polygon_pos" | "scroll" | "linea" | "starknet" | "ronin";
 
 /** A deposit as the bridge contract's event records it on the chain the funds leave: an
  * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
@@ -907,11 +907,24 @@ export interface BridgeDeposit {
   /** The token on the other chain, when the event names it. */
   remote_token?: string | null;
   amount: Units;
+  /** The fee the deposit paid with it, as its record says (ADR-0028); absent when none. */
+  fee?: DepositFee;
   /** The transaction the deposit creates on the chain it goes to, derived from this
    * receipt's records (ADR-0026); absent where the app cannot derive it. */
   arrival?: ArrivalRef | null;
   /** A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027). */
   withdrawal?: WithdrawalRef | null;
+}
+
+/** Mirrors `ct_core::DepositFee`: what a deposit paid besides its amount, in the native
+ * currency of the chain it leaves (ADR-0028). */
+export interface DepositFee {
+  /** Stated by the record: the transfer into the bridge is the amount plus this. */
+  stated?: Units;
+  /** The bridge kept a fee its record does not state: the transfer is at least the amount. */
+  unstated?: boolean;
+  /** Where the bridge refunds the part of the fee it does not use. */
+  refund_to?: string;
 }
 
 /** Mirrors `ct_core::WithdrawalRef`: computed from the rollup's records, never searched for. */

@@ -29,6 +29,15 @@ pub enum BridgeProtocol {
     Arbitrum,
     /// Polygon PoS bridge: the predicates' `LockedEther` / `LockedERC20`.
     PolygonPos,
+    /// Scroll: the L1 gateways' `DepositETH` / `DepositERC20` (ADR-0028).
+    Scroll,
+    /// Linea: the message service's `MessageSent` carrying ether without a call, or the token
+    /// bridge's `BridgingInitiated` / `BridgingInitiatedV2` (ADR-0028).
+    Linea,
+    /// Starknet: a StarkGate bridge's `Deposit` (ADR-0028).
+    Starknet,
+    /// Ronin: the mainchain gateway's `DepositRequested` (ADR-0028).
+    Ronin,
 }
 
 impl BridgeProtocol {
@@ -37,6 +46,10 @@ impl BridgeProtocol {
             BridgeProtocol::OpStack => "OP Stack",
             BridgeProtocol::Arbitrum => "Arbitrum",
             BridgeProtocol::PolygonPos => "Polygon PoS",
+            BridgeProtocol::Scroll => "Scroll",
+            BridgeProtocol::Linea => "Linea",
+            BridgeProtocol::Starknet => "StarkGate",
+            BridgeProtocol::Ronin => "Ronin",
         }
     }
 }
@@ -56,7 +69,8 @@ pub struct BridgeDeposit {
     /// The depositor as the event names it. Arbitrum names the sender as it appears on the
     /// other chain: a contract's address is aliased there (see [`l1_to_l2_alias`]).
     pub depositor: Address,
-    /// Who receives on the other chain: a 20-byte address there, lowercase `0x` hex.
+    /// Who receives on the other chain, lowercase `0x` hex: a 20-byte address there, or on
+    /// Starknet a 32-byte account address (all 64 digits).
     pub recipient: String,
     /// The token deposited on this chain; `None` for ether.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,9 +78,13 @@ pub struct BridgeDeposit {
     /// The token on the other chain, when the event names it (OP Stack token deposits).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_token: Option<String>,
-    /// Base units of the deposited asset.
+    /// Base units of the deposited asset that the record says the recipient is to receive.
     #[serde(with = "decimal")]
     pub amount: u128,
+    /// What the depositor also paid the bridge in the deposited asset for this deposit
+    /// (ADR-0028); empty when the transfer into the bridge was `amount` itself.
+    #[serde(default, skip_serializing_if = "DepositFee::is_empty")]
+    pub fee: DepositFee,
     /// The transaction the deposit creates on the chain it goes to, derived from this
     /// receipt's own records (ADR-0026); `None` where this app cannot derive it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +92,41 @@ pub struct BridgeDeposit {
     /// A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<WithdrawalRef>,
+}
+
+/// What a deposit also paid its bridge in the deposited asset, beyond what the recipient is to
+/// receive (ADR-0028). The transfer into the bridge was `amount + fee` when the record states
+/// the fee, and at least `amount` when it does not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DepositFee {
+    /// The fee the record states: Linea's and StarkGate's message fee, an Arbitrum retryable
+    /// ticket's deposit beyond its call value (submission and gas on Arbitrum).
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "decimal_opt")]
+    pub stated: Option<u128>,
+    /// The bridge took a fee the record does not state (Scroll's ether deposits: its messenger
+    /// keeps the messaging fee and refunds the rest to the depositor in the same transaction).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unstated: bool,
+    /// Where the record says what the fee does not use is refunded on the other chain
+    /// (Arbitrum retryable tickets), lowercase `0x` hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_to: Option<String>,
+}
+
+impl DepositFee {
+    pub fn is_empty(&self) -> bool {
+        *self == DepositFee::default()
+    }
+
+    /// Whether a transfer of `transfer` into the bridge paid for a deposit of `amount` with
+    /// this fee: exactly `amount` plus a stated fee, or at least `amount` when the fee is not
+    /// stated.
+    pub fn covers(&self, amount: u128, transfer: u128) -> bool {
+        if self.unstated {
+            return transfer >= amount;
+        }
+        amount.checked_add(self.stated.unwrap_or(0)) == Some(transfer)
+    }
 }
 
 /// What a withdrawal from a rollup is known by on Ethereum, computed from the rollup's own
@@ -189,6 +242,24 @@ pub(crate) mod decimal {
     }
 }
 
+/// `Option<u128>` as an optional decimal string in JSON.
+pub(crate) mod decimal_opt {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(v: &Option<u128>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => s.serialize_str(&v.to_string()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
+        Option::<String>::deserialize(d)?
+            .map(|s| s.parse().map_err(serde::de::Error::custom))
+            .transpose()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,12 +310,42 @@ mod tests {
             token: None,
             remote_token: None,
             amount: u128::MAX,
+            fee: DepositFee {
+                stated: Some(u128::MAX),
+                unstated: false,
+                refund_to: None,
+            },
             arrival: None,
             withdrawal: None,
         };
         let j = serde_json::to_value(&d).unwrap();
         assert_eq!(j["amount"], u128::MAX.to_string());
+        assert_eq!(j["fee"]["stated"], u128::MAX.to_string());
         assert_eq!(j["protocol"], "op_stack");
         assert_eq!(serde_json::from_value::<BridgeDeposit>(j).unwrap(), d);
+        // No fee: nothing written.
+        let plain = BridgeDeposit {
+            fee: DepositFee::default(),
+            ..d
+        };
+        assert!(serde_json::to_value(&plain).unwrap().get("fee").is_none());
+    }
+
+    #[test]
+    fn a_fee_says_what_the_transfer_paid() {
+        let none = DepositFee::default();
+        assert!(none.covers(100, 100) && !none.covers(100, 101));
+        let stated = DepositFee {
+            stated: Some(5),
+            ..DepositFee::default()
+        };
+        assert!(stated.covers(100, 105) && !stated.covers(100, 100));
+        assert!(!stated.covers(u128::MAX, u128::MAX));
+        let unstated = DepositFee {
+            unstated: true,
+            ..DepositFee::default()
+        };
+        assert!(unstated.covers(100, 100) && unstated.covers(100, 140));
+        assert!(!unstated.covers(100, 99));
     }
 }

@@ -428,6 +428,90 @@ async fn bridge_deposits_read_by_the_trace_agree_with_infura() {
     assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
 }
 
+/// ADR-0028: Scroll (ether through the router and direct, USDT, WETH), Linea (ether,
+/// WBTC), StarkGate (ether with its fee, USDC), Ronin (ether, WETH, USDC) and an Arbitrum
+/// retryable ticket carrying ether.
+const MORE_BRIDGE_DEPOSITS: [&str; 12] = [
+    "0x59f2c947f79ac1cd534b331917a6c25ead145dffaf43eb2a950a8c011ca02173",
+    "0x91ca03f79456915dd8b5bc17fa284c13d648aee0ec6e80e6a72663fe939360b6",
+    "0x1286afaca20032cfb180cccbebc5c29753dd0a98fe32d561eb2c2b7d178d5356",
+    "0xedc2857fa3763c4b94977cfaf010b900c29ffe1eaa03f200ef9c9cabe76d107e",
+    "0x9ac5ae5267ad26adaaa7fcbf7b5e907522d8d86006d468b833fbe48328c00ddb",
+    "0x8189d2f3ba34dd1c3765ad4e6851bb7066e5e600d6a53c6047df29963fb7ae6d",
+    "0xcd883815866bac84ad35afaec9480685b99efd2f47a9e2aa482204daea8b8428",
+    "0x2d86e1c27fc696058345543f65acaf875f3cca0cb0dbfb2d440dce36128847f9",
+    "0x40af201108925168e2fe3303357b856f7eebaeab8e50b021866d3ba49e061bff",
+    "0xcaac5fc1d5f24803e68625194fc58fb7ff1a7e88bc5cefb744400f568d7cf4eb",
+    "0xcf7c15978c210988ee54538d72da9c7bae9faf23235092e9234a604277c66530",
+    "0x422f6d428ce26cffd150fec74f9f06de9193f7d6777e2bd00801292b2a97d2b5",
+];
+
+#[tokio::test]
+async fn more_bridge_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges_more", &MORE_BRIDGE_DEPOSITS, &[]).await;
+    let inf = infura("inf_bridges_more");
+    let mut fees = (0, 0);
+    for h in MORE_BRIDGE_DEPOSITS {
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!((ours.len(), theirs.len()), (1, 1), "{h}");
+        let (a, b) = (&ours[0], &theirs[0]);
+        assert_eq!(
+            (
+                a.index,
+                a.contract.as_str(),
+                a.relay.as_ref().map(|r| r.as_str()),
+                a.depositor.as_str(),
+                a.recipient.as_str(),
+                a.token.as_ref().map(|t| t.as_str()),
+                a.remote_token.as_deref(),
+                a.amount,
+                a.fee.stated,
+                a.fee.unstated,
+                a.fee.refund_to.as_deref(),
+            ),
+            (
+                b.index,
+                b.contract.as_str(),
+                b.relay.as_deref(),
+                b.depositor.as_str(),
+                b.recipient.as_str(),
+                b.token.as_deref(),
+                b.remote_token.as_deref(),
+                b.amount,
+                b.fee,
+                b.fee_unstated,
+                b.refund_to.as_deref(),
+            ),
+            "{h}"
+        );
+        fees.0 += usize::from(a.fee.stated.is_some());
+        fees.1 += usize::from(a.fee.unstated);
+    }
+    // StarkGate's ether fee and the ticket's; Scroll's two ether deposits.
+    assert_eq!(fees, (2, 2));
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+    // A fee the receipt does not record is wrong.
+    let h = MORE_BRIDGE_DEPOSITS[6];
+    let mut bad = rec.clone();
+    let d = bad
+        .txs
+        .get_mut(h)
+        .unwrap()
+        .bridge_deposits
+        .as_mut()
+        .unwrap();
+    d[0].fee.stated = d[0].fee.stated.map(|f| f + 1);
+    let v = verify(&bad, &inf).await;
+    let f = about_deposits(&v);
+    assert!(
+        !f.is_empty() && f.iter().all(|f| f.severity == Severity::Mismatch),
+        "{:#?}",
+        v.findings
+    );
+}
+
 #[tokio::test]
 async fn a_bridge_deposit_changed_missing_or_added_is_wrong() {
     let base = read_by_alchemy("al_read_bridges", &BRIDGE_DEPOSITS, &[]).await;

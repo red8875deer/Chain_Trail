@@ -1764,6 +1764,7 @@ fn bridge_deposit(depositor: u16, amount: u128) -> ct_core::BridgeDeposit {
         token: Some(eth(500)),
         remote_token: None,
         amount,
+        fee: Default::default(),
         arrival: None,
         withdrawal: None,
     }

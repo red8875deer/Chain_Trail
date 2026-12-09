@@ -91,6 +91,9 @@ fn arbitrum(l: &Log) -> Option<DepositFact> {
         token: None,
         remote_token: None,
         amount: value,
+        fee: None,
+        fee_unstated: false,
+        refund_to: None,
         withdrawal: Some(WithdrawalFact {
             contract: ARB_OUTBOX.into(),
             id: h32(&t[3]),
@@ -161,6 +164,9 @@ fn op_stack(chain: Chain, logs: &[Log]) -> Vec<DepositFact> {
                 token: None,
                 remote_token: None,
                 amount: value,
+                fee: None,
+                fee_unstated: false,
+                refund_to: None,
                 withdrawal: Some(reference(None)),
             });
             continue;
@@ -220,6 +226,9 @@ fn op_stack(chain: Chain, logs: &[Log]) -> Vec<DepositFact> {
             token: None,
             remote_token: None,
             amount,
+            fee: None,
+            fee_unstated: false,
+            refund_to: None,
             withdrawal: Some(reference(Some(h32(&message_hash)))),
         });
     }
