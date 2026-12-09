@@ -218,6 +218,7 @@ pub(super) fn base_deposit(
             id: b.chain_id,
             contract: Some(n.contract.clone()),
         }),
+        swap: None,
     })
 }
 
@@ -242,6 +243,7 @@ pub(super) fn priority_deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposi
         arrival: None,
         withdrawal: None,
         to_chain: None,
+        swap: None,
     })
 }
 
@@ -277,6 +279,7 @@ fn deposit(
         arrival: None,
         withdrawal: None,
         to_chain: chain.map(|id| ToChain { id, contract: None }),
+        swap: None,
     })
 }
 

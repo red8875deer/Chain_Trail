@@ -191,6 +191,12 @@ fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
             .as_ref()
             .and_then(|c| c.contract.as_ref())
             .map(lower),
+        asks_swap: d.protocol == ct_core::BridgeProtocol::SynapseAndSwap,
+        swap: d.swap.as_ref().map(|s| super::facts::SwapFact {
+            indexes: s.indexes,
+            min_out: s.min_out.clone(),
+            deadline: s.deadline.clone(),
+        }),
     }
 }
 
@@ -712,7 +718,11 @@ pub async fn verify_account_recording_stoppable(
                 hash,
                 format!("no source could check it: {}", unavailable.join("; ")),
             );
-        } else if let Some(k) = confirmed.iter().position(|c| !c) {
+        } else if let Some(k) = confirmed
+            .iter()
+            .enumerate()
+            .position(|(k, c)| !c && !to_itself(claim.transfers[k]))
+        {
             let t = claim.transfers[k];
             out.transactions.unverified += 1;
             note(
@@ -742,6 +752,24 @@ pub async fn verify_account_recording_stoppable(
             );
         } else {
             out.transactions.agreed += 1;
+        }
+        // An internal transfer from a contract to itself: no source lists it (no traces) and
+        // no balance shows it, and nothing rests on it (the trace and the bridge pairing skip
+        // such transfers: they move nothing).
+        if contra.is_empty() && !agree.is_empty() {
+            for (k, t) in claim.transfers.iter().enumerate() {
+                if !confirmed[k] && to_itself(t) {
+                    note(
+                        &mut out,
+                        Severity::Note,
+                        hash,
+                        format!(
+                            "{}: from an address to itself, it moves nothing; no source sees it, and nothing the trace reports rests on it",
+                            describe(&t.kind, t.from.as_str(), t.to.as_str(), None, t.amount.raw)
+                        ),
+                    );
+                }
+            }
         }
         done += 1;
         progress(Progress { done, total });
@@ -1720,11 +1748,18 @@ fn known_net_in_block(
     }
 }
 
+/// An internal transfer from an address to itself: it changes no balance, so no balance can
+/// confirm it, and the trace skips it (it moves nothing).
+fn to_itself(t: &Transfer) -> bool {
+    t.kind == TransferKind::Internal && t.from == t.to
+}
+
 /// Internal transfers no source lists, checked by balance (ADR-0023). An address's balance
 /// at the end of the block, less at the end of the one before, must equal what the trace
 /// knows it moved in the block: one equation, so it confirms a transfer only when that is the
 /// only unconfirmed internal transfer touching the address (else two wrong amounts could
-/// cancel out, as through a contract that passes ether on). Each confirmation can free the
+/// cancel out, as through a contract that passes ether on); a transfer to itself, which
+/// changes no balance, is not an unknown of it. Each confirmation can free the
 /// next (the receiver confirms the last hop, the hop before is then the only unknown of the
 /// contract it passed through), so it repeats until nothing more is confirmed. Returns why
 /// the rest are not.
@@ -1740,7 +1775,7 @@ async fn balance_confirm(
             .transfers
             .iter()
             .enumerate()
-            .filter(|(k, t)| !confirmed[*k] && t.kind == TransferKind::Internal)
+            .filter(|(k, t)| !confirmed[*k] && t.kind == TransferKind::Internal && !to_itself(t))
             .map(|(k, _)| k)
             .collect()
     };

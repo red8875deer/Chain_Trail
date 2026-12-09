@@ -83,6 +83,20 @@ pub struct DepositFact {
     /// The chain's contract whose request names the recipient, as Ethereum's Bridgehub names it
     /// for `chain_id` at the deposit's block (ADR-0030).
     pub chain_contract: Option<String>,
+    /// The record is Synapse's `TokenDepositAndSwap` (ADR-0032).
+    pub asks_swap: bool,
+    /// The swap the record asks for on the other chain (Synapse's `TokenDepositAndSwap`, Hop's
+    /// minimum and deadline; ADR-0032).
+    pub swap: Option<SwapFact>,
+}
+
+/// A swap a deposit's record asks for: the pool's token indexes (Synapse), the least it is to
+/// give and its deadline as recorded (decimal strings of 256-bit words).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SwapFact {
+    pub indexes: Option<[u8; 2]>,
+    pub min_out: String,
+    pub deadline: String,
 }
 
 /// What Ethereum's portal or outbox knows a withdrawal by (ADR-0027): lowercase `0x` hex.

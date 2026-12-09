@@ -17,5 +17,5 @@ pub use engine::trace_account;
 pub use graph::{AccountGraphEdge, AccountGraphNode, AccountGraphView, AccountNodeLead};
 pub use report::{
     AccountFlow, AccountFlowRole, AccountLead, AccountSeed, AccountSmallBranch, AccountTraceConfig,
-    AccountTraceReport, AccountTraceStats, BridgeExit, BridgeOutcome,
+    AccountTraceReport, AccountTraceStats, BridgeExit, BridgeOutcome, Wrap,
 };

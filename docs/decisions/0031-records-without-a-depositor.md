@@ -125,6 +125,15 @@ burned is not the record's. Ethereum transactions cached before this are read ag
 migration 13). Where the USDC arrives is not looked up: Circle mints it on the other chain when
 anyone relays the burn's message, later, in a transaction this one does not derive.
 
+**Amendment (2026-12-09, ADR-0032): through intermediaries, and swap terms.** The pairing by
+amount gains three checks for every bridge whose records name no depositor: each recording
+contract receives exactly its records' amounts with their fees; the entity's other contracts
+pass on, in order, what they receive; and recording contracts send none of the asset to the
+entity's contracts. Ether can be paired with records of WETH the entity wrapped. Identical
+records must also ask for the same swap: Hop's records now carry `amountOutMin` and `deadline`
+when either is non-zero (Hop's bridge there swaps unless both are zero), decoded by both
+readers. See ADR-0032.
+
 ## Consequences
 - A forward trace into Hop says which chain the deposit goes to (by id, with Hop's name for
   it), who receives there, and the relayer's fee, in the CLI, the app, the PDF report and the

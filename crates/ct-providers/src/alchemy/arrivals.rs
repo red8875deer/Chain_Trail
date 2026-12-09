@@ -77,6 +77,10 @@ pub fn underived_reason(d: &BridgeDeposit) -> String {
             "Circle mints the USDC there when the burn's message is relayed, later and by anyone: this app does not search for that transaction yet"
                 .into()
         }
+        BridgeProtocol::Synapse | BridgeProtocol::SynapseAndSwap => {
+            "Synapse's nodes, run off-chain, are to pay the recipient there in a transaction of their own, known by an id this app does not derive: not looked up"
+                .into()
+        }
         _ => "the deposit was recorded by a contract of a chain this app does not read".into(),
     }
 }
@@ -156,7 +160,9 @@ impl Alchemy {
             | BridgeProtocol::Ronin
             | BridgeProtocol::Zksync
             | BridgeProtocol::Hop
-            | BridgeProtocol::HopCctp => {
+            | BridgeProtocol::HopCctp
+            | BridgeProtocol::Synapse
+            | BridgeProtocol::SynapseAndSwap => {
                 return Ok(ArrivalOutcome::Unknown {
                     reason: underived_reason(d),
                 });

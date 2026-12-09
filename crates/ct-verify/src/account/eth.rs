@@ -43,6 +43,7 @@ mod alchemy;
 mod bridges;
 mod hop;
 mod infura;
+mod synapse;
 pub(crate) mod withdrawals;
 mod zksync;
 
@@ -595,6 +596,7 @@ impl FactSource for EthRpc {
                 let read = self
                     .confirm_zk_chains(bridges::deposits(logs), height)
                     .await?;
+                let read = self.confirm_synapse(read, logs, height).await?;
                 Some(self.hop_tokens(read, height).await?)
             }
             (Chain::Arbitrum | Chain::Optimism | Chain::Base, true) => {

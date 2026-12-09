@@ -96,6 +96,13 @@ Observed:
   configuration names it) and the chain-to-domain map of Hop's SDK
   (`packages/sdk/src/utils/getCctpDomain.ts`, same commit) are constants of the reader; the
   verifier asks the bridge's `nativeToken()` (selector `0xe1758bd8`).
+- **Synapse's bridge** (ADR-0032): its records are read only where its proxy ran an
+  implementation whose source was checked: the reader asks Alchemy, and the verifier Infura, for
+  the proxy's EIP-1967 implementation slot (`eth_getStorageAt`) at the block before the
+  transaction's and at its own. The seven checked implementations are exact matches on
+  Sourcify (sourcify.dev, read once, 2026-12-09; the app does not call it for this). Chain names
+  are the names of Synapse's deployment directories (synapsecns/synapse-contracts, MIT, commit
+  60f1c25), shown as an attribution.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

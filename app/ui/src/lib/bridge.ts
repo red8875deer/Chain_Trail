@@ -5,7 +5,7 @@
 // derive (ADR-0026), a fact of that chain. A withdrawal from a rollup is recorded on the rollup and
 // its arrival is the Ethereum transaction that finalizes it, found by what the portal or outbox
 // knows it by (ADR-0027).
-import type { ArrivalOutcome, BridgeDeposit } from "../api/types";
+import type { ArrivalOutcome, BridgeDeposit, Wrap } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
 import { formatUnits } from "./format";
 import type { MBridgeExit } from "./model";
@@ -21,6 +21,8 @@ const PROTOCOLS: Record<string, string> = {
   zksync: "ZKsync",
   hop: "Hop",
   hop_cctp: "Hop CCTP",
+  synapse: "Synapse",
+  synapse_and_swap: "Synapse deposit-and-swap",
 };
 
 /** Mainnet chains ZKsync's Bridgehub serves, by chain id, as ZKsync's documentation names them
@@ -53,12 +55,48 @@ export const HOP_CHAINS: Record<number, string> = {
   59144: "Linea",
 };
 
+/** Chains Synapse deploys to, by chain id, as the directories of Synapse's deployment records
+ * name them (mirrors `ct_core::SYNAPSE_CHAINS`): an attribution; the chain id is the record's fact. */
+export const SYNAPSE_CHAINS: Record<number, string> = {
+  10: "optimism",
+  25: "cronos",
+  56: "bsc",
+  137: "polygon",
+  250: "fantom",
+  288: "boba",
+  1088: "metis",
+  1101: "zkevm",
+  1284: "moonbeam",
+  1285: "moonriver",
+  2000: "dogechain",
+  7700: "canto",
+  8217: "klatyn",
+  8453: "base",
+  42161: "arbitrum",
+  43114: "avalanche",
+  53935: "dfk",
+  59144: "linea",
+  81457: "blast",
+  534352: "scroll",
+  1313161554: "aurora",
+  1666600000: "harmony",
+};
+
 /** The name the bridge's own list gives a chain id, and whose list it is (an attribution). */
 function chainName(d: BridgeDeposit, id: number): [string, string] | undefined {
   const hop = d.protocol === "hop" || d.protocol === "hop_cctp";
-  const name = d.protocol === "zksync" ? ZKSYNC_CHAINS[id] : hop ? HOP_CHAINS[id] : undefined;
+  const synapse = d.protocol === "synapse" || d.protocol === "synapse_and_swap";
+  const [list, source] =
+    d.protocol === "zksync"
+      ? [ZKSYNC_CHAINS, "ZKsync's documentation"]
+      : hop
+        ? [HOP_CHAINS, "Hop's SDK"]
+        : synapse
+          ? [SYNAPSE_CHAINS, "Synapse's deployment records"]
+          : [undefined, ""];
+  const name = list?.[id];
   if (!name) return undefined;
-  return [name, d.protocol === "zksync" ? "ZKsync's documentation" : "Hop's SDK"];
+  return [name, source];
 }
 
 /** The chain a deposit's record names by id (ADR-0030), as lines. */
@@ -86,6 +124,16 @@ function intoChain(d: BridgeDeposit): string {
 }
 
 /** The fee a deposit's record states, or says it does not (ADR-0028), in the deposited asset. */
+/** The swap a record asks for there, as it states it (ADR-0032). */
+function swapText(d: BridgeDeposit): string[] {
+  const s = d.swap;
+  if (!s) return [];
+  const pool = s.indexes ? `, from token ${s.indexes[0]} to token ${s.indexes[1]} of Synapse's pool there` : "";
+  return [
+    `The record asks for a swap there: at least ${s.min_out} in base units of the token there, by ${s.deadline} (its deadline as recorded)${pool} (on-chain fact: what the record states, not what happens there)`,
+  ];
+}
+
 function feeText(d: BridgeDeposit, asset: MBridgeExit["asset"]): string[] {
   const out: string[] = [];
   const f = d.fee;
@@ -155,13 +203,27 @@ function amountText(e: MBridgeExit): string {
   return e.amount < e.transferAmount ? `${a(e.amount)} traced of ${a(e.transferAmount)}` : a(e.amount);
 }
 
-/** How a record that names no depositor was paired with the transfer, by amount (ADR-0031). */
-function depositorText(symbol: string, bridge: string, identical: number): string {
-  const paired =
-    identical === 0
+/** How a record that names no depositor was paired with the transfer, by amount (ADR-0031),
+ * and for ether, through the bridge's wrap into WETH (ADR-0032). */
+function depositorText(symbol: string, bridge: string, identical: number, wrap: Wrap | null | undefined): string {
+  const n = identical + 1;
+  const paired = wrap
+    ? identical === 0
+      ? `it is this transfer's as the transaction's only transfer of this amount of ${symbol} into ${bridge} from outside it, wrapped in the only wrap of that amount crediting ${bridge}, and ${bridge}'s only record of that amount of WETH`
+      : `the transaction made ${wrap.others + 1} transfers of this amount of ${symbol} into ${bridge} from outside it, wrapped in as many wraps crediting ${bridge}, and ${bridge} recorded ${n} identical deposits of that amount of WETH, so each of those transfers paid one of them`
+    : identical === 0
       ? `it is this transfer's as the transaction's only transfer of this amount of ${symbol} into ${bridge} from outside it and ${bridge}'s only record of that amount`
-      : `the transaction made ${identical + 1} transfers of this amount of ${symbol} into ${bridge} from outside it and ${bridge} recorded ${identical + 1} identical deposits of it, so each of those transfers paid one of them`;
-  return `Depositor: the record names none; ${paired} (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)`;
+      : `the transaction made ${n} transfers of this amount of ${symbol} into ${bridge} from outside it and ${bridge} recorded ${n} identical deposits of it, so each of those transfers paid one of them`;
+  return `Depositor: the record names none; ${paired}; ${bridge}'s contracts passed on what they took (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)`;
+}
+
+/** The bridge's wrap of the ether into WETH before its record (ADR-0032). */
+function wrapText(wrap: Wrap, bridge: string): string {
+  const oneOf =
+    wrap.others > 0
+      ? `; one of ${wrap.others + 1} wraps of this amount in the transaction: which one wrapped this transfer's ether is not known`
+      : "";
+  return `Wrap: the record is of WETH; ${wrap.credited.value}, a contract of ${bridge}, wrapped the ether first (on-chain fact: WETH's Deposit event, log ${wrap.index}, contract ${wrap.weth.value})${oneOf}`;
 }
 
 export function bridgeExitText(e: MBridgeExit): BridgeExitText {
@@ -183,13 +245,14 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
             ? `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} withdrawal event of contract ${d.contract.value} (log ${d.index}); known on ${CHAIN_NAMES[w.chain]} to ${w.contract} as ${w.id}`
             : `Recipient and amount: on-chain fact, the ${PROTOCOLS[d.protocol] ?? d.protocol} deposit event of contract ${d.contract.value} (log ${d.index})`,
           `Destination: the label of that contract${c.kind === "attribution" ? ` (${c.source}, ${c.confidence} confidence)` : ""}, an attribution, not an on-chain fact`,
-          ...(d.depositor ? [] : [depositorText(e.asset.symbol, o.destination, o.identical)]),
+          ...(d.depositor ? [] : [depositorText(e.asset.symbol, o.destination, o.identical, o.wrap)]),
+          ...(o.wrap ? [wrapText(o.wrap, o.destination)] : []),
           ...chainText(d),
           ...(d.remote_token ? [`Token there: ${d.remote_token}`] : []),
           ...feeText(d, e.asset),
           ...(o.identical > 0
             ? [
-                `${o.identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known`,
+                `${o.identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee, swap asked): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known`,
               ]
             : []),
           ...(d.protocol === "hop"
@@ -197,6 +260,9 @@ export function bridgeExitText(e: MBridgeExit): BridgeExitText {
                 "There Hop mints its own token for the recipient, swapped in Hop's pool for the chain's token when the deposit asks for a swap: what arrives can differ (Hop's contracts)",
               ]
             : []),
+          ...(d.protocol === "synapse" ? ["Synapse's design (its contracts' notes): its nodes, run off-chain, are to pay the recipient there in Synapse's token for the asset, less a fee they choose: what arrives can differ, and nothing on Ethereum makes them pay"] : []),
+          ...(d.protocol === "synapse_and_swap" ? ["Synapse's design (its contracts' notes): its nodes, run off-chain, are to pay the recipient there in Synapse's token for the asset, less a fee they choose, and to try the swap the record asks for: what arrives can differ, and nothing on Ethereum makes them pay"] : []),
+          ...swapText(d),
           ...(d.protocol === "hop_cctp"
             ? [
                 "The rest is burned through Circle's CCTP for the recipient there (Circle's DepositForBurn in the same transaction, an on-chain fact)",

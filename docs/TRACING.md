@@ -404,7 +404,8 @@ token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the
 `DepositInitiated`, and Era's request alone before the shared bridge), and (ADR-0031) Hop's
 L1 bridges (`TransferSentToL2`) and its CCTP bridge for USDC (`CCTPTransferSent`, read only with
 Circle's `DepositForBurn` of the same nonce burning the rest for the recipient, in the same
-receipt).
+receipt), and (ADR-0032) Synapse's bridge (`TokenDeposit`, `TokenDepositAndSwap`, read only where
+its proxy ran an implementation whose source was checked, both before the block and after it).
 
 - A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
   made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
@@ -419,6 +420,21 @@ receipt).
   records covering k (none naming a depositor, each stating its fee), and this transfer is one
   of them; for ether, only where the source lists ether moved by contracts. Otherwise no record
   is chosen and both counts are said. The lead says the record was matched this way.
+- **Through the bridge's other contracts** (ADR-0032): a zap or router of the bridge often takes
+  the user's funds and passes them on. Pairing by amount also needs, for the asset (transfers
+  from an address to itself left out): each contract that made records of it received exactly
+  their amounts with their fees; each other contract of the bridge passed on, in the order of
+  the transaction, what it received (every transfer out matches an earlier transfer in of the
+  same amount, nothing left at the end), so none paid from a balance it held; and no recording
+  contract sent any of it to the bridge's contracts. Otherwise no record is chosen and the
+  reason is said.
+- **Ether paid for a record of WETH** (ADR-0032): where the bridge's contracts wrapped the
+  ether first (WETH9's `Deposit` crediting them), ether into the bridge is paired with its
+  records of WETH only when the ether transfers of k into the bridge from outside are as many as
+  the wraps of k crediting its contracts, each credited contract paid WETH9 for its wraps and
+  made no record of ether, and the checks above hold for ether and for WETH. The lead says the
+  record is of WETH and which wrap (one of several, when several are of k). Records all of
+  another asset (funds swapped first) are not paired with the transfer, and the reason says so.
 - **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
   stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
   StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid
@@ -436,8 +452,14 @@ receipt).
   own contract (ether), that contract counts only if the Bridgehub names it for that chain id at
   the deposit's block; otherwise the record is not read. Hop's records name the chain the same
   way (names from Hop's SDK); Hop gives the recipient its own token there, swapped in its pool
-  for the chain's token when the deposit asks, so what arrives can differ.
-- Several matching records that differ (recipient, chain, token, amount or fee): ambiguous,
+  for the chain's token when the deposit asks, so what arrives can differ. Synapse's records
+  name the chain by id too (names from Synapse's deployment directories); by Synapse's design
+  (its contracts' notes) its nodes, run off-chain, are to pay the recipient there in Synapse's
+  token for the asset, less a fee they choose, and to try the swap the record asks for: what
+  arrives can differ, and nothing on Ethereum makes them pay. The swap a record asks for (its
+  minimum and deadline; Synapse's pool indexes) is shown as what the record states.
+- Several matching records that differ (recipient, chain, token, amount, fee or the swap they
+  ask for there, ADR-0032): ambiguous,
   their recipients listed, none chosen. Several that say the same are identical deposits:
   recorded, with how many; the record shown is one of them, and no arrival is read (each has
   its own transaction there, and which is this transfer's is not known). No record: said,
@@ -450,7 +472,8 @@ receipt).
   relay or call, where the funds are instead said); "not known" otherwise, with the reason
   (not there yet, Arbitrum token deposits and ether by retryable ticket, Polygon PoS, and the
   chains the app does not read: Scroll, Linea, Starknet, Ronin, the ZKsync chains; Hop, whose
-  message is not followed).
+  message is not followed; Synapse, whose nodes' transaction there is known by an id the app
+  does not derive).
 - The lead stays an endpoint of this trace. Following the funds there is a new forward trace
   on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
   traced part of the deposit.

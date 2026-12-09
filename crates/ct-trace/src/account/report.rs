@@ -196,12 +196,33 @@ pub enum BridgeOutcome {
         /// the same (recipient, chain, token, amount, fee): identical deposits.
         #[serde(default)]
         identical: u32,
+        /// The transfer was ether and the record is of WETH: the bridge's contract wrapped it
+        /// first (ADR-0032).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wrap: Option<Wrap>,
     },
     /// Several deposit records match the transfer and differ (in recipient, chain, amount or
     /// fee): which one is this transfer's is not known. `recipients`: theirs, each once.
     Ambiguous { recipients: Vec<String> },
     /// No deposit record matches the transfer.
     NotRecorded { reason: String },
+}
+
+/// Ether a bridge's contract wrapped as WETH in the deposit transaction before its record of
+/// WETH (ADR-0032): WETH9's `Deposit` log crediting the contract, an on-chain fact. That this
+/// transfer's ether is what was wrapped is the pairing's inference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrap {
+    /// The WETH contract (the chain's WETH9).
+    pub weth: Address,
+    /// The `Deposit` log's index in the receipt.
+    pub index: u32,
+    /// The bridge's contract it credited.
+    pub credited: Address,
+    /// Other wraps of the same amount crediting the bridge's contracts in the transaction:
+    /// which of them is this ether's is not known.
+    #[serde(default)]
+    pub others: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

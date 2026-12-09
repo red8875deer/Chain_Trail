@@ -49,6 +49,12 @@ pub enum BridgeProtocol {
     /// the depositor, read only with Circle's `DepositForBurn` of the rest for the recipient
     /// in the same receipt (ADR-0031).
     HopCctp,
+    /// Synapse: the bridge's `TokenDeposit`, which names the chain by id but not the
+    /// depositor (ADR-0032).
+    Synapse,
+    /// Synapse: the bridge's `TokenDepositAndSwap`, the same with a swap asked for on the
+    /// other chain (ADR-0032).
+    SynapseAndSwap,
 }
 
 impl BridgeProtocol {
@@ -64,6 +70,8 @@ impl BridgeProtocol {
             BridgeProtocol::Zksync => "ZKsync",
             BridgeProtocol::Hop => "Hop",
             BridgeProtocol::HopCctp => "Hop CCTP",
+            BridgeProtocol::Synapse => "Synapse",
+            BridgeProtocol::SynapseAndSwap => "Synapse deposit-and-swap",
         }
     }
 }
@@ -113,6 +121,54 @@ pub struct BridgeDeposit {
     /// the chain by id (ZKsync's shared bridge, ADR-0030; Hop, ADR-0031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_chain: Option<ToChain>,
+    /// The swap the record asks for on the other chain (Hop, Synapse), as it states it;
+    /// `None` where it asks for none. Records asking for different swaps are different
+    /// deposits, even to the same recipient (ADR-0032).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap: Option<SwapAsk>,
+}
+
+/// A swap a deposit's record asks for on the chain it goes to (ADR-0032): what the record
+/// states, not what happens there.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SwapAsk {
+    /// Synapse: the indexes, in its pool there, of the token swapped from and the token
+    /// swapped to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexes: Option<[u8; 2]>,
+    /// The least the swap is to give, in base units of the token there (a decimal string: the
+    /// record's 256-bit word).
+    pub min_out: String,
+    /// Until when the swap may be made, as recorded (a unix time; a decimal string).
+    pub deadline: String,
+}
+
+/// A 32-byte word (64 hex digits, `0x` optional) as a decimal string.
+pub fn word_decimal(word: &str) -> Option<String> {
+    let word = word.strip_prefix("0x").unwrap_or(word);
+    if word.len() != 64 || !word.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    // Four 64-bit limbs, most significant first, divided by ten until zero.
+    let mut limbs = [0u64; 4];
+    for (i, l) in limbs.iter_mut().enumerate() {
+        *l = u64::from_str_radix(&word[i * 16..i * 16 + 16], 16).ok()?;
+    }
+    let mut digits = Vec::new();
+    while limbs.iter().any(|l| *l != 0) {
+        let mut rem: u128 = 0;
+        for l in limbs.iter_mut() {
+            let cur = (rem << 64) | u128::from(*l);
+            *l = (cur / 10) as u64;
+            rem = cur % 10;
+        }
+        digits.push(b'0' + rem as u8);
+    }
+    if digits.is_empty() {
+        return Some("0".into());
+    }
+    digits.reverse();
+    String::from_utf8(digits).ok()
 }
 
 /// The chain a deposit goes to, as its record names it (ADR-0030).
@@ -167,12 +223,44 @@ pub const HOP_CHAINS: [(u64, &str); 8] = [
     (59144, "Linea"),
 ];
 
+/// Names of the chains Synapse deploys to, by chain id, as the directories of Synapse's own
+/// deployment records name them (`deployments/<name>/.chainId` of synapsecns/synapse-contracts,
+/// commit 60f1c25; mainnets other than Ethereum): an attribution, not an on-chain fact. A
+/// deposit's chain id is the fact.
+pub const SYNAPSE_CHAINS: [(u64, &str); 22] = [
+    (10, "optimism"),
+    (25, "cronos"),
+    (56, "bsc"),
+    (137, "polygon"),
+    (250, "fantom"),
+    (288, "boba"),
+    (1088, "metis"),
+    (1101, "zkevm"),
+    (1284, "moonbeam"),
+    (1285, "moonriver"),
+    (2000, "dogechain"),
+    (7700, "canto"),
+    (8217, "klatyn"),
+    (8453, "base"),
+    (42161, "arbitrum"),
+    (43114, "avalanche"),
+    (53935, "dfk"),
+    (59144, "linea"),
+    (81457, "blast"),
+    (534352, "scroll"),
+    (1313161554, "aurora"),
+    (1666600000, "harmony"),
+];
+
 /// The name the bridge's own list gives chain `id` of a deposit's record, and whose list that
 /// is (an attribution; the id is the record's fact).
 pub fn to_chain_name(protocol: BridgeProtocol, id: u64) -> Option<(&'static str, &'static str)> {
     let (list, source): (&[(u64, &str)], _) = match protocol {
         BridgeProtocol::Zksync => (&ZKSYNC_CHAINS, "ZKsync's documentation"),
         BridgeProtocol::Hop | BridgeProtocol::HopCctp => (&HOP_CHAINS, "Hop's SDK"),
+        BridgeProtocol::Synapse | BridgeProtocol::SynapseAndSwap => {
+            (&SYNAPSE_CHAINS, "Synapse's deployment records")
+        }
         _ => return None,
     };
     list.iter()
@@ -370,6 +458,15 @@ mod tests {
         // `app/ui/src/lib/bridge.ts` keeps its own copy of the lists for the UI.
         assert_eq!(ui_chains("ZKSYNC_CHAINS"), ZKSYNC_CHAINS.to_vec());
         assert_eq!(ui_chains("HOP_CHAINS"), HOP_CHAINS.to_vec());
+        assert_eq!(ui_chains("SYNAPSE_CHAINS"), SYNAPSE_CHAINS.to_vec());
+        assert_eq!(
+            to_chain_name(BridgeProtocol::SynapseAndSwap, 42161),
+            Some(("arbitrum", "Synapse's deployment records"))
+        );
+        assert_eq!(
+            serde_json::to_string(&BridgeProtocol::SynapseAndSwap).unwrap(),
+            "\"synapse_and_swap\""
+        );
         assert_eq!(zksync_chain_name(2741), Some("Abstract Mainnet"));
         assert_eq!(zksync_chain_name(1), None);
         assert_eq!(
@@ -421,6 +518,28 @@ mod tests {
     }
 
     #[test]
+    fn words_read_as_decimals() {
+        let w = |h: &str| format!("{h:0>64}");
+        assert_eq!(word_decimal(&w("0")).as_deref(), Some("0"));
+        assert_eq!(word_decimal(&w("ff")).as_deref(), Some("255"));
+        assert_eq!(
+            word_decimal(&w(&format!("{:x}", u128::MAX))).unwrap(),
+            u128::MAX.to_string()
+        );
+        // 2^256 - 1, beyond u128.
+        assert_eq!(
+            word_decimal(&"f".repeat(64)).as_deref(),
+            Some("115792089237316195423570985008687907853269984665640564039457584007913129639935")
+        );
+        assert_eq!(
+            word_decimal(&format!("0x{}", w("ff"))).as_deref(),
+            Some("255")
+        );
+        assert_eq!(word_decimal("12"), None);
+        assert_eq!(word_decimal(&"g".repeat(64)), None);
+    }
+
+    #[test]
     fn amounts_are_decimal_strings() {
         let d = BridgeDeposit {
             index: 1,
@@ -450,6 +569,7 @@ mod tests {
             arrival: None,
             to_chain: None,
             withdrawal: None,
+            swap: None,
         };
         let j = serde_json::to_value(&d).unwrap();
         assert_eq!(j["amount"], u128::MAX.to_string());

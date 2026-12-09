@@ -17,9 +17,9 @@
 use ct_providers::Result;
 use serde_json::json;
 
-use super::super::facts::DepositFact;
+use super::super::facts::{DepositFact, SwapFact};
 use super::EthRpc;
-use super::bridges::{Log, addr, hx, is, num, word};
+use super::bridges::{Log, addr, decimal, hx, is, num, word};
 
 /// keccak256 of `TransferSentToL2(uint256,address,uint256,uint256,uint256,address,uint256)`.
 const SENT: &str = "0a0607688c86ec1775abcdbab7b33a3a35a6c9cde677c9be880150c231cc6b0b";
@@ -66,6 +66,13 @@ pub(super) fn one(l: &Log) -> Option<DepositFact> {
     }
     let amount = num(word(&l.data, 0)?)?;
     let fee = num(word(&l.data, 3)?)?;
+    // amountOutMin and deadline: Hop's bridge there swaps unless both are zero.
+    let (min_out, deadline) = (decimal(word(&l.data, 1)?)?, decimal(word(&l.data, 2)?)?);
+    let swap = (min_out != "0" || deadline != "0").then_some(SwapFact {
+        indexes: None,
+        min_out,
+        deadline,
+    });
     Some(DepositFact {
         index: l.index,
         contract: hx(&l.address),
@@ -81,6 +88,8 @@ pub(super) fn one(l: &Log) -> Option<DepositFact> {
         withdrawal: None,
         chain_id: Some(u64::try_from(num(&t[1])?).ok()?),
         chain_contract: None,
+        asks_swap: false,
+        swap,
     })
 }
 
@@ -135,6 +144,8 @@ pub(super) fn cctp(l: &Log, all: &[Log]) -> Option<DepositFact> {
         withdrawal: None,
         chain_id: Some(u64::try_from(chain).ok()?),
         chain_contract: None,
+        asks_swap: false,
+        swap: None,
     })
 }
 

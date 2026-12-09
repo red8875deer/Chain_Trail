@@ -212,9 +212,10 @@ impl Alchemy {
                 }
             }
             if chain == Chain::Ethereum {
-                bridge_deposits = self
+                let read = self
                     .confirm_zk_chains(crate::bridges::bridge_deposits(logs), height)
                     .await?;
+                bridge_deposits = self.confirm_synapse(read, height).await?;
             } else if decode_deposits {
                 bridge_deposits = crate::withdrawals::rollup_withdrawals(chain, logs);
             }

@@ -19,8 +19,8 @@ pub use amount::Amount;
 pub use asset::Asset;
 pub use bridge::{
     ArrivalOutcome, ArrivalRef, BridgeArrival, BridgeDeposit, BridgeProtocol, DepositFee,
-    HOP_CHAINS, ToChain, WithdrawalRef, ZKSYNC_CHAINS, l1_to_l2_alias, to_chain_name,
-    zksync_chain_name,
+    HOP_CHAINS, SwapAsk, ToChain, WithdrawalRef, ZKSYNC_CHAINS, l1_to_l2_alias, to_chain_name,
+    word_decimal, zksync_chain_name,
 };
 pub use chain::Chain;
 pub use claim::{Claim, Confidence};

@@ -21,7 +21,9 @@
 //! `DepositForBurn` by the same nonce, of the rest, for the recipient, into the domain Hop's
 //! SDK gives the record's chain.
 
-use ct_core::{Address, BridgeDeposit, BridgeProtocol, Chain, DepositFee, ToChain};
+use ct_core::{
+    Address, BridgeDeposit, BridgeProtocol, Chain, DepositFee, SwapAsk, ToChain, word_decimal,
+};
 use serde_json::Value;
 
 use super::{hex_address, topics, word_u128, words};
@@ -162,6 +164,7 @@ pub(super) fn cctp_sent(
         arrival: None,
         withdrawal: None,
         to_chain: Some(ToChain { id, contract: None }),
+        swap: None,
     })
 }
 
@@ -184,6 +187,13 @@ pub(super) fn sent_to_l2(l: &Value, contract: &Address, index: u32) -> Option<Br
     let id = u64::try_from(word_u128(t[1])?).ok()?;
     let recipient = word_address(Chain::Ethereum, t[2])?;
     let (amount, fee) = (word_u128(&w[0])?, word_u128(&w[3])?);
+    // Hop's L2 bridge swaps the h-token in its AMM unless both are zero (`_distribute`).
+    let (min_out, deadline) = (word_decimal(&w[1])?, word_decimal(&w[2])?);
+    let swap = (min_out != "0" || deadline != "0").then_some(SwapAsk {
+        indexes: None,
+        min_out,
+        deadline,
+    });
     Some(BridgeDeposit {
         index,
         protocol: BridgeProtocol::Hop,
@@ -201,6 +211,7 @@ pub(super) fn sent_to_l2(l: &Value, contract: &Address, index: u32) -> Option<Br
         arrival: None,
         withdrawal: None,
         to_chain: Some(ToChain { id, contract: None }),
+        swap,
     })
 }
 
@@ -260,6 +271,30 @@ mod tests {
             (d.amount, d.token, d.fee),
             (1_000, None, DepositFee::default())
         );
+    }
+
+    #[test]
+    fn a_minimum_or_a_deadline_asks_for_a_swap() {
+        // Neither: the recipient is minted the h-token.
+        assert_eq!(read(&log(DAI_BRIDGE, 10, 5, 0)).unwrap().swap, None);
+        for (min, deadline) in [(4, 0), (0, 9), (4, 9)] {
+            let mut l = log(DAI_BRIDGE, 10, 5, 0);
+            l["data"] = json!(format!(
+                "0x{}{}{}{}",
+                word(5),
+                word(min),
+                word(deadline),
+                word(0)
+            ));
+            assert_eq!(
+                read(&l).unwrap().swap,
+                Some(SwapAsk {
+                    indexes: None,
+                    min_out: min.to_string(),
+                    deadline: deadline.to_string(),
+                })
+            );
+        }
     }
 
     #[test]

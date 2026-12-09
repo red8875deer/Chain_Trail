@@ -218,7 +218,7 @@ describe("bridge exits", () => {
     expect(two).toContain(
       "the transaction made 2 transfers of this amount of USDC into Hop Protocol (bridge) from outside it and Hop Protocol (bridge) recorded 2 identical deposits of it, so each of those transfers paid one of them",
     );
-    expect(two).toContain("1 other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them");
+    expect(two).toContain("1 other identical deposit(s) in the transaction (recipient, chain, token, amount, fee, swap asked): the record shown (its log, and any withdrawal id) is one of them");
   });
 
   it("say that Hop's CCTP bridge pays its fee on Ethereum and burns the rest through Circle", () => {
@@ -250,6 +250,64 @@ describe("bridge exits", () => {
     expect(d).toContain("Fee: 0.01 USDC, recorded with the deposit (on-chain fact), paid in the same transfer, to Hop's fee collector on Ethereum");
     expect(d).toContain("burned through Circle's CCTP for the recipient");
     expect(d).not.toContain("Hop mints its own token");
+  });
+
+  it("say that a Synapse record of WETH was paid by ether the bridge wrapped", () => {
+    const zap = "0x6571d6be3d8460cf5f7d6711cd9961860029d85f";
+    const weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    const synapse = (protocol: "synapse" | "synapse_and_swap", identical: number, others: number) =>
+      bridgeExitText({
+        ...exit({
+          status: "recorded",
+          destination: "Synapse (bridge)",
+          destination_claim: { kind: "attribution", source: "synapse-bridge", confidence: "high", as_of: null },
+          deposit: {
+            index: 177,
+            protocol,
+            contract: { chain: "ethereum", value: "0x2796317b0ff8538f253012862c06787adfb8ceb6" },
+            recipient: "0x00000000000000000000000000000000000000aa",
+            token: { chain: "ethereum", value: weth },
+            amount: "100000000000000000",
+            fee: {},
+            to_chain: { id: 42161 },
+            swap: protocol === "synapse_and_swap" ? { indexes: [0, 1], min_out: "46927145550128390", deadline: "1681000209" } : null,
+          },
+          identical,
+          wrap: { weth: { chain: "ethereum", value: weth }, index: 176, credited: { chain: "ethereum", value: zap }, others },
+        }),
+        amount: 100000000000000000n,
+        transferAmount: 100000000000000000n,
+      });
+    const t = synapse("synapse", 0, 0);
+    expect(t.headline).toBe(
+      "recorded for 0x00000000000000000000000000000000000000aa through Synapse (bridge) into chain 42161 (arbitrum)",
+    );
+    const d = t.details.join("\n");
+    expect(d).toContain("Synapse deposit event of contract 0x2796317b0ff8538f253012862c06787adfb8ceb6 (log 177)");
+    expect(d).toContain(
+      "it is this transfer's as the transaction's only transfer of this amount of ETH into Synapse (bridge) from outside it, wrapped in the only wrap of that amount crediting Synapse (bridge), and Synapse (bridge)'s only record of that amount of WETH; Synapse (bridge)'s contracts passed on what they took",
+    );
+    expect(d).toContain(
+      `Wrap: the record is of WETH; ${zap}, a contract of Synapse (bridge), wrapped the ether first (on-chain fact: WETH's Deposit event, log 176, contract ${weth})`,
+    );
+    expect(d).not.toContain("one of 1 wraps");
+    expect(d).toContain("Chain: 42161, as the record names it (on-chain fact); arbitrum per Synapse's deployment records (an attribution)");
+    expect(d).toContain(
+      "Synapse's design (its contracts' notes): its nodes, run off-chain, are to pay the recipient there in Synapse's token for the asset, less a fee they choose: what arrives can differ, and nothing on Ethereum makes them pay",
+    );
+    expect(d).not.toContain("swap");
+    expect(d).not.toContain("Fee:");
+    // A deposit-and-swap, one of two identical deposits and two wraps.
+    const two = synapse("synapse_and_swap", 1, 1).details.join("\n");
+    expect(two).toContain("Synapse deposit-and-swap deposit event");
+    expect(two).toContain(
+      "the transaction made 2 transfers of this amount of ETH into Synapse (bridge) from outside it, wrapped in as many wraps crediting Synapse (bridge), and Synapse (bridge) recorded 2 identical deposits of that amount of WETH, so each of those transfers paid one of them",
+    );
+    expect(two).toContain("one of 2 wraps of this amount in the transaction: which one wrapped this transfer's ether is not known");
+    expect(two).toContain("less a fee they choose, and to try the swap the record asks for: what arrives can differ");
+    expect(two).toContain(
+      "The record asks for a swap there: at least 46927145550128390 in base units of the token there, by 1681000209 (its deadline as recorded), from token 0 to token 1 of Synapse's pool there (on-chain fact: what the record states, not what happens there)",
+    );
   });
 
   it("never pick a recipient when the records disagree", () => {

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use ct_core::{BridgeDeposit, BridgeProtocol, DepositFee, ToChain};
+use ct_core::{BridgeDeposit, BridgeProtocol, DepositFee, SwapAsk, ToChain};
 
 use crate::evm::WETH;
 use crate::fixtures::Fixtures;
@@ -1083,6 +1083,7 @@ async fn bridge_deposits_from_receipts() {
                 arrival: arrival.clone(),
                 to_chain: None,
                 withdrawal: None,
+                swap: None,
             }],
             "{hash}"
         );
@@ -1125,6 +1126,7 @@ async fn bridge_deposits_of_an_aggregator_batch() {
             arrival: None,
             to_chain: None,
             withdrawal: None,
+            swap: None,
         }]
     );
 }
@@ -1158,6 +1160,7 @@ fn more_bridge_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             arrival: None,
             to_chain: None,
             withdrawal: None,
+            swap: None,
         }
     }
     let unstated = DepositFee {
@@ -1430,6 +1433,7 @@ fn zksync_deposits() -> Vec<(&'static str, BridgeDeposit)> {
                 id,
                 contract: c.map(eth),
             }),
+            swap: None,
         }
     }
     // Ether: what the chain's request mints beyond its value pays for it there, the rest
@@ -1618,9 +1622,10 @@ fn hop_deposits() -> Vec<(&'static str, BridgeDeposit)> {
                 id: chain,
                 contract: None,
             }),
+            swap: None,
         }
     };
-    vec![
+    let deposits = vec![
         // Ether to Arbitrum Nova, sent directly (with Arbitrum's inbox records of Hop's
         // message, which are not a deposit of ether).
         (
@@ -1714,7 +1719,55 @@ fn hop_deposits() -> Vec<(&'static str, BridgeDeposit)> {
                 8453,
             ),
         ),
-    ]
+    ];
+    // What each record asks Hop's bridge there to swap the h-token for (amountOutMin,
+    // deadline, as recorded); the HOP deposit asks for none.
+    let swaps = [
+        (
+            "0x118962444151a07f61cd2ea1350b5d138757d8ce4ec74683e3143c195653a215",
+            "99500000000000",
+            "1793128529",
+        ),
+        (
+            "0xafcf201d07e3b7065ecf14196d27d2f7e54ca370d19dd3141833d2e0650fe56d",
+            "1027697219657403",
+            "1786639879000",
+        ),
+        (
+            "0x0e6a920b3b1883a5e9eb3d35bdeafc2c6eb0cecf29281ee217fdcf8a55a25a39",
+            "2480975647466618",
+            "1784143662",
+        ),
+        (
+            "0x1a141d0f64150f73b08ad2cdf9359aedd0a46bc0e5f2b819ea23bcce714b45ca",
+            "298205250",
+            "1717861425242",
+        ),
+        (
+            "0xf16139e0fb8c7e5ff2585b988b8fea5ff735925a17a74f0cfaad8818790f81b8",
+            "435079",
+            "1753379315",
+        ),
+        (
+            "0x98d219b4228c40093edff01a72facb8a9d6092682aac0606f39213bedf6131e5",
+            "62443613846350346915",
+            "1780783683",
+        ),
+    ];
+    deposits
+        .into_iter()
+        .map(|(hash, mut d)| {
+            d.swap = swaps
+                .iter()
+                .find(|(h, ..)| *h == hash)
+                .map(|(_, min_out, deadline)| SwapAsk {
+                    indexes: None,
+                    min_out: (*min_out).into(),
+                    deadline: (*deadline).into(),
+                });
+            (hash, d)
+        })
+        .collect()
 }
 
 /// Each record, and the transaction's one transfer of its asset into the bridge, which paid
@@ -1765,6 +1818,7 @@ fn hop_cctp_deposits() -> Vec<(&'static str, BridgeDeposit)> {
             id: chain,
             contract: None,
         }),
+        swap: None,
     };
     vec![
         // To OP Mainnet, Base, Polygon and Arbitrum One, sent directly by the recipient.
@@ -1846,6 +1900,204 @@ async fn hop_cctp_deposits_from_receipts() {
             "{hash}"
         );
     }
+}
+
+// ---- Synapse (ADR-0032) ----------------------------------------------------------------
+
+const SYNAPSE_TXS: [&str; 8] = [
+    "0xe74b220b3a480749e31475a878c68260d3f704901f390ce405418b40c554e810",
+    "0xdf2c31be48b0ea660350154fd9de7222fd1adacde51c262f9347a69fc6c1b3cf",
+    "0xb3d7a41846ca046b20b0d0796101afdf5bde0349da5a649b782f626e617ad82f",
+    "0x3c2f5c188c5ad0a57a9ead203d226f02a074d5f44fd6d1c3bd01b99567f0e73a",
+    "0x2fd80bc7e85ee17880473aa341e3bc87432fdeb4c0c03379238da153b3b9bac5",
+    "0x214830b98eb1b8b183a111e8e6e453449e5586d109e64c103f97f938c307302d",
+    "0x04a137ffc4eaa889e9b87bd1e7bd1790d69dc7bc18518707cfec54ab8034ab00",
+    "0x5827a78a0b68d2d274e5fe7c75eee3587beed284fa5c72526ead6640dfdbf058",
+];
+
+/// What Synapse's records in `SYNAPSE_TXS` say (2026-12-09): the zap, the earlier Nerve zap
+/// and the router each pass the caller's funds to the bridge, which records them; ether is
+/// wrapped first and recorded as WETH; stablecoins are first turned into nUSD in Synapse's
+/// pool. No depositor, no fee on Ethereum. The last transaction redeems (burns) SYN through
+/// the router: no record is read.
+fn synapse_deposits() -> Vec<Option<BridgeDeposit>> {
+    const NUSD: &str = "0x1b84765de8b7566e4ceaf4d0fd3c5af52d3dde4f";
+    // The swap a record asks for: the pool's token indexes, the minimum out, the deadline.
+    let syn = |index,
+               swap: Option<([u8; 2], &str, &str)>,
+               recipient: &str,
+               token: &str,
+               amount,
+               chain| {
+        Some(BridgeDeposit {
+            index,
+            protocol: if swap.is_some() {
+                BridgeProtocol::SynapseAndSwap
+            } else {
+                BridgeProtocol::Synapse
+            },
+            contract: eth("0x2796317b0ff8538f253012862c06787adfb8ceb6"),
+            relay: None,
+            depositor: None,
+            recipient: recipient.into(),
+            token: Some(eth(token)),
+            remote_token: None,
+            amount,
+            fee: DepositFee::default(),
+            arrival: None,
+            withdrawal: None,
+            to_chain: Some(ToChain {
+                id: chain,
+                contract: None,
+            }),
+            swap: swap.map(|(indexes, min_out, deadline)| SwapAsk {
+                indexes: Some(indexes),
+                min_out: min_out.into(),
+                deadline: deadline.into(),
+            }),
+        })
+    };
+    let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    vec![
+        // nUSD through the zap to Metis.
+        syn(
+            255,
+            None,
+            "0xa242b590f63941749be337eed817af40b61fdd7c",
+            NUSD,
+            44_435_479_483_210_673_797_917,
+            1088,
+        ),
+        // FRAX through the router to Moonriver.
+        syn(
+            286,
+            None,
+            "0x14d0447f49bf52f76138cbeb313c147cfa372a28",
+            "0x853d955acef822db058eb8505911ed77f175b99e",
+            10_000_000_000_000_000_000,
+            1285,
+        ),
+        // Ether through the router (which calls itself with it), wrapped, to Arbitrum.
+        syn(
+            148,
+            None,
+            "0x6ac898e0d2b3abc5b41a37959732ec235bfc0731",
+            weth,
+            2_630_000_000_000_000_000,
+            42161,
+        ),
+        // Ether through the zap, wrapped, deposited to be swapped on Arbitrum.
+        syn(
+            177,
+            Some(([0, 1], "46927145550128390", "1681000209")),
+            "0xc84c3fefdc10a3a888057aa5167fd2e9522eb21a",
+            weth,
+            48_000_000_000_000_000,
+            42161,
+        ),
+        // The same through the earlier Nerve zap.
+        syn(
+            225,
+            Some(([0, 1], "0", "1631664896")),
+            "0x0af91fa049a7e1894f480bfe5bba20142c6c29a9",
+            weth,
+            8_000_000_000_000_000,
+            42161,
+        ),
+        // USDC into the router, turned into nUSD in Synapse's pool, to Arbitrum.
+        syn(
+            225,
+            Some((
+                [0, 1],
+                "17982328",
+                "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            )),
+            "0x14d0447f49bf52f76138cbeb313c147cfa372a28",
+            NUSD,
+            19_970_416_321_383_245_289,
+            42161,
+        ),
+        // USDT from an aggregator's contract into the router, the same, for another recipient.
+        syn(
+            270,
+            Some(([0, 1], "1020305078", "1687217139")),
+            "0x6542fdc2061210bb8814818bdaca7a61d458a32b",
+            NUSD,
+            10_188_985_836_714_123_512_227,
+            42161,
+        ),
+        None,
+    ]
+}
+
+/// Each record, and the receipt's moves the pairing reads (ADR-0032): for ether, the caller's
+/// ether into a Synapse contract, that contract's ether into WETH9, WETH9's `Deposit`
+/// crediting it (WETH from the WETH9 contract) and the bridge's pull of WETH from it.
+#[tokio::test]
+async fn synapse_deposits_from_receipts() {
+    let al = api("bridges-synapse");
+    let weth = eth(WETH);
+    for (hash, expected) in SYNAPSE_TXS.iter().zip(synapse_deposits()) {
+        let tx = al.tx(hash).await.unwrap();
+        let read = tx.bridge_deposits.clone().unwrap();
+        let Some(d) = expected else {
+            assert!(read.is_empty(), "{hash}: {read:?}");
+            continue;
+        };
+        assert_eq!(read, vec![d.clone()], "{hash}");
+        let pulled: Vec<&Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|t| t.asset.contract == d.token && t.to == d.contract)
+            .collect();
+        assert_eq!(pulled.len(), 1, "{hash}: {pulled:?}");
+        assert_eq!(pulled[0].amount.raw, d.amount, "{hash}");
+        if d.token.as_ref() == Some(&weth) {
+            let zap = &pulled[0].from;
+            let k = d.amount;
+            let has = |from: &Address, to: &Address, token: Option<&Address>| {
+                tx.transfers.iter().any(|t| {
+                    t.from == *from
+                        && t.to == *to
+                        && t.asset.contract.as_ref() == token
+                        && t.amount.raw == k
+                })
+            };
+            assert!(has(&tx.from, zap, None), "{hash}: the caller's ether");
+            assert!(has(zap, &weth, None), "{hash}: the wrap's ether");
+            assert!(has(&weth, zap, Some(&weth)), "{hash}: the wrap");
+        }
+    }
+}
+
+/// A record of Synapse's layout is kept only from a proxy that ran a checked implementation
+/// before the block and after it: the bridge proxy did (its slot read at each), an address
+/// that is no proxy (the zap: its slot is empty) did not.
+#[tokio::test]
+async fn synapse_records_need_a_checked_implementation() {
+    let al = api("bridges-synapse");
+    let tx = al.tx(SYNAPSE_TXS[3]).await.unwrap();
+    let real = tx.bridge_deposits.unwrap().remove(0);
+    let block = tx.block.as_ref().unwrap().height;
+    assert_eq!(
+        al.implementation(real.contract.as_str(), block)
+            .await
+            .unwrap(),
+        Some("0x31fe393815822edacbd81c2262467402199efd0d".into())
+    );
+    let mut other = real.clone();
+    other.contract = eth("0x6571d6be3d8460cf5f7d6711cd9961860029d85f");
+    assert_eq!(
+        al.implementation(other.contract.as_str(), block)
+            .await
+            .unwrap(),
+        None
+    );
+    let kept = al
+        .confirm_synapse(vec![real.clone(), other], block)
+        .await
+        .unwrap();
+    assert_eq!(kept, vec![real]);
 }
 
 // ---- rollups (ADR-0026) ----------------------------------------------------------------

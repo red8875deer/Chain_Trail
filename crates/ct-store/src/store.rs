@@ -139,6 +139,8 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
     // 13: and deposits into Hop's CCTP bridge for USDC (ADR-0031).
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
+    // 14: and deposits into Synapse's bridge (ADR-0032).
+    "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
@@ -740,8 +742,8 @@ mod tests {
     }
 
     #[test]
-    fn versions_11_to_13_drop_ethereum_transactions() {
-        for from in [10, 11, 12] {
+    fn versions_11_to_14_drop_ethereum_transactions() {
+        for from in [10, 11, 12, 13] {
             let mut conn = Connection::open_in_memory().unwrap();
             for sql in &MIGRATIONS[..from] {
                 conn.execute_batch(sql).unwrap();

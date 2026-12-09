@@ -220,6 +220,7 @@ fn op_stack(chain: Chain, live: &[&Value]) -> Vec<BridgeDeposit> {
                 arrival: None,
                 to_chain: None,
                 withdrawal: Some(reference(&p, None)),
+                swap: None,
             });
             continue;
         }
@@ -274,6 +275,7 @@ fn op_stack(chain: Chain, live: &[&Value]) -> Vec<BridgeDeposit> {
                     arrival: None,
                     to_chain: None,
                     withdrawal: Some(reference(&p, message_hash)),
+                    swap: None,
                 });
             }
         }
@@ -324,6 +326,7 @@ fn arbitrum(l: &Value) -> Option<BridgeDeposit> {
             id: position,
             message: None,
         }),
+        swap: None,
     })
 }
 

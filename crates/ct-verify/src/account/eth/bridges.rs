@@ -1,5 +1,5 @@
 //! The verifier's own reading of bridge deposit events (ADR-0025, ADR-0028; ZKsync's in
-//! `zksync`, ADR-0030; Hop's in `hop`, ADR-0031), apart from the trace's reader (`ct_providers::bridges`): the same rules,
+//! `zksync`, ADR-0030; Hop's in `hop`, ADR-0031; Synapse's in `synapse`, ADR-0032), apart from the trace's reader (`ct_providers::bridges`): the same rules,
 //! written again from the events' ABI, so a mistake in one is caught by the other.
 
 use serde_json::Value;
@@ -82,6 +82,27 @@ pub(super) fn num(w: &[u8]) -> Option<u128> {
         .then(|| u128::from_be_bytes(w[16..].try_into().expect("16")))
 }
 
+/// A 32-byte word as a decimal string (any 256-bit value): long division of its bytes by ten.
+pub(super) fn decimal(w: &[u8]) -> Option<String> {
+    if w.len() != 32 {
+        return None;
+    }
+    let mut n = w.to_vec();
+    let mut digits = String::new();
+    loop {
+        let mut rem = 0u16;
+        for b in n.iter_mut() {
+            let cur = (rem << 8) | u16::from(*b);
+            *b = (cur / 10) as u8;
+            rem = cur % 10;
+        }
+        digits.insert(0, char::from(b'0' + rem as u8));
+        if n.iter().all(|b| *b == 0) {
+            return Some(digits);
+        }
+    }
+}
+
 pub(super) fn word(d: &[u8], i: usize) -> Option<&[u8]> {
     d.get(i * 32..i * 32 + 32)
 }
@@ -120,6 +141,8 @@ fn fact(
         withdrawal: None,
         chain_id: None,
         chain_contract: None,
+        asks_swap: false,
+        swap: None,
     }
 }
 
@@ -346,6 +369,7 @@ fn one(l: &Log, all: &[Log]) -> Option<DepositFact> {
     super::zksync::one(l, all)
         .or_else(|| super::hop::one(l))
         .or_else(|| super::hop::cctp(l, all))
+        .or_else(|| super::synapse::one(l))
 }
 
 #[cfg(test)]

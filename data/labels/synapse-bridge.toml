@@ -6,7 +6,7 @@ source = "https://github.com/synapsecns/synapse-contracts/blob/60f1c25cf2f115911
 publisher = "Synapse Protocol"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from synapsecns/synapse-contracts (ISC (package.json))"
 as_of = "2025-06-18"
-description = "Synapse Bridge, its zap and router, the CCTP (USDC) bridge and the RFQ fast bridge on Ethereum, from Synapse's own deployment records (hardhat-deploy, chain id 1)."
+description = "Synapse Bridge, its zaps and router, the CCTP (USDC) bridge and router and the RFQ fast bridge on Ethereum, from Synapse's own deployment records (hardhat-deploy, chain id 1)."
 category = "bridge"
 confidence = "high"
 
@@ -24,6 +24,12 @@ ethereum = ["0x6571d6be3d8460cf5f7d6711cd9961860029d85f"]
 
 [[group]]
 entity = "Synapse (bridge)"
+source = "https://github.com/synapsecns/synapse-contracts/blob/60f1c25cf2f115911e11255f515e1450fe96100c/deployments/mainnet/NerveBridgeZap.json"
+note = "Synapse's earlier L1 bridge zap"
+ethereum = ["0xa2569370a9d4841c9a62fc51269110f2eb7e0171"]
+
+[[group]]
+entity = "Synapse (bridge)"
 source = "https://github.com/synapsecns/synapse-contracts/blob/60f1c25cf2f115911e11255f515e1450fe96100c/deployments/mainnet/SynapseRouter.json"
 note = "Synapse router"
 ethereum = ["0x7e7a0e201fd38d3adaa9523da6c109a07118c96a"]
@@ -33,6 +39,12 @@ entity = "Synapse (bridge)"
 source = "https://github.com/synapsecns/synapse-contracts/blob/60f1c25cf2f115911e11255f515e1450fe96100c/deployments/mainnet/SynapseCCTP.json"
 note = "Synapse CCTP (USDC) bridge"
 ethereum = ["0x12715a66773bd9c54534a01abf01d05f6b4bd35e"]
+
+[[group]]
+entity = "Synapse (bridge)"
+source = "https://github.com/synapsecns/synapse-contracts/blob/60f1c25cf2f115911e11255f515e1450fe96100c/deployments/mainnet/SynapseCCTPRouter.json"
+note = "Synapse CCTP (USDC) router"
+ethereum = ["0xd5a597d6e7ddf373a92c8f477daaa673b0902f48"]
 
 [[group]]
 entity = "Synapse (bridge)"

@@ -859,3 +859,250 @@ async fn a_bridge_deposit_changed_missing_or_added_is_wrong() {
     let v = verify(&rec, &inf).await;
     assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
 }
+
+// ---- pairing by amount on real deposits (ADR-0031, ADR-0032) ---------------------------
+
+/// The Ethereum labels of the built-in packs `names` (`data/labels/<name>.toml`), each
+/// address with its group's entity, as bridges.
+fn pack_labels(names: &[&str]) -> ct_trace::labels::MemoryLabels {
+    let mut labels = Vec::new();
+    for name in names {
+        let path = format!(
+            "{}/../../data/labels/{name}.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let pack: toml::Value = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for g in pack["group"].as_array().unwrap() {
+            let addresses = g.get("ethereum").and_then(|v| v.as_array());
+            for a in addresses.into_iter().flatten() {
+                labels.push(ct_core::Label {
+                    address: Address::parse(Chain::Ethereum, a.as_str().unwrap()).unwrap(),
+                    entity: g["entity"].as_str().unwrap().into(),
+                    category: ct_core::EntityCategory::Bridge,
+                    claim: ct_core::Claim::Attribution {
+                        source: (*name).into(),
+                        confidence: ct_core::Confidence::High,
+                        as_of: None,
+                        url: None,
+                    },
+                    note: None,
+                });
+            }
+        }
+    }
+    ct_trace::labels::MemoryLabels::new(labels)
+}
+
+/// Each record of the real deposits `hashes` is the trace's match for every transfer of its
+/// amount into its bridge from outside it, in its asset (or in ether, for a record of WETH),
+/// with the labels the app ships; and there is at least one such transfer.
+fn assert_paired(rec: &AccountRecording, packs: &[&str], hashes: &[&str]) {
+    use ct_trace::account::BridgeOutcome;
+    use ct_trace::labels::LabelLookup;
+    let labels = pack_labels(packs);
+    let weth = Address::parse(Chain::Ethereum, WETH).unwrap();
+    for h in hashes {
+        let tx = &rec.txs[*h];
+        for d in tx.bridge_deposits.as_ref().unwrap() {
+            let Some(entity) = labels.lookup(&d.contract).map(|l| l.entity) else {
+                continue;
+            };
+            let of = |a: &Address| labels.lookup(a).is_some_and(|l| l.entity == entity);
+            let k = d.amount + d.fee.stated.unwrap_or(0);
+            let paying: Vec<&ct_core::Transfer> = tx
+                .transfers
+                .iter()
+                .filter(|t| {
+                    let asset = t.asset.contract == d.token
+                        || (d.token.as_ref() == Some(&weth) && t.asset.contract.is_none());
+                    asset && t.amount.raw == k && of(&t.to) && !of(&t.from)
+                })
+                .collect();
+            assert!(!paying.is_empty(), "{h}: no transfer paid {d:?}");
+            for t in paying {
+                let o = ct_trace::account::bridge::match_deposit(
+                    tx, &t.from, &t.to, &t.asset, k, &labels,
+                );
+                let BridgeOutcome::Recorded { deposit, wrap, .. } = &o else {
+                    panic!("{h}: {t:?}: {o:?}")
+                };
+                assert_eq!(**deposit, *d, "{h}");
+                assert_eq!(
+                    wrap.is_some(),
+                    t.asset.contract.is_none() && d.token.is_some()
+                );
+            }
+        }
+    }
+}
+
+/// Real Synapse deposits (as `ct-providers`' reader tests): nUSD through the zap, FRAX
+/// through the router, ether through the router, the zap and the earlier Nerve zap (wrapped
+/// as WETH), stablecoins turned into nUSD in the router; and a redeem, which records none.
+const SYNAPSE_TXS: [&str; 8] = [
+    "0xe74b220b3a480749e31475a878c68260d3f704901f390ce405418b40c554e810",
+    "0xdf2c31be48b0ea660350154fd9de7222fd1adacde51c262f9347a69fc6c1b3cf",
+    "0xb3d7a41846ca046b20b0d0796101afdf5bde0349da5a649b782f626e617ad82f",
+    "0x3c2f5c188c5ad0a57a9ead203d226f02a074d5f44fd6d1c3bd01b99567f0e73a",
+    "0x2fd80bc7e85ee17880473aa341e3bc87432fdeb4c0c03379238da153b3b9bac5",
+    "0x214830b98eb1b8b183a111e8e6e453449e5586d109e64c103f97f938c307302d",
+    "0x04a137ffc4eaa889e9b87bd1e7bd1790d69dc7bc18518707cfec54ab8034ab00",
+    "0x5827a78a0b68d2d274e5fe7c75eee3587beed284fa5c72526ead6640dfdbf058",
+];
+
+#[tokio::test]
+async fn synapse_deposits_read_by_the_trace_agree_with_infura() {
+    let rec = read_by_alchemy("al_read_bridges_synapse", &SYNAPSE_TXS, &[]).await;
+    let inf = infura("inf_bridges_synapse");
+    let (mut read, mut swaps) = (0, 0);
+    for h in SYNAPSE_TXS {
+        let ours = rec.txs[h].bridge_deposits.as_ref().unwrap();
+        let theirs = inf.tx(h, None).await.unwrap().unwrap().deposits.unwrap();
+        assert_eq!(ours.len(), theirs.len(), "{h}");
+        for (a, b) in ours.iter().zip(&theirs) {
+            let lower = |x: &ct_core::Address| x.as_str().to_ascii_lowercase();
+            assert_eq!(
+                (
+                    a.index,
+                    lower(&a.contract),
+                    a.depositor.as_ref().map(lower),
+                    a.recipient.as_str(),
+                    a.token.as_ref().map(lower),
+                    a.amount,
+                    a.fee.stated,
+                    a.to_chain.as_ref().map(|c| c.id),
+                    a.swap
+                        .as_ref()
+                        .map(|s| (s.indexes, s.min_out.clone(), s.deadline.clone())),
+                ),
+                (
+                    b.index,
+                    b.contract.clone(),
+                    None,
+                    b.recipient.as_str(),
+                    b.token.clone(),
+                    b.amount,
+                    b.fee,
+                    b.chain_id,
+                    b.swap
+                        .as_ref()
+                        .map(|s| (s.indexes, s.min_out.clone(), s.deadline.clone())),
+                ),
+                "{h}"
+            );
+            read += 1;
+            swaps += usize::from(b.swap.is_some());
+        }
+    }
+    assert_eq!((read, swaps), (7, 4));
+    let v = verify(&rec, &inf).await;
+    assert!(about_deposits(&v).is_empty(), "{:#?}", v.findings);
+    // Every transfer checked, the ether moved by the zaps and the router into WETH9 by their
+    // balances; the router's call to itself with the ether moves nothing, which is said.
+    assert!(
+        v.findings.iter().all(|f| f.severity == Severity::Note),
+        "{:#?}",
+        v.findings
+    );
+    let itself: Vec<_> = v
+        .findings
+        .iter()
+        .filter(|f| f.detail.contains("moves nothing"))
+        .collect();
+    assert_eq!(itself.len(), 1, "{:#?}", v.findings);
+    assert_eq!(itself[0].subject, SYNAPSE_TXS[2]);
+    // Another recipient, chain, token or amount, a swap asked or not or on other terms, or a
+    // depositor the record does not name is wrong.
+    let ether = SYNAPSE_TXS[3];
+    for change in [
+        |d: &mut ct_core::BridgeDeposit| d.recipient = format!("0x{}", "11".repeat(20)),
+        |d: &mut ct_core::BridgeDeposit| d.to_chain.as_mut().unwrap().id = 10,
+        |d: &mut ct_core::BridgeDeposit| d.token = None,
+        |d: &mut ct_core::BridgeDeposit| d.amount += 1,
+        |d: &mut ct_core::BridgeDeposit| d.protocol = ct_core::BridgeProtocol::Synapse,
+        |d: &mut ct_core::BridgeDeposit| d.swap = None,
+        |d: &mut ct_core::BridgeDeposit| d.swap.as_mut().unwrap().min_out.push('0'),
+        |d: &mut ct_core::BridgeDeposit| d.swap.as_mut().unwrap().deadline = "0".into(),
+        |d: &mut ct_core::BridgeDeposit| d.swap.as_mut().unwrap().indexes = Some([1, 0]),
+        |d: &mut ct_core::BridgeDeposit| {
+            d.depositor = Some(
+                ct_core::Address::parse(
+                    ct_core::Chain::Ethereum,
+                    "0x6571d6be3d8460cf5f7d6711cd9961860029d85f",
+                )
+                .unwrap(),
+            )
+        },
+    ] {
+        let mut bad = rec.clone();
+        let d = bad
+            .txs
+            .get_mut(ether)
+            .unwrap()
+            .bridge_deposits
+            .as_mut()
+            .unwrap();
+        change(&mut d[0]);
+        let v = verify(&bad, &inf).await;
+        let f = about_deposits(&v);
+        assert!(
+            !f.is_empty() && f.iter().all(|f| f.severity == Severity::Mismatch),
+            "{:#?}",
+            v.findings
+        );
+    }
+}
+
+/// The trace pairs each real Synapse record with the transfer that paid it (ether through the
+/// wrap), and says that a deposit of stablecoins turned into nUSD first is in another asset.
+#[tokio::test]
+async fn real_synapse_deposits_are_paired_with_the_transfers_that_paid_them() {
+    use ct_trace::account::BridgeOutcome;
+    let rec = read_by_alchemy("al_read_bridges_synapse", &SYNAPSE_TXS, &[]).await;
+    assert_paired(&rec, &["synapse-bridge"], &SYNAPSE_TXS);
+    let labels = pack_labels(&["synapse-bridge"]);
+    let router = Address::parse(
+        Chain::Ethereum,
+        "0x7e7a0e201fd38d3adaa9523da6c109a07118c96a",
+    )
+    .unwrap();
+    for h in &SYNAPSE_TXS[5..7] {
+        let tx = &rec.txs[*h];
+        let t = tx.transfers.iter().find(|t| t.to == router).unwrap();
+        let o = ct_trace::account::bridge::match_deposit(
+            tx,
+            &t.from,
+            &t.to,
+            &t.asset,
+            t.amount.raw,
+            &labels,
+        );
+        let BridgeOutcome::NotRecorded { reason } = &o else {
+            panic!("{h}: {o:?}")
+        };
+        assert!(reason.contains("another asset"), "{h}: {reason}");
+    }
+    // The redeem: nothing entered the bridge.
+    let tx = &rec.txs[SYNAPSE_TXS[7]];
+    let t = tx.transfers.iter().find(|t| t.to == router).unwrap();
+    let o = ct_trace::account::bridge::match_deposit(
+        tx,
+        &t.from,
+        &t.to,
+        &t.asset,
+        t.amount.raw,
+        &labels,
+    );
+    let BridgeOutcome::NotRecorded { reason } = &o else {
+        panic!("{o:?}")
+    };
+    assert!(reason.contains("no deposit record"), "{reason}");
+}
+
+#[tokio::test]
+async fn real_hop_deposits_are_paired_with_the_transfers_that_paid_them() {
+    let rec = read_by_alchemy("al_read_bridges_hop", &HOP_DEPOSITS, &[]).await;
+    assert_paired(&rec, &["hop-bridge"], &HOP_DEPOSITS);
+    let rec = read_by_alchemy("al_read_bridges_hop_cctp", &HOP_CCTP_DEPOSITS, &[]).await;
+    assert_paired(&rec, &["hop-bridge"], &HOP_CCTP_DEPOSITS);
+}

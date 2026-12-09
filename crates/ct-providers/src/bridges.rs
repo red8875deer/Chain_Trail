@@ -1,7 +1,7 @@
 //! Bridge deposits read from an Ethereum receipt's events (ADR-0025): OP Stack, Arbitrum and
 //! Polygon PoS canonical bridges; Scroll, Linea, Starknet (StarkGate), Ronin and Arbitrum
 //! retryable tickets carrying ether (ADR-0028); ZKsync (ADR-0030, `zksync`); Hop's L1 bridges
-//! and its CCTP bridge for USDC (ADR-0031, `hop`).
+//! and its CCTP bridge for USDC (ADR-0031, `hop`); Synapse's bridge (ADR-0032, `synapse`).
 //!
 //! Every deposit event of these bridges' signatures is read, whichever contract emitted it:
 //! any contract can emit an event of the same signature, so whether the emitter is the
@@ -17,8 +17,10 @@ use sha3::{Digest, Keccak256};
 use crate::evm::{hex_str_u128, hex_u64, word_address};
 
 mod hop;
+mod synapse;
 mod zksync;
 
+pub(crate) use synapse::{IMPLEMENTATION_SLOT, SYNAPSE_IMPLEMENTATIONS};
 pub use zksync::{BRIDGEHUB_GET_HYPERCHAIN, BRIDGEHUB_GET_ZK_CHAIN, ZK_BRIDGEHUB};
 
 /// OP Stack L1 standard bridge: `ETHDepositInitiated(address indexed from, address indexed
@@ -382,6 +384,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
             arrival: None,
             to_chain: None,
             withdrawal: None,
+            swap: None,
         })
     };
     match sig.as_str() {
@@ -582,6 +585,7 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
                 arrival: None,
                 to_chain: None,
                 withdrawal: None,
+                swap: None,
             })
         }
         RONIN_DEPOSIT if t.len() == 1 => ronin(l, &contract, index, all),
@@ -594,6 +598,9 @@ fn deposit(l: &Value, all: &[&Value]) -> Option<BridgeDeposit> {
         zksync::ZK_LEGACY_DEPOSIT => zksync::legacy_deposit(l, &contract, index, all),
         hop::HOP_SENT_TO_L2 => hop::sent_to_l2(l, &contract, index),
         hop::HOP_CCTP_SENT => hop::cctp_sent(l, &contract, index, all),
+        synapse::SYNAPSE_DEPOSIT | synapse::SYNAPSE_DEPOSIT_AND_SWAP => {
+            synapse::token_deposit(l, &contract, index)
+        }
         _ => None,
     }
 }
@@ -639,6 +646,7 @@ fn ronin(l: &Value, gateway: &Address, index: u32, all: &[&Value]) -> Option<Bri
         arrival: None,
         to_chain: None,
         withdrawal: None,
+        swap: None,
     })
 }
 
@@ -726,6 +734,7 @@ fn arbitrum_eth(
         arrival: None,
         to_chain: None,
         withdrawal: None,
+        swap: None,
     })
 }
 
@@ -830,6 +839,14 @@ mod tests {
             (
                 hop::DEPOSIT_FOR_BURN,
                 "DepositForBurn(uint64,address,uint256,address,bytes32,uint32,bytes32,bytes32)",
+            ),
+            (
+                synapse::SYNAPSE_DEPOSIT,
+                "TokenDeposit(address,uint256,address,uint256)",
+            ),
+            (
+                synapse::SYNAPSE_DEPOSIT_AND_SWAP,
+                "TokenDepositAndSwap(address,uint256,address,uint256,uint8,uint8,uint256,uint256)",
             ),
         ] {
             assert_eq!(topic, keccak(sig), "{sig}");

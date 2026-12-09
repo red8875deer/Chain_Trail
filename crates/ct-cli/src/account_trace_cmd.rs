@@ -353,6 +353,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
             destination_claim,
             deposit,
             identical,
+            wrap,
         } => {
             let source = match destination_claim {
                 Claim::Attribution { source, .. } => format!("label from {source}"),
@@ -391,21 +392,43 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 destination_claim.confidence()
             )?;
             if deposit.depositor.is_none() {
-                // ADR-0031: paired by amount, the rule for records without a depositor.
+                // ADR-0031, ADR-0032: paired by amount, the rule for records without a
+                // depositor; ether through the bridge's wrap into WETH.
                 let sym = &x.asset.symbol;
-                let paired = if *identical == 0 {
-                    format!(
+                let n = identical + 1;
+                let paired = match (wrap, *identical) {
+                    (None, 0) => format!(
                         "it is this transfer's as the transaction's only transfer of this amount of {sym} into {destination} from outside it and {destination}'s only record of that amount"
-                    )
-                } else {
-                    let n = identical + 1;
-                    format!(
+                    ),
+                    (None, _) => format!(
                         "the transaction made {n} transfers of this amount of {sym} into {destination} from outside it and {destination} recorded {n} identical deposits of it, so each of those transfers paid one of them"
-                    )
+                    ),
+                    (Some(_), 0) => format!(
+                        "it is this transfer's as the transaction's only transfer of this amount of {sym} into {destination} from outside it, wrapped in the only wrap of that amount crediting {destination}, and {destination}'s only record of that amount of WETH"
+                    ),
+                    (Some(w), _) => format!(
+                        "the transaction made {} transfers of this amount of {sym} into {destination} from outside it, wrapped in as many wraps crediting {destination}, and {destination} recorded {n} identical deposits of that amount of WETH, so each of those transfers paid one of them",
+                        w.others + 1
+                    ),
                 };
                 writeln!(
                     out,
-                    "              the record does not name the depositor: {paired} (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)"
+                    "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the bridge takes each record's amount from its caller in one transfer, per its contracts)"
+                )?;
+            }
+            if let Some(w) = wrap {
+                let one_of = if w.others > 0 {
+                    format!(
+                        "; one of {} wraps of this amount in the transaction: which one wrapped this transfer's ether is not known",
+                        w.others + 1
+                    )
+                } else {
+                    String::new()
+                };
+                writeln!(
+                    out,
+                    "              the record is of WETH: {}, a contract of {destination}, wrapped the ether first (on-chain fact: WETH's Deposit event, log {}, contract {}){one_of}",
+                    w.credited, w.index, w.weth
                 )?;
             }
             if let Some(c) = &deposit.to_chain {
@@ -458,7 +481,7 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
             if *identical > 0 {
                 writeln!(
                     out,
-                    "              {identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known"
+                    "              {identical} other identical deposit(s) in the transaction (recipient, chain, token, amount, fee, swap asked): the record shown (its log, and any withdrawal id) is one of them, which one is this transfer's is not known"
                 )?;
             }
             if deposit.protocol == ct_core::BridgeProtocol::HopCctp {
@@ -471,6 +494,30 @@ fn render_bridge_exit(out: &mut String, x: &BridgeExit) -> Result<()> {
                 writeln!(
                     out,
                     "              there Hop mints its own token for the recipient, swapped in Hop's pool for the chain's token when the deposit asks for a swap: what arrives can differ (Hop's contracts)"
+                )?;
+            }
+            // ADR-0032: Synapse's nodes are to pay on the other chain; nothing on Ethereum
+            // makes them.
+            match deposit.protocol {
+                ct_core::BridgeProtocol::Synapse => writeln!(
+                    out,
+                    "              Synapse's design (its contracts' notes): its nodes, run off-chain, are to pay the recipient there in Synapse's token for the asset, less a fee they choose: what arrives can differ, and nothing on Ethereum makes them pay"
+                )?,
+                ct_core::BridgeProtocol::SynapseAndSwap => writeln!(
+                    out,
+                    "              Synapse's design (its contracts' notes): its nodes, run off-chain, are to pay the recipient there in Synapse's token for the asset, less a fee they choose, and to try the swap the record asks for: what arrives can differ, and nothing on Ethereum makes them pay"
+                )?,
+                _ => {}
+            }
+            if let Some(s) = &deposit.swap {
+                let pool = s
+                    .indexes
+                    .map(|[a, b]| format!(", from token {a} to token {b} of Synapse's pool there"))
+                    .unwrap_or_default();
+                writeln!(
+                    out,
+                    "              the record asks for a swap there: at least {} in base units of the token there, by {} (its deadline as recorded){pool} (on-chain fact: what the record states, not what happens there)",
+                    s.min_out, s.deadline
                 )?;
             }
         }

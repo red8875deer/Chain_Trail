@@ -92,7 +92,8 @@ REPOS = {
         "deployments/mainnet/.chainId", "deployments/mainnet/SynapseBridge.json",
         "deployments/mainnet/L1BridgeZap.json", "deployments/mainnet/SynapseRouter.json",
         "deployments/mainnet/SynapseCCTP.json", "deployments/mainnet/FastBridge.json",
-        "deployments/mainnet/FastBridgeRouterV2.json"]),
+        "deployments/mainnet/FastBridgeRouterV2.json", "deployments/mainnet/NerveBridgeZap.json",
+        "deployments/mainnet/SynapseCCTPRouter.json"]),
     "axieinfinity/ronin-bridge-contracts": ("MIT (package.json)", [
         "deployments/ethereum/.chainId", "deployments/ethereum/MainchainGatewayV3Proxy.json"]),
 }
@@ -527,8 +528,10 @@ def ex_synapse(src):
     out = []
     for name, note in (("SynapseBridge", "Synapse Bridge (deposits and withdrawals)"),
                        ("L1BridgeZap", "Synapse L1 bridge zap"),
+                       ("NerveBridgeZap", "Synapse's earlier L1 bridge zap"),
                        ("SynapseRouter", "Synapse router"),
                        ("SynapseCCTP", "Synapse CCTP (USDC) bridge"),
+                       ("SynapseCCTPRouter", "Synapse CCTP (USDC) router"),
                        ("FastBridge", "Synapse RFQ fast bridge"),
                        ("FastBridgeRouterV2", "Synapse RFQ fast bridge router")):
         p = f"deployments/mainnet/{name}.json"
@@ -657,8 +660,8 @@ PACKS = [
          "sidechains are deposited there), from the Hop SDK's mainnet address list."),
     dict(id="synapse-bridge", title="Synapse bridge contracts on Ethereum", publisher="Synapse Protocol",
          category="bridge", extract=ex_synapse,
-         description="Synapse Bridge, its zap and router, the CCTP (USDC) bridge and the RFQ fast bridge "
-         "on Ethereum, from Synapse's own deployment records (hardhat-deploy, chain id 1)."),
+         description="Synapse Bridge, its zaps and router, the CCTP (USDC) bridge and router and the RFQ "
+         "fast bridge on Ethereum, from Synapse's own deployment records (hardhat-deploy, chain id 1)."),
     dict(id="ronin-bridge", title="Ronin Bridge on Ethereum", publisher="Sky Mavis (Axie Infinity)",
          category="bridge", extract=ex_ronin,
          description="The Ronin bridge's Ethereum gateway, from Sky Mavis's deployment records. The "

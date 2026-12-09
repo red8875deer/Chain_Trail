@@ -192,7 +192,17 @@ Dates are not committed; quality is.
         second decoder and the bridge's `nativeToken()` on Infura (five real deposits)
   - [ ] Hop not read yet (ADR-0031 Consequences): arrivals (Hop's message through the other
         chain's bridge, Circle's mint for CCTP); deposits from the other chains to Ethereum
-  - [ ] Decode more bridges: Wormhole, Synapse
+  - [x] Synapse's bridge (ADR-0032): `TokenDeposit` and `TokenDepositAndSwap`, read only where
+        its proxy ran a source-checked implementation before and after the block (both readers
+        read the slot); pairing through the bridge's zap and router (exact intake, ordered
+        pass-through) and ether paid for a record of WETH the bridge's contracts wrapped; the
+        swap a record asks for kept (Hop's too) and part of "identical"; the payment there said
+        as Synapse's design; verified by a second decoder and slot reads on Infura (seven real
+        deposits) and live through the zap's and the router's ether paths
+  - [ ] Synapse not read yet (ADR-0032 Consequences): deposits that swap first (into nUSD, paired
+        with no transfer), its redeem records (burns), its CCTP router and bridge, its RFQ bridge
+        (`FastBridge`), arrivals
+  - [ ] Decode more bridges: Wormhole
         (third-party: destination by chain id, depositor not always named); Starknet's legacy
         `LogDeposit` and `DepositWithMessage`; Scroll's USDC gateway (not in Scroll's published
         list, so not labelled)

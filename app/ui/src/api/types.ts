@@ -897,7 +897,9 @@ export type BridgeProtocol =
   | "ronin"
   | "zksync"
   | "hop"
-  | "hop_cctp";
+  | "hop_cctp"
+  | "synapse"
+  | "synapse_and_swap";
 
 /** A deposit as the bridge contract's event records it on the chain the funds leave: an
  * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
@@ -928,6 +930,19 @@ export interface BridgeDeposit {
   /** The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030;
    * Hop, ADR-0031). */
   to_chain?: ToChain | null;
+  /** The swap the record asks for on the chain it goes to (Synapse's `TokenDepositAndSwap`,
+   * Hop's minimum and deadline; ADR-0032): what the record states, not what happens there. */
+  swap?: SwapAsk | null;
+}
+
+/** Mirrors `ct_core::SwapAsk`: decimal strings of the record's 256-bit words. */
+export interface SwapAsk {
+  /** Synapse: the indexes, in its pool there, of the token swapped from and to. */
+  indexes?: [number, number] | null;
+  /** The least the swap is to give, in base units of the token there. */
+  min_out: string;
+  /** Until when the swap may be made, as recorded (a unix time). */
+  deadline: string;
 }
 
 /** Mirrors `ct_core::ToChain`. */
@@ -992,6 +1007,19 @@ export type ArrivalOutcome =
   | { status: "not_delivered"; chain: Chain; tx_hash: string; reason: string }
   | { status: "unknown"; reason: string };
 
+/** Ether a bridge's contract wrapped as WETH before its record of WETH (mirrors
+ * `ct_trace::account::Wrap`): WETH9's `Deposit` log, an on-chain fact. */
+export interface Wrap {
+  /** The WETH contract. */
+  weth: Address;
+  /** The `Deposit` log's index in the receipt. */
+  index: number;
+  /** The bridge's contract it credited. */
+  credited: Address;
+  /** Other wraps of the same amount crediting the bridge: which is this ether's is not known. */
+  others: number;
+}
+
 export type BridgeOutcome =
   | {
       status: "recorded";
@@ -1001,6 +1029,9 @@ export type BridgeOutcome =
       deposit: BridgeDeposit;
       /** Other matching records that say the same (recipient, chain, token, amount, fee). */
       identical: number;
+      /** The transfer was ether and the record is of WETH: the bridge's contract wrapped it
+       * first (ADR-0032). Absent otherwise. */
+      wrap?: Wrap | null;
     }
   /** Several matching records that differ: which is this transfer's is not known. */
   | { status: "ambiguous"; recipients: string[] }
