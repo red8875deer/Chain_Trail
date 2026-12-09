@@ -396,7 +396,12 @@ describe("bridge exits", () => {
     expect(all).toContain(`Wrap: the record is of WETH; the token bridge ${bridge} took this ether and wrapped it, as its code does`);
     expect(all).not.toContain("back to the sender");
     expect(all).toContain("it wrapped the amount once and this is its only record of it");
-    expect(all).toContain("the token bridge takes each record's amount from its caller in one transfer, or wraps it from the ether of one call, per its code)");
+    expect(all).toContain("the token bridge takes each record's amount from its caller in one transfer, or, for a record of WETH, wraps it from the ether of one call, per its code)");
+    expect(all).toContain("every move of ether into or out of it in the transaction is such a split (on-chain facts");
+    // With a message fee, ether of the fee alone passed on to the core is among the moves checked.
+    const fee = whole({}, { weth: { chain: "ethereum", value: weth }, index: 196, credited: { chain: "ethereum", value: bridge }, others: 0, message_fee: "1000" }, 30000001000n);
+    expect(fee).toContain("passed the core contract's message fee of 0.000000000000001 ETH (read from it at the block) on to it and wrapped the rest");
+    expect(fee).toContain("is such a split or the message fee alone, passed on to the core (on-chain facts");
     // Identical records of the amount it wrapped: counted against the transfers of that WETH.
     const two = whole({}, { weth: { chain: "ethereum", value: weth }, index: 196, credited: { chain: "ethereum", value: bridge }, others: 0 }, 30000000000n, 1);
     expect(two).toContain(
@@ -414,7 +419,7 @@ describe("bridge exits", () => {
     );
     expect(usdt).toContain("In Wormhole's units: 108379616 (the token's own base units, its 6 decimals being at most 8; its decimals() before and after the block, on-chain fact)");
     expect(usdt).not.toContain("times 10^");
-    expect(usdt).not.toContain("wraps it from the ether");
+    expect(usdt).toContain("in one transfer, or, for a record of WETH, wraps it from the ether of one call, per its code)");
 
     // A wrapped token sent with a payload by the caller the record names.
     const w = bridgeExitText({

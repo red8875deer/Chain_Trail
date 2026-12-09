@@ -408,14 +408,9 @@ fn wormhole_lines(
                     "the transaction made {n} transfers of this amount of {sym} into {destination} from outside it and {destination} recorded {n} identical deposits of it, so each of those transfers paid one of them"
                 ),
             };
-            let takes = if wrap.is_some() {
-                ", or wraps it from the ether of one call"
-            } else {
-                ""
-            };
             writeln!(
                 out,
-                "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer{takes}, per its code)"
+                "              the record does not name the depositor: {paired}; {destination}'s contracts passed on what they took (on-chain facts; the token bridge takes each record's amount from its caller in one transfer, or, for a record of WETH, wraps it from the ether of one call, per its code)"
             )?
         }
     }
@@ -446,6 +441,11 @@ fn wormhole_lines(
         } else {
             String::new()
         };
+        let or_fee = if wr.message_fee.is_some() {
+            " or the message fee alone, passed on to the core"
+        } else {
+            ""
+        };
         let what = if back.is_empty() && fee.is_empty() {
             "it"
         } else {
@@ -453,7 +453,7 @@ fn wormhole_lines(
         };
         writeln!(
             out,
-            "              the record is of WETH: the token bridge {} took this ether{back}{fee} and wrapped {what}, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log {}, contract {}; the moves of ether as the source lists them){one_of}",
+            "              the record is of WETH: the token bridge {} took this ether{back}{fee} and wrapped {what}, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split{or_fee} (on-chain facts: WETH's Deposit event, log {}, contract {}; the moves of ether as the source lists them){one_of}",
             wr.credited, wr.index, wr.weth
         )?;
     }

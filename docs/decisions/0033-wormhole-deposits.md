@@ -122,7 +122,8 @@ recipient, and ether pairing that rested on the order of internal transfers).
    with its records of WETH when the core's message fee `f` was read at the block, the source
    lists ether moved by contracts (ADR-0026), WETH9 is not one of Wormhole's contracts, and:
    - every ether transfer into the token bridge in the transaction comes from outside Wormhole
-     and is either `f` exactly (`f` > 0: a token's transfer paying the message fee) or an
+     and is either `f` exactly (`f` > 0: the message fee alone, passed on to the core as with
+     any message the token bridge publishes) or an
      amount `k` that leaves something to wrap: its split is `r = (k − f) mod 10^10` back to the
      payer, `w = k − f − r` (above 0) to WETH9, and `f` (when above 0) to the core;
    - the token bridge's ether transfers out are, as a multiset, exactly those splits (each `r`
