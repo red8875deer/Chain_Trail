@@ -441,9 +441,14 @@ fn wormhole_lines(
         } else {
             String::new()
         };
+        let what = if back.is_empty() && fee.is_empty() {
+            "it"
+        } else {
+            "the rest"
+        };
         writeln!(
             out,
-            "              the record is of WETH: the token bridge {} took this ether{back}{fee} and wrapped the rest, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log {}, contract {}; the moves of ether as the source lists them){one_of}",
+            "              the record is of WETH: the token bridge {} took this ether{back}{fee} and wrapped {what}, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log {}, contract {}; the moves of ether as the source lists them){one_of}",
             wr.credited, wr.index, wr.weth
         )?;
     }

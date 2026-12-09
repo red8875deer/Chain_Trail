@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bridgeExitText } from "./bridge";
-import type { ToChain } from "../api/types";
+import type { BridgeDeposit, ToChain, Wrap } from "../api/types";
 import type { MBridgeExit } from "./model";
 
 const exit = (outcome: MBridgeExit["outcome"], amount = 60n): MBridgeExit => ({
@@ -365,6 +365,48 @@ describe("bridge exits", () => {
     expect(d).toContain("Wormhole's design (its whitepaper): its guardians, run off-chain, are to sign the message");
     expect(d).not.toContain("message fee of");
     expect(d).not.toContain("deposit event");
+
+    // Whole Wormhole units: nothing sent back, all of it wrapped.
+    const whole = (deposit: Partial<BridgeDeposit>, wrap: Wrap | null, amount: bigint) =>
+      bridgeExitText({
+        ...exit({
+          status: "recorded",
+          destination: "Wormhole",
+          destination_claim: { kind: "attribution", source: "wormhole", confidence: "high", as_of: null },
+          deposit: {
+            index: 194,
+            protocol: "wormhole",
+            contract: { chain: "ethereum", value: bridge },
+            relay: { chain: "ethereum", value: core },
+            recipient,
+            token: { chain: "ethereum", value: weth },
+            amount: "30000000000",
+            fee: { stated: "0" },
+            to_chain: { id: 1, numbering: "wormhole" },
+            wormhole: { sequence: 711042, amount: "3", fee: "0", decimals: 18, message_fee: "0" },
+            ...deposit,
+          },
+          identical: 0,
+          wrap,
+        }),
+        amount,
+        transferAmount: amount,
+      }).details.join("\n");
+    const all = whole({}, { weth: { chain: "ethereum", value: weth }, index: 196, credited: { chain: "ethereum", value: bridge }, others: 0 }, 30000000000n);
+    expect(all).toContain(`Wrap: the record is of WETH; the token bridge ${bridge} took this ether and wrapped it, as its code does`);
+    expect(all).not.toContain("back to the sender");
+    // A token of 6 decimals is in its own base units: nothing is scaled.
+    const usdt = whole(
+      {
+        token: { chain: "ethereum", value: "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+        amount: "108379616",
+        wormhole: { sequence: 703502, amount: "108379616", fee: "0", decimals: 6, message_fee: "0" },
+      },
+      null,
+      108379616n,
+    );
+    expect(usdt).toContain("In Wormhole's units: 108379616 (the token's own base units, its 6 decimals being at most 8; its decimals() before and after the block, on-chain fact)");
+    expect(usdt).not.toContain("times 10^");
 
     // A wrapped token sent with a payload by the caller the record names.
     const w = bridgeExitText({

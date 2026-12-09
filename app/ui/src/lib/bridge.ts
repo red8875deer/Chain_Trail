@@ -264,7 +264,7 @@ function wormholeWrapText(wrap: Wrap, symbol: string, decimals: number): string 
     wrap.others > 0
       ? `; one of ${wrap.others + 1} wraps of this amount in the transaction: which one wrapped this transfer's ether is not known`
       : "";
-  return `Wrap: the record is of WETH; the token bridge ${wrap.credited.value} took this ether${back}${fee} and wrapped the rest, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log ${wrap.index}, contract ${wrap.weth.value}; the moves of ether as the source lists them)${oneOf}`;
+  return `Wrap: the record is of WETH; the token bridge ${wrap.credited.value} took this ether${back}${fee} and wrapped ${back || fee ? "the rest" : "it"}, as its code does with ether paid into it, and every move of ether into or out of it in the transaction is such a split (on-chain facts: WETH's Deposit event, log ${wrap.index}, contract ${wrap.weth.value}; the moves of ether as the source lists them)${oneOf}`;
 }
 
 /** The fee a deposit's record states, or says it does not (ADR-0028), in the deposited asset. */
