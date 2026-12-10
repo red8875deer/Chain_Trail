@@ -10,6 +10,10 @@
 //! - `traces/<trace id>.evidence.json`: the facts that trace read, for "Verify facts"
 //!   (ADR-0016), when the app still held them when the trace was saved. Written once.
 //!
+//! - `workspace.json`: where the investigator was in the case (the saved trace last opened and
+//!   what was on screen), so the case can be resumed (ADR-0036). UI state only: never read by
+//!   the trace engine, not part of an export, and safe to lose.
+//!
 //! Every change holds the case's lock file, so two windows (or the app and `chaintrail serve`)
 //! never lose each other's changes. An edit of a note says what text it replaces and is
 //! refused when that text changed meanwhile ([`ErrorKind::Conflict`]): nothing is overwritten
@@ -34,7 +38,9 @@ pub const CASE_FORMAT: &str = "chaintrail-case";
 pub const TRACE_FORMAT: &str = "chaintrail-case-trace";
 /// `format` of an exported case (one file with the case and all its traces).
 pub const EXPORT_FORMAT: &str = "chaintrail-case-export";
-/// Version of all three formats. A file with a higher version was written by a newer
+/// `format` of `workspace.json`.
+pub const WORKSPACE_FORMAT: &str = "chaintrail-case-workspace";
+/// Version of all four formats. A file with a higher version was written by a newer
 /// ChainTrail and is not read (or changed).
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -272,6 +278,34 @@ pub struct CaseImportRequest {
     pub bundle: Value,
 }
 
+/// Where the investigator was in a case: `workspace.json` (ADR-0036). What the UI had on
+/// screen, kept so the case can be resumed; never read by the trace engine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CaseWorkspace {
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub version: u32,
+    /// When it was last written (0: never).
+    #[serde(default)]
+    pub updated_at: u64,
+    /// The saved trace last opened, if it is still in the case.
+    #[serde(default)]
+    pub last_trace: Option<String>,
+    /// What was on screen in that trace (the UI's own record, like a saved trace's).
+    #[serde(default)]
+    pub view_state: Option<Value>,
+}
+
+/// Remember the saved trace open in a case and what is on screen in it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CaseWorkspaceRequest {
+    pub id: String,
+    pub last_trace: String,
+    #[serde(default)]
+    pub view_state: Option<Value>,
+}
+
 /// A saved trace with the case's entry for it.
 #[derive(Debug, Clone, Serialize)]
 pub struct CaseTraceView {
@@ -389,6 +423,7 @@ fn check_format(value: &Value, format: &str, name: &str) -> Result<()> {
             match format {
                 CASE_FORMAT => "case",
                 TRACE_FORMAT => "saved trace",
+                WORKSPACE_FORMAT => "case workspace",
                 _ => "case export",
             }
         )));
@@ -833,6 +868,56 @@ impl CaseStore {
             ));
         }
         read_json(&path, TRACE_FORMAT)
+    }
+
+    /// Where the investigator was in the case. A case never opened (or whose workspace file
+    /// was lost) has an empty one; a trace removed since is forgotten. A damaged or newer file
+    /// reads as empty: it is UI state only, and the case itself is untouched.
+    pub fn workspace(&self, id: &str) -> Result<CaseWorkspace> {
+        let case = self.read(id)?;
+        let path = self.case_dir(id)?.join("workspace.json");
+        let mut w = if path.exists() {
+            read_json::<CaseWorkspace>(&path, WORKSPACE_FORMAT).unwrap_or_default()
+        } else {
+            CaseWorkspace::default()
+        };
+        if w.last_trace
+            .as_ref()
+            .is_some_and(|t| !case.traces.iter().any(|e| &e.id == t))
+        {
+            w.last_trace = None;
+            w.view_state = None;
+        }
+        w.format = WORKSPACE_FORMAT.into();
+        w.version = FORMAT_VERSION;
+        Ok(w)
+    }
+
+    /// Remembers the saved trace open in the case and what is on screen. Written atomically
+    /// without the case lock: it never changes `case.json`, and the last writer wins.
+    pub fn set_workspace(&self, req: CaseWorkspaceRequest) -> Result<CaseWorkspace> {
+        let trace = check_trace_id(&req.last_trace)?.to_string();
+        let view_state = check_view_state(req.view_state)?;
+        let case = self.read(&req.id)?;
+        if !case.traces.iter().any(|e| e.id == trace) {
+            return Err(ServiceError::new(
+                ErrorKind::NotFound,
+                format!("Case {} has no saved trace {trace}.", case.id),
+            ));
+        }
+        let w = CaseWorkspace {
+            format: WORKSPACE_FORMAT.into(),
+            version: FORMAT_VERSION,
+            updated_at: now(),
+            last_trace: Some(trace),
+            view_state,
+        };
+        let json =
+            serde_json::to_vec_pretty(&w).map_err(|e| ServiceError::internal(e.to_string()))?;
+        let path = self.case_dir(&case.id)?.join("workspace.json");
+        write_atomic(&path, json)?;
+        let _ = std::fs::remove_file(path.with_extension("json.bak"));
+        Ok(w)
     }
 
     pub fn trace(&self, id: &str, trace: &str) -> Result<CaseTraceView> {

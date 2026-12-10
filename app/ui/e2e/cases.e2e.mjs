@@ -81,6 +81,15 @@ try {
   check((await page.inputValue(".side-scroll .note-editor textarea")) === "Affidavit trail", "the trace note is kept");
   check((await page.textContent(".own-note-text")) === "FBI Subject Address", "the address note shows on the saved trace");
 
+  // Another lead selected in the saved trace: the case remembers it as where work stopped
+  // (ADR-0036), and the top bar says the change reached the case files.
+  await (await page.$$(".lead"))[2].click();
+  await page.waitForTimeout(900);
+  const selectedLead = () => page.$eval('.lead[aria-selected="true"]', (l) => l.textContent);
+  const moved = await selectedLead();
+  check(moved !== null && moved !== (await page.$$eval(".lead", (ls) => ls[1].textContent)), "another lead is selected in the saved trace");
+  check(/^Saved \d/.test((await page.textContent(".save-status")) ?? ""), "the top bar says the work is saved");
+
   // The report of the saved trace: a PDF that loads, with its pages numbered.
   const pdfOf = async (button) => {
     const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: button }).click()]);
@@ -108,11 +117,29 @@ try {
   check(casePdf.name.startsWith("chaintrail-case-") && casePdf.doc.getPageCount() >= 3, "the case saves a PDF report with every trace");
   check(casePdf.doc.getTitle() === "Case report: Colonial Pipeline ransom", "the case report is titled with the case");
 
+  // Resume: the case offers the trace left open, and opens it as it was left.
+  const resume = (await page.textContent(".resume")) ?? "";
+  check(resume.includes("Last open") && resume.includes("Forward"), "the case offers the saved trace left open");
+  await page.getByRole("link", { name: "Open it as you left it" }).click();
+  await page.waitForSelector(".saved-record", { timeout: 10000 });
+  await page.waitForTimeout(600);
+  check((await selectedLead()) === moved, "resuming opens the lead that was last selected");
+  await page.getByRole("link", { name: /^Case: Colonial/ }).first().click();
+  await page.waitForSelector(".case-trace", { timeout: 5000 });
+
   // Run again: the live trace page with the saved settings (6 hops), started at once.
   await page.getByRole("link", { name: "Run again with current data" }).click();
   await page.waitForSelector(".summary-amount", { timeout: 30000 });
   const url = new URL(page.url());
   check(url.hash.includes("hops=6") && url.hash.includes("vout=1"), "running again keeps the saved settings");
+
+  // The start page lists what was opened, to pick again.
+  await page.goto(`${BASE}/?mock=1#/`);
+  await page.waitForSelector(".recent-list", { timeout: 5000 });
+  const recentText = (await page.textContent(".recent-list")) ?? "";
+  check(recentText.includes("Saved trace") && recentText.includes("Trace, Bitcoin"), "the start page lists recent traces and saved traces");
+  const recentTrace = await page.locator(".recent-list a").filter({ hasText: /^Forward from/ }).first().getAttribute("href");
+  check(!!recentTrace && !recentTrace.includes("run="), "a recent trace reopens with its settings, without running");
 
   // A narrow window keeps the current case reachable.
   await page.setViewportSize({ width: 390, height: 844 });

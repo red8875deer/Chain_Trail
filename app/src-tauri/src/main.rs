@@ -393,7 +393,7 @@ async fn update_ofac(service: State<'_, AppService>, req: Empty) -> Res<OfacUpda
 use ct_service::cases::{
     CaseAddTraceRequest, CaseAnnotateRequest, CaseCreateRequest, CaseExport, CaseFile,
     CaseIdRequest, CaseImportRequest, CaseListView, CaseTraceRequest, CaseTraceView,
-    CaseUpdateRequest, CaseUpdateTraceRequest,
+    CaseUpdateRequest, CaseUpdateTraceRequest, CaseWorkspace, CaseWorkspaceRequest,
 };
 
 #[tauri::command]
@@ -435,6 +435,19 @@ async fn case_trace(app: tauri::AppHandle, req: CaseTraceRequest) -> Res<CaseTra
 #[tauri::command]
 async fn case_update_trace(app: tauri::AppHandle, req: CaseUpdateTraceRequest) -> Res<CaseFile> {
     blocking(app, move |s| s.case_update_trace(req)).await
+}
+
+#[tauri::command]
+async fn case_workspace(app: tauri::AppHandle, req: CaseIdRequest) -> Res<CaseWorkspace> {
+    blocking(app, move |s| s.case_workspace(req)).await
+}
+
+#[tauri::command]
+async fn case_set_workspace(
+    app: tauri::AppHandle,
+    req: CaseWorkspaceRequest,
+) -> Res<CaseWorkspace> {
+    blocking(app, move |s| s.case_set_workspace(req)).await
 }
 
 #[tauri::command]
@@ -504,9 +517,8 @@ async fn save_case_export(
     let path = path
         .into_path()
         .map_err(|e| ServiceError::internal(e.to_string()))?;
-    std::fs::write(&path, json).map_err(|e| {
-        ServiceError::internal(format!("could not save {}: {e}", path.display()))
-    })?;
+    std::fs::write(&path, json)
+        .map_err(|e| ServiceError::internal(format!("could not save {}: {e}", path.display())))?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -609,6 +621,8 @@ fn main() {
             case_trace,
             case_update_trace,
             case_remove_trace,
+            case_workspace,
+            case_set_workspace,
             case_annotate,
             case_export,
             case_import

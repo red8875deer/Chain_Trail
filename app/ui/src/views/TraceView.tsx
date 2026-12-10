@@ -1,5 +1,6 @@
 // The trace workspace: form, graph, leads and details.
 
+import { addRecent, recentEntry } from "../lib/recent";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TraceProgress, TraceRequest, TraceView as View } from "../api/types";
 import { startTrace } from "../api/client";
@@ -187,6 +188,9 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     } else {
       history.pushState(null, "", url);
     }
+    // Listed on the start page (the address bar changed without a page change).
+    const listed = recentEntry({ page: "trace", params: target });
+    if (listed) addRecent(listed);
     const id = ++runId.current;
     setRunning(true);
     setError(null);

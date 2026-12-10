@@ -93,7 +93,9 @@ and transactions; `traces/t<n>.json` holds each saved trace as the engine return
 trace records what it was made with (`TraceData`: app version, data source, chain tip when it
 finished, and the SHA3-256 of every label pack file), so a saved trace or an export says
 exactly which chain data and label data it reflects. A saved trace is never re-run in place:
-running it again makes a new trace.
+running it again makes a new trace. `workspace.json` remembers the saved trace left open and what
+was on screen, so the case page can offer to resume it ([ADR-0036](decisions/0036-investigation-workspace.md));
+it is UI state, never read by the engine and not part of an export.
 
 ## Amounts
 

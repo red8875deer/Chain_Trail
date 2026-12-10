@@ -937,6 +937,17 @@ impl AppService {
         self.case_store()?.update_trace(req)
     }
 
+    pub fn case_workspace(&self, req: cases::CaseIdRequest) -> Result<cases::CaseWorkspace> {
+        self.case_store()?.workspace(&req.id)
+    }
+
+    pub fn case_set_workspace(
+        &self,
+        req: cases::CaseWorkspaceRequest,
+    ) -> Result<cases::CaseWorkspace> {
+        self.case_store()?.set_workspace(req)
+    }
+
     pub fn case_remove_trace(&self, req: cases::CaseTraceRequest) -> Result<cases::CaseFile> {
         self.case_store()?.remove_trace(&req.id, &req.trace)
     }

@@ -66,6 +66,8 @@ export function TraceBoard(props: {
   report?: TraceContext;
   /** A saved trace: verify the facts kept with it in its case (a live trace uses its own). */
   verifyTarget?: VerifyRequest | null;
+  /** Told what is on screen whenever it changes (a saved trace keeps it as the case's workspace). */
+  onViewState?: (s: ViewState) => void;
 }) {
   const { trace, running } = props;
   // A new trace starts its board afresh (selection, slider, groups), from `restore` if any.
@@ -94,6 +96,7 @@ function Board({
   header,
   report,
   verifyTarget,
+  onViewState,
 }: {
   trace: Trace;
   error: unknown;
@@ -103,6 +106,7 @@ function Board({
   header?: ReactNode;
   report?: TraceContext;
   verifyTarget?: VerifyRequest | null;
+  onViewState?: (s: ViewState) => void;
 }) {
   // The case open on this page: its notes on addresses and transactions this trace shows go
   // into the PDF report (and, for a saved trace, the case notes).
@@ -201,11 +205,14 @@ function Board({
   const findIndex = useRef<{ q: string; i: number }>({ q: "", i: 0 });
   const controls = useRef<GraphControls | null>(null);
 
+  const onViewStateRef = useRef(onViewState);
+  onViewStateRef.current = onViewState;
   // Keep what is on screen in this trace's history entry, for Back and Forward.
   useEffect(() => {
     const t = setTimeout(() => {
       const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded] };
       history.replaceState({ ...((history.state as object | null) ?? {}), ui }, "", window.location.href);
+      onViewStateRef.current?.(ui);
     }, 300);
     return () => clearTimeout(t);
   }, [selectedLead, hideBp, simplify, expanded]);
