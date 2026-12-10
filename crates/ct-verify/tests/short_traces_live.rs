@@ -26,11 +26,21 @@ const PAUSE: Duration = Duration::from_secs(90);
 #[tokio::test]
 #[ignore = "live: checks the Bitcoin short traces against mempool.space and blockstream.info"]
 async fn bitcoin_short_traces_have_no_wrong_facts() {
+    check_bitcoin("bitcoin").await;
+}
+
+#[tokio::test]
+#[ignore = "live: checks the Bitcoin scenario set against mempool.space and blockstream.info"]
+async fn bitcoin_scenarios_have_no_wrong_facts() {
+    check_bitcoin("bitcoin-scenarios").await;
+}
+
+async fn check_bitcoin(set: &str) {
     let http = ct_providers::default_http_client().unwrap();
     let a = EsploraProofs::mempool_space(http.clone());
     let b = EsploraProofs::blockstream(http);
     let sources: [&dyn ProofSource; 2] = [&a, &b];
-    check_set("bitcoin", async |t: &Trace| match t {
+    check_set(set, async |t: &Trace| match t {
         Trace::Bitcoin { recording, .. } => {
             ct_verify::btc::verify_recording(
                 recording,
@@ -176,7 +186,10 @@ async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
         tally(&total.addresses),
         tally(&total.spends),
     );
-    if failures.is_empty() {
+    if failures.is_empty() && chain.ends_with("-scenarios") {
+        // Chosen, not sampled: no share follows from them.
+        println!("== {chain}: no wrong fact in {n} chosen scenarios");
+    } else if failures.is_empty() {
         println!(
             "== {chain}: no wrong fact in {n} traces: at 95% confidence, fewer than {:.1}% of such traces read a wrong fact (3/n)",
             300.0 / n as f64

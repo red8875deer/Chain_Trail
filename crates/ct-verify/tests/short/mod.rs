@@ -18,8 +18,8 @@ use ct_trace::{LeadKind, NoLabels, Seed, StopReason, TraceConfig, TraceReport, t
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The chains in the set, as directory names.
-pub const CHAINS: [&str; 3] = ["bitcoin", "ethereum", "tron"];
+/// The sets, as directory names: the sampled set of each chain and the scenario set (A.10).
+pub const SETS: [&str; 4] = ["bitcoin", "ethereum", "tron", "bitcoin-scenarios"];
 
 /// The set may not grow past this (compressed files and manifests together).
 pub const MAX_BYTES: u64 = 40 * 1024 * 1024;

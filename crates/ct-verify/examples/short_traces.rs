@@ -84,6 +84,101 @@ const USDT_TRON_HEX: &str = "41a614f803b6fd780986a42c78ec9c7f77e6ded13c";
 /// `transfer(address,uint256)`.
 const TRANSFER: &str = "a9059cbb";
 
+/// The scenario set (A.10): real transactions, chosen, each reaching an engine path the sampled
+/// set rarely does; most are `ct-heuristics`' committed fixtures. (Name, the transaction the
+/// scenario is about and its block, the seed: forward from an output, often one the scenario's
+/// transaction spends, or backward from a transaction.) Each runs as the chain stood 4,320
+/// blocks after the scenario's block, with the sampled set's settings and admission rules.
+const SCENARIOS: [(&str, u64, &str, Direction, Option<u32>); 11] = [
+    // A Lightning channel closed by both parties: from the funding output, and back.
+    (
+        "lightning-close",
+        970_686,
+        "a3d79b5f9d35ad4edc4db2d51077167fe8e616755344c90c1dfe8dad73069220",
+        Direction::Forward,
+        Some(0),
+    ),
+    (
+        "lightning-close",
+        970_686,
+        "4f5e53ecd90bf9ee30a6b97f0b4a52ab6df71e1e28db348914c4bf26ec6e1a9d",
+        Direction::Backward,
+        None,
+    ),
+    // Into a Whirlpool Tx0 (244 premix outputs).
+    (
+        "whirlpool-tx0",
+        574_045,
+        "d043acffbb029f5ea845288d9df58924d3caad40ef7efe87ceb86bc46c4ffd29",
+        Direction::Forward,
+        Some(12),
+    ),
+    // Into a JoinMarket round (with change).
+    (
+        "joinmarket",
+        891_378,
+        "8ee9afc2a1129242e0b01c75106bed28e3d6ed57d4019c29cf1922de8e7d59e2",
+        Direction::Forward,
+        Some(16),
+    ),
+    // Into a Wasabi 1.x round.
+    (
+        "wasabi1",
+        593_826,
+        "0967ef9be6b42c7efa28a2de26004a0765053958067d33a49910f2eca919284a",
+        Direction::Forward,
+        Some(83),
+    ),
+    // Into a chip split (42 inputs, 31 outputs).
+    (
+        "chip-split",
+        641_401,
+        "f0818884ce77bbce437ccfbe6083608e6f2fe8e3be9e71a9915bbf29905124a5",
+        Direction::Forward,
+        Some(1),
+    ),
+    // Into a post-mix merge (278 inputs).
+    (
+        "postmix-merge",
+        597_336,
+        "0103e3c83df45a56e60f0c66e6e5d406b922022bcc58f9c292964d30cdcfe18f",
+        Direction::Forward,
+        Some(0),
+    ),
+    // Into a regathering of 79 inputs with a round payment.
+    (
+        "regather",
+        531_417,
+        "bbceb9ae1b11e677f93e77166da3e3806d57d3d98fdf4bddc72733f0796ec703",
+        Direction::Forward,
+        Some(0),
+    ),
+    // Into a service's spend of 240 inputs.
+    (
+        "service-spend",
+        534_241,
+        "10228d2d4b4ad7b0da550e24305a7e2f6727ca881db600a3a08b9c47253b216e",
+        Direction::Forward,
+        Some(0),
+    ),
+    // Into a consolidation of 727 inputs to equal outputs.
+    (
+        "consolidation-equal",
+        500_392,
+        "f00b0f9bfa5a29033658d0a0a06feb4dc521371b52ee2ca6c1bed847c2577a44",
+        Direction::Forward,
+        Some(1),
+    ),
+    // Back to a block reward: a transaction spending block 600,000's coinbase.
+    (
+        "coinbase",
+        600_662,
+        "9807ac863d386928d705a21423e0d4801c7eaae5f6284977ca187957fe9b305c",
+        Direction::Backward,
+        None,
+    ),
+];
+
 const RULES: [AllocationRule; 5] = [
     AllocationRule::ProRata,
     AllocationRule::Fifo,
@@ -97,7 +192,9 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(chain), Some(count)) = (args.first(), args.get(1).and_then(|c| c.parse().ok()))
     else {
-        eprintln!("usage: short_traces <bitcoin|ethereum|tron> <count> [max candidates]");
+        eprintln!(
+            "usage: short_traces <bitcoin|ethereum|tron> <count> [max candidates] | short_traces bitcoin-scenarios 0"
+        );
         std::process::exit(2);
     };
     let max_candidates: usize = args
@@ -116,7 +213,12 @@ async fn main() {
                 .await
         }
         "tron" => Sampler::new("tron", count, max_candidates).tron().await,
-        _ => Err("the chain is bitcoin, ethereum or tron".into()),
+        "bitcoin-scenarios" => {
+            Sampler::new("bitcoin-scenarios", SCENARIOS.len(), SCENARIOS.len())
+                .scenarios()
+                .await
+        }
+        _ => Err("the set is bitcoin, ethereum, tron or bitcoin-scenarios".into()),
     };
     if let Err(e) = result {
         eprintln!("stopped: {}", redact(&e));
@@ -365,6 +467,38 @@ impl Sampler {
                 if !self.candidates_left() {
                     break;
                 }
+            }
+        }
+        self.summary();
+        Ok(())
+    }
+
+    /// The scenario set: each scenario decided once, in the list's order, by the same rules.
+    async fn scenarios(mut self) -> Result<(), String> {
+        let blocks = SCENARIOS.iter().map(|s| s.1);
+        self.manifest.heights = [blocks.clone().min().unwrap(), blocks.max().unwrap()];
+        self.manifest.window = BTC_WINDOW;
+        let live = ct_providers::default_bitcoin_provider().map_err(|e| e.to_string())?;
+        let http = ct_providers::default_http_client().map_err(|e| e.to_string())?;
+        let a = EsploraProofs::mempool_space(http.clone());
+        let b = EsploraProofs::blockstream(http);
+        for (name, block, tx, direction, vout) in SCENARIOS {
+            let pick = Pick {
+                stratum: name,
+                direction,
+                tx: tx.to_string(),
+                vout,
+                to: None,
+                token: None,
+            };
+            let dir = dir_name(direction);
+            if self.decided(tx, name, dir) {
+                continue;
+            }
+            eprintln!("{name} {dir} {tx}");
+            let outcome = btc_candidate(&live, &a, &b, block, &pick).await;
+            if self.decide(block, &pick, outcome) {
+                return Err("a wrong fact or a replay difference: see the manifest".into());
             }
         }
         self.summary();

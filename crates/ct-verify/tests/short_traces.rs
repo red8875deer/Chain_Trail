@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 async fn every_short_trace_replays_to_its_live_report() {
     let mut failures = Vec::new();
     let mut traces = 0;
-    for chain in short::CHAINS {
+    for chain in short::SETS {
         let Some(m) = short::load_manifest(chain) else {
             failures.push(format!("{chain}: no manifest"));
             continue;
@@ -63,7 +63,7 @@ async fn every_short_trace_replays_to_its_live_report() {
 /// considered twice (A.5: the selection can be audited).
 #[test]
 fn the_manifests_account_for_every_candidate() {
-    for chain in short::CHAINS {
+    for chain in short::SETS {
         let Some(m) = short::load_manifest(chain) else {
             continue;
         };
@@ -111,7 +111,7 @@ fn the_manifests_account_for_every_candidate() {
 #[test]
 fn the_set_fits_its_size_budget() {
     let mut bytes = 0;
-    for chain in short::CHAINS {
+    for chain in short::SETS {
         let Ok(dir) = std::fs::read_dir(short::root().join(chain)) else {
             continue;
         };

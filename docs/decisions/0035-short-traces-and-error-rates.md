@@ -1,7 +1,8 @@
 # 0035: The short-trace set and the measured error rates (the rest of the ADR-0015 gate)
 
 **Status:** Proposed (2026-12-10). Accepted once the accuracy gate has passed with both on a release
-commit. Point A.10 (what the "scenario set" is) is the owner's decision.
+commit. Point A.10 (what the "scenario set" is) is the owner's decision; it is built as proposed
+until they decide.
 
 ## Context
 ADR-0015 point 4 makes a release depend on two checks that did not exist: the verifier finds zero
@@ -112,13 +113,19 @@ under Consequences.
      agreed, wrong, unverified, and the 3/*n* bound;
    - the Ethereum job stops at the first sign of a spent daily quota (Infura's HTTP 402) and says so.
    The live tests now send the Tron keys (before, the gate set them but no test read them).
-10. **The scenario set** (ADR-0015 point 4; the owner's decision): proposed, real transactions
-    chosen to cover named engine paths the sampled set rarely reaches (a Lightning close, a Whirlpool
-    Tx0, a JoinMarket round with change, a chip split, a coinbase traced back, several traced coins
-    in one transaction, a spend at the as-of block), recorded and checked live like the short traces
-    and compared with the reference offline; the committed real-transaction fixtures of
-    `ct-heuristics` are the starting list. Until the owner decides, the synthetic random graphs the
-    reference is compared on in CI are not counted as the scenario set.
+10. **The scenario set** (ADR-0015 point 4; the owner's decision, built as proposed until they
+    decide): real transactions chosen to reach named engine paths the sampled set rarely does, in
+    `tests/short_traces/bitcoin-scenarios/`, listed in the sampler (`SCENARIOS`, mostly the
+    committed real-transaction fixtures of `ct-heuristics`): a Lightning close (forward from its
+    funding output, and back), funds entering a Whirlpool Tx0, a JoinMarket round, a Wasabi 1.x
+    round, a chip split, a post-mix merge, a regathering, a service's large spend and a
+    consolidation to equal outputs, and a coinbase traced back. Each runs with the sampled set's
+    settings, as the chain stood 4,320 blocks after the scenario's transaction, and is admitted by
+    the same rules (a scenario over the budget is listed with its reason, not dropped); the gate's
+    Bitcoin job checks them live, CI replays them and compares them with the reference. They are
+    chosen, so no rate follows from them. Ethereum and Tron scenarios (a bridge deposit, a swap,
+    poison dust) are not in the first set. A spend at the as-of block is covered only by the
+    reference's mutation tests and the engine's own tests.
 11. **Retirement.** A recording whose facts no allowed second source can serve any more (a host
     stops serving old blocks, or needs a key) is retired with its reason in the manifest and replaced
     from the same stratum by rerunning the sampler; the count of retired recordings is published.
