@@ -15,6 +15,7 @@ import { formatInt, formatShare, formatUnits, formatUtc } from "./format";
 import type { AnyTrace } from "./graph";
 import { CONFIDENCE_MEANING, CONFIDENCE_NAMES, categoryName, describeClaim, leadKindName } from "./meaning";
 import { type MLead, type Trace, RULE_HELP, RULE_NAMES, assetKey, certainPart, isAllocated, toTrace } from "./model";
+import { CONFIDENCE_NAMES as FINDING_CONFIDENCE, recordLine } from "./memory";
 import { SEVERITY_NAMES, VERIFICATION_GUIDE, tallies, verdict, whenAndWhere } from "./verification";
 
 export type TextStyle = "normal" | "bold" | "small" | "warn";
@@ -395,8 +396,61 @@ export function traceReport(view: AnyTrace, ctx: TraceContext = {}, generatedAt 
   };
 }
 
-/** A report on a whole case: its notes, every saved trace as it was found, and the notes on
- * addresses and transactions. */
+/** Said before the findings of a case report. */
+export const FINDINGS_GUIDE =
+  "Findings are the investigator's: the observation is their summary of the records listed under it (which a reader can check), the assessment is their conclusion, and the confidence is theirs. ChainTrail did not write, score or check them.";
+
+/** The case's findings (ADR-0036): observation and records apart from the assessment, all
+ * marked as the investigator's. Records no longer in the case are listed as such. */
+export function findingBlocks(file: CaseFile): Block[] {
+  const findings = file.findings ?? [];
+  if (findings.length === 0) return [];
+  const out: Block[] = [
+    { kind: "heading", level: 2, text: "Findings" },
+    { kind: "text", style: "small", text: FINDINGS_GUIDE },
+  ];
+  for (const f of findings) {
+    out.push(
+      { kind: "heading", level: 3, text: `Finding ${f.id}: ${f.title}` },
+      {
+        kind: "fields",
+        rows: [
+          {
+            label: "Investigator's confidence",
+            value: f.confidence ? `${FINDING_CONFIDENCE[f.confidence]} (stated by the investigator, not computed)` : "Not stated",
+          },
+          { label: "Last changed", value: formatUtc(f.updated_at) },
+        ],
+      },
+    );
+    if (f.observation.trim())
+      out.push({ kind: "note", title: "Observation: the investigator's summary of the records below", text: f.observation });
+    out.push({ kind: "text", style: "bold", text: "Records it rests on" });
+    out.push(
+      f.records.length === 0
+        ? { kind: "text", style: "warn", text: "No records are linked to this finding." }
+        : {
+            kind: "list",
+            items: f.records.map((r) => `${recordLine(file, r)}${recordId(r)}`),
+          },
+    );
+    if (f.assessment.trim())
+      out.push({ kind: "note", title: "Assessment: the investigator's conclusion, not a fact established by ChainTrail", text: f.assessment });
+    if (f.limitations.trim()) out.push({ kind: "note", title: "Limitations, as the investigator states them", text: f.limitations });
+    if (f.questions.trim()) out.push({ kind: "note", title: "Open questions, as the investigator lists them", text: f.questions });
+  }
+  return out;
+}
+
+/** The full id of an address or transaction record (the list text shortens it). */
+function recordId(r: CaseFile["findings"][number]["records"][number]): string {
+  if (r.kind === "address") return `\n${r.address}`;
+  if (r.kind === "transaction") return `\n${r.txid}`;
+  return "";
+}
+
+/** A report on a whole case: its notes, the investigator's findings, every saved trace as it
+ * was found, and the notes on addresses and transactions. */
 export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt = new Date()): ReportDoc {
   const title = `Case report: ${file.title}`;
   const blocks: Block[] = [
@@ -410,6 +464,7 @@ export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt 
         { label: "Report made", value: formatUtc(generatedAt.getTime() / 1000) },
         { label: "Saved traces", value: formatInt(file.traces.length) },
         { label: "Notes on addresses and transactions", value: formatInt(file.annotations.length) },
+        { label: "Findings", value: formatInt(file.findings?.length ?? 0) },
       ],
     },
     ...READING_GUIDE.map((text): Block => ({ kind: "text", text, style: "small" })),
@@ -420,6 +475,7 @@ export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt 
     },
   ];
   if (file.notes.trim()) blocks.push({ kind: "heading", level: 2, text: "Case notes" }, { kind: "note", title: `${INVESTIGATOR_NOTE}. On the case`, text: file.notes });
+  blocks.push(...findingBlocks(file));
   blocks.push({ kind: "heading", level: 2, text: "Saved traces" });
   if (file.traces.length === 0) blocks.push({ kind: "text", text: "This case has no saved traces." });
   else

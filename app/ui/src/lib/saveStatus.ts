@@ -15,6 +15,10 @@ export const CASE_WRITES: ReadonlySet<string> = new Set([
   "case_annotate",
   "case_import",
   "case_set_workspace",
+  "case_save_finding",
+  "case_remove_finding",
+  "case_add_bookmark",
+  "case_remove_bookmark",
 ]);
 
 export type SaveStatus =

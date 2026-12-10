@@ -351,7 +351,12 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       with incomplete traces listed; recently opened addresses, transactions and traces on the start page
       (this window only); save status in the top bar for every case write
 - [ ] Stage 1 follow-up: keep the graph's zoom and pan in the screen state (today it re-fits on opening)
-- [ ] Stage 2: findings (observation apart from assessment), bookmarks, activity log, note and finding history
+- [x] Stage 2: findings in the case: title, observation (the investigator's summary) with the records it rests
+      on (addresses, transactions, saved traces, leads), assessment labelled as the investigator's, their own
+      confidence, limitations, open questions; bookmarks; an append-only activity log (`activity.jsonl`: traces,
+      notes, findings, bookmarks, reports, verifications) with earlier versions of notes and findings to put
+      back; findings in the case PDF; added from a trace's details; a lead link opens the saved trace on it.
+      Case files are version 2 (an older app refuses them rather than drop findings); import keeps ids
 - [ ] Stage 3: Ctrl+K search across cases, notes, findings and bookmarks; breadcrumbs
 - [ ] Stage 4: "Why am I seeing this?", glossary, Standard/Advanced, flow view, cross-chain link styles
 - [ ] Stage 5: completeness check before case reports, section picker, HTML export

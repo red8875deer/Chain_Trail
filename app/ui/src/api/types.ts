@@ -582,6 +582,12 @@ export interface Commands {
   case_update_trace: [CaseUpdateTraceRequest, CaseFile];
   case_remove_trace: [{ id: string; trace: string }, CaseFile];
   case_workspace: [{ id: string }, CaseWorkspace];
+  case_save_finding: [CaseFindingRequest, CaseFile];
+  case_remove_finding: [{ id: string; finding: string }, CaseFile];
+  case_add_bookmark: [{ id: string; name: string; target: RecordRef; note?: string }, CaseFile];
+  case_remove_bookmark: [{ id: string; bookmark: string }, CaseFile];
+  case_activity: [{ id: string; subject?: string | null; limit?: number | null; skip?: number | null }, CaseActivityView];
+  case_log: [{ id: string; kind: "report_made"; text: string }, null];
   case_set_workspace: [CaseWorkspaceRequest, CaseWorkspace];
   case_annotate: [CaseAnnotateRequest, CaseFile];
   case_export: [{ id: string }, CaseExport];
@@ -611,6 +617,106 @@ export interface CaseFile {
   next_trace: number;
   traces: CaseTraceEntry[];
   annotations: Annotation[];
+  /** Number of the next finding (`f<n>`); never reused. */
+  next_finding: number;
+  /** Structured findings, in the order they were added (ADR-0036). */
+  findings: CaseFinding[];
+  next_bookmark: number;
+  bookmarks: Bookmark[];
+}
+
+/** What a finding or bookmark points to (mirrors `cases::RecordRef`). */
+export type RecordRef =
+  | { kind: "address"; chain: Chain; address: string }
+  | { kind: "transaction"; chain: Chain; txid: string }
+  | { kind: "trace"; trace: string }
+  /** `lead` is the index in the saved trace's leads (shown from 1). */
+  | { kind: "lead"; trace: string; lead: number }
+  | { kind: "finding"; finding: string };
+
+/** The investigator's own confidence in an assessment; never computed by ChainTrail. */
+export type FindingConfidence = "low" | "moderate" | "high";
+
+/** A structured finding: the observation (with the records it rests on) kept apart from the
+ * investigator's assessment. Every text field is the investigator's own words. */
+export interface CaseFinding {
+  id: string;
+  title: string;
+  observation: string;
+  records: RecordRef[];
+  assessment: string;
+  confidence: FindingConfidence | null;
+  limitations: string;
+  questions: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Bookmark {
+  id: string;
+  name: string;
+  target: RecordRef;
+  note: string;
+  created_at: number;
+}
+
+/** Add a finding (`finding` absent) or replace one's fields. */
+export interface CaseFindingRequest {
+  id: string;
+  finding?: string | null;
+  /** The finding's `updated_at` the editor started from (conflict if it changed). */
+  previous_updated_at?: number | null;
+  title: string;
+  observation: string;
+  records: RecordRef[];
+  assessment: string;
+  confidence: FindingConfidence | null;
+  limitations: string;
+  questions: string;
+}
+
+export type ActivityKind =
+  | "case_created"
+  | "case_imported"
+  | "case_renamed"
+  | "case_notes_changed"
+  | "case_exported"
+  | "trace_saved"
+  | "trace_renamed"
+  | "trace_note_changed"
+  | "trace_removed"
+  | "note_written"
+  | "note_changed"
+  | "note_removed"
+  | "finding_added"
+  | "finding_changed"
+  | "finding_removed"
+  | "bookmark_added"
+  | "bookmark_removed"
+  | "facts_verified"
+  | "report_made"
+  | "other";
+
+/** One entry of a case's activity log. */
+export interface ActivityView {
+  at: number;
+  kind: ActivityKind;
+  /** `case`, `notes`, `trace:t1`, `note:<chain>:<address|transaction>:<item>`, `finding:f1`, `bookmark:b1`. */
+  subject: string;
+  text: string;
+  /** What was there before (sent only when one subject's entries are asked for). */
+  previous: unknown;
+  /** Whether it keeps what was there before. */
+  restorable: boolean;
+  data: unknown;
+}
+
+export interface CaseActivityView {
+  /** Newest first. */
+  entries: ActivityView[];
+  total: number;
+  /** Lines of the log that could not be read. */
+  damaged: number;
 }
 
 /** A saved trace as the case lists it. */
@@ -660,6 +766,7 @@ export interface CaseSummary {
   updated_at: number;
   traces: number;
   annotations: number;
+  findings: number;
 }
 
 export interface CaseListView {

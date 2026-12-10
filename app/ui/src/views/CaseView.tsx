@@ -1,14 +1,17 @@
-// One case: its notes, the traces saved into it, and the notes on addresses and transactions.
+// One case: its notes, findings and bookmarks, the traces saved into it, the notes on
+// addresses and transactions, and what was done in it (ADR-0036).
 
 import { useEffect, useState } from "react";
 import { asServiceError, call, isDesktop } from "../api/client";
-import type { Annotation, CaseFile, CaseTraceEntry, CaseWorkspace, Chain } from "../api/types";
+import type { ActivityKind, Annotation, CaseFile, CaseFinding, CaseTraceEntry, CaseWorkspace, Chain } from "../api/types";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CaseContext, NoteEditor, caseChanged, useCaseFile } from "../components/CaseNotes";
+import { ActivitySection, BookmarkButton, BookmarksSection, EarlierVersions, FindingsSection } from "../components/CaseMemory";
 import { CHAIN_NAMES } from "../lib/assets";
 import { currentCase, rerunRoute, setCurrentCase, shortDigest } from "../lib/cases";
 import { download } from "../lib/export";
 import { formatInt, formatUtc, shortSeed } from "../lib/format";
+import { noteSubject } from "../lib/memory";
 import { type Route, go, href } from "../lib/route";
 
 function itemRoute(chain: Chain, target: Annotation["target"], item: string): Route {
@@ -27,24 +30,26 @@ function exportName(c: CaseFile): string {
   return `chaintrail-case-${slug || c.id}.json`;
 }
 
-/** "Pick up where you left off": the saved trace last open in the case, and the traces that
- * are incomplete (stopped, or with branches lost to data errors). Nothing when neither. */
+/** "Pick up where you left off": the saved trace last open in the case, the traces that are
+ * incomplete (stopped, or with branches lost to data errors), and the findings with open
+ * questions. Nothing when none of these. */
 export function resumeItems(
-  file: Pick<CaseFile, "traces">,
+  file: Pick<CaseFile, "traces"> & { findings?: CaseFinding[] },
   workspace: Pick<CaseWorkspace, "last_trace" | "updated_at"> | null,
-): { last: { entry: CaseTraceEntry; at: number } | null; partial: CaseTraceEntry[] } {
+): { last: { entry: CaseTraceEntry; at: number } | null; partial: CaseTraceEntry[]; questions: CaseFinding[] } {
   const entry = workspace?.last_trace ? file.traces.find((t) => t.id === workspace.last_trace) : undefined;
   return {
     last: entry ? { entry, at: workspace!.updated_at } : null,
     partial: file.traces.filter((t) => t.partial),
+    questions: (file.findings ?? []).filter((f) => f.questions.trim()),
   };
 }
 
 function ResumeCard({ file }: { file: CaseFile }) {
   const ws = useLoad(() => call("case_workspace", { id: file.id }).catch(() => null), [file.id]);
   if (ws.loading) return null;
-  const { last, partial } = resumeItems(file, ws.data);
-  if (!last && partial.length === 0) return null;
+  const { last, partial, questions } = resumeItems(file, ws.data);
+  if (!last && partial.length === 0 && questions.length === 0) return null;
   return (
     <section className="panel resume" style={{ display: "grid", gap: 8 }} aria-labelledby="resume-head">
       <h2 id="resume-head">Pick up where you left off</h2>
@@ -67,6 +72,25 @@ function ResumeCard({ file }: { file: CaseFile }) {
             {partial.map((t) => (
               <li key={t.id}>
                 <a href={href({ page: "ctrace", id: file.id, trace: t.id })}>{t.title}</a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {questions.length > 0 && (
+        <div className="small">
+          <p style={{ margin: 0 }}>Open questions in your findings:</p>
+          <ul style={{ margin: "4px 0 0" }}>
+            {questions.map((f) => (
+              <li key={f.id}>
+                <button
+                  type="button"
+                  className="linklike"
+                  onClick={() => document.getElementById(`finding-${f.id}`)?.scrollIntoView?.({ block: "start" })}
+                >
+                  {f.id}: {f.title}
+                </button>{" "}
+                <span className="own-note-text">{f.questions}</span>
               </li>
             ))}
           </ul>
@@ -210,7 +234,7 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
             <button
               type="button"
               className="btn"
-              title="A report to read and file: the case notes, every saved trace as it was found, and the notes on addresses and transactions"
+              title="A report to read and file: the case notes, your findings, every saved trace as it was found, and the notes on addresses and transactions"
               onClick={() => void reportPdf()}
             >
               Report (PDF)
@@ -257,7 +281,14 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
             }}
             onReload={async () => (await reload())?.notes ?? null}
           />
+          <Earlier
+            caseId={file.id}
+            subject="notes"
+            onRestore={async (old) => caseChanged(await call("case_update", { id: file.id, notes: old, previous_notes: file.notes }))}
+          />
         </section>
+
+        <FindingsSection file={file} />
 
         <section className="panel" style={{ display: "grid", gap: 12 }}>
           <div className="panel-head" style={{ marginBottom: 0 }}>
@@ -297,7 +328,44 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
             </ul>
           )}
         </section>
+
+        <BookmarksSection file={file} />
+
+        <ActivitySection file={file} />
       </div>
+    </div>
+  );
+}
+
+/** "Earlier versions" of a text (case notes, a note), shown on demand, to put one back. */
+function Earlier({
+  caseId,
+  subject,
+  kinds,
+  onRestore,
+}: {
+  caseId: string;
+  subject: string;
+  kinds?: ActivityKind[];
+  onRestore: (old: string) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" className="btn subtle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        Earlier versions
+      </button>
+      {open && (
+        <EarlierVersions
+          caseId={caseId}
+          subject={subject}
+          kinds={kinds}
+          describe={(v) => (typeof v === "string" && v.trim() ? <p className="own-note-text small">{v}</p> : <p className="muted small">(empty)</p>)}
+          onRestore={async (v) => {
+            if (typeof v === "string") await onRestore(v);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -333,6 +401,12 @@ function SavedTraceItem({ file, entry: t, onError }: { file: CaseFile; entry: Ca
         {t.app_version ? `; ChainTrail ${t.app_version}` : "; made before ChainTrail recorded the chain height and label data"}.
       </p>
       {t.note && <p className="own-note-text small">{t.note}</p>}
+      <Earlier
+        caseId={file.id}
+        subject={`trace:${t.id}`}
+        kinds={["trace_note_changed"]}
+        onRestore={async (old) => caseChanged(await call("case_update_trace", { id: file.id, trace: t.id, note: old, previous_note: t.note }))}
+      />
       <div className="actions">
         <a className="btn" href={href({ page: "ctrace", id: file.id, trace: t.id })}>
           Open as saved
@@ -342,6 +416,7 @@ function SavedTraceItem({ file, entry: t, onError }: { file: CaseFile; entry: Ca
             Run again with current data
           </a>
         )}
+        <BookmarkButton file={file} target={{ kind: "trace", trace: t.id }} name={t.title} />
         {removing ? (
           <>
             <button type="button" className="btn" onClick={() => void remove()}>
@@ -394,6 +469,13 @@ function AnnotationItem({ file, a }: { file: CaseFile; a: Annotation }) {
               Edit
             </button>
           </div>
+          <Earlier
+            caseId={file.id}
+            subject={noteSubject(a.chain, a.target, a.item)}
+            onRestore={async (old) =>
+              caseChanged(await call("case_annotate", { id: file.id, chain: a.chain, target: a.target, item: a.item, note: old, previous: a.note }))
+            }
+          />
         </>
       )}
     </li>

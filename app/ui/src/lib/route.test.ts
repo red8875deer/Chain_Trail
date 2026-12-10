@@ -114,3 +114,21 @@ describe("account-chain links carry the chain", () => {
     expect(paramsForAccountSeed("nope", "ethereum", "forward", tokens)).toBeNull();
   });
 });
+
+describe("links to a lead of a saved trace", () => {
+  it("number the lead from 1, as the screen does, and round-trip", () => {
+    const h = href({ page: "ctrace", id: "2026-12-10-abc123", trace: "t2", lead: 0 });
+    expect(h).toContain("?lead=1");
+    expect(parseRoute(h)).toEqual({ page: "ctrace", id: "2026-12-10-abc123", trace: "t2", lead: 0 });
+    expect(parseRoute(href({ page: "ctrace", id: "2026-12-10-abc123", trace: "t2" }))).toEqual({
+      page: "ctrace",
+      id: "2026-12-10-abc123",
+      trace: "t2",
+    });
+  });
+
+  it("ignore a lead number that is not one", () => {
+    const r = parseRoute("#/case/2026-12-10-abc123/trace/t2?lead=0");
+    expect(r.page === "ctrace" && r.lead).toBe(undefined);
+  });
+});

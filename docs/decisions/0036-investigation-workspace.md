@@ -29,14 +29,22 @@ traces and a few views.
      stopped traces, open questions from findings). Recent addresses, transactions and traces
      on Home (local storage; never sent anywhere). A save-status indicator in the top bar.
    - **Stage 2, findings and memory.** Structured findings in the case: title, **observation**
-     (only facts: linked transactions, addresses, leads of saved traces), **assessment** (the
-     investigator's words), confidence (the investigator's: low/moderate/high), limitations and
-     open questions. Observation and assessment are separate fields, shown apart, and an
-     assessment is labelled as the investigator's in the app and in reports (ADR-0005: never a
-     fact). Bookmarks (a named pin on an address, transaction, lead or finding). An activity
-     log of meaningful actions only (trace saved, note or finding changed, report made, facts
-     verified), append-only (`activity.jsonl`). Edit history for notes and findings (the
-     previous text kept, restorable); chain records are never editable.
+     (the investigator's summary of what the records show, with the records it rests on linked:
+     addresses, transactions, saved traces, leads of saved traces, so a reader can check it),
+     **assessment** (what the investigator concludes), confidence (the investigator's:
+     low/moderate/high, never computed), limitations and open questions. Observation and
+     assessment are separate fields, shown apart, and every part is labelled as the
+     investigator's in the app and in reports (ADR-0005: never a fact). A record whose saved
+     trace or finding left the case stays listed, marked as gone. Bookmarks (a named pin on an
+     address, transaction, saved trace, lead or finding). An activity log of meaningful actions
+     only (case, traces, notes, findings, bookmarks, exports, reports made, facts verified),
+     append-only (`activity.jsonl`, one JSON line each; a damaged line is counted and skipped).
+     The app writes it; the UI may add only "report made". Edit history for notes and findings:
+     each change logs the version it replaced, which can be put back (itself a change); chain
+     records are never editable. `case.json` becomes version 2, so an older ChainTrail refuses
+     a case with findings instead of dropping them on its next write; version 1 cases open as
+     before. An import keeps trace, finding and bookmark ids, so links still point where they
+     did; the log stays with the original case (not exported).
    - **Stage 3, finding things.** Ctrl+K search: an id is resolved per chain as today, and any
      other text searches the cases' titles, notes, findings and bookmarks. Every result names
      its chain and case. Breadcrumbs on case pages.

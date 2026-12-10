@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { CaseTraceEntry } from "../api/types";
+import type { CaseFinding, CaseTraceEntry } from "../api/types";
 import { openingView } from "./CaseTraceView";
 import { resumeItems } from "./CaseView";
 
@@ -22,5 +22,11 @@ it("resumes the trace left open if the case still has it, and lists incomplete t
   expect(r.last).toEqual({ entry: file.traces[0], at: 5 });
   expect(r.partial.map((x) => x.id)).toEqual(["t2", "t3"]);
   expect(resumeItems(file, { last_trace: "t9", updated_at: 5 }).last).toBeNull();
-  expect(resumeItems({ traces: [] }, null)).toEqual({ last: null, partial: [] });
+  expect(resumeItems({ traces: [] }, null)).toEqual({ last: null, partial: [], questions: [] });
+});
+
+it("lists the findings that have open questions", () => {
+  const f = (id: string, questions: string) => ({ id, questions }) as CaseFinding;
+  const r = resumeItems({ traces: [], findings: [f("f1", ""), f("f2", "Ask the exchange"), f("f3", "  \n")] }, null);
+  expect(r.questions.map((x) => x.id)).toEqual(["f2"]);
 });

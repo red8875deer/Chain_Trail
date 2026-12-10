@@ -68,6 +68,8 @@ export function TraceBoard(props: {
   verifyTarget?: VerifyRequest | null;
   /** Told what is on screen whenever it changes (a saved trace keeps it as the case's workspace). */
   onViewState?: (s: ViewState) => void;
+  /** A lead to select on opening, whatever was on screen before (a link to it). */
+  focusLead?: number | null;
 }) {
   const { trace, running } = props;
   // A new trace starts its board afresh (selection, slider, groups), from `restore` if any.
@@ -97,6 +99,7 @@ function Board({
   report,
   verifyTarget,
   onViewState,
+  focusLead,
 }: {
   trace: Trace;
   error: unknown;
@@ -107,11 +110,19 @@ function Board({
   report?: TraceContext;
   verifyTarget?: VerifyRequest | null;
   onViewState?: (s: ViewState) => void;
+  focusLead?: number | null;
 }) {
   // The case open on this page: its notes on addresses and transactions this trace shows go
   // into the PDF report (and, for a saved trace, the case notes).
   const caseCtx = useContext(CaseContext);
   const initial = useMemo(() => {
+    const opened = openingState();
+    if (focusLead !== null && focusLead !== undefined && focusLead < trace.leads.length) opened.lead = focusLead;
+    return opened;
+    // Once per trace (the board is keyed by it).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  function openingState() {
     if (restore)
       return {
         hideBp: restore.hideBp,
@@ -127,9 +138,7 @@ function Board({
       expanded: new Set<string>(),
       lead: first >= 0 ? first : trace.leads.length > 0 ? 0 : null,
     };
-    // Once per trace (the board is keyed by it).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
   /** Where the last export went ("Saved to …"). */
   const [saved, setSaved] = useState("");
   // "Verify facts" (ADR-0016): every fact the trace read, checked against independent sources.
@@ -528,12 +537,16 @@ function Board({
                 exporting(
                   (async () => {
                     const { exportTracePdf } = await import("../lib/pdfExport");
-                    return exportTracePdf(trace, {
-                      ...report,
-                      caseNotes: report?.caseTitle ? caseCtx?.file.notes : undefined,
-                      annotations: caseCtx?.file.annotations ?? [],
-                      verification: verification ?? undefined,
-                    });
+                    return exportTracePdf(
+                      trace,
+                      {
+                        ...report,
+                        caseNotes: report?.caseTitle ? caseCtx?.file.notes : undefined,
+                        annotations: caseCtx?.file.annotations ?? [],
+                        verification: verification ?? undefined,
+                      },
+                      verifyTarget?.case && verifyTarget.trace ? { case: verifyTarget.case, trace: verifyTarget.trace } : undefined,
+                    );
                   })(),
                 )
               }

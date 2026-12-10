@@ -10,7 +10,7 @@ import { describeClaim } from "./meaning";
 import { toTrace } from "./model";
 import { fontFiles } from "./fonts";
 import { renderPdf } from "./pdf";
-import { type Block, INVESTIGATOR_NOTE, caseReport, notesFor, traceBlocks, traceReport } from "./report";
+import { type Block, FINDINGS_GUIDE, INVESTIGATOR_NOTE, caseReport, findingBlocks, notesFor, traceBlocks, traceReport } from "./report";
 
 const btc = forward as unknown as TraceView;
 const eth = exchange10 as unknown as AccountTraceView;
@@ -202,6 +202,10 @@ describe("a case report", () => {
     next_trace: 4,
     traces: [entry("t1", btc), entry("t2", eth), entry("t3", tron)],
     annotations: [{ chain: "ethereum", target: "address", item: "0x0000000000000000000000000000000000000001", note: "Unrelated", updated_at: 0 }],
+    next_finding: 1,
+    findings: [],
+    next_bookmark: 1,
+    bookmarks: [],
   };
   const saved = (id: string, view: TraceView | AccountTraceView): CaseTraceView => ({
     case_id: file.id,
@@ -222,6 +226,70 @@ describe("a case report", () => {
     // Every note is the investigator's, every trace starts on a new page.
     expect(doc.blocks.filter((b) => b.kind === "pagebreak").length).toBe(4);
     for (const b of doc.blocks) if (b.kind === "note") expect(b.title.startsWith(INVESTIGATOR_NOTE)).toBe(true);
+  });
+
+  const ADDR = "0x00000000000000000000000000000000000000aa";
+  const withFindings: CaseFile = {
+    ...file,
+    next_finding: 3,
+    findings: [
+      {
+        id: "f1",
+        title: "Funds reached an exchange deposit",
+        observation: "Lead 1 of t2 ends at a deposit address.",
+        records: [
+          { kind: "lead", trace: "t2", lead: 0 },
+          { kind: "address", chain: "ethereum", address: ADDR },
+          { kind: "trace", trace: "t7" },
+        ],
+        assessment: "The exchange likely holds account records for this deposit.",
+        confidence: "moderate",
+        limitations: "The label is the exchange's own hot wallet list, not a court record.",
+        questions: "Ask the exchange for the account behind the deposit.",
+        created_at: 1_764_000_000,
+        updated_at: 1_764_000_050,
+      },
+      {
+        id: "f2",
+        title: "Unfinished",
+        observation: "",
+        records: [],
+        assessment: "",
+        confidence: null,
+        limitations: "",
+        questions: "",
+        created_at: 1_764_000_000,
+        updated_at: 1_764_000_000,
+      },
+    ],
+  };
+
+  it("has the findings after the case notes, the assessment apart from the observation, all as the investigator's", () => {
+    const doc = caseReport(withFindings, [saved("t1", btc)]);
+    const s = text(doc.blocks);
+    expect(s).toContain(FINDINGS_GUIDE);
+    const at = (t: string) => doc.blocks.findIndex((b) => b.kind === "heading" && b.text === t);
+    expect(at("Case notes")).toBeLessThan(at("Findings"));
+    expect(at("Findings")).toBeLessThan(at("Saved traces"));
+    const notes = doc.blocks.filter((b): b is Extract<Block, { kind: "note" }> => b.kind === "note");
+    const observation = notes.find((b) => b.text.startsWith("Lead 1 of t2"))!;
+    const assessment = notes.find((b) => b.text.startsWith("The exchange likely"))!;
+    expect(observation.title).toMatch(/^Observation: the investigator's/);
+    expect(assessment.title).toMatch(/^Assessment: the investigator's conclusion, not a fact/);
+    // The investigator's confidence, said to be theirs; none is made up when not stated.
+    expect(s).toContain("Moderate (stated by the investigator, not computed)");
+    expect(s).toContain("Not stated");
+    expect(s).toContain("No records are linked to this finding.");
+  });
+
+  it("lists every record of a finding, the full address, and the ones no longer in the case", () => {
+    const blocks = findingBlocks(withFindings);
+    const list = blocks.find((b): b is Extract<Block, { kind: "list" }> => b.kind === "list")!;
+    expect(list.items).toHaveLength(3);
+    expect(list.items[0]).toBe("Lead 1 of “Trace t2” (t2)");
+    expect(list.items[1]).toContain(`\n${ADDR}`);
+    expect(list.items[2]).toBe("Saved trace t7 (no longer in the case)");
+    expect(findingBlocks(file)).toEqual([]);
   });
 });
 
@@ -253,9 +321,47 @@ describe("the PDF", () => {
       next_trace: 1,
       traces: [],
       annotations: [],
+      next_finding: 1,
+      findings: [],
+      next_bookmark: 1,
+      bookmarks: [],
     };
     const bytes = await renderPdf(caseReport(file, []), files);
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+  }, 30_000);
+
+  it("lays out findings with their records", async () => {
+    const file: CaseFile = {
+      format: "chaintrail-case",
+      version: 2,
+      id: "2026-11-30-abc123",
+      title: "Case",
+      notes: "",
+      created_at: 0,
+      updated_at: 0,
+      next_trace: 1,
+      traces: [],
+      annotations: [],
+      next_finding: 2,
+      findings: [
+        {
+          id: "f1",
+          title: "A finding",
+          observation: "What the records show.",
+          records: [{ kind: "transaction", chain: "bitcoin", txid: "fc78327d4e46dac01dc313067b1ac7f274cdb3a07ea9f28f6f71473145f1b264" }],
+          assessment: "What I conclude.",
+          confidence: "low",
+          limitations: "",
+          questions: "",
+          created_at: 0,
+          updated_at: 0,
+        },
+      ],
+      next_bookmark: 1,
+      bookmarks: [],
+    };
+    const bytes = await renderPdf(caseReport(file, []), files);
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThanOrEqual(1);
   }, 30_000);
 });
 
