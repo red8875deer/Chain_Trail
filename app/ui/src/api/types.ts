@@ -322,6 +322,8 @@ export interface TraceStats {
   address_checks_failed?: number;
   /** Address checks skipped because their budget was used up. */
   address_checks_skipped?: number;
+  /** Start transactions whose inputs could not all be read to check them (followed anyway; the edge's note says what). */
+  start_input_checks_failed?: number;
 }
 
 export interface TraceConfig {
@@ -339,6 +341,8 @@ export interface TraceConfig {
   continued_from?: string | null;
   /** Traced as the chain stood at this block: later spends were ignored. */
   as_of_height?: number | null;
+  /** Peel-chain steps followed outside the transaction budget at most (default 250). */
+  max_chain_steps?: number | null;
 }
 
 /** One output of the seed transaction included in the trace. */
