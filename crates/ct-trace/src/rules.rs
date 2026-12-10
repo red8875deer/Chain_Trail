@@ -263,7 +263,8 @@ fn build() -> Vec<Rule> {
                 format!(
                     "Equal outputs (JoinMarket, Wasabi 1.x): at least {GENERIC_MIN_EQUAL} equal outputs, at \
                      least as many inputs but at most {GENERIC_MAX_INPUTS_PER_EQUAL} per equal output, inputs \
-                     from two or more addresses, at most one change per mixed output: Medium, High with \
+                     from two or more addresses, at most one change per mixed output plus one coordinator \
+                     fee (outputs at any repeated value count as mixed): Medium, High with \
                      {GENERIC_HIGH_EQUAL} or more equal outputs."
                 ),
                 format!(
