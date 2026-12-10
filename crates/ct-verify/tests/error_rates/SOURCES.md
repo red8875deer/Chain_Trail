@@ -41,6 +41,7 @@ them into the corpus without touching its chain data):
 | `wasabi-v1.1.9-ccjround` | [`WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs` at d0b62b08](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/d0b62b08c3b55bf4ae8adfea302d0861da3cbe49/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs) | v1.1.9 | 2019-09-13 | `1878b0e014820d5ffb137289edb9e0369b6dd4010317653b362e3bf00f1de584` |
 | `wasabi-v1.1.10.3-constants` | [`WalletWasabi/Helpers/Constants.cs` at d018d827](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/d018d8278356a57049c9114ed61c82bc9ebb7268/WalletWasabi/Helpers/Constants.cs) | v1.1.10.3 | 2020-03-03 | `e002d866df6a70f4fd1af8ca9e1b171a2ed83e6498144a1591278f5aacfc1870` |
 | `wasabi-v1.1.11-constants` | [`WalletWasabi/Helpers/Constants.cs` at c4e33024](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/c4e330245bc1cfada1f9a68ea53ead2bda175362/WalletWasabi/Helpers/Constants.cs) | v1.1.11 | 2020-04-05 | `56f29f8967d0943c3bcb2ca800f1f4f13d69e21f9c9a9dac7ada8af51ea17802` |
+| `wasabi-v1.1.11-coordinatorround` | [`WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs` at c4e33024](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/c4e330245bc1cfada1f9a68ea53ead2bda175362/WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs) | v1.1.11 | 2020-04-05 | `6b63b32d344b9fbe0ed8569854abdd7c53749ed40c5f7ad75098350052588375` |
 | `wasabi-v1.1.13.1-constants` | [`WalletWasabi/Helpers/Constants.cs` at 22704fff](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/22704fff005f1f7336fb9249e24393f614352f1d/WalletWasabi/Helpers/Constants.cs) | v1.1.13.1 | 2022-03-21 | `cd4556a2c76273f6e60d94641b3f9935ac5ea820d2fa9d750868752b77b089e1` |
 | `wasabi-v1.1.13.1-coordinatorround` | [`WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs` at 22704fff](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/22704fff005f1f7336fb9249e24393f614352f1d/WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs) | v1.1.13.1 | 2022-03-21 | `353bf10009d27b0f476192fc2f96cd1a69ffb5a12eaea7afcc086cc6a23f8433` |
 
@@ -54,15 +55,18 @@ read from v0.7.0 (2018-07-09) to v1.1.6 (v0.7.0, 0.7.2, 0.8.0, v0.9.1, v0.9.4 an
 v1.0 to v1.1.6), `bc1qa24tsgchvuxsaccp8vrnkfd85hrcpafg20kmjw` in the 9 from v1.1.7 to
 v1.1.10.3. In v1.1.11 and in v1.1.13.1, the last 1.x release, the constant is gone (the builder
 checks that neither pinned file names a coordinator address): `FallBackCoordinatorExtPubKey`,
-an extended public key, takes its place, and v1.1.13.1's round code pays the coordinator at a
-script derived from it for each round (`RoundConfig.DeriveCoordinatorScript(derivationIndex)`).
-The pinned files are the first and last tag read naming each address, the round code of the
-first address's era at its first tag read, at v1.0 and at its last tag, the round code of a
-release naming the second address, and the first and last 1.x tags naming the extended key.
+an extended public key, takes its place, and the round code pays the coordinator at a script
+derived from it, a new one each round: v1.1.11's `CoordinatorRound.cs` takes
+`RoundConfig.GetNextCleanCoordinatorScript()` (line 301), pays the fee there (lines 388–390)
+and marks it used (lines 405–407); v1.1.13.1's derives it the same way
+(`RoundConfig.DeriveCoordinatorScript(derivationIndex)`). The pinned files are the first and
+last tag read naming each address, the round code of the first address's era at its first tag
+read, at v1.0 and at its last tag, the round code of a release naming the second address, and
+the first and last 1.x tags naming the extended key, with their round code.
 The round code builds each round's transaction and pays the coordinator's address any
 denomination output a participant registered but did not claim, and the coordinator's fee when
 it is above 0.0003 BTC: v0.7.0 lines 261 and 297–299, v1.0 lines 264 and 302–304, v1.1.6 lines
-318 and 396–398, v1.1.9 lines 319 and 396–400. Wasabi 2.x (WabiSabi) source was not read.
+318 and 396–398, v1.1.9 lines 319 and 397–399. Wasabi 2.x (WabiSabi) source was not read.
 
 **Population.** Every confirmed transaction in the two addresses' histories (mempool.space's
 history list, and its paged history beyond the newest 5,000), with the net value to the
@@ -94,7 +98,11 @@ is listed in TRACING.md so it can be checked). Rounds with a fee of 0.0003 BTC o
 unclaimed output pay nothing there and are missing from the population. The first address was
 paid from block 532,660 (19 July 2018), before the v1.0 tag (2018-10-31) and ten days after
 v0.7.0, the earliest tag read, which already names it; the last payment to the second is in
-block 615,415 (31 January 2020). One coordinator and one implementation: nothing here says how
+block 615,415 (31 January 2020). The second address was paid before any release read names
+it: once in block 591,419 (23 August 2019), then regularly from block 593,841, while v1.1.7,
+the first release read that names it, is dated 2019-09-11; 4 admitted cases are dated before
+that, from 8 September 2019 (TRACING.md says so). The source does not say when the coordinator switched; the
+transactions are in the population because they pay the address the next release names. One coordinator and one implementation: nothing here says how
 other CoinJoin implementations are detected.
 
 ## 2. Forfeiture complaints (`court.json.gz`)
@@ -142,15 +150,26 @@ The other 149 properties are not Bitcoin addresses (exchange user and account nu
 Ethereum addresses, one Litecoin address, exchange transaction and order identifiers). The
 corpus holds every property with its class, exchange and quoted words.
 
-**Documented transfers.** 1:20-cv-00606 ¶44 gives the time and amount of transfers into five
-of the account addresses; its times are the blocks' UTC times to the minute. For each, the
-builder takes the first transfer ¶44 documents into the address and finds the receipt paying
-exactly that amount in a block of that minute: DP59 (20 BTC, 12 July 2018 01:00; the first of
-two), DP68 (30 BTC, 12 July 2018 01:00; the first of six), DP57 (30 BTC, 14 July 2018 00:59),
-DP58 (35 BTC, 16 July 2018 03:29). The fifth, "25 BTC ... to an account at VCE5 (Defendant
-Property 65)" at 01:40 on 14 July 2018, is not among DP65's receipts (the only 25 BTC payment in
-that block's minute went to DP68's address; DP65 received 9.9 BTC in another transaction of the
-same block), so DP65's receipt is chosen by the fixed rule and the case says why.
+**Documented transfers.** 1:20-cv-00606 ¶44 gives the time (UTC) and amount of transfers into
+five of the account addresses. Its times are not always the blocks': most match the block's
+minute, but the 20 BTC "At 2:12 am" on 15 July 2018 to DP68 is in a block of 02:25 (it spends
+the 196 BTC that ¶44 says went to Address L at 2:12), and the 80-address transfer
+"at 3:35 am" on 11 July in one of 03:45 (golden `lazarus-2018-regather`). The builder takes the
+receipt paying exactly the amount, without spending from the address, in a block from the
+stated minute to 30 minutes later (`DOCUMENTED_MINUTES`), and only when exactly one does. A
+case is traced from the first transfer ¶44 documents into its address: DP59 (20 BTC, 12 July
+2018 01:00; the first of two), DP68 (30 BTC, 12 July 2018 01:00; the first of six), DP57 (30
+BTC, 14 July 2018 00:59), DP58 (35 BTC, 16 July 2018 03:29). The fifth, "25 BTC ... to an
+account at VCE5 (Defendant Property 65)" at 01:40 on 14 July 2018, is not among DP65's receipts
+(the only 25 BTC payment in that window went to DP68's address, `c317a9b7…`, which spends the
+290 BTC that ¶44 says went to Address I; DP65 received 9.9 BTC in another transaction of the
+same block), so DP65's receipt is chosen by the fixed rule and the case says why. The other
+documented transfers (DP59's second, DP68's second to sixth, and the 25 BTC documented into
+DP65 that the chain shows paid to DP68's address) are traced the same way, each from its own
+transfer, and kept in the corpus beside the cases (`transfers`); the section reports each
+outcome, but they are not counted in n, as a case is an address. (The cases were first found
+by the exact minute; the builder checks that the window finds the same first transfers, and
+stops otherwise.)
 
 **Population and cases.** Every Defendant Property of both documents. A property is a case
 when it is a Bitcoin address of the account or own class that was used and spent from;
@@ -167,25 +186,53 @@ most 2 hops (`corpus::court_config`), labels off. The trace was recorded through
 both hosts, every fact it read was read again from each host and had to agree, and its replay
 from the recording had to give the same report.
 
+**Receipt survey.** For each exchange account, every receipt among its first 40 (the ones
+the fixed rule looks at) that pays it without spending from it is listed with the
+transactions that spent its coins there, read from both hosts (a receipt whose coins there
+are not all spent in confirmed transactions, or on which the hosts differ, is listed with
+the reason). The spending transactions are in the corpus, so the test classifies them with
+the heuristics being shipped and says, by shape alone, how many of those receipts would stop
+and at how many addresses the result depends on the receipt traced. Shape alone is an upper
+bound on the engine's stops: the dormancy, post-mix and regathering rules, which need more
+reads, can only follow a sweep on.
+
 **Why it is independent of the heuristic.** The complaints rest on the investigation
 (exchange account information, the path of the stolen funds); the service rules read only an
 address's activity and the shape of the transaction that spent the coin.
 
+**Not held out.** Rules were added to the engine from 1:20-cv-00606 before this measurement
+(commit e302ee1, 2026-11-28): the service-spend clause (§3.3a; its test transaction
+`dd35bce5…`, fixture `service_spend_155in_17out`, is the one that spent the second transfer
+¶44 documents into DP68), the regathering rule (made for the subjects' own 79-address transfer
+to Address B), the listed-holder rule and peel-chain steps outside the hop limit and the
+budget; the golden cases `lazarus-2018-peel-chain` and `lazarus-2018-regather` hold
+transactions paying DP57–61, 68 and 69. Both court rows say so, with what turning each rule
+off did (measured on 2026-12-10 by replaying the corpus with one rule off at a time). They are
+not held-out error rates for those rules (ADR-0035 B.6).
+
+**Entities.** The entity of the account row is the exchange, whose wallet spends a deposit (S
+is its transaction); of the own row, the defendants. The exchanges are pseudonyms per document
+(VCE1–VCE12 in one, Exchange 1–13 in the other), so one exchange can be counted twice: the
+upper bound counts each document's pseudonyms apart, the lower bound counts another
+document's with the largest group. Holders are not entities (they decide which coins reach an
+address, not how the exchange spends them), but the section says how the cases cluster by
+holder too: ¶98 says two individuals the complaint names maintained DP55–62, 65–80 and 83–84,
+and ¶41 that the account at VCE2 was linked to the one at VCE4.
+
 **Limits.** Allegations in complaints, not findings. They describe the addresses when the
-laundered funds passed, not necessarily when a receipt chosen by the fixed rule arrived. The
-exchanges are pseudonyms per document (VCE1–VCE12 in one, Exchange 1–11 in the other), so one
-exchange can be counted twice; entities are therefore given as a lower and an upper bound. All
+laundered funds passed, not necessarily when a receipt chosen by the fixed rule arrived. All
 the addresses concern laundering for the same North Korean actors in 2018–2019: these are not
 typical deposits or typical wallets. The defendants' clusters were partly found by
 common-input ownership (§3.1), which the service rules do not use. With labels on (the app's
-default), 20 of the 37 account addresses (none of the 44 decided own ones) are in the built-in sanction packs
-(`ofac-sdn` and `gs-lazarus-ofac`, each listing all 20), and the engine treats them as a listed
-person's: followed through without the activity check; a transaction where such addresses are
-at least half of the input addresses is followed as that wallet's own; one where they are fewer
-than half stops by its shape as before, a sweep from 20 addresses instead of 50 when a
-sanctioned person's address is among them (TRACING.md §2, §3.3a). They would not simply stop
-by label. The rows, with labels off, do not measure that, and the corpus holds only what the
-traces with labels off read.
+default), 20 of the 37 account addresses (none of the 44 decided own ones) are in the built-in
+sanction packs (`ofac-sdn` and `gs-lazarus-ofac`, each listing all 20), and the engine treats
+them as a listed person's: followed through without the activity check; a transaction where
+such addresses are at least half of the input addresses is followed as that wallet's own; one
+where they are fewer than half stops by its shape as before, a sweep from 20 addresses instead
+of 50 when a sanctioned person's address is among them (TRACING.md §2, §3.3a). They would not
+simply stop by label. The rows, with labels off, do not measure that; the section names the
+decisions those rules would change, by the rules, as the corpus holds only what the traces
+with labels off read and cannot replay them.
 
 ## 3. Bitfinex wallet list (`bitfinex.json.gz`)
 
@@ -224,7 +271,9 @@ hot wallets; cold wallets that move rarely) need not be another's.
 
 The errors (k) and the decided cases (n) of every row as of the last release (ADR-0035 B.5).
 The test fails when a row's errors rise above the baseline's or its decided cases fall below
-it, unless that row's `accepted_adr` names an ADR (its file under `docs/decisions/`) whose
-status is Accepted and whose text names the row's id. TRACING.md's section prints the baseline
-it was compared against, so raising the baseline shows in the same diff as the rows. Lower
-errors and more cases pass; the baseline is updated at a release, in the release's commit.
+it, unless that row's `accepted_adr` is an ADR (a file directly under `docs/decisions/`) whose
+status line says Accepted and whose text states "`<id>`: k of n" exactly once; the row then
+passes with at most k errors and at least n decided cases, and fails beyond them.
+TRACING.md's section prints the baseline it was compared against, with what a cited ADR
+allows, so raising the baseline shows in the same diff as the rows. Lower errors and more
+cases pass; the baseline is updated at a release, in the release's commit.

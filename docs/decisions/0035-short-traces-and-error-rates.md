@@ -164,26 +164,36 @@ under Consequences.
      Each address is reached one transaction in, as a trace of the funds would reach it, never
      as the trace's start: the trace starts at the largest input coin of a receipt R of the
      address, so R is its first transaction and the coin R paid to the address is followed into
-     the transaction S that spent it. R is the transfer the document gives the time and amount
-     of where it gives one, else one chosen by a fixed rule; each case records which. Settings
-     are the app's defaults except the hop limit, just large enough to decide at S; traces that
-     stop without deciding (budget, minimum amount) are listed and left out of n. The
-     own-address row says how close its cases came to each stop rule and, where none came
-     near, that it cannot show an error of that kind.
+     the transaction S that spent it. R is the first transfer the document gives the time and
+     amount of where it gives one (in a block from the stated minute to 30 minutes later: the
+     documents' times are not always the blocks'), else one chosen by a fixed rule; each case
+     records which. The other documented transfers into the address are traced the same way
+     and reported beside the row, not counted (a case is an address), and the receipts the
+     fixed rule looks at are surveyed by the shape of the transaction that spent them, so the
+     row says how much a case's result depends on the receipt traced. Settings are the app's
+     defaults except the hop limit, just large enough to decide at S; traces that stop without
+     deciding (budget, minimum amount) are listed and left out of n. Each court row says how
+     close its cases came to the thresholds that decided them; the own-address row, where none
+     came near, says in its title that it cannot show an error. Each says which engine rules
+     were made from the same complaint (not held out, B.6) and what turning each off changes,
+     and what labels on would change, by the rules, where the corpus cannot replay it.
    - **Busy-wallet detection** (Bitcoin): Bitfinex's own hot and cold wallets, counted per role.
    Not measured, with the reason in TRACING.md: change detection (the only independent truth,
    change back to a listed address, is the address-reuse signal itself), peel steps, Whirlpool and
    WabiSabi, Lightning closes, mining payouts, Ethereum and Tron busy wallets, and label accuracy
    (whether a label names the real owner: no source independent of the label sources exists).
 3. **How a row is printed.** Each row says what one case is, how the cases were chosen, the truth
-   source and its limits, k of n, and the number of independent entities (exchanges, defendants,
-   coordinators) as a lower and an upper bound: the lower bound counts as one what may be one
-   (pseudonyms in different documents, accounts a document links or says are one person's,
-   documents that may describe one actor). A percentage and its 95% Wilson interval are printed
-   only when n is at least 35, the cases come from at least 5 independent entities by the lower
-   bound and none of those supplies more than a quarter of them; otherwise the counts and the
-   reason there is no rate. Counts are given per confidence level;
-   the levels are an order, not probabilities, and the section says so.
+   source and its limits, k of n, and the number of independent entities as a lower and an
+   upper bound. The entity is the one whose conduct the decision is about: the exchange whose
+   wallet spends a deposit (not the deposit's holder, who decides only which coins reach the
+   address), the defendants, the coordinator, the exchange that lists its wallets. The lower
+   bound counts as one what may be one (pseudonyms in different documents, documents that may
+   describe one actor); a row says how its cases cluster further (by holder, by account). A
+   percentage and its 95% Wilson interval are printed only when n is at least 35, the cases
+   come from at least 5 independent entities by the lower bound and none of those supplies more
+   than a quarter of them; otherwise the counts and the reason there is no rate. Counts are
+   given per confidence level; the levels are an order, not probabilities, and the section
+   says so.
 4. **Current by construction.** The cases (each transaction or address count used, as recordings)
    are committed. An offline test recomputes every row with the heuristics being shipped and fails
    unless TRACING.md's `## Measured error rates` section is exactly what it computes, so a heuristic
@@ -192,35 +202,56 @@ under Consequences.
    thousands of requests).
 5. **No silent regressions.** The errors and decided cases of every row as of the last release
    are committed beside them; the offline test fails if any row's errors rise or its decided
-   cases fall, unless the row cites an ADR that is Accepted and names the row. The section prints
-   the baseline it was compared against, so a raised baseline shows in the same diff. No
-   threshold on the values: a threshold would be a new accuracy promise for the owner to set.
+   cases fall, unless the row cites an ADR under `docs/decisions/` that is Accepted and states
+   "`<row id>`: k of n", and then only as far as those counts. The section prints the baseline
+   it was compared against, and what a cited ADR allows, so a raised baseline shows in the same
+   diff. No threshold on the values: a threshold would be a new accuracy promise for the owner
+   to set.
 6. **No weights change in this step.** The rates show where calibration would help; changing a
    weight is a separate decision with its own measurement on cases held out from the ones it is
    judged on.
 
 **Implementation** (2026-12-10, after an independent audit of the first measurement). The set is
 in `crates/ct-verify/tests/error_rates/` (format `corpus.rs`, sources `SOURCES.md`), built by
-`examples/error_rates.rs` and recomputed by `tests/error_rates.rs`, which writes TRACING.md's
-section. The audit found that three of the first five rows did not support what they said: the
-Wasabi row reused the family the rule was tuned on (now stated in the row); the own-address row
-counted addresses the complaints only connect to the laundering, and could not have shown an
-error (now only addresses described in words of ownership or control, with how close they came
-to each rule); and the account row traced each address from a receipt it started at, by a rule
-that decided the result (now reached one transaction in, from the documented transfer where the
-complaint gives one, with the app's default settings). 1:20-cv-02396 DP4 is left out: its
-deposits were Tether. The court rows were read again from the chain; the Wasabi and Bitfinex
-data were kept. Result: Wasabi 1.x rounds 0 of 400 missed (187 with the tuned clause
-reverted); exchange accounts 27 of 37 not stopped (19 of the 27 spent in a transaction with no
-service shape, 5 in a sweep of 20–49 addresses, 2 in a batch payout to 20–49, 1 in a sweep the
-dormancy rule followed; 4 of the 37 from the documented transfer, all 4 errors); the
-defendants' own 0 of 44 stopped, with no case within half of any stop rule, so the row says it
-cannot show a wrong stop (7 more not decided and listed); Bitfinex hot 0 of 3 and cold 2 of 3
-not busy. No row meets the printing rule (the accounts row: 37 cases from at least 6
-exchanges, but VCE4 and the linked VCE2 supply 15). `baseline.json` was set to these counts:
-the court rows' definitions changed, and there has been no release. Still open: a threshold
-change that makes the engine read past what a court case recorded fails the test with
-"rebuild", and the court part takes about an hour to read again, on a new date.
+`examples/error_rates.rs` and recomputed by `tests/error_rates.rs`, which checks TRACING.md's
+section (and writes it with `CT_WRITE_ERROR_RATES=1`). The audit found that three of the first
+five rows did not support what they said: the Wasabi row reused the family the rule was tuned on
+(now stated in the row); the own-address row counted addresses the complaints only connect to
+the laundering, and could not have shown an error (now only addresses described in words of
+ownership or control, with how close they came to each rule); and the account row traced each
+address from a receipt it started at, by a rule that decided the result (now reached one
+transaction in, from the documented transfer where the complaint gives one, with the app's
+default settings). 1:20-cv-02396 DP4 is left out: its deposits were Tether. The court rows were
+read again from the chain; the Wasabi and Bitfinex data were kept. Result: Wasabi 1.x rounds 0
+of 400 missed (187 with the tuned clause reverted); exchange accounts 27 of 37 not stopped (19
+of the 27 spent in a transaction with no service shape, 5 in a sweep of 20–49 addresses, 2 in a
+batch payout to 20–49, 1 in a sweep the dormancy rule followed; 4 of the 37 from the documented
+transfer, all 4 errors); the defendants' own 0 of 44 stopped, with no case within half of any
+stop rule, so the row says it cannot show a wrong stop (7 more not decided and listed); Bitfinex
+hot 0 of 3 and cold 2 of 3 not busy. `baseline.json` was set to these counts: the court rows'
+definitions changed, and there has been no release.
+
+A second independent audit (2026-12-10) found the account row not held out either: commit
+e302ee1 added the service-spend clause, the regathering rule, the listed-holder rule and the
+peel-chain exemption from 1:20-cv-00606, and its golden cases hold transactions paying the
+complaint's addresses. Both court rows now say so, with what turning each rule off did (the
+regathering rule and the peel-chain exemption change nothing; without the clause the account
+row still counts 27 of 37, but every stop among the other documented transfers rests on it).
+The other transfers ¶44 documents into DP59 and DP68 (7, with the 25 BTC it assigns to DP65
+that the chain shows paid to DP68's address) are traced and reported, not counted in n: 4
+stop. A documented time matches a block from that minute to 30 minutes later (two ¶44 times
+are not the blocks'). The first 40 receipts of each account address are surveyed by the shape
+of what spent them (661: 126 in a stop shape; 22 of the 37 addresses have both kinds), so the
+row says a case's result is that of the receipt traced. The rows give how close their cases
+came to each threshold and what labels on would change (the listed-holder rule would raise
+DP72's sweep to Medium); the own row's title says it cannot show an error; the entities are
+the exchanges (7, VCE4 supplying 14, so no rate), with the complaints' holders reported as a
+clustering, not merged; a baseline exception needs an accepted ADR under `docs/decisions/`
+that states "`<row id>`: k of n". Wasabi: v1.1.11's round code is pinned, and 4 admitted
+cases pay the second fee address before the first release read that names it. The counts did
+not change. Still open: a threshold change that makes the engine read past what a court case
+recorded fails the test with "rebuild", and the court part takes an hour or more to read
+again, on a new date.
 
 ## Consequences
 - Found while sampling the first set (each fixed with a test before sampling went on): an engine

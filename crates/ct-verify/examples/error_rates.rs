@@ -6,7 +6,7 @@
 //! ```sh
 //! cargo run -p ct-verify --example error_rates -- wasabi     # CoinJoin detection (about 15 min)
 //! cargo run -p ct-verify --example error_rates -- wasabi-sources   # the pinned source files only
-//! cargo run -p ct-verify --example error_rates -- court      # service stops (hours; needs pdftotext)
+//! cargo run -p ct-verify --example error_rates -- court      # service stops (an hour or more; needs pdftotext)
 //! cargo run -p ct-verify --example error_rates -- bitfinex   # busy wallets (1 min)
 //! cargo test -p ct-verify --test error_rates                 # then: the rows, the section, the baseline
 //! ```
@@ -17,8 +17,9 @@
 //! engine decides with its heuristics alone.
 //!
 //! The court part keeps each address's result in the system's temporary folder as it goes
-//! (`ct-error-rates-court-<rules>.jsonl`): run it again after a stop (blockstream.info limits
-//! long runs) and it carries on; delete the file to start afresh.
+//! (`ct-error-rates-court-<rules>.jsonl`, then `ct-error-rates-court-extra-<rules>.jsonl` for
+//! the other documented transfers and the receipt survey): run it again after a stop
+//! (blockstream.info limits long runs) and it carries on; delete the files to start afresh.
 
 #[path = "../tests/error_rates/corpus.rs"]
 mod corpus;
@@ -56,7 +57,7 @@ const RAW: &str = "https://raw.githubusercontent.com";
 /// (`GetCoordinatorAddress`), and the round code (`CcjRound.cs`, later `CoordinatorRound.cs`),
 /// where the coordinator pays itself, with the line each file is relied on for. The first and
 /// last release read that name each address, the round code of each era, and the first and
-/// last 1.x releases read that name an extended public key instead.
+/// last 1.x releases read that name an extended public key instead, with their round code.
 const WASABI_FILES: &[(Pin, &str)] = &[
     (
         Pin {
@@ -147,6 +148,15 @@ const WASABI_FILES: &[(Pin, &str)] = &[
             dated: "2020-04-05",
         },
         "FallBackCoordinatorExtPubKey",
+    ),
+    (
+        Pin {
+            id: "wasabi-v1.1.11-coordinatorround",
+            url: "zkSNACKs/WalletWasabi/c4e330245bc1cfada1f9a68ea53ead2bda175362/WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs",
+            sha256: "6b63b32d344b9fbe0ed8569854abdd7c53749ed40c5f7ad75098350052588375",
+            dated: "2020-04-05",
+        },
+        "var coordinatorScript = RoundConfig.GetNextCleanCoordinatorScript();",
     ),
     (
         Pin {
@@ -535,7 +545,9 @@ const SAID: &[Said] = &[
 ];
 
 /// A transfer into an address that a complaint documents with its time and amount: the
-/// first such transfer for each address (the complaint's times are the blocks' UTC times).
+/// first such transfer for each address. It is the receipt paying exactly that amount in a
+/// block from the stated minute to `DOCUMENTED_MINUTES` later (UTC), and it must be the only
+/// one.
 struct Documented {
     doc: &'static str,
     dp: u32,
@@ -589,6 +601,90 @@ const DOCUMENTED: &[Documented] = &[
         words: "¶44, July 12, 2018: \"At 1:00 am, the subjects laundered 30 BTC from Addresses A to an account at VCE5 (Defendant Property 68).\"",
     },
 ];
+
+/// How many minutes after the time a complaint states a documented transfer's block may be.
+/// The times are not always the block's: a transaction is in a block some minutes after it was
+/// sent (1:20-cv-00606 ¶44's "2:12 am" 20 BTC to DP68 on 15 July 2018 is in a block of 02:25,
+/// its 80-address transfer "at 3:35 am" in one of 03:45).
+const DOCUMENTED_MINUTES: u64 = 30;
+
+/// The other transfers a complaint documents into a case's address: traced as the case is,
+/// from that transfer, and reported beside it (not counted: a case is an address). `dp` is the
+/// property whose address the chain shows it paid.
+struct OtherTransfer {
+    doc: &'static str,
+    dp: u32,
+    at: &'static str,
+    sats: u64,
+    /// Which of the documented transfers it is.
+    which: &'static str,
+    words: &'static str,
+}
+
+const OTHER_DOCUMENTED: &[OtherTransfer] = &[
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 59,
+        at: "2018-07-12 02:02",
+        sats: 3_000_000_000,
+        which: "the 2nd of 2 documented into DP59",
+        words: "¶44, July 12, 2018: \"At 2:02 am, the subjects peeled off 30 BTC from Address C and laundered it to an account at VCE6 (Defendant Property 59).\"",
+    },
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-12 02:02",
+        sats: 2_000_000_000,
+        which: "the 2nd of 6 documented into DP68",
+        words: "¶44, July 12, 2018: \"At 2:02 am, the subjects peeled off 20 BTC from Address B and laundered it to an account at VCE5 (Defendant Property 68).\"",
+    },
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-14 00:59",
+        sats: 1_000_000_000,
+        which: "the 3rd of 6 documented into DP68",
+        words: "¶44, July 14, 2018: \"At 12:59 am, the subjects peeled off 10 BTC from Address H and laundered it to an account at VCE5 (Defendant Property 68).\"",
+    },
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-14 02:21",
+        sats: 3_900_000_000,
+        which: "the 4th of 6 documented into DP68",
+        words: "¶44, July 14, 2018: \"At 2:21 am, the subjects peeled off 39 BTC from Address J and laundered it to an account at VCE5 (Defendant Property 68).\"",
+    },
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-15 02:12",
+        sats: 3_000_000_000,
+        which: "the 5th of 6 documented into DP68",
+        words: "¶44, July 15, 2018: \"At 2:12 am, the subjects peeled off 30 BTC from Address K and laundered it to an account at VCE5 (Defendant Property 68).\"",
+    },
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-15 02:12",
+        sats: 2_000_000_000,
+        which: "the 6th of 6 documented into DP68",
+        words: "¶44, July 15, 2018: \"At 2:12 am, the subjects peeled off 20 BTC from Address L and laundered it to an account at VCE5 (Defendant Property 68).\"",
+    },
+    OtherTransfer {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-14 01:40",
+        sats: 2_500_000_000,
+        which: "the one documented into DP65 (also at VCE5), which the chain shows paid to DP68's address",
+        words: "¶44, July 14, 2018: \"At 1:40 am, the subjects peeled off 25 BTC from Address I and laundered it to an account at VCE5 (Defendant Property 65).\"",
+    },
+];
+
+/// Whether a block time is in the stated minute or up to `DOCUMENTED_MINUTES` after it.
+fn at_or_after(time: u64, at: &str) -> bool {
+    (0..=DOCUMENTED_MINUTES)
+        .any(|k| time >= k * 60 && ct_core::time::format_utc(time - k * 60).starts_with(at))
+}
 
 /// Bitfinex's own list of its wallets, at the repository's latest commit.
 const BITFINEX: Pin = Pin {
@@ -1172,28 +1268,7 @@ impl Builder {
                 .ok_or(format!("{}: no result", p.key()))?;
             match (d.case, d.excluded) {
                 (Some(mut case), None) => {
-                    for (k, c) in d.txs {
-                        match pool.txs.get(&k) {
-                            Some(old) if *old != c => {
-                                case.own_txs.insert(k, c);
-                            }
-                            Some(_) => {}
-                            None => {
-                                pool.txs.insert(k, c);
-                            }
-                        }
-                    }
-                    for (k, sp) in d.outspends {
-                        match pool.outspends.get(&k) {
-                            Some(old) if *old != sp => {
-                                case.own_outspends.insert(k, sp);
-                            }
-                            Some(_) => {}
-                            None => {
-                                pool.outspends.insert(k, sp);
-                            }
-                        }
-                    }
+                    file(&mut pool, &mut case, d.txs, d.outspends);
                     cases.push(case);
                 }
                 (None, Some(reason)) => excluded.push(Exclusion {
@@ -1203,22 +1278,319 @@ impl Builder {
                 _ => return Err(format!("{}: neither a case nor left out", p.key())),
             }
         }
+        // Then the other documented transfers and the receipt survey (kept in a second file).
+        let extra = self.court_extra(&documents, &population, &cases).await?;
+        let mut transfers = Vec::new();
+        for e in extra {
+            if let Some(mut t) = e.transfer {
+                file(&mut pool, &mut t, e.txs, e.outspends);
+                transfers.push(t);
+            } else if let Some(survey) = e.survey {
+                let key = e.key.trim_start_matches("survey ");
+                let case = cases
+                    .iter_mut()
+                    .find(|c| c.key() == key)
+                    .ok_or(format!("{}: no such case", e.key))?;
+                case.survey = survey;
+                for (k, c) in e.txs {
+                    match pool.txs.get(&k) {
+                        Some(old) if *old != c => {
+                            return Err(format!("{k}: read differently by the survey"));
+                        }
+                        Some(_) => {}
+                        None => {
+                            pool.txs.insert(k, c);
+                        }
+                    }
+                }
+            }
+        }
         let corpus = CourtCorpus {
             read: today(),
             documents,
             population,
             cases,
             excluded,
+            transfers,
             pool,
         };
         let sha = write_gz(COURT, &corpus);
         eprintln!(
-            "court: {} properties, {} cases, {} left out; {COURT} {sha}",
+            "court: {} properties, {} cases, {} left out, {} other documented transfers, {} \
+             receipts surveyed; {COURT} {sha}",
             corpus.population.len(),
             corpus.cases.len(),
-            corpus.excluded.len()
+            corpus.excluded.len(),
+            corpus.transfers.len(),
+            corpus.cases.iter().map(|c| c.survey.len()).sum::<usize>()
         );
         Ok(())
+    }
+
+    /// An address's counts and whole history, as both hosts give them (read again while a
+    /// busy address moves): `Ok(Err(why))` when they cannot be read the same.
+    async fn whole_history(
+        &self,
+        a: &Address,
+    ) -> Result<Result<Vec<(SummaryEntry, Option<UtxoTx>)>, String>, String> {
+        let mut last = String::new();
+        for _attempt in 0..3 {
+            let s = match self.agreed_summary(a).await? {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(format!("data disagreement: {e}"))),
+            };
+            match self.history(a, s.tx_count).await {
+                Ok(h) => return Ok(Ok(h)),
+                Err(e) => {
+                    last = e;
+                    eprintln!("  again: {last}");
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            }
+        }
+        Ok(Err(format!("history not read whole: {last}")))
+    }
+
+    /// After the cases: the first documented transfers checked against the receipts the cases
+    /// were traced from (the rule that finds them must still find those), the other
+    /// documented transfers traced as a case is, and each exchange account's receipts
+    /// surveyed (the receipts the fixed rule looks at, and what spent their coins there). Kept
+    /// as it goes in a second progress file.
+    async fn court_extra(
+        &self,
+        documents: &[SourceFile],
+        population: &[Property],
+        cases: &[CourtCase],
+    ) -> Result<Vec<Extra>, String> {
+        let progress = extra_progress_path(documents);
+        let mut done: BTreeMap<String, Extra> = BTreeMap::new();
+        if let Ok(text) = std::fs::read_to_string(&progress) {
+            for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                let d: Extra = serde_json::from_str(line).map_err(|e| e.to_string())?;
+                done.insert(d.key.clone(), d);
+            }
+            eprintln!("{}: {} done", progress.display(), done.len());
+        }
+        let keep = |e: &Extra| -> Result<(), String> {
+            let mut line = serde_json::to_string(e).map_err(|e| e.to_string())?;
+            line.push('\n');
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&progress)
+                .and_then(|mut f| f.write_all(line.as_bytes()))
+                .map_err(|e| format!("{}: {e}", progress.display()))
+        };
+        let mut histories: BTreeMap<String, Vec<(SummaryEntry, Option<UtxoTx>)>> = BTreeMap::new();
+        let mut out = Vec::new();
+        let property = |doc: &str, dp: u32| {
+            population
+                .iter()
+                .find(|p| p.doc == doc && p.dp == dp)
+                .ok_or(format!("{doc} DP{dp} is not in the population"))
+        };
+
+        // The first documented transfers: the cases were traced from what the rule finds.
+        for d in DOCUMENTED {
+            let key = format!("check {} DP{}", d.doc, d.dp);
+            if done.contains_key(&key) {
+                continue;
+            }
+            let p = property(d.doc, d.dp)?;
+            let Some(case) = cases.iter().find(|c| c.key() == p.key()) else {
+                continue;
+            };
+            let a = btc(&case.address)?;
+            let hist = match histories.get(&case.address) {
+                Some(h) => h.clone(),
+                None => {
+                    let h = self.whole_history(&a).await??;
+                    histories.insert(case.address.clone(), h.clone());
+                    h
+                }
+            };
+            let found = self.documented_receipt(&hist, &a, d.at, d.sats).await?;
+            let from_it = !case.chosen_by.starts_with("the fixed rule");
+            match (&found, from_it) {
+                (Ok(r), true) if *r == case.receipt => {}
+                (Err(_), false) => {}
+                _ => {
+                    return Err(format!(
+                        "{}: the documented transfer rule now gives {found:?}, the case was \
+                         traced from {} ({}): delete the progress files and rebuild",
+                        p.key(),
+                        case.receipt,
+                        case.chosen_by
+                    ));
+                }
+            }
+            let e = Extra {
+                key,
+                transfer: None,
+                survey: None,
+                txs: BTreeMap::new(),
+                outspends: BTreeMap::new(),
+            };
+            keep(&e)?;
+            done.insert(e.key.clone(), e);
+        }
+
+        // The other documented transfers, traced as a case is.
+        for o in OTHER_DOCUMENTED {
+            let key = format!("transfer {} DP{} {} {}", o.doc, o.dp, o.at, o.sats);
+            if let Some(e) = done.remove(&key) {
+                out.push(e);
+                continue;
+            }
+            let p = property(o.doc, o.dp)?;
+            let address = p
+                .address
+                .clone()
+                .ok_or(format!("{} is not a Bitcoin address", p.key()))?;
+            let a = btc(&address)?;
+            let hist = match histories.get(&address) {
+                Some(h) => h.clone(),
+                None => {
+                    let h = self.whole_history(&a).await??;
+                    histories.insert(address.clone(), h.clone());
+                    h
+                }
+            };
+            let receipt = self
+                .documented_receipt(&hist, &a, o.at, o.sats)
+                .await?
+                .map_err(|why| format!("{key} ({}): {why}: read the complaint again", o.which))?;
+            eprintln!("{key}: {receipt}");
+            let (case, recording) = self
+                .trace_receipt(
+                    p,
+                    &address,
+                    receipt,
+                    o.which.to_string(),
+                    Some(o.words.to_string()),
+                )
+                .await?
+                .map_err(|why| format!("{key}: {why}"))?;
+            eprintln!("  {}", case.recorded);
+            let e = Extra {
+                key,
+                transfer: Some(case),
+                survey: None,
+                txs: recording
+                    .txs
+                    .values()
+                    .map(|t| (t.txid.clone(), compact(t)))
+                    .collect(),
+                outspends: recording.outspends,
+            };
+            keep(&e)?;
+            out.push(e);
+        }
+
+        // Each exchange account's receipts.
+        for case in cases {
+            let p = property(&case.doc, case.dp)?;
+            if p.class.as_deref() != Some("account") {
+                continue;
+            }
+            let key = format!("survey {}", case.key());
+            if let Some(e) = done.remove(&key) {
+                out.push(e);
+                continue;
+            }
+            let a = btc(&case.address)?;
+            let hist = match histories.get(&case.address) {
+                Some(h) => h.clone(),
+                None => {
+                    let h = self.whole_history(&a).await??;
+                    histories.insert(case.address.clone(), h.clone());
+                    h
+                }
+            };
+            let mut survey = Vec::new();
+            let mut txs = BTreeMap::new();
+            for (e, _) in hist
+                .iter()
+                .filter(|(e, _)| e.value > 0)
+                .take(RECEIPTS_LOOKED_AT)
+            {
+                let left = |why: String| SurveyedReceipt {
+                    receipt: e.txid.clone(),
+                    spending: Vec::new(),
+                    left_out: Some(why),
+                };
+                let tx = match self.agreed_tx(&e.txid).await? {
+                    Ok(t) => t,
+                    Err(d) => {
+                        survey.push(left(format!("data disagreement: {d}")));
+                        continue;
+                    }
+                };
+                if spends(&tx, &case.address) || !pays(&tx, &case.address) {
+                    continue;
+                }
+                let spent = match self.agreed_outspends(&e.txid).await? {
+                    Ok(s) => s,
+                    Err(d) => {
+                        survey.push(left(format!("data disagreement: {d}")));
+                        continue;
+                    }
+                };
+                let mut spending: Vec<String> = Vec::new();
+                let mut all = true;
+                for o in tx.outputs.iter().filter(|o| o.address.as_ref() == Some(&a)) {
+                    match spent.get(o.index as usize) {
+                        Some(s) if s.spent && s.block.is_some() => match &s.spending_txid {
+                            Some(t) if !spending.contains(t) => spending.push(t.clone()),
+                            Some(_) => {}
+                            None => all = false,
+                        },
+                        _ => all = false,
+                    }
+                }
+                if !all {
+                    survey.push(left(
+                        "a coin it paid there is not spent in a confirmed transaction".into(),
+                    ));
+                    continue;
+                }
+                let mut read = BTreeMap::new();
+                let mut differ = None;
+                for t in &spending {
+                    match self.agreed_tx(t).await? {
+                        Ok(x) => {
+                            read.insert(t.clone(), compact(&x));
+                        }
+                        Err(d) => differ = Some(d),
+                    }
+                }
+                if let Some(d) = differ {
+                    survey.push(left(format!("data disagreement: {d}")));
+                    continue;
+                }
+                txs.extend(read);
+                survey.push(SurveyedReceipt {
+                    receipt: e.txid.clone(),
+                    spending,
+                    left_out: None,
+                });
+            }
+            eprintln!(
+                "{key}: {} receipts, {} spending transactions",
+                survey.len(),
+                txs.len()
+            );
+            let e = Extra {
+                key,
+                transfer: None,
+                survey: Some(survey),
+                txs,
+                outspends: BTreeMap::new(),
+            };
+            keep(&e)?;
+            out.push(e);
+        }
+        Ok(out)
     }
 
     /// The case for one court-documented address: `Ok(Err(reason))` when it is left out.
@@ -1265,47 +1637,17 @@ impl Builder {
         let mut chosen = None;
         let mut not_found = String::new();
         if let Some(d) = documented {
-            let mut found = Vec::new();
-            // The history's times narrow it down; the transactions themselves decide.
-            let minute = |t: u64| ct_core::time::format_utc(t).starts_with(d.at);
-            for (e, _) in hist
-                .iter()
-                .filter(|(e, _)| e.value > 0 && e.time.is_none_or(minute))
-            {
-                let tx = match self.agreed_tx(&e.txid).await? {
-                    Ok(t) => t,
-                    Err(x) => return Ok(Err(format!("data disagreement: {x}"))),
-                };
-                if !tx.block.as_ref().is_some_and(|b| minute(b.time)) || spends(&tx, address) {
-                    continue;
+            match self.documented_receipt(&hist, &a, d.at, d.sats).await? {
+                Ok(one) => {
+                    chosen = Some((
+                        one,
+                        format!(
+                            "the transfer the complaint documents (the first of {} it documents into the address)",
+                            d.of
+                        ),
+                    ));
                 }
-                if tx
-                    .outputs
-                    .iter()
-                    .any(|o| o.address.as_ref() == Some(&a) && o.value == d.sats)
-                {
-                    found.push(tx.txid.clone());
-                }
-            }
-            match found.as_slice() {
-                [one] => match self.receipt_spent(one, &a).await? {
-                    Ok(()) => {
-                        chosen = Some((
-                            one.clone(),
-                            format!(
-                                "the transfer the complaint documents (the first of {} it documents into the address)",
-                                d.of
-                            ),
-                        ));
-                    }
-                    Err(why) => not_found = format!("the documented transfer {one}: {why}"),
-                },
-                [] => {
-                    not_found = format!("no receipt of exactly {} sats at {} UTC", d.sats, d.at);
-                }
-                many => {
-                    not_found = format!("{} receipts match it", many.len());
-                }
+                Err(why) => not_found = why,
             }
         }
         let (receipt, chosen_by) = match chosen {
@@ -1325,6 +1667,71 @@ impl Builder {
                 (r, by)
             }
         };
+        self.trace_receipt(
+            p,
+            address,
+            receipt,
+            chosen_by,
+            documented.map(|d| d.words.to_string()),
+        )
+        .await
+    }
+
+    /// The receipt paying exactly `sats` to the address, without spending from it, in a block
+    /// from the stated minute to `DOCUMENTED_MINUTES` later, whose coin there was spent:
+    /// `Ok(Err(why))` unless there is exactly one.
+    async fn documented_receipt(
+        &self,
+        hist: &[(SummaryEntry, Option<UtxoTx>)],
+        a: &Address,
+        at: &str,
+        sats: u64,
+    ) -> Result<Result<String, String>, String> {
+        let mut found = Vec::new();
+        // The history's times narrow it down; the transactions themselves decide.
+        for (e, _) in hist
+            .iter()
+            .filter(|(e, _)| e.value > 0 && e.time.is_none_or(|t| at_or_after(t, at)))
+        {
+            let tx = match self.agreed_tx(&e.txid).await? {
+                Ok(t) => t,
+                Err(x) => return Ok(Err(format!("data disagreement: {x}"))),
+            };
+            if !tx.block.as_ref().is_some_and(|b| at_or_after(b.time, at))
+                || spends(&tx, a.as_str())
+            {
+                continue;
+            }
+            if tx
+                .outputs
+                .iter()
+                .any(|o| o.address.as_ref() == Some(a) && o.value == sats)
+            {
+                found.push(tx.txid.clone());
+            }
+        }
+        Ok(match found.as_slice() {
+            [one] => match self.receipt_spent(one, a).await? {
+                Ok(()) => Ok(one.clone()),
+                Err(why) => Err(format!("the documented transfer {one}: {why}")),
+            },
+            [] => Err(format!(
+                "no receipt of exactly {sats} sats in a block from {at} UTC to {DOCUMENTED_MINUTES} minutes later"
+            )),
+            many => Err(format!("{} receipts match it", many.len())),
+        })
+    }
+
+    /// The trace from a receipt R of the address, as a case is traced: from R's largest input,
+    /// recorded from both hosts, every fact read again and the replay the same.
+    async fn trace_receipt(
+        &self,
+        p: &Property,
+        address: &str,
+        receipt: String,
+        chosen_by: String,
+        documented: Option<String>,
+    ) -> Result<Result<(CourtCase, Recording), String>, String> {
         let receipt_tx = match self.agreed_tx(&receipt).await? {
             Ok(t) => t,
             Err(x) => return Ok(Err(format!("data disagreement: {x}"))),
@@ -1388,7 +1795,7 @@ impl Builder {
                 address: address.to_string(),
                 receipt: receipt.clone(),
                 chosen_by: chosen_by.clone(),
-                documented: documented.map(|d| d.words.to_string()),
+                documented: documented.clone(),
                 seed,
                 config,
                 txs: recording.txs.keys().cloned().collect(),
@@ -1397,6 +1804,7 @@ impl Builder {
                 own_txs: BTreeMap::new(),
                 own_outspends: BTreeMap::new(),
                 recorded: decided.describe(),
+                survey: Vec::new(),
             };
             return Ok(Ok((case, recording)));
         }
@@ -1553,6 +1961,66 @@ struct Progress {
     txs: BTreeMap<String, CTx>,
     outspends: BTreeMap<String, Vec<OutputSpend>>,
     excluded: Option<String>,
+}
+
+/// What the court part's second step keeps as it goes: a first documented transfer checked,
+/// another documented transfer traced (with its recording), or an account's receipt survey
+/// (with the spending transactions).
+#[derive(Serialize, Deserialize)]
+struct Extra {
+    key: String,
+    #[serde(default)]
+    transfer: Option<CourtCase>,
+    #[serde(default)]
+    survey: Option<Vec<SurveyedReceipt>>,
+    txs: BTreeMap<String, CTx>,
+    outspends: BTreeMap<String, Vec<OutputSpend>>,
+}
+
+/// Files a traced case's recording in the pool: the pool keeps the first reading of each
+/// transaction and spend; a case that read one differently keeps its own.
+fn file(
+    pool: &mut Pool,
+    case: &mut CourtCase,
+    txs: BTreeMap<String, CTx>,
+    outspends: BTreeMap<String, Vec<OutputSpend>>,
+) {
+    for (k, c) in txs {
+        match pool.txs.get(&k) {
+            Some(old) if *old != c => {
+                case.own_txs.insert(k, c);
+            }
+            Some(_) => {}
+            None => {
+                pool.txs.insert(k, c);
+            }
+        }
+    }
+    for (k, sp) in outspends {
+        match pool.outspends.get(&k) {
+            Some(old) if *old != sp => {
+                case.own_outspends.insert(k, sp);
+            }
+            Some(_) => {}
+            None => {
+                pool.outspends.insert(k, sp);
+            }
+        }
+    }
+}
+
+/// Where the court part's second step keeps its results: named by the first step's file and
+/// what the second step reads.
+fn extra_progress_path(documents: &[SourceFile]) -> std::path::PathBuf {
+    let mut basis = progress_path(documents).display().to_string();
+    basis.push_str(&format!("/extra v1/{DOCUMENTED_MINUTES}"));
+    for o in OTHER_DOCUMENTED {
+        basis.push_str(&format!("/{} {} {} {}", o.doc, o.dp, o.at, o.sats));
+    }
+    std::env::temp_dir().join(format!(
+        "ct-error-rates-court-extra-{}.jsonl",
+        &sha256_hex(basis.as_bytes())[..16]
+    ))
 }
 
 /// Where the court part keeps its results while it runs: named by the documents and the rules

@@ -295,6 +295,11 @@ pub struct CourtCorpus {
     pub population: Vec<Property>,
     pub cases: Vec<CourtCase>,
     pub excluded: Vec<Exclusion>,
+    /// The other transfers a complaint documents (time and amount) into a case's address,
+    /// traced as a case is, from that transfer: reported beside the case, not counted (a case
+    /// is an address, traced from the first documented transfer).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfers: Vec<CourtCase>,
     pub pool: Pool,
 }
 
@@ -361,6 +366,24 @@ pub struct CourtCase {
     /// What the engine decided when the case was recorded, for reading the file: the test
     /// recomputes every case with the engine being shipped and does not use this.
     pub recorded: String,
+    /// For an exchange account: every receipt among the address's first receipts (the ones the
+    /// fixed rule looks at) that pays it without spending from it, with the transactions that
+    /// spent its coins there (in the pool), so the test can say how much the result depends on
+    /// which receipt is traced.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub survey: Vec<SurveyedReceipt>,
+}
+
+/// A receipt of a case's address and what spent its coins there.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SurveyedReceipt {
+    pub receipt: String,
+    /// The transactions that spent the coins it paid to the address (empty when left out).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spending: Vec<String>,
+    /// Why it is not in the survey (a coin there unspent, the hosts disagreeing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
 }
 
 impl CourtCase {

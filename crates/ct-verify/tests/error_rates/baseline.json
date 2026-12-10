@@ -1,5 +1,5 @@
 {
-  "note": "Each row's errors and decided cases (n) as of the last release (ADR-0035 B.5). The test fails when a row's errors rise above these or its n falls below, unless accepted_adr names an ADR (path from the repository root) whose status is Accepted and whose text names the row's id. Update at a release, in its commit; TRACING.md's section prints what it was compared against.",
+  "note": "Each row's errors and decided cases (n) as of the last release (ADR-0035 B.5). The test fails when a row's errors rise above these or its n falls below, unless accepted_adr is an ADR directly under docs/decisions/ (path from the repository root) whose status is Accepted and which states \"`<id>`: k of n\" exactly once; the row then passes with at most k errors and at least n decided cases. Update at a release, in its commit; TRACING.md's section prints what it was compared against.",
   "as_of": "2026-12-10, the measurement after the audit; no release yet, and the court rows were redefined then (ADR-0035 B.2), so the first measurement's counts do not apply to them",
   "rows": [
     { "id": "coinjoin-wasabi-1x", "errors": 0, "n": 400, "accepted_adr": null },

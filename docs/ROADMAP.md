@@ -27,10 +27,12 @@ Dates are not committed; quality is.
       from `crates/ct-verify/tests/error_rates/` by `cargo test -p ct-verify --test error_rates`; Wasabi 1.x
       CoinJoin rounds, service stops at exchange accounts and at the defendants' own addresses in two forfeiture
       complaints (reached one transaction in, default settings), Bitfinex's busy wallets; no row meets the
-      printing rule yet (reworked after an independent audit, 2026-12-10)
+      printing rule yet (reworked after two independent audits, 2026-12-10; the court rows are not held out: rules
+      were added from 1:20-cv-00606)
 - [ ] Calibrate heuristic weights against labelled data (ADR-0035 B.6: a separate decision, judged on held-out
       cases). First lead: exchange accounts 27 of 37 not stopped (19 spent with no service shape, 5 in sweeps
-      of 20–49 addresses, 2 in batch payouts to 20–49, 1 sweep followed by the dormancy rule)
+      of 20–49 addresses, 2 in batch payouts to 20–49, 1 sweep followed by the dormancy rule); the stops among
+      the other documented transfers rest on the service-spend clause alone
 - [ ] Change detection: fresh-address and fiat-round-amount signals
 - [ ] Let the user "continue through" a detected service or CoinJoin from a lead
 
