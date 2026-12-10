@@ -96,12 +96,16 @@ under Consequences.
    the pure decisions too (transaction shape, CoinJoin, change, peel step, channel close, busy
    address, and the engine's own dormancy, post-mix, regathering and mining-payout rules), from
    TRACING.md's tables, on the recording's data. Where the engine's order of work matters (which
-   branches the budget reaches), the documented order (largest first, ties by coin) is the rule.
+   branches the budget reaches), the documented order is the rule: on Bitcoin largest first, ties
+   by coin; on Ethereum and Tron, which have no coins, the account order of work (TRACING.md §4.5
+   rule 3: the address with the most traced value pending first, of equal ones the address first
+   reached latest; amended 2026-12-10).
    Every disagreement is either an engine bug (fixed) or a gap in TRACING.md (written down, and noted
    in the reference's log of resolved disagreements); none is waved through. **Mutation tests** show
    the comparison catches what it should: the CI test fails on a reference with the remainder on the
-   largest part, an uncapped share, a hop off by one, `<` for `<=` at the minimum, or a spend at the
-   as-of block treated as later.
+   largest part (on Ethereum and Tron, whose documented remainder goes to the largest part, the
+   mutation gives it to the smallest), an uncapped share, a hop off by one, `<` for `<=` at the
+   minimum, or a spend at the as-of block treated as later.
 9. **Live in the accuracy gate** (`crates/ct-verify/tests/short_traces_live.rs`), one job per chain
    (Bitcoin; Ethereum; Tron) in parallel, each at most 180 minutes, with a `concurrency` group so two
    runs never share the keys' rate limits. Every fact of every recording is checked against the

@@ -307,8 +307,10 @@ pub struct AccountTraceStats {
     /// Credits the outflows needed that the histories did not show (rewards, withdrawals):
     /// counted as untraced funds; listed so it is visible.
     pub shortfalls: u32,
-    /// Allocation corrections that could not be taken back (a branch already followed got
-    /// slightly less on a later replay): counted here so the accounting stays visible.
+    /// Allocation corrections that could not be taken back: what addresses sent on beyond
+    /// what their traced inflows carry in the end (a branch already followed got less on a
+    /// later replay), so leads + fees + small branches = seed amount + this, exactly (not
+    /// under Poison).
     #[serde(with = "units")]
     pub over_allocated: u128,
     pub budget_exhausted: bool,
