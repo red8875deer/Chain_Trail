@@ -193,7 +193,8 @@ under Consequences.
   error count without an ADR.
 - Not covered, stated in TRACING.md and the release notes: label rules (labels off), the account
   address checks (off), bridge deposits and arrivals, swaps, the rollups, Ethereum transactions
-  before Byzantium, and Bitcoin address counts
+  before Byzantium, Tron transfers recorded without a result as seeds (the sampler takes only
+  `SUCCESS`; they are still read and checked inside traces), and Bitcoin address counts
   below what the verifier can bound (the verifier checks only that a recorded count is not above
   both hosts'). The goldens cover some of these.
 - Rates measured on court-documented and exchange wallets are not rates for every transaction;
