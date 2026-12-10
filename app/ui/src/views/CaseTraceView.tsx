@@ -26,6 +26,8 @@ function asViewState(v: unknown): ViewState | null {
     hideBp: s.hideBp,
     simplify: s.simplify,
     expanded: s.expanded.filter((x): x is string => typeof x === "string"),
+    // Only when it is the table: a state kept before the views existed stays as it was.
+    ...(s.view === "route" ? { view: "route" as const } : {}),
   };
 }
 

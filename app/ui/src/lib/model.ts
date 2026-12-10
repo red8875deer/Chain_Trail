@@ -17,6 +17,10 @@
 //   replays it per asset.
 // - Backward account traces draw the traced payment itself (sender → recipient) at the
 //   right end, so every source is linked to the start.
+// - A transfer into a bridge that the report has a record for (forward account traces) is
+//   drawn on as a cross-chain link: a line from the bridge to a point for who receives on the
+//   other chain, with how far that is known (`lib/cross.ts`). That point is not an address of
+//   this chain: it has no address here, only `cross`.
 
 import type {
   AccountChain,
@@ -39,6 +43,7 @@ import type {
   TraceView,
 } from "../api/types";
 import { NATIVE } from "./assets";
+import { type CrossFacts, type CrossStatus, crossFacts, crossLabel } from "./cross";
 import { formatUnitsShort, shortId } from "./format";
 import { href } from "./route";
 
@@ -52,8 +57,22 @@ export interface MAsset {
 export const BTC: MAsset = { symbol: "BTC", decimals: 8, contract: null };
 
 /** How a transfer relates to the trace. `swap`: value exchanged into another asset; `seed`:
- * the traced payment itself (drawn at the end of backward account traces). */
-export type MRole = FlowRole | { role: "swap" } | { role: "seed" };
+ * the traced payment itself (drawn at the end of backward account traces); `bridge`: a
+ * cross-chain link, not a transfer of this chain. */
+export type MRole = FlowRole | { role: "swap" } | { role: "seed" } | { role: "bridge"; status: CrossStatus };
+
+/** One transfer into a bridge: the lead at the bridge (index into `Trace.leads`) and which of
+ * its `bridgeExits`. */
+export interface MCrossRef {
+  lead: number;
+  exit: number;
+}
+
+/** The point a cross-chain link leads to: who receives on the other chain, as far as known,
+ * and the transfers into the bridge recorded for them. */
+export interface MCross extends CrossFacts {
+  links: MCrossRef[];
+}
 
 export interface MNodeLead {
   /** Index into `Trace.leads` (the main lead here: an endpoint, else the largest). */
@@ -79,8 +98,10 @@ export interface MSwap {
 
 export interface MNode {
   id: string;
+  /** The trace's chain (the chain of a `remote` point is in `cross`). */
   chain: Chain;
-  kind: NodeKind | "swap";
+  kind: NodeKind | "swap" | "remote";
+  /** An address of the trace's chain; null for a swap, a transaction and a `remote` point. */
   address: string | null;
   txid: string | null;
   label: string;
@@ -100,6 +121,8 @@ export interface MNode {
   equivIn: bigint;
   equivOut: bigint;
   swap?: MSwap;
+  /** A `remote` point: the other end of cross-chain links. */
+  cross?: MCross;
 }
 
 export interface MEdge {
@@ -123,6 +146,8 @@ export interface MEdge {
   peel: boolean;
   note: string | null;
   mixed_in: string | null;
+  /** A cross-chain link (`role.role === "bridge"`): the transfer into the bridge it stands for. */
+  cross?: MCrossRef;
 }
 
 /** A transfer into a bridge on the way to a lead, and what the bridge recorded for it
@@ -723,6 +748,68 @@ export function fromAccount(view: AccountTraceView): Trace {
     if (l.kind.kind === "at_rest" && n.confidence === null && l.claim.kind === "fact") n.confidence = "certain";
   });
 
+  // Cross-chain links: each transfer into a bridge the report says something about, drawn
+  // from the bridge to who receives on the other chain. Transfers recorded for the same
+  // recipient with the same outcome share a point. The link's amount is the traced part of the
+  // transfer, in the asset paid in; it is not added to what left the bridge on this chain.
+  leads.forEach((l, i) => {
+    if (!forward || !l.address || !l.bridgeExits || l.bridgeExits.length === 0) return;
+    const bridge = nodeFor(l.address, l.asset);
+    l.bridgeExits.forEach((x, k) => {
+      const facts = crossFacts(x);
+      const id = `remote:${bridge.id}:${facts.status}:${facts.chain ?? ""}:${facts.recipient ?? ""}`;
+      let n = nodes.get(id);
+      if (!n) {
+        n = {
+          id,
+          chain,
+          kind: "remote",
+          address: null,
+          txid: null,
+          label: crossLabel(facts),
+          seed: false,
+          hop: l.hops + 1,
+          entity: null,
+          category: null,
+          confidence: null,
+          lead: null,
+          asset: x.asset,
+          amountIn: 0n,
+          amountOut: 0n,
+          leadAmount: 0n,
+          equivIn: 0n,
+          equivOut: 0n,
+          cross: { ...facts, links: [] },
+        };
+        nodes.set(id, n);
+      }
+      // The share of the lead this transfer stands for (sizes only).
+      const part = l.amount > 0n ? (l.equiv * x.amount) / l.amount : 0n;
+      const equiv = part > l.equiv ? l.equiv : part;
+      n.cross!.links.push({ lead: i, exit: k });
+      n.amountIn += x.amount;
+      n.equivIn += equiv;
+      edges.push({
+        id: `cross|${i}|${k}`,
+        source: bridge.id,
+        target: id,
+        from: l.address!,
+        txid: x.txid,
+        hop: l.hops + 1,
+        time: x.arrival?.status === "arrived" ? x.arrival.time : null,
+        asset: x.asset,
+        amount: x.amount,
+        equiv,
+        certain: null,
+        role: { role: "bridge", status: facts.status },
+        peel: false,
+        note: null,
+        mixed_in: l.mixed_in,
+        cross: { lead: i, exit: k },
+      });
+    });
+  });
+
   // The start: the recipient (forward: it holds the traced funds; backward: the payment's end).
   if (recipient) nodeFor(recipient, seedAsset).seed = true;
 
@@ -893,6 +980,9 @@ export function seedOutputTime(t: Trace, txid: string): { time: number | null } 
     const o = t.source.view.report.seed_outputs.find((x) => x.txid === txid);
     return o ? { time: o.time ?? null } : null;
   }
+  // The report says when the traced transfer was made (older saved reports do not).
+  const r = t.source.view.report;
+  if (r.seed_tx === txid && r.seed_time != null) return { time: r.seed_time };
   const e = t.graph.edges.find((x) => x.txid === txid && x.role.role === "seed");
   if (e) return { time: e.time };
   const l = t.leads.find((x) => x.hops === 0 && x.path[0] === txid);

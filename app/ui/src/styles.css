@@ -30,6 +30,7 @@
   --n-transaction: #6b4fa0;
   --n-swap: #2e62b5;
   --n-origin: #8a6a2a;
+  --n-remote: #9d2f7c;
   --n-address: #71899b;
 
   --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;
@@ -67,6 +68,7 @@
     --n-transaction: #a58bd6;
     --n-swap: #6d9ae6;
     --n-origin: #c79e4f;
+    --n-remote: #e07bc0;
     --n-address: #6f8799;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
     color-scheme: dark;
@@ -758,6 +760,9 @@ table.ledger tr.clickable:hover td {
   position: absolute;
   left: 12px;
   bottom: 12px;
+  /* Never taller than the graph it sits on: a long legend scrolls. */
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
   max-width: 250px;
   padding: 10px 12px;
   background: var(--surface);
@@ -2268,4 +2273,242 @@ h1.mono {
   font-weight: 400;
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+
+/* ---- Graph or Route (ADR-0036 stage 4c) --------------------------------------------------- */
+
+/* The two views of a trace's main area: tabs above it. */
+.view-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 6px 12px 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.view-tabs [role="tab"] {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.88rem;
+  padding: 5px 14px 6px;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+
+.view-tabs [role="tab"]:hover {
+  color: var(--ink);
+}
+
+/* The chosen tab: joined to the area below, heavier text and a bar (not colour alone). */
+.view-tabs [role="tab"][aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--paper);
+  border-color: var(--rule);
+  box-shadow: inset 0 3px 0 var(--trail);
+}
+
+.view-tabs [role="tab"]:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: -2px;
+}
+
+/* The graph keeps its place and size behind the route table. */
+.graph-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.graph-layer[data-off] {
+  visibility: hidden;
+}
+
+.route-layer {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.route-view {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 20px;
+  align-content: start;
+}
+
+.route-view h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  overflow-wrap: anywhere;
+}
+
+.route-head {
+  display: grid;
+  gap: 6px;
+  max-width: 110ch;
+}
+
+.route-head p {
+  margin: 0;
+}
+
+.route-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  /* The notice in the table is as wide as this box, not as the table (see .route-note-text). */
+  container-type: inline-size;
+}
+
+.route-scroll:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 1px;
+}
+
+table.route-table {
+  min-width: 900px;
+  font-size: 0.86rem;
+}
+
+/* Ids stay in one piece; names wrap between words. */
+table.route-table .mono {
+  white-space: nowrap;
+}
+
+table.route-table td:nth-child(3),
+table.route-table td:nth-child(4) {
+  min-width: 14ch;
+}
+
+table.route-table td:nth-child(5),
+table.route-table td:nth-child(7) {
+  min-width: 12ch;
+}
+
+/* Room for "Cross-chain link" in one line. */
+table.route-crossing td:nth-child(5) {
+  min-width: 17ch;
+}
+
+table.route-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+table.route-table td {
+  padding: 7px 10px;
+}
+
+table.route-table td:nth-child(2) {
+  white-space: nowrap;
+}
+
+/* The chosen row: a bar at its start and a wash (the bar carries it without the colour). */
+table.route-table tr.selected td {
+  background: var(--amber-wash);
+}
+
+table.route-table tr.selected td:first-child {
+  box-shadow: inset 4px 0 0 var(--amber);
+}
+
+.route-pick {
+  min-width: 2.2em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.route-name {
+  overflow-wrap: break-word;
+}
+
+.route-start {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  padding: 0 6px;
+  color: var(--muted);
+}
+
+.route-held {
+  display: block;
+  font-size: 0.78rem;
+  white-space: normal;
+  max-width: 24ch;
+}
+
+/* Tools of the graph are put away with it. */
+.canvas-tools[hidden] {
+  display: none;
+}
+
+.route-fact {
+  white-space: nowrap;
+}
+
+/* Where amounts stop being on-chain facts: a line across the table. */
+table.route-table tr.route-note td {
+  background: var(--amber-wash);
+  border-top: 2px solid var(--amber);
+  border-bottom: 1px solid var(--amber);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.route-note-text {
+  position: sticky;
+  left: 10px;
+  max-width: calc(100cqw - 22px);
+}
+
+/* A cross-chain link's row: set apart by a dash-dot rule, as its line is on the graph. */
+table.route-table tr.route-cross td {
+  border-top: 2px dashed var(--muted);
+}
+
+.cross-mark {
+  vertical-align: middle;
+}
+
+.cross-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cross-exit {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.cross-exit p {
+  margin: 0;
+}
+
+.cross-how summary {
+  cursor: pointer;
+  color: var(--trail);
+}
+
+.legend .cross-mark {
+  flex: none;
+}
+
+@media (max-width: 900px) {
+  .route-view {
+    padding: 10px 10px 16px;
+  }
 }

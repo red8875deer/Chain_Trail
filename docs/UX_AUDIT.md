@@ -46,7 +46,7 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 |---|---|---|
 | Five-region layout (top, left, canvas, right context, bottom activity) | Partial | Trace board: form, graph, leads, details panel (`TraceBoard.tsx`, `DetailsPanel.tsx`). No bottom activity strip; panels not resizable. |
 | Right panel by selected object | Done | Details panel for addresses, transactions, leads, groups, with claims and evidence (`DetailsPanel.tsx`). |
-| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: zoom/pan, dragged positions, scroll, the last trace opened in a case. |
+| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded, view (graph or route)} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: zoom/pan, dragged positions, scroll, the last trace opened in a case. |
 | Restore last workspace on reopen | Missing | Only the current case id is remembered (localStorage). |
 | Reset view without deleting data | Done | "Lay out again" button (`TraceBoard.tsx`). |
 | Layout preferences remembered | Partial | Legend open/closed only (`Legend.tsx`, localStorage). |
@@ -92,11 +92,11 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 | 2D graph: directed, labelled, deterministic, keyboard, export | Done | Cytoscape, left to right by time, stable layout, PNG export, keyboard (`GraphCanvas.tsx`, ADR-0011). |
 | Path isolation, highlight | Done | Selected lead's path highlighted. |
 | 3D Explore | Missing; not adopted | ADR-0036. |
-| Flow trace (ordered steps of a path) | Partial | `RouteTimeline` in the details panel (`DetailsPanel.tsx`); no full-width flow view. |
-| Timeline / playback | Missing | |
-| Shared selection between views | Not applicable yet | One view. |
+| Flow trace (ordered steps of a path) | Done (stage 4c) | The Route tab beside the graph (`components/RouteView.tsx`, `lib/routeTable.ts`): the selected lead's route as a table, one row per transfer in the order the funds moved, each amount said to be an on-chain fact or an allocation, with a notice where that changes ("not the same coins"). `RouteTimeline` in the details panel stays as the short form and opens it. |
+| Timeline / playback | Partial | The Route tab orders a lead's transfers by hop and time and points out a long wait at a sender. No time axis, no playback. |
+| Shared selection between views | Done (stage 4c) | Graph and Route share one selection (`TraceBoard.tsx`): a row chosen is the selected line of the graph (drawn if it was hidden as a small flow), a line chosen marks its rows; the details panel follows either. The graph stays in place behind the table (browser check: unmoved on coming back). |
 | Observed vs inferred styles, not colour alone | Done | Shapes, borders, dashed outline for inferred (`Legend.tsx`, `bits.tsx` `Basis`). |
-| Cross-chain relationship classes | Partial | Bridge records as facts with the destination from labels; arrivals and finalizations (ADR-0025–0033); shown on leads (`lib/bridge.ts`). No distinct graph edge style for a cross-chain candidate. |
+| Cross-chain relationship classes | Done (stage 4c) | Bridge records as facts with the destination from labels; arrivals and finalizations (ADR-0025–0033); shown on leads (`lib/bridge.ts`) and drawn on the graph (`lib/cross.ts`): a dash-dot line from the bridge to a point "on another chain", its ending, label, point fill and legend line saying which of four statuses it has (arrived, recorded, not delivered, recipient not known); details in `components/CrossDetails.tsx`. No link is drawn from a guess: a transfer whose record names no single recipient leads to "Recipient not known". |
 
 ## Intelligence (spec §12)
 

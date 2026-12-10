@@ -18,6 +18,12 @@ export function rawEdge(t: Trace, id: string): unknown {
   return (t.source.view.graph.edges as { id: string }[]).find((e) => e.id === id);
 }
 
+/** A transfer into a bridge as the report has it (`report.leads[lead].bridge_exits[exit]`). */
+export function rawExit(t: Trace, lead: number, exit: number): unknown {
+  if (t.source.kind !== "account") return undefined;
+  return t.source.view.report.leads[lead]?.bridge_exits?.[exit];
+}
+
 /** A point of the graph as the report's graph has it (`graph.nodes`). */
 export function rawNode(t: Trace, id: string): unknown {
   return (t.source.view.graph.nodes as { id: string }[]).find((n) => n.id === id);

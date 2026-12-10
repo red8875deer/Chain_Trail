@@ -91,6 +91,42 @@ traces and a few views.
      time for lookups, so this says "received" and that the cache can hold older parts). A
      browser check compares the leads, the accounting and the graph before and after the
      switch: they must be identical.
+     *Then (4c):* the flow view is the **Route** tab beside the graph (the app already calls a
+     lead's path its route). Its table (`lib/routeTable.ts`, `components/RouteView.tsx`) is the
+     report's own transfers on the lead's highlighted path (`leadPath`), plus the lead's own
+     transfer back to its address where there is one (a change output, which the graph draws
+     as a loop), in the order the funds moved: away from the start when traced forward, the
+     sources first when traced back. Nothing in a row is worked out: time, transaction, ends,
+     role and amount are the transfer's, and how the amount is known is decided as everywhere
+     else (`isAllocated`, `isCertain`): an on-chain fact, an on-chain fact whatever the rule,
+     or an allocation (with the part that holds whatever the rule). Above the first allocated
+     row a notice says that amounts from there on are what the rule counts as traced (Poison:
+     an upper bound), not the same coins, and names the transaction where the funds were first
+     mixed when the report records one; it claims no mixing the report does not record. The
+     graph stays in place behind the table, so coming back finds it as it was, and the two
+     share one selection: a row chosen in the table is the selected line of the graph (a line
+     hidden as a small flow is then drawn with the rest of the lead's routes), and a line
+     chosen on the graph marks its rows. There is no time axis and no playback: a table
+     ordered by hop and time, which points out a long wait at a sender.
+     Cross-chain links are drawn from what the report already records for a lead at a bridge
+     (`bridge_exits`, forward traces; `lib/cross.ts`, built in `lib/model.ts`): a line from the
+     bridge to a point for the recipient. That point is **not an address of the traced chain**
+     even when it is written the same: it carries no address, label or lead, never merges with
+     one, and adds nothing to the accounting (the lead at the bridge already counts the
+     amount; the link carries the traced part of the transfer). A link has one of four
+     statuses, each resting on records only: *arrived* (the other chain shows the transaction
+     paying the recipient), *recorded* (the bridge's record names the recipient; no arrival
+     was read), *not delivered* (the transaction the record leads to is on the other chain but
+     did not pay the recipient) and *recipient not known* (the records differ, or none was
+     read: no recipient is named). The stage's first wording had "not found" as a status: it
+     is not one, because an arrival the app did not find, or a chain it does not read,
+     establishes nothing, so such a link stays *recorded*, and the chain a recorded link leads
+     to is said to be the bridge contract's label, not something read there. The statuses are
+     told apart without colour: a dash-dot line unlike any other, its ending (filled arrow,
+     hollow arrow, bar across the line, hollow circle), the status in words on the line, the
+     point's own shape, filled only for an arrival, and a legend line per status present. The
+     details say what each status rests on and that who controls the recipient is not
+     established; only an arrival offers to continue the trace on the other chain.
    - **Stage 5, evidence and reports.** A completeness check before a case report: findings
      without supporting records, partial traces, traces whose facts were not verified or were
      wrong, links to traces no longer in the case. It warns and lists; it never drops anything

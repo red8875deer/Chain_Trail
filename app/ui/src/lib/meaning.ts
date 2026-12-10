@@ -270,6 +270,7 @@ export type NodeStyleKey =
   | "transaction"
   | "swap"
   | "origin"
+  | "remote"
   | "address";
 
 export interface NodeStyleInfo {
@@ -304,6 +305,11 @@ export const NODE_STYLES: Record<NodeStyleKey, NodeStyleInfo> = {
     name: "Swap",
     description: "Traced value exchanged for another asset (a DEX swap); the trace continues in the asset received",
   },
+  remote: {
+    name: "On another chain",
+    description:
+      "Who receives on the chain a bridge leads to, as the bridge's record names them. Filled when that chain shows the funds delivered, hollow when it was not read or shows none",
+  },
   address: { name: "Address", description: "Unlabelled address the funds passed through" },
 };
 
@@ -324,7 +330,7 @@ export interface StyledNode {
   /** Account chains have origins (issued or credited funds), not mining. */
   chain?: Chain;
   seed: boolean;
-  kind: NodeKind | "swap";
+  kind: NodeKind | "swap" | "remote";
   category: EntityCategory | null;
   lead: { kind: LeadKind } | null;
 }
@@ -333,6 +339,7 @@ export interface StyledNode {
 export function nodeStyleKey(n: StyledNode): NodeStyleKey {
   if (n.seed) return "seed";
   if (n.kind === "swap") return "swap";
+  if (n.kind === "remote") return "remote";
   if (n.category) {
     const s = categoryStyle(n.category);
     if (s) return s;

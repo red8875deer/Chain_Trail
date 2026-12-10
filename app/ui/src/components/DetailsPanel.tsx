@@ -27,12 +27,14 @@ import {
   txHref,
 } from "../lib/model";
 import { type Route, continuationTrail, href } from "../lib/route";
+import { LONG_GAP, days } from "../lib/routeTable";
 import { claimRule, combinedReasons, edgeMixed, edgeReasons, leadReasons, leadRecords, reasons, ruleById } from "../lib/rules";
 import { AccountFreezeBlock, AccountRequestBlock } from "./AccountBlocks";
 import { RawFields } from "./Advanced";
 import { Amount, Basis, CategoryTag, Id, Meter } from "./bits";
 import { MemoryActions } from "./CaseMemory";
 import { ItemNote } from "./CaseNotes";
+import { CrossDetails } from "./CrossDetails";
 import { FreezeBlock } from "./FreezeBlock";
 import { RequestBlock, useOnChainAmount } from "./RequestBlock";
 import type { Selection } from "./GraphCanvas";
@@ -436,6 +438,7 @@ function DetailsBody({
   selection,
   selectedLead,
   onClose,
+  onShowRoute,
 }: {
   trace: Trace;
   display: Display | null;
@@ -443,6 +446,8 @@ function DetailsBody({
   selection: Selection;
   selectedLead: number | null;
   onClose: () => void;
+  /** Open the selected lead's route as a table (the board's Route view). */
+  onShowRoute?: () => void;
 }) {
   const t = trace;
 
@@ -461,6 +466,10 @@ function DetailsBody({
     };
     const ids = new Set(display.edgeMembers.get(selection.id) ?? []);
     const members = t.graph.edges.filter((e) => ids.has(e.id)).sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+    // Cross-chain links to one point drawn as one line: the details of that point.
+    const crossAt =
+      members.length > 0 && members.every((e) => e.cross && e.target === members[0]!.target) ? nodeById(t, members[0]!.target) : undefined;
+    if (crossAt?.cross) return <CrossDetails trace={t} node={crossAt} onClose={onClose} />;
     const loop = el.data.source === el.data.target;
     const equiv = loop ? members.reduce((m, e) => (e.equiv > m ? e.equiv : m), 0n) : members.reduce((s, e) => s + e.equiv, 0n);
     const amounts = loop
@@ -505,6 +514,10 @@ function DetailsBody({
   if (selection?.type === "edge") {
     const e = edgeById(t, selection.id);
     if (!e) return null;
+    if (e.cross) {
+      const at = nodeById(t, e.target);
+      return at ? <CrossDetails trace={t} node={at} only={e.cross} onClose={onClose} /> : null;
+    }
     return t.source.kind === "bitcoin" ? (
       <EdgeDetails trace={t} edgeId={e.id} onClose={onClose} />
     ) : (
@@ -512,7 +525,7 @@ function DetailsBody({
     );
   }
 
-  return <NodeDetails trace={t} selection={selection} selectedLead={selectedLead} onClose={onClose} />;
+  return <NodeDetails trace={t} selection={selection} selectedLead={selectedLead} onClose={onClose} onShowRoute={onShowRoute} />;
 }
 
 /** Bitcoin: the whole payment is looked up (the traced share is part of an output). */
@@ -561,7 +574,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
       <p className="small">
         From <span className="mono">{from?.label ?? e.source}</span> to <span className="mono">{to?.label ?? e.target}</span>
       </p>
-      {e.role.role !== "swap" && e.role.role !== "seed" && (
+      {e.role.role !== "swap" && e.role.role !== "seed" && e.role.role !== "bridge" && (
         <p className="small">
           <Glossed text={roleText(e.role)} terms={["change"]} />
         </p>
@@ -742,15 +755,6 @@ function SwapDetails({ trace, node, onClose }: { trace: Trace; node: MNode; onCl
   );
 }
 
-const DAY = 86_400;
-/** Gaps at least this long on a route are pointed out (funds sat still). */
-const LONG_GAP_DAYS = 30;
-
-function days(seconds: number): string {
-  const d = Math.round(seconds / DAY);
-  return d < 1 ? "less than a day" : d === 1 ? "1 day" : d < 60 ? `${d} days` : `${Math.round(d / 30.4)} months`;
-}
-
 /** When traced funds reached this address and when they left it. */
 function NodeTimes({ trace, node }: { trace: Trace; node: MNode }) {
   if (!node.address) return null;
@@ -777,7 +781,7 @@ function NodeTimes({ trace, node }: { trace: Trace; node: MNode }) {
 }
 
 /** The route to a lead as dated steps, with long pauses pointed out. */
-function RouteTimeline({ trace, lead }: { trace: Trace; lead: MLead }) {
+function RouteTimeline({ trace, lead, onShowRoute }: { trace: Trace; lead: MLead; onShowRoute?: () => void }) {
   // A step's time; "unconfirmed" only for a transaction the trace fetched without a block,
   // "not fetched" for one beyond the limits (only its id is known).
   const timeOf = (txid: string): { time: number | null; fetched: boolean } => {
@@ -808,11 +812,16 @@ function RouteTimeline({ trace, lead }: { trace: Trace; lead: MLead }) {
                     : "time not recorded"
                   : "not fetched (beyond the trace's limits)"}{" "}
               <Id value={st.txid} short href={txHref(trace, st.txid)} />
-              {gap !== null && gap >= LONG_GAP_DAYS * DAY && <strong className="small"> · funds sat {days(gap)} before this</strong>}
+              {gap !== null && gap >= LONG_GAP && <strong className="small"> · funds sat {days(gap)} before this</strong>}
             </li>
           );
         })}
       </ol>
+      {onShowRoute && (
+        <button type="button" className="linklike small" onClick={onShowRoute}>
+          Open the route as a table: every transfer, with how each amount is known
+        </button>
+      )}
     </details>
   );
 }
@@ -822,17 +831,20 @@ function NodeDetails({
   selection,
   selectedLead,
   onClose,
+  onShowRoute,
 }: {
   trace: Trace;
   selection: Selection;
   selectedLead: number | null;
   onClose: () => void;
+  onShowRoute?: () => void;
 }) {
   const t = trace;
   const node =
     selection?.type === "node" ? nodeById(t, selection.id) : selectedLead !== null ? nodeForLead(t, selectedLead) : undefined;
   if (!node) return null;
   if (node.swap) return <SwapDetails trace={t} node={node} onClose={onClose} />;
+  if (node.cross) return <CrossDetails trace={t} node={node} onClose={onClose} />;
   // Several leads can end at one address: show the chosen one, and list the others.
   const here = node.lead ? [node.lead.index, ...node.lead.others] : [];
   const leadIndex = selectedLead !== null && here.includes(selectedLead) ? selectedLead : here[0];
@@ -1057,7 +1069,7 @@ function NodeDetails({
         </p>
       )}
       <NodeTimes trace={t} node={node} />
-      {lead && lead.path.length > 1 && <RouteTimeline trace={t} lead={lead} />}
+      {lead && lead.path.length > 1 && <RouteTimeline trace={t} lead={lead} onShowRoute={onShowRoute} />}
       {/* The start has no traced funds coming in (forward) or going out (backward): a zero
           there would read as "this received nothing", so it is left out. */}
       <dl className="facts" hidden={node.equivIn === 0n && node.equivOut === 0n}>

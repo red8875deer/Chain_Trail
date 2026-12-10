@@ -1,9 +1,10 @@
-// The results of a trace, for every chain: the graph with its notice and tools, the details
-// of what is selected, the leads, the accounting and the exports. The trace pages (Bitcoin and
+// The results of a trace, for every chain: the graph with its notice and tools (or, in its
+// place, the selected lead's route as a table), the details of what is selected, the leads,
+// the accounting and the exports. The trace pages (Bitcoin and
 // Ethereum/Tron) own the form and the running trace; they hand a finished trace here as the
 // model (lib/model.ts).
 
-import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { isMock, startTrace } from "../api/client";
 import type { TraceProgress, Verification, VerifyRequest } from "../api/types";
 import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
@@ -11,6 +12,7 @@ import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, lea
 import { formatInt } from "../lib/format";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
+import { routeLines } from "../lib/routeTable";
 import { DataRecord } from "./Advanced";
 import { ErrorBox } from "./bits";
 import { CaseContext } from "./CaseNotes";
@@ -18,6 +20,7 @@ import { DetailsPanel } from "./DetailsPanel";
 import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
+import { RouteView } from "./RouteView";
 import { type Saveable, SaveToCase } from "./SaveToCase";
 import { Glossed } from "./Term";
 import { VerifyPanel } from "./VerifyPanel";
@@ -28,7 +31,12 @@ export interface ViewState {
   hideBp: number;
   simplify: boolean;
   expanded: string[];
+  /** The graph, or the selected lead's route as a table (absent in states kept before it existed: the graph). */
+  view?: BoardView;
 }
+
+/** What the board's main area shows. */
+export type BoardView = "graph" | "route";
 
 export function savedViewState(): ViewState | null {
   return (history.state as { ui?: ViewState } | null)?.ui ?? null;
@@ -131,6 +139,7 @@ function Board({
         simplify: restore.simplify,
         expanded: new Set(restore.expanded),
         lead: restore.lead !== null && restore.lead < trace.leads.length ? restore.lead : null,
+        view: restore.view === "route" ? ("route" as const) : ("graph" as const),
       };
     // Show the strongest result at once: the largest endpoint, else the largest branch.
     const first = trace.leads.findIndex((l) => l.kind.kind !== "unexplored");
@@ -139,6 +148,7 @@ function Board({
       simplify: true,
       expanded: new Set<string>(),
       lead: first >= 0 ? first : trace.leads.length > 0 ? 0 : null,
+      view: "graph" as const,
     };
   }
   /** Where the last export went ("Saved to …"). */
@@ -174,7 +184,11 @@ function Board({
   /** The details of the selection take the whole side panel (the list is hidden). */
   const [detailsFull, setDetailsFull] = useState(false);
   const [selectedLead, setSelectedLead] = useState<number | null>(initial.lead);
+  // What is selected: a point or a line of the graph. A line chosen in the route table is
+  // named by its own id even when the graph draws it combined with others.
   const [selection, setSelection] = useState<Selection>(null);
+  const [view, setView] = useState<BoardView>(initial.view);
+  const tabs = useId();
   const [hideBp, setHideBp] = useState(initial.hideBp);
   // The slider moves freely; the graph follows once it settles (each change re-lays out).
   const [sliderBp, setSliderBp] = useState(initial.hideBp);
@@ -221,12 +235,12 @@ function Board({
   // Keep what is on screen in this trace's history entry, for Back and Forward.
   useEffect(() => {
     const t = setTimeout(() => {
-      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded] };
+      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded], view };
       history.replaceState({ ...((history.state as object | null) ?? {}), ui }, "", window.location.href);
       onViewStateRef.current?.(ui);
     }, 300);
     return () => clearTimeout(t);
-  }, [selectedLead, hideBp, simplify, expanded]);
+  }, [selectedLead, hideBp, simplify, expanded, view]);
 
   const partial = partialNotes(trace);
   const exporting = (p: Promise<string> | null) => {
@@ -243,16 +257,19 @@ function Board({
   // the graph (it only changes when a route that was hidden has to be drawn).
   const reportPath = useMemo(() => (selectedLead !== null ? leadPath(trace, selectedLead) : null), [trace, selectedLead]);
   const revealedRef = useRef<{ nodes: Set<string>; edges: Set<string> }>({ nodes: new Set(), edges: new Set() });
+  // The lead whose every route is drawn, not only its main one: a row of its route table was
+  // chosen whose line the graph was hiding as a small flow.
+  const [wholeRoute, setWholeRoute] = useState<number | null>(null);
   const revealed = useMemo(() => {
     let r = revealedRef.current;
     if (selectedLead !== null) {
-      const s = leadSpine(trace, selectedLead);
+      const s = wholeRoute === selectedLead ? routeLines(trace, selectedLead) : leadSpine(trace, selectedLead);
       const missing = [...s.nodes].some((n) => !r.nodes.has(n)) || [...s.edges].some((e) => !r.edges.has(e));
       if (missing) r = { nodes: new Set([...r.nodes, ...s.nodes]), edges: new Set([...r.edges, ...s.edges]) };
     }
     revealedRef.current = r;
     return r;
-  }, [trace, selectedLead]);
+  }, [trace, selectedLead, wholeRoute]);
   const display = useMemo(
     () =>
       buildDisplay(trace, {
@@ -333,6 +350,25 @@ function Board({
     setSelection(null);
   };
 
+  // The selection as each view knows it: the graph by the line it draws (several transfers
+  // can be one line), the route table by the transfers themselves.
+  const graphSelection: Selection =
+    selection?.type === "edge" ? { type: "edge", id: display.edgeOf.get(selection.id) ?? selection.id } : selection;
+  const selectedEdges = useMemo(() => {
+    if (!selection) return new Set<string>();
+    if (selection.type === "edge") return new Set(display.edgeMembers.get(selection.id) ?? [selection.id]);
+    // The point a cross-chain link leads to: its links.
+    return new Set(trace.graph.edges.filter((e) => e.cross && e.target === selection.id).map((e) => e.id));
+  }, [selection, display, trace]);
+  const showView = (v: BoardView) => setView(v);
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next: BoardView = view === "graph" ? "route" : "graph";
+    showView(next);
+    document.getElementById(`${tabs}-${next}`)?.focus();
+  };
+
   const account = trace.chain !== "bitcoin";
   const linesNote = account
     ? `Amounts on lines are in the asset of the point they leave (lines out of a swap say their asset); line widths use the share of the traced ${trace.seedAsset.symbol} they stand for.`
@@ -341,6 +377,33 @@ function Board({
   return (
     <div className="board">
       <div className="canvas-wrap">
+        <div className="view-tabs" role="tablist" aria-label="How the trace is shown">
+          <button
+            type="button"
+            role="tab"
+            id={`${tabs}-graph`}
+            aria-selected={view === "graph"}
+            aria-controls={`${tabs}-graph-panel`}
+            tabIndex={view === "graph" ? 0 : -1}
+            onClick={() => showView("graph")}
+            onKeyDown={onTabKey}
+          >
+            Graph
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id={`${tabs}-route`}
+            aria-selected={view === "route"}
+            aria-controls={`${tabs}-route-panel`}
+            tabIndex={view === "route" ? 0 : -1}
+            title="The selected lead's route as a table: every transfer in order, with how each amount is known"
+            onClick={() => showView("route")}
+            onKeyDown={onTabKey}
+          >
+            Route
+          </button>
+        </div>
         {partial.length > 0 && (
           <div className="partial-banner" role="alert">
             {partial.map((t) => (
@@ -348,7 +411,7 @@ function Board({
             ))}
           </div>
         )}
-        {!noteClosed && (display.hidden > 0 || display.unlinked > 0 || display.groups.size > 0) && (
+        {view === "graph" && !noteClosed && (display.hidden > 0 || display.unlinked > 0 || display.groups.size > 0) && (
           <div className="view-note" role="status">
             <p>
               Showing {formatInt(display.shown)} of {formatInt(display.total)} {account ? "points" : "addresses"}
@@ -365,27 +428,65 @@ function Board({
           </div>
         )}
         <div className="canvas-stage">
-          <GraphCanvas
-            display={display}
-            path={path}
-            focusId={focusId}
-            viewTarget={viewTarget}
-            selected={selection}
-            onSelect={(s) => {
-              setSelection(s);
-              if (s?.type === "node" && !isGroupId(s.id)) {
-                const n = trace.graph.nodes.find((x) => x.id === s.id);
-                // Keep the chosen lead if it ends here too (several can share an address).
-                setSelectedLead((cur) => (n?.lead ? (cur !== null && n.lead.others.includes(cur) ? cur : n.lead.index) : null));
-              }
-            }}
-            controls={controls}
-            busy={busy}
-            onOpen={expand}
-          />
-          <Legend trace={trace} />
+          {/* The graph stays in place behind the route table (hidden, not removed), so its
+              layout, zoom and selection are as they were on coming back to it. */}
+          <div
+            className="graph-layer"
+            role="tabpanel"
+            id={`${tabs}-graph-panel`}
+            aria-labelledby={`${tabs}-graph`}
+            aria-hidden={view !== "graph"}
+            data-off={view !== "graph" ? "" : undefined}
+          >
+            <GraphCanvas
+              display={display}
+              path={path}
+              focusId={focusId}
+              viewTarget={viewTarget}
+              selected={graphSelection}
+              onSelect={(s) => {
+                setSelection(s);
+                if (s?.type === "node" && !isGroupId(s.id)) {
+                  const n = trace.graph.nodes.find((x) => x.id === s.id);
+                  // The point a cross-chain link leads to: the lead at its bridge stays chosen.
+                  const across = n?.cross?.links.map((l) => l.lead) ?? [];
+                  // Keep the chosen lead if it ends here too (several can share an address).
+                  setSelectedLead((cur) =>
+                    n?.lead
+                      ? cur !== null && n.lead.others.includes(cur)
+                        ? cur
+                        : n.lead.index
+                      : across.length > 0
+                        ? cur !== null && across.includes(cur)
+                          ? cur
+                          : across[0]!
+                        : null,
+                  );
+                }
+              }}
+              controls={controls}
+              busy={busy}
+              onOpen={expand}
+            />
+            <Legend trace={trace} />
+          </div>
+          {view === "route" && (
+            <div className="route-layer" role="tabpanel" id={`${tabs}-route-panel`} aria-labelledby={`${tabs}-route`}>
+              <RouteView
+                trace={trace}
+                lead={selectedLead}
+                selected={selectedEdges}
+                onSelect={(edge) => {
+                  setSelection({ type: "edge", id: edge });
+                  // A line the graph is hiding (a flow under the "Hide flows under" share): draw
+                  // this lead's routes in full, so the line is there on going back to the graph.
+                  if (!display.edgeOf.has(edge)) setWholeRoute(selectedLead);
+                }}
+              />
+            </div>
+          )}
         </div>
-        <div className="canvas-tools" role="toolbar" aria-label="Graph tools">
+        <div className="canvas-tools" role="toolbar" aria-label="Graph tools" hidden={view !== "graph"}>
           <label title="Hide flows smaller than this share of the traced amount">
             Hide flows under {(sliderBp / 100).toFixed(sliderBp % 100 ? 1 : 0)}%
             <input
@@ -449,7 +550,7 @@ function Board({
             Reset layout
           </button>
         </div>
-        {display.elements.length === 0 && (
+        {view === "graph" && display.elements.length === 0 && (
           <div className="canvas-empty" role="status">
             <p>
               Nothing to draw at this setting: every flow is smaller than the “Hide flows under” share. Move the slider left to
@@ -477,12 +578,13 @@ function Board({
             onExpand={expand}
             selection={selection}
             selectedLead={selection ? null : selectedLead}
+            onShowRoute={view === "graph" ? () => showView("route") : undefined}
             onClose={() => {
               setSelection(null);
               setSelectedLead(null);
               setDetailsFull(false);
-              // Keep keyboard users in place: back to the graph.
-              document.querySelector<HTMLElement>(".canvas")?.focus();
+              // Keep keyboard users in place: back to the graph (or the route table).
+              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : ".canvas")?.focus();
             }}
           />
         </div>

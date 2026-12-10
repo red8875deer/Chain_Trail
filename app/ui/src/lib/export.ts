@@ -426,6 +426,11 @@ export function exportPng(view: AnyTrace, dataUrl: string, drawnNote: string): P
       account
         ? `Leads are leads, not proof. Amounts after mixing or a swap are allocations under the ${RULE_NAMES[t.rule]} rule${t.rule === "poison" ? " (upper bounds)" : ""}. Dashed outline: identified by inference. Outer ring: named from a third-party label.`
         : "Leads are leads, not proof. Amounts after mixing are pro-rata shares. Dashed outline: identified by inference. Outer ring: named from a third-party label.",
+      ...(t.graph.edges.some((e) => e.role.role === "bridge")
+        ? [
+            "Dash-dot lines are cross-chain links from a bridge to who its record names on the other chain; the words on each say how far that is known (arrived, recorded, not delivered, not known).",
+          ]
+        : []),
       `Largest leads (${leads.length} of ${t.leads.length}; all are in the CSV and JSON exports):`,
       ...leads.map(
         ({ l }, k) =>

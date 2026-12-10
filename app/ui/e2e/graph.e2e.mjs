@@ -2,7 +2,9 @@
 // Browser checks of the trace graph on recorded real traces (mock mode, no network).
 // They guard what an investigator needs to read a graph: nothing overlaps, text is readable
 // when a trace opens, the selected lead is on screen, and selecting leads never moves what
-// is already drawn. Run after `npm run build`:  npm run e2e
+// is already drawn. They also guard the Route tab (the selected lead's route as a table that
+// shares its selection with the graph) and how cross-chain links are drawn.
+// Run after `npm run build`:  npm run e2e
 //
 // Uses the Playwright library with Chromium (CI installs it with
 // `npx playwright install --with-deps chromium`).
@@ -42,7 +44,17 @@ function accountCase(name, file, extra = "") {
   const exits = r.leads.flatMap((l) => l.bridge_exits ?? []);
   const bridges = exits.map((x) => x.outcome);
   const arrivals = exits.map((x) => x.arrival).filter((a) => a?.status === "arrived");
-  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps, bridges, arrivals };
+  // How each transfer into a bridge must be drawn (ADR-0036 stage 4c): by how far it is known.
+  const links = exits.map((x) =>
+    x.outcome.status !== "recorded"
+      ? "bridge: not known"
+      : x.arrival?.status === "arrived"
+        ? "bridge: arrived"
+        : x.arrival?.status === "not_delivered"
+          ? "bridge: not delivered"
+          : "bridge: recorded",
+  );
+  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps, bridges, arrivals, links };
 }
 const ACCOUNT = [
   accountCase("Ethereum USDT, Exchange 10 hack (real)", "eth_trace_exchange10.json"),
@@ -270,6 +282,125 @@ try {
     await page.click(".level-switch");
     await page.waitForTimeout(100);
     if (await page.$(ADVANCED)) fail("back in Standard view, Advanced details are still shown");
+    // The Route tab (ADR-0036 stage 4c): the selected lead's route as a table. Going there and
+    // back leaves the graph exactly as it was; the graph's tools go with the graph.
+    const view = () =>
+      page.evaluate(() => {
+        const cy = window.__chaintrailCy;
+        return JSON.stringify([cy.zoom(), cy.pan(), cy.nodes().map((n) => [n.id(), n.position()])]);
+      });
+    const tab = (label) => page.getByRole("tab", { name: label, exact: true });
+    const leadTitle = await page.$eval(".lead[aria-selected='true'] .lead-title", (e) => e.textContent).catch(() => null);
+    if (leadTitle === null) fail("no lead is selected after selecting leads");
+    await page.waitForTimeout(500);
+    const before = await view();
+    await tab("Route").click();
+    const route = await page.waitForSelector(".route-view", { timeout: 2000 }).catch(() => null);
+    if (!route) fail("the Route tab shows no route");
+    else {
+      const head = await route.$eval("h3", (h) => h.textContent);
+      if (!leadTitle || !head?.startsWith("Route to: ") || !head.includes(leadTitle.trim().split("\n")[0].slice(0, 12)))
+        fail(`the Route tab is not about the selected lead ("${head}" for "${leadTitle}")`);
+      if (await page.isVisible(".canvas-tools")) fail("the graph's tools show over the route table");
+      if (await page.isVisible(".legend")) fail("the graph's legend shows over the route table");
+      if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) fail("the route table makes the page scroll sideways");
+      // The notice of where amounts stop being on-chain facts: there when a row is an
+      // allocation, once, and above the first such row.
+      const marks = await page.$$eval(".route-table tbody tr", (rows) =>
+        rows.map((r) => (r.classList.contains("route-note") ? "note" : r.querySelector(".tag-allocated") ? "allocation" : "fact")),
+      );
+      const firstAllocation = marks.indexOf("allocation");
+      if (marks.filter((x) => x === "note").length !== (firstAllocation >= 0 ? 1 : 0)) fail("the route's allocation notice is missing or repeated");
+      else if (firstAllocation >= 0 && marks[firstAllocation - 1] !== "note") fail("the allocation notice is not above the first allocated amount");
+      if (firstAllocation >= 0 && !/does not say these are the same coins/.test((await page.$eval(".route-note", (e) => e.textContent)) ?? ""))
+        fail("the allocation notice does not say that the amounts are not the same coins");
+      await tab("Graph").click();
+      await page.waitForTimeout(300);
+      if ((await view()) !== before) fail("going to the Route tab and back moved the graph");
+      if (!(await page.isVisible(".canvas-tools"))) fail("back on the graph, its tools are gone");
+
+      // One selection for both views: a row chosen in the table is the selected line of the
+      // graph (drawn if it was hidden as a small flow), and its details open beside it.
+      await tab("Route").click();
+      const rows = await page.$$eval(".route-table tr[data-edge]", (els) => els.map((e) => e.getAttribute("data-edge")));
+      const picks = [...new Set([0, 1, Math.floor(rows.length / 2), rows.length - 1].filter((i) => i >= 0 && i < rows.length))];
+      for (const i of picks) {
+        await (await page.$$(".route-table tr[data-edge] .route-pick"))[i].click();
+        await page.waitForTimeout(700);
+        const state = await page.evaluate(() => ({
+          lines: window.__chaintrailCy.edges(":selected").length,
+          marked: [...document.querySelectorAll(".route-table tr[aria-current='true']")].map((r) => r.getAttribute("data-edge")),
+          details: document.querySelector(".details h3")?.textContent ?? "",
+        }));
+        if (state.lines !== 1) fail(`route row ${i + 1} of ${rows.length}: ${state.lines} lines selected on the graph`);
+        if (!state.marked.includes(rows[i])) fail(`route row ${i + 1}: the chosen row is not marked`);
+        if (!state.details) fail(`route row ${i + 1}: no details open for it`);
+      }
+      if ((await route.$eval("h3", (h) => h.textContent)) !== head) fail("choosing a row changed which lead the route is for");
+      // And the other way: a highlighted line chosen on the graph marks its rows.
+      await tab("Graph").click();
+      const tapped = await page.evaluate(() => {
+        const e = window.__chaintrailCy.edges(".path").first();
+        if (e.empty()) return false;
+        e.emit("tap");
+        return true;
+      });
+      if (rows.length > 0 && !tapped) fail("the graph highlights no line of a lead whose route has rows");
+      // The tabs are a tab list: the arrow keys move between them.
+      await tab("Graph").focus();
+      await page.keyboard.press("ArrowRight");
+      if ((await tab("Route").getAttribute("aria-selected")) !== "true") fail("the arrow keys do not move between the Graph and Route tabs");
+      if (tapped) {
+        await page.waitForSelector(".route-table", { timeout: 2000 }).catch(() => null);
+        if ((await page.$$(".route-table tr[aria-current='true']")).length === 0) fail("a line chosen on the graph marks no row of the route table");
+      }
+      await page.keyboard.press("ArrowLeft");
+      if ((await tab("Graph").getAttribute("aria-selected")) !== "true") fail("the arrow keys do not move back to the Graph tab");
+    }
+    // Cross-chain links (ADR-0036 stage 4c): every transfer into a bridge is drawn from the
+    // bridge to the recipient its record names, in a line style of its own, and says in
+    // words how far it is known. The point it leads to is not an address of this chain.
+    if (account) {
+      const drawn = await page.evaluate(() => {
+        const cy = window.__chaintrailCy;
+        return {
+          links: cy.edges(".bridge").map((e) => ({ label: e.data("label"), style: e.style("line-style"), target: e.target().id(), remote: e.target().hasClass("remote") })),
+          remotes: cy.nodes(".remote").length,
+          plain: cy.edges().not(".bridge").filter((e) => e.style("line-style") === "dashed" && String(e.style("line-dash-pattern")) === "12 4 2 4").length,
+        };
+      });
+      const want = [...account.links].sort();
+      const got = drawn.links.map((l) => l.label).sort();
+      if (JSON.stringify(got) !== JSON.stringify(want)) fail(`cross-chain links drawn as ${JSON.stringify(got)}, the report's records give ${JSON.stringify(want)}`);
+      if (drawn.links.some((l) => !l.remote || l.style !== "dashed")) fail("a cross-chain link is not a dashed line to a point on another chain");
+      if (drawn.remotes !== new Set(drawn.links.map((l) => l.target)).size) fail("a point on another chain has no link into it");
+      if (drawn.plain > 0) fail("a line of this chain is drawn like a cross-chain link");
+      if (drawn.links.length > 0) {
+        // The legend explains the line; the point's details say what the status rests on and,
+        // for an arrival, continue the trace on the other chain.
+        const legend = (await page.$eval(".legend", (e) => e.textContent).catch(() => "")) ?? "";
+        if (!/cross-chain link/i.test(legend) || !legend.includes("On another chain")) fail("the legend does not explain cross-chain links");
+        for (const l of drawn.links) {
+          await page.evaluate((id) => window.__chaintrailCy.getElementById(id).emit("tap"), l.target);
+          await page.waitForSelector(".details .cross-tag", { timeout: 2000 }).catch(() => fail(`no details for the point of "${l.label}"`));
+          const text = (await page.$eval(".details", (e) => e.textContent).catch(() => "")) ?? "";
+          const continues = await page.$$eval(".details .cross-exit a.btn", (els) => els.map((e) => [e.textContent ?? "", e.getAttribute("href") ?? ""]));
+          const there = continues.filter(([t, h]) =>
+            t.startsWith("Continue on ") && account.arrivals.some((a) => h.includes(`chain=${a.chain}`) && h.includes(`hash=${a.tx_hash}`) && h.includes(`to=${a.recipient.value}`)),
+          );
+          if (l.label === "bridge: arrived" && there.length !== 1) fail("an arrival's details do not continue the trace on the other chain at its recipient");
+          if (l.label !== "bridge: arrived" && continues.length > 0) fail(`"${l.label}" offers to continue a trace where nothing arrived`);
+          if (l.label === "bridge: recorded" && !text.includes("not where they were seen to arrive")) fail("a recorded deposit is not told apart from an arrival");
+          // Its route ends with the link, and says which chain each row is on.
+          await tab("Route").click();
+          const cross = await page.$$eval(".route-table tr.route-cross", (els) => els.map((e) => e.textContent ?? ""));
+          if (cross.length !== 1 || !cross[0].includes("Cross-chain link")) fail(`the route of the lead at the bridge of "${l.label}" has no cross-chain row`);
+          if (!(await page.$$eval(".route-table th", (els) => els.map((e) => e.textContent))).includes("Chain")) fail("a route that crosses chains does not say each row's chain");
+          if ((await page.$$(".route-table tr.route-cross[aria-current='true']")).length !== 1) fail("the point of a cross-chain link does not mark its row");
+          await tab("Graph").click();
+        }
+      }
+    }
     if (!account) {
       const tapped = await page.evaluate(() => {
         const e = window.__chaintrailCy.edges(".change").first();
