@@ -1727,7 +1727,7 @@ impl<'a> AccountTracer<'a> {
                 heuristic: format!("allocation.{}", self.config.rule.as_str()),
                 confidence: Confidence::Medium,
                 evidence: vec![format!(
-                    "the traced funds were mixed with other funds (in or after transaction {m}); the amount still held is their share under the {} rule",
+                    "the traced funds were mixed with other funds (mixing point: transaction {m}); the amount still held is their share under the {} rule",
                     self.config.rule.as_str()
                 )],
             },
@@ -2616,7 +2616,7 @@ fn amount_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
             heuristic: format!("allocation.{}", rule.as_str()),
             confidence: Confidence::Medium,
             evidence: vec![format!(
-                "the traced funds were mixed with other funds in or after transaction {m}; amounts are their share under the {} rule",
+                "the traced funds were mixed with other funds (mixing point: transaction {m}); amounts are their share under the {} rule",
                 rule.as_str()
             )],
         },

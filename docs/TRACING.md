@@ -1502,13 +1502,12 @@ only) is a fact when it has no mixing point. The mixing point:
 Claims: funds at rest and leads not followed (hop limit, budget, data error) are facts
 (Certain) without a mixing point, else inferences about the amount (`allocation.<rule>`,
 Medium); at the end, those whose amount is above 0 and all `certain` are facts again
-(Certain), the mixing point still shown. The evidence of such an inference uses the same
-words whatever kind of mixing point it names: funds at rest "the traced funds were mixed with
-other funds (in or after transaction *m*); the amount still held is their share under the
-*rule* rule", every other lead "the traced funds were mixed with other funds in or after
-transaction *m*; amounts are their share under the *rule* rule" (*rule* as in
-`allocation.<rule>`). Where *m* is a payment's or a traced outflow's own transaction, the
-funds were in fact mixed by then (the words are not yet exact, §8). "Likely service (busy
+(Certain), the mixing point still shown. The evidence of such an inference names the mixing point
+without saying when the mixing happened (that depends on the kind of mixing point, above):
+funds at rest "the traced funds were mixed with other funds (mixing point: transaction *m*);
+the amount still held is their share under the *rule* rule", every other lead "the traced
+funds were mixed with other funds (mixing point: transaction *m*); amounts are their share
+under the *rule* rule" (*rule* as in `allocation.<rule>`). "Likely service (busy
 wallet)" is an inference (Medium, `service.busy_wallet`) whatever the mixing. "Destroyed" and
 "Newly issued" are facts about the burn or the issue; their amount is still an allocation by
 the rule above, and the mixing point is shown next to them. "Credited without a transfer" is
@@ -1614,11 +1613,6 @@ Each case file quotes the document and states exactly what is and is not verifie
   of amount 0, each with a mixing point): the leads still account for the whole seed
   equivalent, but their amounts can add up to less than the traced amount, and under some
   rules (LIFO) the rounds go on until the budget is used up ("Not followed: budget used up").
-- **Wording of a mixing point** (§6): an allocation's evidence says the funds were mixed "in or
-  after" its mixing point. That is exact for funds at rest; where the mixing point is a
-  payment's or a traced outflow's own transaction, the funds were mixed by then. Correcting
-  the words changes the stored reports of the short-trace set (ADR-0035), so it waits until
-  those recordings are made again.
 - **On-demand analysis:** clusters are built from what the trace touched, not from the
   whole chain, so they can be smaller than the true wallet. This under-merges (safe)
   rather than over-merges (dangerous).

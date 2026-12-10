@@ -612,8 +612,8 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
       {e.note && role !== "seed" && <p className="small muted">{e.note}</p>}
       {e.mixed_in && isCertain(e) && (
         <p className="small muted">
-          Other funds reached the sender in or after transaction{" "}
-          <Id value={e.mixed_in} short href={txHref(t, e.mixed_in)} copy={false} />, but too little to replace any of the
+          Other funds reached the sender (mixing point: transaction{" "}
+          <Id value={e.mixed_in} short href={txHref(t, e.mixed_in)} copy={false} />), but too little to replace any of the
           traced funds: this amount is an on-chain fact under every rule.
         </p>
       )}
@@ -926,7 +926,7 @@ function NodeDetails({
           )}
           {account && lead.mixed_in && isCertain(lead) && (
             <p className="small muted">
-              Other funds reached an address on the way in or after transaction {shortId(lead.mixed_in)}, but too little to
+              Other funds reached an address on the way (mixing point: transaction {shortId(lead.mixed_in)}), but too little to
               replace any of these funds (for example dust from a look-alike address): the amount is an on-chain fact under
               every rule.
             </p>
@@ -934,7 +934,7 @@ function NodeDetails({
           {account && isAllocated(t, lead) && lead.claim.kind !== "inference" && (
             <p className="small muted">
               The amount is {t.rule === "poison" ? "an upper bound under the Poison rule" : `an allocation under the ${RULE_NAMES[t.rule]} rule`}
-              {lead.mixed_in ? `: the traced funds were mixed with other funds (or swapped) in or after transaction ${shortId(lead.mixed_in)}` : ""}
+              {lead.mixed_in ? `: the traced funds were mixed with other funds (or swapped); mixing point: transaction ${shortId(lead.mixed_in)}` : ""}
               . The identification above has its own confidence.
             </p>
           )}

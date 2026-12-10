@@ -130,7 +130,7 @@ function LeadRow({
         {trace.chain !== "bitcoin" && lead.mixed_in && isCertain(lead) && (
           <span
             className="small muted"
-            title={`Other funds reached the address in or after transaction ${lead.mixed_in}, but too little to replace any of the traced funds (e.g. dust from a look-alike address): the amount is an on-chain fact under every rule.`}
+            title={`Other funds reached the address (mixing point: transaction ${lead.mixed_in}), but too little to replace any of the traced funds (e.g. dust from a look-alike address): the amount is an on-chain fact under every rule.`}
           >
             fact whatever the rule
           </span>
