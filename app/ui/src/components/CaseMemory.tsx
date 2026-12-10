@@ -345,7 +345,7 @@ function FindingCard({ file, finding: f }: { file: CaseFile; finding: CaseFindin
   return (
     <article className="finding" aria-labelledby={`finding-${f.id}`}>
       <div className="panel-head" style={{ marginBottom: 0 }}>
-        <h3 id={`finding-${f.id}`}>
+        <h3 id={`finding-${f.id}`} tabIndex={-1}>
           <span className="muted">{f.id}</span> {f.title}
         </h3>
         <span className="small muted">

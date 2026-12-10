@@ -911,6 +911,24 @@ export const RULE_HELP: Record<AllocationRule, string> = {
     "Upper bound: every payment made while traced funds were held counts as fully traced. Amounts can add up to more than the traced amount. Use it to find every possible destination, not to state amounts.",
 };
 
+/** Every address and transaction a trace shows (to find the notes about them). */
+export function itemsOf(t: Trace): Set<string> {
+  const items = new Set<string>();
+  const add = (x: string | null | undefined) => x && items.add(x);
+  for (const l of t.leads) {
+    add(l.address);
+    add(l.txid);
+    l.path.forEach(add);
+  }
+  for (const f of t.flows) {
+    add(f.from);
+    add(f.to);
+    add(f.txid);
+  }
+  for (const s of t.labelsSeen) add(s.address);
+  return items;
+}
+
 /** The short tag on an amount that is an allocation, not an on-chain fact. */
 export function allocationTag(t: Trace): string {
   if (t.chain === "bitcoin" || t.rule === "pro_rata") return "pro-rata share";

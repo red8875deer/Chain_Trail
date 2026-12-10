@@ -158,3 +158,13 @@ export function txReasons(tx: { shape: { kind: string }; change: unknown; peel: 
 export function sectionText(rule: Rule): string {
   return `TRACING.md §${rule.section}`;
 }
+
+/** The rules are this build's list. A saved trace keeps the verdicts of the version that made
+ * it, so where that is not the running version (`now`) a threshold printed here can have been
+ * different when the trace was made: this says so. Null when the two are the same version. */
+export function rulesVersionNote(made: string | null | undefined, now: string | null | undefined): string | null {
+  if (made && now && made === now) return null;
+  const by = made ? `by ChainTrail ${made}` : "by a version of ChainTrail that did not record its number";
+  const as = now ? `as ChainTrail ${now} applies them` : "as the version now running applies them";
+  return `This trace was made ${by}; the rules are printed ${as}. A threshold can have been different when the trace was made.`;
+}

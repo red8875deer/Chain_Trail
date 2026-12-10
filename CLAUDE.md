@@ -87,7 +87,11 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   the graph's selection) and cross-chain links (`lib/cross.ts`: status from a lead's bridge records, drawn
   by `lib/model.ts` and `lib/graph.ts`, details in `components/CrossDetails.tsx`) are ADR-0036 stage 4c;
   PDF reports (ADR-0014): `lib/report.ts` says what is in them, `lib/pdf.ts` lays them out (pdf-lib, fonts
-  bundled by `lib/fonts.ts`), `lib/pdfExport.ts` saves them
+  bundled by `lib/fonts.ts`), `lib/pdfExport.ts` saves them; a case report (ADR-0036 stage 5) starts from
+  `components/CaseReport.tsx`: the check before it (`lib/caseChecks.ts`; `lib/caseReportData.ts` reads the
+  saved traces and each one's latest facts check from the activity log), the parts to print, and PDF or
+  HTML (`lib/html.ts`, `lib/htmlExport.ts`: the same blocks, one file that loads and runs nothing; a new
+  block kind needs both writers)
 - `app/src-tauri` – Tauri 2 shell (own Cargo workspace; MPL deps allowed here only, ADR-0009)
 
 ## Commands
@@ -120,8 +124,8 @@ CT_UPDATE_RULES=1 cargo test -p ct-trace rules   # regenerate app/ui/src/lib/rul
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… cargo test -p ct-providers alchemy   # record the reader's fixtures (filed without keys)
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
-(cd app/ui && npm run e2e)            # graph, case-file, PDF and glossary browser checks on recorded traces (after build)
-#   CT_E2E_PDF_DIR=<folder> keeps the PDFs the checks make; read them with pdftotext / pdftoppm
+(cd app/ui && npm run e2e)            # graph, case-file, report (PDF, HTML) and glossary browser checks on recorded traces (after build)
+#   CT_E2E_PDF_DIR=<folder> keeps the reports the checks make; read the PDFs with pdftotext / pdftoppm
 (cd app/ui && npm run dev)            # http://localhost:5173/#token=devtoken (proxies /api to 7979)
 http://localhost:5173/?mock=1         # UI on recorded fixtures, no network
 cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings

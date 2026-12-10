@@ -2512,3 +2512,85 @@ table.route-table tr.route-cross td {
     padding: 10px 10px 16px;
   }
 }
+
+/* ---- "Report…" on a case page (ADR-0036 stage 5): the check, the parts, the file ---------- */
+
+.report-panel {
+  display: grid;
+  gap: 16px;
+}
+.report-panel:focus {
+  outline: none;
+}
+.report-step {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 0;
+  padding: 12px 0 0;
+  min-width: 0;
+}
+.report-step h3,
+.report-step h4 {
+  margin: 0;
+}
+.report-step legend {
+  padding: 0;
+  float: left;
+  width: 100%;
+  margin-bottom: 8px;
+}
+.report-checks {
+  display: grid;
+  gap: 10px;
+}
+.report-checks p {
+  margin: 0;
+}
+/* The colour only repeats what each group's heading says in words. */
+.report-level {
+  border-left: 3px solid var(--rule);
+  padding: 2px 0 2px 12px;
+}
+.report-level-stop {
+  border-left-color: var(--danger);
+}
+.report-level-attention {
+  border-left-color: var(--amber);
+}
+.report-level ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.report-checked p {
+  margin: 6px 0 0;
+  max-width: 90ch;
+}
+.report-checked summary {
+  cursor: pointer;
+}
+.report-parts {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px 24px;
+}
+.report-parts legend,
+.report-kept {
+  grid-column: 1 / -1;
+}
+.report-kept {
+  margin: 0;
+}
+.report-part {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 0.9rem;
+}
+.report-part input {
+  margin-top: 4px;
+  flex: none;
+}

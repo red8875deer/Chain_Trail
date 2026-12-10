@@ -2,12 +2,14 @@
 // Browser checks of case files in mock mode (no network): a trace is saved into a new case
 // with a note, a note is written on an address, the saved trace reopens as saved (with what
 // was on screen and its record), the case page lists it all, PDF reports of the saved trace
-// and of the whole case are made, and a saved trace runs again from its own settings. Run after `npm run build`:  npm run e2e
+// and of the whole case are made (the case's after its check, with the parts picked, as PDF
+// and as HTML), and a saved trace runs again from its own settings. Run after `npm run build`:  npm run e2e
 
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
 import { chromium } from "playwright";
 
@@ -92,13 +94,24 @@ try {
   check(/^Saved \d/.test((await page.textContent(".save-status")) ?? ""), "the top bar says the work is saved");
 
   // The report of the saved trace: a PDF that loads, with its pages numbered.
-  const pdfOf = async (button) => {
+  const saved = async (button) => {
     const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: button }).click()]);
     const bytes = await readFile(await dl.path());
     // CT_E2E_PDF_DIR=<folder> keeps the reports, to read them (e.g. with pdftotext).
     if (process.env.CT_E2E_PDF_DIR) await writeFile(join(process.env.CT_E2E_PDF_DIR, dl.suggestedFilename()), bytes);
-    return { name: dl.suggestedFilename(), bytes, doc: await PDFDocument.load(bytes) };
+    return { name: dl.suggestedFilename(), bytes };
   };
+  const pdfOf = async (button) => {
+    const file = await saved(button);
+    return { ...file, doc: await PDFDocument.load(file.bytes) };
+  };
+  // "Report…" on the case page (ADR-0036 stage 5): the panel, once its check has run.
+  const report = page.locator(".report-panel");
+  const openReport = async () => {
+    await page.getByRole("button", { name: "Report…" }).click();
+    await report.locator(".report-checks").waitFor({ timeout: 15000 });
+  };
+  const pointedOut = (kind) => report.locator(`li[data-check="${kind}"]`);
   const tracePdf = await pdfOf("Save report (PDF)");
   check(tracePdf.name.endsWith(".pdf") && tracePdf.bytes.subarray(0, 5).toString() === "%PDF-", "a saved trace saves a PDF report");
   check(tracePdf.doc.getPageCount() >= 2 && tracePdf.doc.getTitle() === "Trace report", "the trace report has its pages and title");
@@ -114,7 +127,18 @@ try {
   await page.reload();
   await page.waitForSelector(".case-trace", { timeout: 5000 });
   check((await page.inputValue(".note-editor textarea")).includes("Records asked"), "case notes are kept");
-  const casePdf = await pdfOf("Report (PDF)");
+  // Before a report: the check lists what to know, and stops nothing.
+  await openReport();
+  check(
+    ((await pointedOut("trace_unverified").textContent()) ?? "").includes("No check of its facts is recorded"),
+    "before a report, the check says the saved trace's facts were never verified",
+  );
+  check(
+    ((await report.locator(".report-checks").textContent()) ?? "").includes("nothing is left out because of it"),
+    "the check says the report can still be made, with nothing left out",
+  );
+  check((await report.getByRole("checkbox").count()) === 9 && (await report.getByRole("checkbox", { checked: true }).count()) === 9, "every part of the report is in to begin with");
+  const casePdf = await pdfOf("Save as PDF");
   check(casePdf.name.startsWith("chaintrail-case-") && casePdf.doc.getPageCount() >= 3, "the case saves a PDF report with every trace");
   check(casePdf.doc.getTitle() === "Case report: Colonial Pipeline ransom", "the case report is titled with the case");
 
@@ -201,8 +225,87 @@ try {
   await page.getByRole("button", { name: "Add finding" }).click();
   await page.locator(".finding").first().waitFor({ timeout: 5000 });
   check(((await page.locator(".finding h3").first().textContent()) ?? "").startsWith("f2"), "it is added again as a new finding, under a new id");
-  const casePdf2 = await pdfOf("Report (PDF)");
+  // A finding with nothing under it is pointed out, and the line leads to the finding.
+  await page.getByRole("button", { name: "New finding" }).click();
+  await page.locator(".finding-editor").getByLabel("Title").fill("Operator is known");
+  await page.getByRole("button", { name: "Add finding" }).click();
+  await page.locator(".finding").nth(1).waitFor({ timeout: 5000 });
+  await openReport();
+  check(((await pointedOut("finding_no_records").textContent()) ?? "").includes("Operator is known"), "a finding with no records under it is pointed out");
+  await pointedOut("finding_no_records").getByRole("button").click();
+  check(
+    ((await page.evaluate(() => document.activeElement?.textContent)) ?? "").includes("Operator is known"),
+    "the line leads to the finding on the page",
+  );
+  const casePdf2 = await pdfOf("Save as PDF");
   check(casePdf2.doc.getPageCount() >= casePdf.doc.getPageCount(), "the case report is made with the findings in it");
+
+  // A part left out: the panel says the report will say so, and the HTML report does. The
+  // file is one page that asks the network for nothing and runs nothing.
+  await report.getByRole("checkbox", { name: /^Method/ }).uncheck();
+  check(((await report.locator(".report-kept").textContent()) ?? "").includes("this part was left out: Method"), "leaving a part out is said before the report is made");
+  const html = await saved("Save as HTML");
+  const htmlText = html.bytes.toString("utf8");
+  check(html.name.startsWith("chaintrail-case-") && html.name.endsWith(".html") && htmlText.startsWith("<!doctype html>"), "the case saves an HTML report");
+  check(!/<script|<link|<img|<iframe|\son[a-z]+=|url\(|@import|https?:\/\//i.test(htmlText), "the HTML report holds no script, no link and nothing to load");
+  const sheet = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const asked = [];
+  sheet.on("request", (r) => asked.push(r.url()));
+  const htmlPath = join(tmpdir(), `chaintrail-e2e-report-${process.pid}.html`);
+  await writeFile(htmlPath, html.bytes);
+  await sheet.goto(pathToFileURL(htmlPath).href);
+  const sheetText = (await sheet.textContent("body")) ?? "";
+  check(asked.length === 1 && asked[0].startsWith("file:"), "opening the HTML report asks the network for nothing");
+  check(
+    (await sheet.title()) === "Case report: Colonial Pipeline ransom" &&
+      ["Limits of this report", "Findings", "Operator is known", "Leads are leads, not proof"].every((t) => sheetText.includes(t)),
+    "the HTML report reads as the case report: its limits, findings and the leads-are-not-proof line",
+  );
+  check(
+    sheetText.includes("Left out of this report by the investigator's choice: Method.") && !sheetText.includes("the rules behind this report's verdicts"),
+    "the HTML report says which part was left out, and leaves only that out",
+  );
+  check(sheetText.includes("has no records linked to it"), "the HTML report says under its limits what the check pointed out");
+  check(
+    (await sheet.locator("h1").count()) === 1 && (await sheet.locator("h3").count()) >= 4 && (await sheet.locator("table").count()) >= 1,
+    "the HTML report has its headings and tables",
+  );
+  await sheet.close();
+  await rm(htmlPath, { force: true });
+  check(
+    await page
+      .locator(".activity-list")
+      .getByText("Case report saved (HTML; left out: Method)")
+      .waitFor({ timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      ),
+    "the case's activity notes the HTML report and the part left out",
+  );
+  // The choice of parts is remembered for the next report in this window; put Method back.
+  await page.reload();
+  await page.waitForSelector(".case-trace", { timeout: 5000 });
+  await openReport();
+  check(!(await report.getByRole("checkbox", { name: /^Method/ }).isChecked()), "the parts picked are remembered for the next report");
+  await report.getByRole("checkbox", { name: /^Method/ }).check();
+  await report.getByRole("button", { name: "Close" }).click();
+  check((await report.count()) === 0, "the report panel closes");
+
+  // A check of the saved trace's facts is recorded in the case, and the next report's check
+  // reads it: in demo mode nothing is checked, so it says incomplete, never verified.
+  await page.locator(".case-trace a").first().click();
+  await page.waitForSelector(".saved-record", { timeout: 10000 });
+  await page.getByRole("button", { name: "Verify facts" }).click();
+  await page.waitForSelector(".verify-panel", { timeout: 10000 });
+  await page.getByRole("link", { name: /^Case: Colonial/ }).first().click();
+  await page.waitForSelector(".case-trace", { timeout: 5000 });
+  await openReport();
+  check(
+    (await pointedOut("trace_unverified").count()) === 0 && (await pointedOut("trace_part_verified").count()) === 1,
+    "after Verify facts on the saved trace, the check says its facts were checked in part, not that they passed",
+  );
+  await report.getByRole("button", { name: "Close" }).click();
 
   // Search (ADR-0036 stage 3): Ctrl+K from anywhere; words find the case notes, an id is
   // looked up on its chain or found in the saved trace it started.

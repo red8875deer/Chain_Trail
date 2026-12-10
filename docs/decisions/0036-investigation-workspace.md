@@ -132,6 +132,55 @@ traces and a few views.
      wrong, links to traces no longer in the case. It warns and lists; it never drops anything
      from the report. A section picker for case reports. HTML export of the same content as
      the PDF.
+     *As built:* "Report…" on a case page opens a panel (`components/CaseReport.tsx`) that
+     first runs the check (`lib/caseChecks.ts`, on what `lib/caseReportData.ts` reads once for
+     the check and the report). The check looks only at what the case holds: whether each saved
+     trace can be read, is complete and has a record of what it was made with; whether each
+     finding has text and rests on records still in the case; open questions; notes on
+     something no saved trace shows (said only when every saved trace of that chain could be
+     read). It does not look at the chain, and it does not judge findings or notes. What it
+     points out is in three groups, named in words: *do not rely on these as they stand*
+     (facts found wrong, a trace that cannot be read), *incomplete or not verified*, *worth a
+     look*. It never stops a report, and what it points out is also said in the report where it
+     applies, whatever part is left out.
+     Whether a saved trace's facts were verified comes from the case's activity log, the only
+     place a check of a saved trace is recorded: its latest "facts verified" entry (stage 2).
+     The rules: an entry is a pass only when it says so **and** counts nothing wrong, nothing
+     unverified and no kind of fact left unchecked; anything wrong makes it *wrong*; an entry
+     whose outcome this version cannot read is *unclear* and treated as not verified. The log
+     keeps the outcome, not every fact checked, and the report says so. The log is not part of
+     an exported case, so an imported case has no check recorded: the text says that, so "none
+     recorded" is not read as "never checked". A log that cannot be read gives "not known",
+     never "not verified", and unreadable lines in it are pointed out, because a check could
+     be among them. A report on one saved trace states the recorded check the same way when
+     none was run just before it.
+     The report's parts: nine can be left out (the limits, case notes, findings, lead tables,
+     lead details and paths, labels seen, notes on traces and items, method, label packs).
+     Never left out: the case's details, how to read the report, the list of saved traces, and
+     for each trace its warnings, what was traced, the record of what it was made with, the
+     verification of its facts and the accounting. A report with a part left out says which,
+     in bold at its start, and the case's activity log notes it with the format. The choice of
+     parts is remembered in the window, not in the case.
+     Two parts are new. *Limits of this report* prints what the check pointed out when the
+     report was made, and what the check looks at. *Method* prints the rules behind the
+     verdicts the report actually holds (every lead's and every drawn transfer's reasons, the
+     labels seen, and "on-chain fact" for every trace), from the same list as "Why am I seeing
+     this?" (`ct_trace::rules`, stage 4): what each is, how it decides with its thresholds,
+     what it does not establish, its section of TRACING.md and the traces that use it. It is
+     not a description of the whole method: rules the report does not use are not printed.
+     The list is the running version's, while a saved trace keeps the verdicts of the version
+     that made it. So the part names the version whose rules it prints and every trace made by
+     another one, or by one that did not record its number: a threshold can have been
+     different when that trace was made. The same line is in "Why am I seeing this?" on such a
+     trace (`rulesVersionNote`); stage 4 printed the running version's thresholds without it.
+     HTML (`lib/html.ts`) is written from the report's own blocks, the ones the PDF is laid out
+     from, so the two cannot say different things (a test compares the text block by block).
+     Every text is escaped before it is written, since notes are the investigator's words and
+     labels are third parties': none may become markup. The file is one page with its styles
+     inside, no script, no image, no link and no address to load, and a Content-Security-Policy
+     in the file forbids loading and running anything; it prints on A4 with a page break
+     where the PDF has one. The page line the PDF repeats under every page ("leads are not
+     proof") is printed once, at the end. DOCX stays not adopted.
    - **Stage 6, layout.** Collapsible, resizable panels with sizes remembered; a strip for
      running traces and verifications; a shortcut sheet; reduced motion checked app-wide.
 3. **Not adopted**, with the reason:

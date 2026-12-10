@@ -178,9 +178,13 @@ export async function mockCall<K extends keyof Commands>(
       if (load) return withEvidence((await load()).default);
       return withEvidence(r.direction === "backward" ? traceBackward : traceForward);
     }
-    case "verify_trace":
+    case "verify_trace": {
       await delay(500);
-      return mockVerification(req as { evidence?: string | null; case?: string | null });
+      const q = req as { evidence?: string | null; case?: string | null; trace?: string | null };
+      const v = mockVerification(q);
+      if (q.case && q.trace) (await import("./mockCases")).mockLogVerification(q.case, q.trace, v);
+      return v;
+    }
     case "settings_get":
       return mockSettings();
     case "settings_set_infura_key": {

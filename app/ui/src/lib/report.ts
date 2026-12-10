@@ -6,16 +6,23 @@
 // `meaning.ts`, `export.ts`): every lead states the basis of its identification (on-chain
 // fact, inferred, label) and of its amount (on-chain or an allocation), never more. The
 // investigator's own notes are set apart and marked as theirs.
+//
+// A case report (ADR-0036 stage 5) can leave parts out by the investigator's choice
+// (`REPORT_SECTIONS`). It then says which, and warnings are in no part: a trace's partial
+// notice, its verification and its accounting are printed whatever is picked. The same blocks
+// are laid out as a PDF (`pdf.ts`) or written as an HTML file (`html.ts`).
 
 import { bridgeExitText, cap } from "./bridge";
 import type { Annotation, CaseFile, CaseTraceView, Verification } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
+import { type CaseCheck, type CaseVerifications, CHECKED, LEVEL_NAMES, type VerificationRecord, byLevel, checkLine, verificationText } from "./caseChecks";
 import { amountBasis, exactAmount, partialNotes, settingsText } from "./export";
 import { formatInt, formatShare, formatUnits, formatUtc } from "./format";
 import type { AnyTrace } from "./graph";
 import { CONFIDENCE_MEANING, CONFIDENCE_NAMES, categoryName, describeClaim, leadKindName } from "./meaning";
-import { type MLead, type Trace, RULE_HELP, RULE_NAMES, assetKey, certainPart, isAllocated, toTrace } from "./model";
+import { type MLead, type Trace, RULE_HELP, RULE_NAMES, assetKey, certainPart, isAllocated, itemsOf, toTrace } from "./model";
 import { CONFIDENCE_NAMES as FINDING_CONFIDENCE, recordLine } from "./memory";
+import { type Rule, claimRule, edgeReasons, leadReasons, ruleById, rulesVersionNote, sectionText } from "./rules";
 import { SEVERITY_NAMES, VERIFICATION_GUIDE, tallies, verdict, whenAndWhere } from "./verification";
 
 export type TextStyle = "normal" | "bold" | "small" | "warn";
@@ -45,6 +52,40 @@ export interface ReportDoc {
   blocks: Block[];
 }
 
+/** A part of a case report that the investigator can leave out. */
+export type ReportSection = "limits" | "notes" | "findings" | "leads" | "lead_details" | "labels" | "item_notes" | "method" | "packs";
+
+/** The parts, in the order the report has them, with what each holds. */
+export const REPORT_SECTIONS: { id: ReportSection; name: string; what: string }[] = [
+  {
+    id: "limits",
+    name: "Limits of this report",
+    what: "What the check before the report pointed out: incomplete traces, facts not verified or wrong, findings without records",
+  },
+  { id: "notes", name: "Case notes", what: "Your notes on the case" },
+  { id: "findings", name: "Findings", what: "Your findings, each with the records it rests on" },
+  { id: "leads", name: "Leads of each trace", what: "The table of every lead: amount, share, confidence and basis" },
+  {
+    id: "lead_details",
+    name: "Lead details and paths",
+    what: "Each lead in full: how it is known, its evidence and the transactions on its path (the longest part)",
+  },
+  { id: "labels", name: "Labels seen on the way", what: "The labelled addresses each trace met, with the source of each label" },
+  { id: "item_notes", name: "Notes on traces, addresses and transactions", what: "Your notes on each saved trace and on addresses and transactions" },
+  {
+    id: "method",
+    name: "Method",
+    what: "The rules behind the verdicts in the report: how each decides and what it does not establish",
+  },
+  { id: "packs", name: "Label packs used", what: "Every label pack a trace was made with, by file and digest (runs to pages)" },
+];
+
+export const ALL_SECTIONS: ReadonlySet<ReportSection> = new Set(REPORT_SECTIONS.map((s) => s.id));
+
+/** What no choice leaves out. */
+export const ALWAYS_IN_REPORT =
+  "Always in the report: the case's details, how to read the report, which parts were left out, the list of saved traces, and for each trace its warnings, what was traced, the record of what it was made with, the verification of its facts and the accounting.";
+
 /** The label on every note in the investigator's own words. */
 export const INVESTIGATOR_NOTE = "Investigator's note: the investigator's own words, not from the blockchain or a label source";
 
@@ -62,24 +103,6 @@ const DIRECTION_TEXT = {
 
 function byEquivDesc(a: MLead, b: MLead): number {
   return b.equiv > a.equiv ? 1 : b.equiv < a.equiv ? -1 : 0;
-}
-
-/** Every address and transaction a trace shows (to find the notes about them). */
-function itemsOf(t: Trace): Set<string> {
-  const items = new Set<string>();
-  const add = (x: string | null | undefined) => x && items.add(x);
-  for (const l of t.leads) {
-    add(l.address);
-    add(l.txid);
-    l.path.forEach(add);
-  }
-  for (const f of t.flows) {
-    add(f.from);
-    add(f.to);
-    add(f.txid);
-  }
-  for (const s of t.labelsSeen) add(s.address);
-  return items;
 }
 
 /** The case's notes on addresses and transactions that this trace shows. */
@@ -107,6 +130,13 @@ export interface TraceContext {
   inCase?: boolean;
   /** The result of "Verify facts" on this trace, if it was run (ADR-0016). */
   verification?: Verification;
+  /** A saved trace whose check was not run just now (`verification`): its latest check as the
+   * case's activity log records it (null: none recorded; "unknown": the log could not be read). */
+  recorded?: VerificationRecord | null | "unknown";
+  /** Lines of that log that could not be read: a check recorded there would be missing. */
+  logDamaged?: number;
+  /** The parts to print (a case report's choice); absent: all of them. */
+  sections?: ReadonlySet<ReportSection>;
 }
 
 /** One trace: what was traced, what it was made with, the accounting, every lead and its
@@ -115,6 +145,7 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
   const t = toTrace(view);
   const account = t.chain !== "bitcoin";
   const out: Block[] = [];
+  const has = (part: ReportSection) => !ctx.sections || ctx.sections.has(part);
   const amount = (a: bigint, asset = t.seedAsset) => exactAmount(t, a, asset);
   out.push({
     kind: "heading",
@@ -180,7 +211,7 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
           : []),
         {
           label: "Label data",
-          value: `${formatInt(d.labels.packs.length)} packs, ${formatInt(d.labels.labelled_addresses)} labelled addresses${d.labels.packs.length > 0 ? ` (each pack is listed at the end${ctx.inCase ? " of this trace" : ""})` : ""}`,
+          value: `${formatInt(d.labels.packs.length)} packs, ${formatInt(d.labels.labelled_addresses)} labelled addresses${d.labels.packs.length > 0 && has("packs") ? ` (each pack is listed at the end${ctx.inCase ? " of this trace" : ""})` : ""}`,
         },
         { label: "Label data SHA3-256", value: d.labels.digest, mono: true },
       ],
@@ -190,7 +221,31 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
   // Verification of the facts: its verdict as on screen, or that it was not run.
   out.push({ kind: "heading", level: 2, text: "Verification of the facts" });
   const v = ctx.verification;
-  if (!v) {
+  if (!v && ctx.recorded !== undefined) {
+    // A saved trace: what the case's activity log records of its latest check.
+    if (ctx.recorded === "unknown")
+      out.push({
+        kind: "text",
+        style: "warn",
+        text: "Not known: the case's activity log, where a check of this trace's facts is recorded, could not be read when this report was made.",
+      });
+    else {
+      out.push({ kind: "text", text: verificationText(ctx.recorded), ...(ctx.recorded?.outcome === "passed" ? {} : { style: "warn" as const }) });
+      // A damaged log can have lost a check, or a later one than the check named here.
+      if (ctx.logDamaged)
+        out.push({
+          kind: "text",
+          style: "warn",
+          text: `The activity log has ${formatInt(ctx.logDamaged)} line${ctx.logDamaged === 1 ? "" : "s"} that could not be read: a check of this trace's facts recorded there${ctx.recorded ? ", later than the one above," : ""} would be missing here.`,
+        });
+      if (ctx.recorded)
+        out.push({
+          kind: "text",
+          style: "small",
+          text: 'From the case\'s activity log, which keeps the outcome of each check, not every fact checked ("Verify facts" on the saved trace in ChainTrail shows those). The check covers the on-chain facts the trace read, not its inferences or labels.',
+        });
+    }
+  } else if (!v) {
     out.push({
       kind: "text",
       text: "Not verified: the facts this trace read were not checked against independent sources before this report was made (\"Verify facts\" in ChainTrail does this).",
@@ -240,34 +295,37 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
 
   // Every lead, largest first.
   const leads = [...t.leads].sort(byEquivDesc);
-  out.push({ kind: "heading", level: 2, text: `Leads (${formatInt(leads.length)}, largest first)` });
-  if (leads.length === 0) out.push({ kind: "text", text: "No leads." });
-  else {
-    const amountText = (l: MLead) =>
-      account && assetKey(l.asset) !== assetKey(t.seedAsset)
-        ? `${amount(l.amount, l.asset)} (= ${amount(l.equiv)} of the traced amount)`
-        : amount(l.amount, l.asset);
-    out.push({
-      kind: "table",
-      columns: [
-        { title: "#", width: 0.05, right: true },
-        { title: "Lead", width: 0.33 },
-        { title: "Amount", width: 0.22 },
-        { title: "Share", width: 0.09, right: true },
-        { title: "Confidence", width: 0.11 },
-        { title: "Basis", width: 0.2 },
-      ],
-      rows: leads.map((l, i) => [
-        String(i + 1),
-        `${l.title}\n${leadKindName(l.kind, t.chain)}${l.category ? `, ${categoryName(l.category)}` : ""}${l.address ? `\n${l.address}` : ""}`,
-        amountText(l),
-        formatShare(l.equiv, t.seedAmount),
-        CONFIDENCE_NAMES[l.confidence],
-        `${describeClaim(l.claim).kind}; amount ${isAllocated(t, l) ? "allocated" : "on-chain"}`,
-      ]),
-    });
+  const amountText = (l: MLead) =>
+    account && assetKey(l.asset) !== assetKey(t.seedAsset)
+      ? `${amount(l.amount, l.asset)} (= ${amount(l.equiv)} of the traced amount)`
+      : amount(l.amount, l.asset);
+  if (has("leads")) {
+    out.push({ kind: "heading", level: 2, text: `Leads (${formatInt(leads.length)}, largest first)` });
+    if (leads.length === 0) out.push({ kind: "text", text: "No leads." });
+    else
+      out.push({
+        kind: "table",
+        columns: [
+          { title: "#", width: 0.05, right: true },
+          { title: "Lead", width: 0.33 },
+          { title: "Amount", width: 0.22 },
+          { title: "Share", width: 0.09, right: true },
+          { title: "Confidence", width: 0.11 },
+          { title: "Basis", width: 0.2 },
+        ],
+        rows: leads.map((l, i) => [
+          String(i + 1),
+          `${l.title}\n${leadKindName(l.kind, t.chain)}${l.category ? `, ${categoryName(l.category)}` : ""}${l.address ? `\n${l.address}` : ""}`,
+          amountText(l),
+          formatShare(l.equiv, t.seedAmount),
+          CONFIDENCE_NAMES[l.confidence],
+          `${describeClaim(l.claim).kind}; amount ${isAllocated(t, l) ? "allocated" : "on-chain"}`,
+        ]),
+      });
+  }
+  if (has("lead_details") && leads.length > 0) {
     out.push({ kind: "heading", level: 2, text: "Lead details and paths" });
-    const notes = ctx.annotations ?? [];
+    const notes = has("item_notes") ? (ctx.annotations ?? []) : [];
     leads.forEach((l, i) => {
       out.push({ kind: "heading", level: 3, text: `${i + 1}. ${l.title}` });
       const c = describeClaim(l.claim);
@@ -308,7 +366,7 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
   }
 
   // Labels the trace met on the way.
-  if (t.labelsSeen.length > 0) {
+  if (has("labels") && t.labelsSeen.length > 0) {
     out.push({ kind: "heading", level: 2, text: "Labels seen on the way" });
     out.push({
       kind: "text",
@@ -337,8 +395,10 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
   // The investigator's notes.
   const traceNotes: Block[] = [];
   if (ctx.caseNotes?.trim() && !ctx.inCase) traceNotes.push({ kind: "note", title: `${INVESTIGATOR_NOTE}. On the case`, text: ctx.caseNotes });
-  if (ctx.traceNote?.trim()) traceNotes.push({ kind: "note", title: `${INVESTIGATOR_NOTE}. On this trace`, text: ctx.traceNote });
-  for (const a of notesFor(t, ctx.annotations ?? [])) traceNotes.push({ kind: "note", title: noteTitle(a), text: a.note });
+  if (has("item_notes")) {
+    if (ctx.traceNote?.trim()) traceNotes.push({ kind: "note", title: `${INVESTIGATOR_NOTE}. On this trace`, text: ctx.traceNote });
+    for (const a of notesFor(t, ctx.annotations ?? [])) traceNotes.push({ kind: "note", title: noteTitle(a), text: a.note });
+  }
   if (traceNotes.length > 0) {
     out.push({ kind: "heading", level: 2, text: "Notes" });
     out.push(...traceNotes);
@@ -346,7 +406,7 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
 
   // Every label pack, last: the record above has their combined digest, and the findings
   // come first (a full pack list runs to pages).
-  if (d && d.labels.packs.length > 0) {
+  if (has("packs") && d && d.labels.packs.length > 0) {
     out.push({ kind: "heading", level: 2, text: "Label packs used" });
     out.push({
       kind: "text",
@@ -449,10 +509,105 @@ function recordId(r: CaseFile["findings"][number]["records"][number]): string {
   return "";
 }
 
+/** What the check before the report pointed out (`caseChecks`), for its readers. */
+export function limitBlocks(checks: CaseCheck[]): Block[] {
+  const out: Block[] = [
+    { kind: "heading", level: 2, text: "Limits of this report" },
+    {
+      kind: "text",
+      style: "small",
+      text: "What ChainTrail's check of the case pointed out when this report was made. It lists; it changed nothing and left nothing out.",
+    },
+  ];
+  if (checks.length === 0) out.push({ kind: "text", text: "The check pointed nothing out." });
+  for (const g of byLevel(checks)) {
+    out.push({ kind: "text", style: g.level === "note" ? "bold" : "warn", text: `${LEVEL_NAMES[g.level]} (${formatInt(g.checks.length)})` });
+    out.push({ kind: "list", items: g.checks.map(checkLine) });
+  }
+  out.push({ kind: "text", style: "small", text: CHECKED });
+  return out;
+}
+
+/** The rules that decided something in these traces, each with the saved traces it is used in. */
+export function rulesUsed(traces: { id: string; view: AnyTrace }[]): { rule: Rule; traces: string[] }[] {
+  const used = new Map<string, { rule: Rule; traces: string[] }>();
+  const add = (rule: Rule | undefined, id: string) => {
+    if (!rule) return;
+    const u = used.get(rule.id) ?? { rule, traces: [] };
+    if (!u.traces.includes(id)) u.traces.push(id);
+    used.set(rule.id, u);
+  };
+  for (const { id, view } of traces) {
+    const t = toTrace(view);
+    // Every trace reads the chain, whatever its leads go on to say.
+    add(ruleById("fact"), id);
+    for (const l of t.leads) for (const r of leadReasons(t, l)) add(r.rule, id);
+    // A cross-chain link is no transfer of the trace: the lead at its bridge says how its amount is known.
+    for (const e of t.graph.edges) if (!e.cross) for (const r of edgeReasons(t, e)) add(r.rule, id);
+    for (const s of t.labelsSeen) add(claimRule(s.claim), id);
+  }
+  return [...used.values()];
+}
+
+/** The method behind the report's verdicts: the engine's own rules (the list behind "Why am
+ * I seeing this?"), only those these traces used. `appVersion`: the ChainTrail that makes the
+ * report, whose rules these are (null: not known). A trace made by another version is named,
+ * because it keeps that version's verdicts and a threshold can have changed since. */
+export function methodBlocks(traces: { id: string; view: AnyTrace }[], appVersion: string | null = null): Block[] {
+  const used = rulesUsed(traces);
+  if (used.length === 0) return [];
+  const out: Block[] = [
+    { kind: "heading", level: 1, text: "Method: the rules behind this report's verdicts" },
+    {
+      kind: "text",
+      style: "small",
+      text: `Each rule below decided something in a trace of this report. They are the trace engine's own list, with the thresholds its code holds, printed as ${appVersion ? `ChainTrail ${appVersion}` : "the version of ChainTrail"} that made this report applies them; the full method is in docs/TRACING.md of the ChainTrail source, at the section named. A rule says how a verdict was reached and what it does not establish: it adds no evidence to what a lead lists.`,
+    },
+  ];
+  const versionOf = (view: AnyTrace) => toTrace(view).source.view.data?.app_version ?? null;
+  const others = traces.filter((x) => rulesVersionNote(versionOf(x.view), appVersion) !== null);
+  if (others.length > 0)
+    out.push({
+      kind: "text",
+      style: "bold",
+      text: `${appVersion ? "Not made by that version" : "This report's own version could not be read, so it cannot be compared with the traces'"}: ${others
+        .map((x) => `Trace ${x.id} (${versionOf(x.view) ? `ChainTrail ${versionOf(x.view)}` : "version not recorded"})`)
+        .join("; ")}. A saved trace keeps the verdicts of the version that made it, so a threshold below can have been different when ${others.length === 1 ? "that trace was" : "those traces were"} made.`,
+    });
+  for (const { rule, traces: ids } of used) {
+    out.push({ kind: "heading", level: 3, text: rule.name });
+    out.push({
+      kind: "fields",
+      rows: [
+        { label: "What it is", value: rule.detects },
+        { label: "How it decides", value: rule.thresholds.map((x) => `- ${x}`).join("\n") },
+        { label: "What it does not establish", value: rule.limits },
+        { label: "Method", value: sectionText(rule) },
+        { label: "Used in", value: ids.map((id) => `Trace ${id}`).join(", ") },
+      ],
+    });
+  }
+  return out;
+}
+
+export interface CaseReportOptions {
+  /** The parts to print; absent: all of them. */
+  sections?: ReadonlySet<ReportSection>;
+  /** What the check before the report pointed out (the "Limits" part); absent: it was not run. */
+  checks?: CaseCheck[];
+  /** The checks of the saved traces' facts, as the activity log records them (null or absent:
+   * the log could not be read, and each trace says so). */
+  verifications?: CaseVerifications | null;
+  /** The ChainTrail that makes the report (its rules are the Method part's); null: not known. */
+  appVersion?: string | null;
+}
+
 /** A report on a whole case: its notes, the investigator's findings, every saved trace as it
  * was found, and the notes on addresses and transactions. */
-export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt = new Date()): ReportDoc {
+export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt = new Date(), options: CaseReportOptions = {}): ReportDoc {
   const title = `Case report: ${file.title}`;
+  const has = (part: ReportSection) => !options.sections || options.sections.has(part);
+  const left = REPORT_SECTIONS.filter((x) => !has(x.id));
   const blocks: Block[] = [
     { kind: "title", text: title },
     {
@@ -474,8 +629,17 @@ export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt 
       text: "Every trace is shown as it was found when it was saved, with what it was made with (data source, chain tip, label data). Funds may have moved and labels may have changed since.",
     },
   ];
-  if (file.notes.trim()) blocks.push({ kind: "heading", level: 2, text: "Case notes" }, { kind: "note", title: `${INVESTIGATOR_NOTE}. On the case`, text: file.notes });
-  blocks.push(...findingBlocks(file));
+  // What was left out is said first: a reader must not take a shorter report for the whole.
+  if (left.length > 0)
+    blocks.push({
+      kind: "text",
+      style: "bold",
+      text: `Left out of this report by the investigator's choice: ${left.map((x) => x.name).join("; ")}. ${ALWAYS_IN_REPORT}`,
+    });
+  if (has("limits") && options.checks) blocks.push(...limitBlocks(options.checks));
+  if (has("notes") && file.notes.trim())
+    blocks.push({ kind: "heading", level: 2, text: "Case notes" }, { kind: "note", title: `${INVESTIGATOR_NOTE}. On the case`, text: file.notes });
+  if (has("findings")) blocks.push(...findingBlocks(file));
   blocks.push({ kind: "heading", level: 2, text: "Saved traces" });
   if (file.traces.length === 0) blocks.push({ kind: "text", text: "This case has no saved traces." });
   else
@@ -515,13 +679,23 @@ export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt 
         traceNote: e.note,
         annotations: file.annotations,
         inCase: true,
+        sections: options.sections,
+        recorded: options.verifications?.byTrace.has(e.id) ? (options.verifications.byTrace.get(e.id) ?? null) : "unknown",
+        logDamaged: options.verifications?.damaged,
       }),
     );
   }
-  if (file.annotations.length > 0) {
+  if (has("item_notes") && file.annotations.length > 0) {
     blocks.push({ kind: "pagebreak" }, { kind: "heading", level: 1, text: "Notes on addresses and transactions" });
     for (const a of file.annotations)
       blocks.push({ kind: "note", title: `${noteTitle(a)} (${CHAIN_NAMES[a.chain]})`, text: a.note });
   }
-  return { title, footer: footerText(title, generatedAt), generatedAt, appVersion: null, blocks };
+  if (has("method")) {
+    const method = methodBlocks(
+      traces.filter((x) => file.traces.some((e) => e.id === x.entry.id)).map((x) => ({ id: x.entry.id, view: x.view })),
+      options.appVersion ?? null,
+    );
+    if (method.length > 0) blocks.push({ kind: "pagebreak" }, ...method);
+  }
+  return { title, footer: footerText(title, generatedAt), generatedAt, appVersion: options.appVersion ?? null, blocks };
 }

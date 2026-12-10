@@ -113,9 +113,9 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 | Evidence records with provenance | Done | Evidence recordings per trace, kept in the case (`*.evidence.json`), "Verify facts" against independent sources (ADR-0016). |
 | Hash of preserved material, no false verification claim | Done | Label pack SHA3-256; verification states proved/agreed/not verified/wrong. |
 | Finding-to-evidence links | Done (stage 2) | A finding links addresses, transactions, saved traces and leads; links to what left the case stay listed, marked; the case PDF lists them with full ids. |
-| Completeness checker before a report | Partial | Partial traces and "Do not rely on this trace" carried into every export; no pre-report check across a case. |
+| Completeness checker before a report | Done (stage 5) | "Report…" on a case runs a check first (`lib/caseChecks.ts`): traces unreadable, incomplete, without a record or without a full recorded check of their facts; findings without records, with records gone, without text; notes no saved trace shows. It lists and links; it stops nothing and leaves nothing out, and the report prints it as "Limits of this report". |
 | PDF report, JSON | Done | ADR-0014 (`lib/report.ts`, `lib/pdf.ts`); JSON, CSV, PNG exports. |
-| Section selection, HTML, DOCX | Missing | DOCX not adopted. |
+| Section selection, HTML, DOCX | Done (stage 5), DOCX not adopted | Nine parts of a case report can be left out; the report and the activity log say which. HTML is written from the same blocks as the PDF (`lib/html.ts`): one file, text escaped, no script, nothing loaded. A "Method" part lists the rules behind the report's verdicts. |
 
 ## Background, recovery, undo (spec §15, §19)
 

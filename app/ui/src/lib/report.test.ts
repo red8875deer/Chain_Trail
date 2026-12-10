@@ -10,7 +10,25 @@ import { describeClaim } from "./meaning";
 import { toTrace } from "./model";
 import { fontFiles } from "./fonts";
 import { renderPdf } from "./pdf";
-import { type Block, FINDINGS_GUIDE, INVESTIGATOR_NOTE, caseReport, findingBlocks, notesFor, traceBlocks, traceReport } from "./report";
+import { CHECKED, type CaseVerifications, type VerificationRecord, caseChecks } from "./caseChecks";
+import {
+  ALL_SECTIONS,
+  ALWAYS_IN_REPORT,
+  type Block,
+  FINDINGS_GUIDE,
+  INVESTIGATOR_NOTE,
+  REPORT_SECTIONS,
+  type ReportSection,
+  caseReport,
+  findingBlocks,
+  limitBlocks,
+  methodBlocks,
+  notesFor,
+  rulesUsed,
+  traceBlocks,
+  traceReport,
+} from "./report";
+import { RULES } from "./rules";
 
 const btc = forward as unknown as TraceView;
 const eth = exchange10 as unknown as AccountTraceView;
@@ -223,8 +241,8 @@ describe("a case report", () => {
     expect(s).toContain("Note on t1");
     expect(s).toContain("Trace t3: Trace t3");
     expect(s).toContain("could not be read");
-    // Every note is the investigator's, every trace starts on a new page.
-    expect(doc.blocks.filter((b) => b.kind === "pagebreak").length).toBe(4);
+    // Every note is the investigator's; every trace, the notes and the method start on a new page.
+    expect(doc.blocks.filter((b) => b.kind === "pagebreak").length).toBe(5);
     for (const b of doc.blocks) if (b.kind === "note") expect(b.title.startsWith(INVESTIGATOR_NOTE)).toBe(true);
   });
 
@@ -290,6 +308,249 @@ describe("a case report", () => {
     expect(list.items[1]).toContain(`\n${ADDR}`);
     expect(list.items[2]).toBe("Saved trace t7 (no longer in the case)");
     expect(findingBlocks(file)).toEqual([]);
+  });
+});
+
+describe("a case report's parts (ADR-0036 stage 5)", () => {
+  const entry = (id: string, view: TraceView | AccountTraceView, partial = false) => {
+    const t = toTrace(view);
+    return {
+      id,
+      kind: t.chain === "bitcoin" ? ("bitcoin" as const) : ("account" as const),
+      title: `Trace ${id}`,
+      note: `Note on ${id}`,
+      saved_at: 1_764_000_000,
+      chain: t.chain,
+      direction: t.direction,
+      seed: t.seed,
+      seed_amount: t.seedAmount.toString(),
+      symbol: t.seedAsset.symbol,
+      decimals: t.seedAsset.decimals,
+      leads: t.leads.length,
+      endpoints: 0,
+      partial,
+      generated_at: view.generated_at ?? 0,
+      tip_height: null,
+      label_digest: null,
+      app_version: null,
+      continued_from: null,
+      request: { txid: "x", direction: t.direction },
+    };
+  };
+  const withRecord = { ...btc, data: record };
+  const lead = toTrace(btc).leads[0]!.address!;
+  const file: CaseFile = {
+    format: "chaintrail-case",
+    version: 2,
+    id: "2026-11-30-abc123",
+    title: "Parts",
+    notes: "Case opened on the victim's report.",
+    created_at: 1_764_000_000,
+    updated_at: 1_764_000_100,
+    next_trace: 3,
+    traces: [entry("t1", withRecord), entry("t2", eth)],
+    annotations: [{ chain: "bitcoin", target: "address", item: lead, note: "Seen before in another case.", updated_at: 0 }],
+    next_finding: 2,
+    findings: [
+      {
+        id: "f1",
+        title: "Funds reached an exchange deposit",
+        observation: "Lead 1 of t2 ends at a deposit address.",
+        records: [],
+        assessment: "",
+        confidence: null,
+        limitations: "",
+        questions: "",
+        created_at: 1_764_000_000,
+        updated_at: 1_764_000_050,
+      },
+    ],
+    next_bookmark: 1,
+    bookmarks: [],
+  };
+  const saved = (id: string, view: TraceView | AccountTraceView): CaseTraceView => ({
+    case_id: file.id,
+    case_title: file.title,
+    entry: file.traces.find((e) => e.id === id)!,
+    request: { txid: "x", direction: "forward" },
+    view,
+    view_state: null,
+  });
+  const traces = [saved("t1", withRecord), saved("t2", eth)];
+  const passed: VerificationRecord = { at: 1_764_000_500, outcome: "passed", wrong: 0, unverified: 0, gaps: 0 };
+  const verifications: CaseVerifications = {
+    byTrace: new Map<string, VerificationRecord | null>([
+      ["t1", passed],
+      ["t2", null],
+    ]),
+    damaged: 0,
+  };
+  const checks = caseChecks(file, traces, verifications);
+  const when = new Date(1_764_100_000_000);
+  const full = caseReport(file, traces, when, { checks, verifications });
+  const headings = (blocks: Block[]) => blocks.filter((b): b is Extract<Block, { kind: "heading" }> => b.kind === "heading").map((b) => b.text);
+  const without = (...parts: ReportSection[]) => caseReport(file, traces, when, { checks, verifications, sections: new Set([...ALL_SECTIONS].filter((x) => !parts.includes(x))) });
+
+  /** The headings (or, for notes, the titles) only that part prints. */
+  const OWN: Record<ReportSection, RegExp> = {
+    limits: /^Limits of this report$/,
+    notes: /^Case notes$/,
+    findings: /^Findings$|^Finding f1/,
+    leads: /^Leads \(/,
+    lead_details: /^Lead details and paths$|^\d+\. /,
+    labels: /^Labels seen on the way$/,
+    item_notes: /^Notes$|^Notes on addresses and transactions$/,
+    method: /^Method: /,
+    packs: /^Label packs used$/,
+  };
+
+  it("has every part when none is left out, and says nothing was", () => {
+    const h = headings(full.blocks);
+    for (const part of REPORT_SECTIONS) expect(h.some((x) => OWN[part.id].test(x)), part.id).toBe(true);
+    expect(text(full.blocks)).not.toContain("Left out of this report");
+    // The same as asking for all of them.
+    expect(caseReport(file, traces, when, { checks, verifications, sections: ALL_SECTIONS }).blocks).toEqual(full.blocks);
+  });
+
+  it.each(REPORT_SECTIONS.map((p) => [p.name, p.id] as const))("leaves out “%s” alone when asked, and says so at the start", (name, id) => {
+    const doc = without(id);
+    const h = headings(doc.blocks);
+    expect(h.some((x) => OWN[id].test(x))).toBe(false);
+    // Every other part is still there, in the same order (the method is the report's end, with a heading a rule).
+    const all = headings(full.blocks);
+    expect(h).toEqual(id === "method" ? all.slice(0, all.findIndex((x) => OWN.method.test(x))) : all.filter((x) => !OWN[id].test(x)));
+    const said = doc.blocks.find((b) => b.kind === "text" && b.text.startsWith("Left out of this report"));
+    expect(said).toMatchObject({ style: "bold", text: `Left out of this report by the investigator's choice: ${name}. ${ALWAYS_IN_REPORT}` });
+    // Before anything of the case itself.
+    expect(doc.blocks.indexOf(said!)).toBeLessThan(doc.blocks.findIndex((b) => b.kind === "heading"));
+  });
+
+  it("keeps the warnings, the record, the verification and the accounting whatever is left out", () => {
+    const partial: CaseFile = { ...file, traces: [entry("t1", withRecord), entry("t2", eth)] };
+    const stopped = JSON.parse(JSON.stringify(withRecord)) as TraceView;
+    stopped.report.leads[0]!.kind = { kind: "unexplored", stop: { reason: "stopped" } } as never;
+    const bare = caseReport(partial, [saved("t1", stopped), saved("t2", eth)], when, { checks, verifications, sections: new Set() });
+    const s = text(bare.blocks);
+    expect(s).toContain("PARTIAL RESULTS: the trace was stopped early");
+    const h = headings(bare.blocks);
+    for (const always of ["What was traced", "Record: what this trace was made with", "Verification of the facts", "Accounting"])
+      expect(h.filter((x) => x === always)).toHaveLength(2);
+    expect(h).toContain("Saved traces");
+    expect(s).toContain(`Left out of this report by the investigator's choice: ${REPORT_SECTIONS.map((p) => p.name).join("; ")}.`);
+    // None of the investigator's words, and no lead, when all of that is left out.
+    expect(bare.blocks.some((b) => b.kind === "note")).toBe(false);
+    expect(s).not.toContain("Seen before in another case.");
+    for (const part of REPORT_SECTIONS) expect(h.some((x) => OWN[part.id].test(x)), part.id).toBe(false);
+    // The record no longer points at a pack list that is not printed.
+    expect(s).not.toContain("each pack is listed at the end");
+    expect(text(full.blocks)).toContain("each pack is listed at the end of this trace");
+  });
+
+  it("says under each saved trace how the check of its facts came out, from the case's activity log", () => {
+    const s = text(full.blocks);
+    expect(s).toContain("every fact it read was checked against independent sources, and none was wrong.");
+    expect(s).toContain("No check of its facts is recorded in this case's activity log");
+    expect(s).toContain("From the case's activity log, which keeps the outcome of each check");
+    // A check that found wrong facts is a warning; a clean one is not.
+    const wrong = caseReport(file, traces, when, { verifications: { byTrace: new Map([["t1", { ...passed, outcome: "wrong" as const, wrong: 2 }]]), damaged: 0 } });
+    const line = wrong.blocks.find((b) => b.kind === "text" && b.text.includes("2 facts the trace used were wrong"));
+    expect(line).toMatchObject({ style: "warn" });
+    expect(full.blocks.find((b) => b.kind === "text" && b.text.includes("none was wrong."))).not.toHaveProperty("style");
+    // A log that could not be read is said to be that, not "not verified".
+    const unread = text(caseReport(file, traces, when).blocks);
+    expect(unread).toContain("Not known: the case's activity log, where a check of this trace's facts is recorded, could not be read");
+    expect(unread).not.toContain("No check of its facts is recorded");
+    // t2 was not looked up above: the same is said of it alone.
+    expect(text(wrong.blocks).match(/Not known: the case's activity log/g)).toHaveLength(1);
+    // A log with unreadable lines can have lost a check: said under each trace, whatever part is left out.
+    const damaged = text(caseReport(file, traces, when, { verifications: { ...verifications, damaged: 2 }, sections: new Set() }).blocks);
+    expect(damaged).toContain("The activity log has 2 lines that could not be read: a check of this trace's facts recorded there, later than the one above, would be missing here.");
+    expect(damaged).toContain("The activity log has 2 lines that could not be read: a check of this trace's facts recorded there would be missing here.");
+    expect(s).not.toContain("lines that could not be read");
+  });
+
+  it("says the same in a report on one saved trace, and never calls an unread log \"not verified\"", () => {
+    const of = (ctx: Parameters<typeof traceReport>[1]) => text(traceReport(withRecord, ctx, when).blocks);
+    // A trace that is not saved has no log: nothing was checked before the report.
+    expect(of({})).toContain("Not verified: the facts this trace read were not checked against independent sources before this report was made");
+    expect(of({ recorded: passed })).toContain("every fact it read was checked against independent sources, and none was wrong.");
+    expect(of({ recorded: passed })).not.toContain("Not verified:");
+    expect(of({ recorded: null })).toContain("No check of its facts is recorded in this case's activity log");
+    expect(of({ recorded: "unknown" })).toContain("Not known: the case's activity log");
+    expect(of({ recorded: "unknown" })).not.toContain("Not verified:");
+    const incomplete = of({ recorded: { ...passed, outcome: "incomplete", unverified: 3, gaps: 1 } });
+    expect(incomplete).toContain("none was wrong, but not everything could be checked (3 could not be verified; 1 kind of fact cannot be checked yet). This is not a full verification.");
+  });
+
+  it("lists what the check pointed out, most serious first, and what it looked at", () => {
+    const blocks = limitBlocks(checks);
+    const s = text(blocks);
+    expect(checks.length).toBeGreaterThan(0);
+    for (const c of checks) expect(s).toContain(c.about);
+    expect(s).toContain("Incomplete or not verified");
+    expect(s).toContain(CHECKED);
+    expect(s).toContain("It lists; it changed nothing and left nothing out.");
+    expect(text(limitBlocks([]))).toContain("The check pointed nothing out.");
+    expect(text(limitBlocks([]))).toContain(CHECKED);
+    // In the report before the case notes; absent when the check was not run.
+    const h = headings(full.blocks);
+    expect(h.indexOf("Limits of this report")).toBeLessThan(h.indexOf("Case notes"));
+    expect(headings(caseReport(file, traces, when).blocks)).not.toContain("Limits of this report");
+  });
+
+  it("gives the method: the engine's own rules behind the verdicts of these traces, and no others", () => {
+    const used = rulesUsed(traces.map((x) => ({ id: x.entry.id, view: x.view })));
+    expect(used.length).toBeGreaterThan(2);
+    for (const u of used) {
+      expect(RULES).toContain(u.rule);
+      expect(u.traces.every((id) => id === "t1" || id === "t2")).toBe(true);
+    }
+    // Every trace reads the chain; change detection is Bitcoin's, deposit addresses the account chains'.
+    expect(used[0]).toMatchObject({ rule: { id: "fact" }, traces: ["t1", "t2"] });
+    expect(used.find((u) => u.rule.id === "change")?.traces).toEqual(["t1"]);
+    expect(used.find((u) => u.rule.id === "account.deposit_address")?.traces).toEqual(["t2"]);
+    expect(used.some((u) => u.rule.id === "swap")).toBe(false);
+    const blocks = methodBlocks(traces.map((x) => ({ id: x.entry.id, view: x.view })));
+    const s = text(blocks);
+    for (const u of used) {
+      expect(s).toContain(u.rule.name);
+      expect(s).toContain(u.rule.limits);
+      for (const t of u.rule.thresholds) expect(s).toContain(t);
+      expect(s).toContain(`TRACING.md §${u.rule.section}`);
+    }
+    expect(s).toContain("it adds no evidence to what a lead lists");
+    expect(methodBlocks([])).toEqual([]);
+  });
+
+  it("names the version whose rules the method prints, and every trace another version made", () => {
+    // t1 and t2 record ChainTrail 0.3.0; t9 was made before traces recorded their version.
+    const list = [...traces.map((x) => ({ id: x.entry.id, view: x.view })), { id: "t9", view: btc }];
+    const same = text(methodBlocks(list, "0.3.0"));
+    expect(same).toContain("printed as ChainTrail 0.3.0 that made this report applies them");
+    expect(same).toContain("Not made by that version: Trace t9 (version not recorded). A saved trace keeps the verdicts of the version that made it, so a threshold below can have been different when that trace was made.");
+    const later = methodBlocks(list, "0.4.0");
+    expect(text(later)).toContain(
+      "Not made by that version: Trace t1 (ChainTrail 0.3.0); Trace t2 (ChainTrail 0.3.0); Trace t9 (version not recorded). A saved trace keeps the verdicts of the version that made it, so a threshold below can have been different when those traces were made.",
+    );
+    expect(later.find((b) => b.kind === "text" && b.text.startsWith("Not made by that version"))).toMatchObject({ style: "bold" });
+    // Nothing to say when every trace was made by the version that makes the report.
+    expect(text(methodBlocks(list.slice(0, 2), "0.3.0"))).not.toContain("A saved trace keeps the verdicts");
+    // A report that cannot name its own version compares nothing and says so.
+    const unknown = text(methodBlocks(list));
+    expect(unknown).toContain("printed as the version of ChainTrail that made this report applies them");
+    expect(unknown).toContain("This report's own version could not be read, so it cannot be compared with the traces': Trace t1 (ChainTrail 0.3.0); Trace t2 (ChainTrail 0.3.0); Trace t9 (version not recorded).");
+    // The case report passes its version on, and carries it.
+    const made = caseReport(file, traces, when, { checks, verifications, appVersion: "0.4.0" });
+    expect(made.appVersion).toBe("0.4.0");
+    expect(text(made.blocks)).toContain("Not made by that version: Trace t1 (ChainTrail 0.3.0); Trace t2 (ChainTrail 0.3.0).");
+    expect(text(full.blocks)).toContain("This report's own version could not be read");
+  });
+
+  it("puts the method last, on a page of its own", () => {
+    // Last in the report, on a page of its own.
+    const at = full.blocks.findIndex((b) => b.kind === "heading" && b.text.startsWith("Method: "));
+    expect(full.blocks[at - 1]).toEqual({ kind: "pagebreak" });
+    expect(full.blocks.slice(at).filter((b) => b.kind === "heading" && b.level === 1)).toHaveLength(1);
   });
 });
 
