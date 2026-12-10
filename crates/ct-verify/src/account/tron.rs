@@ -395,8 +395,22 @@ impl FactSource for TronNode {
                 format!("{hash}: raw transaction does not hash to its id"),
             ));
         }
-        let success = t["ret"][0]["contractRet"].as_str() == Some("SUCCESS");
         let contract = &t["raw_data"]["contract"][0];
+        // Results from before the virtual machine (October 2018) hold only the fee: those
+        // transactions are system contracts, which a block holds only once they executed (one
+        // that fails its checks is refused). A contract call always carries its result.
+        let success = match t["ret"][0]["contractRet"].as_str() {
+            Some(r) => r == "SUCCESS",
+            None => match contract["type"].as_str() {
+                Some("TriggerSmartContract" | "CreateSmartContract") => {
+                    return Err(bad(
+                        &self.name,
+                        format!("{hash}: a contract call without its result"),
+                    ));
+                }
+                _ => true,
+            },
+        };
         let value = &contract["parameter"]["value"];
         let from = value["owner_address"].as_str().and_then(tron_from_hex41);
         let mut moves = Vec::new();

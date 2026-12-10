@@ -261,6 +261,14 @@ Observed:
   sender; Tronscan's `cost.fee` is only the "other" part (total = `net_fee` + `energy_fee`
   + `multi_sign_fee` + `memoFee` + `fee`). Energy paid from staked or rented resources costs
   no TRX.
+- **Results (found by the short-trace set, 2026-12-10):** transactions from before the virtual
+  machine (up to about block 3,112,000, 11 October 2018) have no `contractRet`, only
+  `ret[0].fee`. They are system contracts (TRX and TRC-10 transfers, votes, freezes), which a
+  block holds only once they executed (one that fails its checks is refused, never recorded as
+  failed), and Tronscan records them as `SUCCESS`: they are read as successful. A contract call
+  without a result is an error. Before this they were read as failed, without their TRX
+  transfers (cache migration 16 drops what was kept). Tronscan's list rows of 2021 and before
+  have no `cost.fee`; the verifier then takes the fee from the node's transaction info.
 - **Counts:** TronGrid has no counters (its account summary counts one page of 200: a lower
   bound); Tronscan counts transactions and TRC-20 transfers.
 - **Not in the history:** TRC-10 assets (ignored), staking (freeze/unfreeze), voting

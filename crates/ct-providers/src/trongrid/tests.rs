@@ -338,3 +338,38 @@ async fn token_balances_from_the_account() {
     );
     assert_eq!(b[0].amount, 138_138);
 }
+
+/// A June 2018 TRX transfer: results then held only the fee, no contract result.
+const EARLY_TX: &str = "00b43c3a766b35c2e72fd5c695b46fb8de3f6b271b090cb61ba6ca5b585cb9ec";
+const EARLY_SENDER: &str = "TBA6CypYJizwA9XdC7Ubgc5F1bxrQ7SqPt";
+
+#[tokio::test]
+async fn transfers_from_before_contract_results_executed() {
+    // A block holds a system contract only once it executed: no result is not "failed".
+    let (t, _) = api("early");
+    let tx = t.tx(EARLY_TX).await.unwrap();
+    assert!(tx.success);
+    assert_eq!(tx.transfers.len(), 1);
+    assert_eq!(tx.transfers[0].amount.raw, 23_648_900_000);
+    assert_eq!(
+        tx.transfers[0].to,
+        tron("TJZA9568grrnpu3JRb2FCtcboHCYhDHkhq")
+    );
+    // The sender's first page: its transfers, not only their fees.
+    let page = t
+        .with_page_rows(50)
+        .history(&tron(EARLY_SENDER), None, None)
+        .await
+        .unwrap();
+    let sent: Vec<&Transfer> = page
+        .transfers
+        .iter()
+        .filter(|x| x.from == tron(EARLY_SENDER))
+        .collect();
+    assert!(sent.len() >= 10, "{}", sent.len());
+    assert!(page.transfers.iter().any(|x| x.tx_hash == EARLY_TX));
+    // Every fee the page holds is a transaction it lists as sent (each a TRX transfer here).
+    for f in &page.fees {
+        assert!(sent.iter().any(|x| x.tx_hash == f.tx_hash), "{}", f.tx_hash);
+    }
+}

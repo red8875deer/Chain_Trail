@@ -74,8 +74,9 @@ under Consequences.
    receipts have no status, cannot be checked). A **wrong fact found during admission stops
    the sampler**: it is investigated and fixed (engine, reader or verifier) or written up, never
    skipped. A candidate left out because of a fault in the verifier (not in the trace) is decided
-   again, in its place in the order, once the fault is fixed with a test; the first set re-decided
-   five this way (Tron fees Tronscan did not total, a cut history summed past its end).
+   again, in its place in the order, once the fault is fixed with a test; in the first set, three
+   Tron candidates (fees Tronscan's older rows do not total) and four Ethereum ones (a history cut
+   at a page summed past its end) were decided again this way.
 6. **Size:** as many as fit each chain's gate job (point 9): the sampler stops when the admitted
    traces' checks add up to 150 minutes, or at 150 Bitcoin, 40 Ethereum and 40 Tron traces in the
    first set, whichever comes first; the manifest says which. Zero wrong facts in *n* traces bounds the share of traces

@@ -13,11 +13,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ct_core::{AccountSummary, Address, Chain};
+use ct_core::{AccountSummary, Address, Chain, TransferKind};
 use ct_providers::Transport;
 use ct_trace::account::testing::AccountRecording;
 use ct_verify::account::tron::{TronNode, Tronscan};
-use ct_verify::account::{Activity, FactSource, ListedFee, Span, verify_account_recording};
+use ct_verify::account::{Activity, FactSource, ListedFee, Move, Span, verify_account_recording};
 use ct_verify::{Severity, Verification};
 
 mod common;
@@ -215,6 +215,27 @@ async fn older_rows_take_their_fee_from_the_node() {
             tx_hash: PAYMENT.into(),
             block: 29_525_131,
             amount: 2_048_340,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn transfers_from_before_contract_results_executed() {
+    // June 2018: the node's result holds only the fee, no contract result. A TRX transfer in
+    // a block executed (Tronscan, which records the result, says so too).
+    const EARLY: &str = "00b43c3a766b35c2e72fd5c695b46fb8de3f6b271b090cb61ba6ca5b585cb9ec";
+    let n = node(Fixtures::open("tron_early"));
+    let t = n.tx(EARLY, None).await.unwrap().unwrap();
+    assert!(t.success);
+    assert_eq!(t.block_height, 40_529);
+    assert_eq!(
+        t.moves,
+        vec![Move {
+            kind: TransferKind::Native,
+            from: "TBA6CypYJizwA9XdC7Ubgc5F1bxrQ7SqPt".into(),
+            to: "TJZA9568grrnpu3JRb2FCtcboHCYhDHkhq".into(),
+            token: None,
+            amount: 23_648_900_000,
         }]
     );
 }
