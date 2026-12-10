@@ -14,6 +14,8 @@ import type {
   Chain,
   Commands,
   RecordRef,
+  SearchField,
+  SearchHit,
   TraceKind,
   TraceView,
 } from "./types";
@@ -21,6 +23,7 @@ import { CHAIN_NAMES } from "../lib/assets";
 import { normalizeItem } from "../lib/cases";
 import { shortSeed } from "../lib/format";
 import { recordText, sameRecord } from "../lib/memory";
+import { snippet } from "../lib/search";
 
 interface Saved {
   kind: TraceKind;
@@ -148,6 +151,86 @@ function checkRecord(c: CaseFile, r: RecordRef): RecordRef {
       if (!c.findings.some((f) => f.id === r.finding)) fail("not_found", `The case has no finding ${r.finding}.`);
       return r;
   }
+}
+
+/** The service's search (cases/search.rs) on what mock mode keeps. */
+function searchCases(s: Store, query: string, only: string | null, limit: number) {
+  const q = query.trim();
+  if ([...q].length < 2) fail("invalid_input", "Type at least 2 characters to search.");
+  const cases = Object.values(s.cases)
+    .filter((c) => !only || c.id === only)
+    .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+  const idLike = q.length >= 16 && /^[0-9A-Za-z:]+$/.test(q);
+  const hits: SearchHit[] = [];
+  let truncated = false;
+  for (const c of cases) {
+    const found: SearchHit[] = [];
+    const hit = (field: SearchField, place: string, target: RecordRef | null, chain: Chain | null, text: string) => {
+      const m = snippet(text, q);
+      if (m) found.push({ case_id: c.id, case_title: c.title, field, place, target, chain, ...m });
+    };
+    const ids = (r: RecordRef): [Chain, string] | null =>
+      r.kind === "address" ? [r.chain, r.address] : r.kind === "transaction" ? [r.chain, r.txid] : null;
+    hit("case_title", "Case name", null, null, c.title);
+    hit("case_notes", "Case notes", null, null, c.notes);
+    for (const f of c.findings) {
+      const place = `Finding ${f.id}: ${f.title}`;
+      const target: RecordRef = { kind: "finding", finding: f.id };
+      hit("finding_title", place, target, null, f.title);
+      hit("finding_observation", place, target, null, f.observation);
+      hit("finding_assessment", place, target, null, f.assessment);
+      hit("finding_limitations", place, target, null, f.limitations);
+      hit("finding_questions", place, target, null, f.questions);
+      for (const r of f.records) {
+        const x = ids(r);
+        if (x) hit("finding_record", place, target, x[0], x[1]);
+      }
+    }
+    for (const t of c.traces) {
+      const place = `Saved trace ${t.id}: ${t.title}`;
+      const target: RecordRef = { kind: "trace", trace: t.id };
+      hit("trace_title", place, target, t.chain, t.title);
+      hit("trace_note", place, target, t.chain, t.note);
+      hit("trace_seed", place, target, t.chain, t.seed);
+    }
+    for (const b of c.bookmarks) {
+      const x = ids(b.target);
+      hit("bookmark_name", `Bookmark “${b.name}”`, b.target, x?.[0] ?? null, b.name);
+      hit("bookmark_note", `Bookmark “${b.name}”`, b.target, x?.[0] ?? null, b.note);
+      if (x) hit("bookmark_target", `Bookmark “${b.name}”`, b.target, x[0], x[1]);
+    }
+    for (const a of c.annotations) {
+      const target: RecordRef = a.target === "address" ? { kind: "address", chain: a.chain, address: a.item } : { kind: "transaction", chain: a.chain, txid: a.item };
+      hit("note_item", `Note on ${a.target} ${a.item}`, target, a.chain, a.item);
+      hit("note", `Note on ${a.target} ${a.item}`, target, a.chain, a.note);
+    }
+    if (idLike)
+      for (const t of c.traces) {
+        if (found.some((h) => h.field === "trace_seed" && h.target?.kind === "trace" && h.target.trace === t.id)) continue;
+        const saved = s.traces[`${c.id}/${t.id}`];
+        if (saved && JSON.stringify(saved).toLowerCase().includes(q.toLowerCase()))
+          found.push({
+            case_id: c.id,
+            case_title: c.title,
+            field: "trace_data",
+            place: `Appears in what saved trace ${t.id} read: ${t.title}`,
+            target: { kind: "trace", trace: t.id },
+            chain: t.chain,
+            before: "",
+            matched: q,
+            after: "",
+          });
+      }
+    for (const h of found) {
+      if (hits.length === limit) {
+        truncated = true;
+        break;
+      }
+      hits.push(h);
+    }
+    if (truncated) break;
+  }
+  return { hits, cases: cases.length, truncated, searched_trace_data: idLike, problems: [] };
 }
 
 function checkFinding(c: CaseFile, q: CaseFindingRequest, had: RecordRef[]): Omit<CaseFinding, "id" | "created_at" | "updated_at"> {
@@ -444,6 +527,8 @@ export function mockCaseCall(name: keyof Commands, req: unknown): unknown {
         damaged: 0,
       };
     }
+    case "case_search":
+      return searchCases(s, String(q.query ?? ""), typeof q.case === "string" ? q.case : null, Math.min(Math.max(Number(q.limit ?? 50), 1), 200));
     case "case_log": {
       get(s, id);
       if (q.kind !== "report_made") fail("invalid_input", "The app logs only reports it made.");

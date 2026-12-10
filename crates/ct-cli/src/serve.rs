@@ -473,6 +473,7 @@ async fn api(
         "case_add_bookmark" => blocking(&state, &body, |s, r| s.case_add_bookmark(r)).await,
         "case_remove_bookmark" => blocking(&state, &body, |s, r| s.case_remove_bookmark(r)).await,
         "case_activity" => blocking(&state, &body, |s, r| s.case_activity(r)).await,
+        "case_search" => blocking(&state, &body, |s, r| s.case_search(r)).await,
         "case_log" => blocking(&state, &body, |s, r| s.case_log(r)).await,
         "case_remove_trace" => blocking(&state, &body, |s, r| s.case_remove_trace(r)).await,
         "case_annotate" => blocking(&state, &body, |s, r| s.case_annotate(r)).await,

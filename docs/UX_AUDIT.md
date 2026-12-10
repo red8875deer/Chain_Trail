@@ -35,9 +35,9 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 |---|---|---|
 | Consistent primary navigation | Partial | Top bar nav: Trace, Cases, Labels, Settings (`App.tsx`). No left nav; fine for four sections. |
 | Persistent top bar with current investigation | Partial | Current case named in the top bar (`App.tsx`, `lib/cases.ts`); save status for every case write (stage 1, `lib/saveStatus.ts`); no task indicator, no help. |
-| Breadcrumbs | Partial | "Back to the case" and "Case: …" links on saved traces (`CaseTraceView.tsx`); no general breadcrumb. |
+| Breadcrumbs | Done (stage 3) | Cases / case / saved trace on case pages (`Breadcrumbs` in `bits.tsx`). Live trace pages are reached from the top bar, not a hierarchy. |
 | App-level back/forward preserving state | Done | Hash routes (`lib/route.ts`); the trace board keeps its view state in the history entry (`TraceBoard.tsx` `ViewState`); Back reuses the trace (6 most recent kept in memory). |
-| Global search (address, tx) with network | Partial | "Look up" resolves an address or tx id to its chain (`resolve` in `ct-service/src/lib.rs`), accepts explorer links. Not Ctrl+K; does not search cases, notes, titles; no recent searches. |
+| Global search (address, tx) with network | Done (stage 3) | Ctrl+K (⌘K) to the top bar search: an id is looked up on its chain as before (`resolve`); any text searches the cases' titles, notes, saved traces, findings and bookmarks, and an id also the data of saved traces (`cases/search.rs`, `Search.tsx`). Each result names its case, place and chain. Recent items are on the start page (stage 1). |
 | Same string on two networks kept apart | Done | `resolve` returns the chain; EVM addresses show "other EVM chains" links (`components/account.tsx`). |
 
 ## Workspace (spec §5)

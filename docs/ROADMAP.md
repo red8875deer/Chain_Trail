@@ -357,7 +357,10 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       notes, findings, bookmarks, reports, verifications) with earlier versions of notes and findings to put
       back; findings in the case PDF; added from a trace's details; a lead link opens the saved trace on it.
       Case files are version 2 (an older app refuses them rather than drop findings); import keeps ids
-- [ ] Stage 3: Ctrl+K search across cases, notes, findings and bookmarks; breadcrumbs
+- [x] Stage 3: Ctrl+K (⌘K) to the top bar search: ids looked up on their chain as before, and any text found
+      in the cases (titles, notes, saved traces, notes on addresses, findings, bookmarks; ids also in saved
+      traces' data), each result with its case, place and chain, keyboard and screen reader friendly;
+      breadcrumbs on case pages
 - [ ] Stage 4: "Why am I seeing this?", glossary, Standard/Advanced, flow view, cross-chain link styles
 - [ ] Stage 5: completeness check before case reports, section picker, HTML export
 - [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide

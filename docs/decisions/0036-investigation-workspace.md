@@ -46,8 +46,13 @@ traces and a few views.
      before. An import keeps trace, finding and bookmark ids, so links still point where they
      did; the log stays with the original case (not exported).
    - **Stage 3, finding things.** Ctrl+K search: an id is resolved per chain as today, and any
-     other text searches the cases' titles, notes, findings and bookmarks. Every result names
-     its chain and case. Breadcrumbs on case pages.
+     text searches the cases' titles, notes, saved traces' titles, notes and seeds, notes on
+     addresses and transactions, findings and bookmarks, without regard to case. A query that
+     looks like an id (16 or more letters and digits) is also looked for in each saved
+     trace's file, and such a hit says only that the id appears in what that trace read.
+     Every result names its case, where in it the text is, and its chain; a saved trace or
+     lead opens as saved, anything else opens the case page. Cases that cannot be read are
+     counted, not silently skipped. Breadcrumbs on case pages.
    - **Stage 4, understanding results.** "Why am I seeing this?" on each lead and heuristic
      verdict answering: what was detected, which rule and threshold (from `TRACING.md`), which
      records, and what it does not establish. A glossary page with short tooltips linked to

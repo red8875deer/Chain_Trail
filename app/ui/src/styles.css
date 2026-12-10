@@ -219,6 +219,96 @@ p {
   border-radius: 0 var(--radius-m) var(--radius-m) 0;
 }
 
+/* Search results (ADR-0036 stage 3): under the box, over the page. */
+.search-box {
+  flex: 1;
+  position: relative;
+  display: flex;
+  max-width: 760px;
+}
+
+.search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.search-results ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-group {
+  padding: 8px 12px 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-top: 1px solid var(--rule);
+}
+
+.search-option {
+  display: grid;
+  gap: 2px;
+  padding: 6px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  border-left: 3px solid transparent;
+}
+
+.search-option.active {
+  background: var(--surface-2);
+  border-left-color: var(--amber);
+}
+
+.search-place {
+  font-size: 0.88rem;
+}
+
+.search-snippet {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.search-snippet mark {
+  background: var(--amber-wash);
+  color: var(--ink);
+  padding: 0 1px;
+}
+
+.search-note {
+  margin: 0;
+  padding: 6px 12px 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.breadcrumbs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.breadcrumbs li + li::before {
+  content: "/";
+  margin-right: 4px;
+  color: var(--muted);
+}
+
+.breadcrumbs [aria-current="page"] {
+  color: var(--muted);
+}
+
 .nav {
   display: flex;
   gap: 4px;

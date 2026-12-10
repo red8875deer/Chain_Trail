@@ -38,8 +38,10 @@ use crate::views::{AccountTraceRequest, AccountTraceView, TraceRequest, TraceVie
 
 mod activity;
 mod memory;
+mod search;
 pub use activity::*;
 pub use memory::*;
+pub use search::*;
 
 /// `format` of `case.json`.
 pub const CASE_FORMAT: &str = "chaintrail-case";
@@ -684,6 +686,27 @@ impl CaseStore {
     }
 
     pub fn list(&self) -> CaseListView {
+        let (cases, problems) = self.all_cases();
+        CaseListView {
+            cases: cases
+                .into_iter()
+                .map(|c| CaseSummary {
+                    traces: c.traces.len(),
+                    annotations: c.annotations.len(),
+                    findings: c.findings.len(),
+                    id: c.id,
+                    title: c.title,
+                    created_at: c.created_at,
+                    updated_at: c.updated_at,
+                })
+                .collect(),
+            problems,
+            folder: self.dir.display().to_string(),
+        }
+    }
+
+    /// Every case that can be read, most recently changed first, and what could not be read.
+    fn all_cases(&self) -> (Vec<CaseFile>, Vec<String>) {
         let mut cases = Vec::new();
         let mut problems = Vec::new();
         if let Ok(entries) = std::fs::read_dir(&self.dir) {
@@ -697,26 +720,14 @@ impl CaseStore {
                     continue;
                 }
                 match self.read(&name) {
-                    Ok(c) => cases.push(CaseSummary {
-                        id: c.id,
-                        title: c.title,
-                        created_at: c.created_at,
-                        updated_at: c.updated_at,
-                        traces: c.traces.len(),
-                        annotations: c.annotations.len(),
-                        findings: c.findings.len(),
-                    }),
+                    Ok(c) => cases.push(c),
                     Err(err) => problems.push(format!("Case {name} could not be read: {err}")),
                 }
             }
         }
         cases.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id)));
         problems.sort();
-        CaseListView {
-            cases,
-            problems,
-            folder: self.dir.display().to_string(),
-        }
+        (cases, problems)
     }
 
     /// A new, empty case folder with a fresh id.

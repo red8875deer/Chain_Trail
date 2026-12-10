@@ -978,6 +978,11 @@ impl AppService {
         self.case_store()?.log(req)
     }
 
+    /// Search the cases on this computer (ADR-0036 stage 3).
+    pub fn case_search(&self, req: cases::CaseSearchRequest) -> Result<cases::CaseSearchView> {
+        self.case_store()?.search(req)
+    }
+
     pub fn case_remove_trace(&self, req: cases::CaseTraceRequest) -> Result<cases::CaseFile> {
         self.case_store()?.remove_trace(&req.id, &req.trace)
     }

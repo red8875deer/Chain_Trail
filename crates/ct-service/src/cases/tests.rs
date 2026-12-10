@@ -972,3 +972,144 @@ fn version_1_cases_open_and_are_written_as_version_2() {
     assert_eq!(case.version, 2);
     assert_eq!(case.findings[0].id, "f1");
 }
+
+fn search(
+    s: &CaseStore,
+    query: &str,
+    case: Option<&str>,
+    limit: Option<usize>,
+) -> Result<CaseSearchView> {
+    s.search(CaseSearchRequest {
+        query: query.into(),
+        case: case.map(Into::into),
+        limit,
+    })
+}
+
+#[tokio::test]
+async fn search_finds_text_and_ids_across_cases_and_says_where() {
+    let (_d, s) = store();
+    let (request, view) = btc_trace().await;
+    let a = create(&s, "Colonial ransom");
+    add(&s, &a.id, &request, &view).unwrap();
+    s.annotate(CaseAnnotateRequest {
+        id: a.id.clone(),
+        chain: Chain::Bitcoin,
+        target: AnnotationTarget::Address,
+        item: addr(3).to_string(),
+        note: "Deposit at\nBinance, per subpoena".into(),
+        previous: None,
+    })
+    .unwrap();
+    let mut f = finding_req(
+        &a.id,
+        None,
+        vec![RecordRef::Lead {
+            trace: "t1".into(),
+            lead: 0,
+        }],
+    );
+    f.title = "Funds reached BINANCE".into();
+    s.save_finding(f).unwrap();
+    s.add_bookmark(CaseBookmarkRequest {
+        id: a.id.clone(),
+        name: "Peel start".into(),
+        target: RecordRef::Address {
+            chain: Chain::Bitcoin,
+            address: addr(2).to_string(),
+        },
+        note: String::new(),
+    })
+    .unwrap();
+    let b = create(&s, "Second case");
+    s.update(CaseUpdateRequest {
+        id: b.id.clone(),
+        title: None,
+        notes: Some("Binance answered on 3 May.".into()),
+        previous_notes: None,
+    })
+    .unwrap();
+
+    // Words: every case (the most recently changed first: both changed this second here, so
+    // by id), each hit naming its case and place, in the order of the case page.
+    let v = search(&s, "binance", None, None).unwrap();
+    assert_eq!(v.cases, 2);
+    assert!(!v.searched_trace_data);
+    let of = |title: &str| -> Vec<SearchField> {
+        v.hits
+            .iter()
+            .filter(|h| h.case_title == title)
+            .map(|h| h.field)
+            .collect()
+    };
+    assert_eq!(
+        of("Colonial ransom"),
+        [SearchField::FindingTitle, SearchField::Note]
+    );
+    assert_eq!(of("Second case"), [SearchField::CaseNotes]);
+    let note = v
+        .hits
+        .iter()
+        .find(|h| h.field == SearchField::Note)
+        .unwrap();
+    assert_eq!(
+        (note.before.as_str(), note.matched.as_str()),
+        ("Deposit at ", "Binance")
+    );
+    assert_eq!(note.chain, Some(Chain::Bitcoin));
+    assert_eq!(
+        note.target,
+        Some(RecordRef::Address {
+            chain: Chain::Bitcoin,
+            address: addr(3).to_string()
+        })
+    );
+    let finding = v
+        .hits
+        .iter()
+        .find(|h| h.field == SearchField::FindingTitle)
+        .unwrap();
+    assert_eq!(
+        finding.target,
+        Some(RecordRef::Finding {
+            finding: "f1".into()
+        })
+    );
+
+    // An id: the note and bookmark on it, the trace it started from, and the traces whose
+    // data holds it (each trace once).
+    let v = search(&s, &addr(2).to_string(), None, None).unwrap();
+    assert!(v.searched_trace_data);
+    let fields: Vec<SearchField> = v.hits.iter().map(|h| h.field).collect();
+    assert_eq!(
+        fields,
+        [SearchField::BookmarkTarget, SearchField::TraceData]
+    );
+    assert_eq!(
+        v.hits[1].target,
+        Some(RecordRef::Trace { trace: "t1".into() })
+    );
+    let v = search(&s, &txid(1).to_uppercase(), None, None).unwrap();
+    let fields: Vec<SearchField> = v.hits.iter().map(|h| h.field).collect();
+    assert_eq!(fields, [SearchField::TraceSeed]);
+    let v = search(&s, &txid(2), None, None).unwrap();
+    let fields: Vec<SearchField> = v.hits.iter().map(|h| h.field).collect();
+    assert_eq!(fields, [SearchField::TraceData]);
+    assert!(search(&s, &txid(77), None, None).unwrap().hits.is_empty());
+
+    // One case only; a limit says when there was more; too short a query is refused.
+    let v = search(&s, "binance", Some(&b.id), None).unwrap();
+    assert_eq!((v.cases, v.hits.len()), (1, 1));
+    let v = search(&s, "binance", None, Some(1)).unwrap();
+    assert!(v.truncated && v.hits.len() == 1);
+    assert_eq!(
+        search(&s, " b ", None, None).unwrap_err().kind,
+        ErrorKind::InvalidInput
+    );
+
+    // A case that cannot be read is named, not silently skipped.
+    std::fs::write(s.dir.join(&b.id).join("case.json"), "{").unwrap();
+    let v = search(&s, "binance", None, None).unwrap();
+    assert_eq!(v.cases, 1);
+    assert_eq!(v.problems.len(), 1);
+}

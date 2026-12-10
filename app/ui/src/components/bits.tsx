@@ -210,6 +210,21 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return state;
 }
 
+/** Where a page sits: "Cases / <case> / Saved trace t1". The last item is this page. */
+export function Breadcrumbs({ items }: { items: { label: string; href?: string }[] }) {
+  return (
+    <nav aria-label="Breadcrumb" className="breadcrumbs">
+      <ol>
+        {items.map((it, i) => (
+          <li key={i}>
+            {i < items.length - 1 && it.href ? <a href={it.href}>{it.label}</a> : <span aria-current={i === items.length - 1 ? "page" : undefined}>{it.label}</span>}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 export function Loading({ what }: { what: string }) {
   return (
     <div className="progress" role="status">
