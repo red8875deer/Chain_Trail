@@ -571,12 +571,17 @@ or pays at most two outputs is a likely channel close. While a channel is open, 
 off-chain, so the balances its close pays are not the coins that went in: from the close on,
 amounts are allocations (Medium) and the edge says why. Other 2-of-2 wallets exist, so this
 is a likelihood, not a fact; funding outputs are only recognised when they are spent.
-Exactly: the input's witness script, as the data source prints it, is the seven items
-`OP_PUSHNUM_2 OP_PUSHBYTES_33 ‹key› OP_PUSHBYTES_33 ‹key› OP_PUSHNUM_2 OP_CHECKMULTISIG`; it is
-a force close when the transaction's locktime has 0x20 as its top byte and the input's
-sequence 0x80 as its top byte, else a mutual close when it has at most two outputs that are
-not OP_RETURN. A channel close followed as an ordinary transaction mixes, in both
-directions (§6).
+Exactly: the input's witness script, as the data source prints it, is seven items separated
+by spaces,
+`OP_PUSHNUM_2 OP_PUSHBYTES_33 ‹key› OP_PUSHBYTES_33 ‹key› OP_PUSHNUM_2 OP_CHECKMULTISIG`:
+the first, second, fourth, sixth and seventh items are exactly those words, and the two ‹key›
+items (the third and the fifth) are not examined at all, whatever their length or characters.
+The data source prints the 33 bytes an `OP_PUSHBYTES_33` pushes as 66 hex characters, so in
+real data each ‹key› is a 33-byte key; the rule does not check that again, and an item of
+another length in its place does not stop the match. It is a force close when the
+transaction's locktime has 0x20 as its top byte and the input's sequence 0x80 as its top
+byte, else a mutual close when it has at most two outputs that are not OP_RETURN. A channel
+close followed as an ordinary transaction mixes, in both directions (§6).
 
 **Mining pool payouts.** Traced back, a batch payout whose sampled inputs (up to five, the
 largest) are all newly mined coins (coinbase outputs) is a mining pool paying its miners:

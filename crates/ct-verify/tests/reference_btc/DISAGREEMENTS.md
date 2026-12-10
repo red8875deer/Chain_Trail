@@ -15,7 +15,7 @@ Round 1: 161 of 161 recordings compared, no difference. Synthetic (default 2,400
 
 ## D1. A 2-of-2 witness script whose key is not 33 bytes is a channel close to the engine
 
-- **Status:** OPEN
+- **Status:** adjudicated (round 1): DOC GAP
 - **Smallest case:** `generator::d1_case(64)`, run by the test `d1_smallest_case`
   (`cargo test -p ct-verify --test reference_btc d1_smallest_case`). Transaction S (block 100)
   pays one output, 9,990,000 sats, to address A. Transaction C (block 101, locktime 0,
@@ -39,6 +39,23 @@ Round 1: 161 of 161 recordings compared, no difference. Synthetic (default 2,400
 - **Engine gives:** C is a channel close. The same lead is `mixed_in` C with claim
   inference `allocation.pro_rata` Medium (confidence medium), and the flow S:0 → C:0 is mixed
   in C. Every other compared field agrees.
+
+Adjudication (round 1): DOC GAP. The sentence names the five opcodes but not whether the two
+‹key› items are checked, and both readings are fair: the reference's (a key pushed by
+`OP_PUSHBYTES_33` is 33 bytes, so 66 hex characters) and the engine's (‹key› stands for
+whatever item is there; only the five opcodes are compared). The engine's reading is
+acceptable: the data source prints exactly the 33 bytes an `OP_PUSHBYTES_33` pushes, as 66 hex
+characters, so on real data the two readings never differ (every one of the 851 two-of-two
+witness scripts in the `bitcoin` and `bitcoin-scenarios` recordings, repeats counted, has two
+66-character keys); only made-up data can put another item there. Where they differ, the
+engine's answer is the cautious one (a likely channel close, an allocation at Medium, not a
+fact), so it presents no guess as a fact, and the amounts are the same. The detection rule
+is not changed. TRACING.md §3.3, "Lightning channels": the "Exactly" sentence now says the
+script is seven items separated by spaces, the first, second, fourth, sixth and seventh
+exactly those words, and the two ‹key› items (the third and fifth) not examined at all,
+whatever their length or characters; an item of another length there does not stop the
+match. With that reading, `d1_case(64)` is a mutual channel close like `d1_case(66)`. No
+engine change, no short-trace report changed.
 
 ## Interpretations
 
