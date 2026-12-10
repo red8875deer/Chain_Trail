@@ -123,7 +123,7 @@ export function startTrace<K extends TraceCommand>(
   onProgress: (p: TraceProgress) => void,
 ): RunningTrace<K> {
   const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-  if (isMock) return { result: call(name, req), stop: () => {} };
+  if (isMock) return mockRun(name, req, onProgress);
   if (isDesktop) {
     let unlisten: (() => void) | null = null;
     const result = (async () => {
@@ -196,6 +196,28 @@ export function startTrace<K extends TraceCommand>(
     void fetch("api/trace_stop", { method: "POST", headers, body: JSON.stringify({ id }), keepalive: true }).catch(() => {});
   };
   return { result, stop };
+}
+
+/** Demo mode: the recorded answer, at once, or after `&delay=<ms>` in the address so that a
+ * long trace's progress and Stop can be tried (and checked in a browser) without a network.
+ * Stop ends the wait; the answer is still the whole recording, which cannot be cut short. */
+function mockRun<K extends TraceCommand>(name: K, req: Req<K>, onProgress: (p: TraceProgress) => void): RunningTrace<K> {
+  const asked = Number(new URLSearchParams(window.location.search).get("delay"));
+  const ms = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 60_000) : 0;
+  if (ms === 0) return { result: call(name, req), stop: () => {} };
+  let end = () => {};
+  const waited = new Promise<void>((resolve) => (end = resolve));
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const spent = Date.now() - started;
+    if (spent >= ms) end();
+    else onProgress({ txs_examined: Math.floor(spent / 100), pending: Math.max(1, Math.floor((ms - spent) / 100)), leads: Math.floor(spent / 500) });
+  }, 100);
+  const result = waited.then(() => {
+    clearInterval(timer);
+    return call(name, req);
+  });
+  return { result, stop: () => end() };
 }
 
 /** Listen to trace progress (desktop only). Returns an unsubscribe function. */

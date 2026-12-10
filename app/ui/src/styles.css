@@ -114,10 +114,15 @@ textarea {
   outline-offset: 2px;
 }
 
+/* Reduced motion, across the app (ADR-0036 stage 6): nothing glides, fades or sweeps, the
+   parts drawn by ::before and ::after included. The graph follows the same setting in code. */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     animation: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -162,16 +167,20 @@ p {
 
 /* ---- app frame ----------------------------------------------------------------------- */
 
+/* One column as wide as the window: nothing in a row can make the page wider than it. */
 .app {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   height: 100%;
 }
 
+/* The bar takes a second line where the window is too narrow for one. */
 .topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 20px;
+  gap: 8px 20px;
   padding: 10px 20px;
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
@@ -226,6 +235,7 @@ p {
   flex: 1;
   position: relative;
   display: flex;
+  min-width: min(300px, 100%);
   max-width: 760px;
 }
 
@@ -698,15 +708,26 @@ table.ledger tr.clickable:hover td {
   margin-top: 10px;
 }
 
+/* Graph, the bar between, results. The panel's width is the investigator's (`--side`, set by
+   the bar) or the default; it gives way before the graph has less than 320px. */
 .board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: minmax(320px, 1fr) auto minmax(300px, var(--side, 400px));
   min-height: 0;
+}
+.board > .canvas-wrap {
+  grid-column: 1;
+}
+.board > .board-rail {
+  grid-column: 2;
+}
+.board > .side {
+  grid-column: 3;
 }
 
 @media (max-width: 1180px) {
   .board {
-    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-columns: minmax(320px, 1fr) auto minmax(300px, var(--side, 340px));
   }
 }
 
@@ -832,6 +853,14 @@ table.ledger tr.clickable:hover td {
   height: 100%;
   background: var(--amber);
   animation: sweep 1.3s ease-in-out infinite;
+}
+
+/* Held still, the sweeping mark would read as a share done: the words beside it say what is
+   happening, so the bar is left out. */
+@media (prefers-reduced-motion: reduce) {
+  .progress .track {
+    display: none;
+  }
 }
 
 @keyframes sweep {
@@ -1236,7 +1265,7 @@ table.ledger a:hover,
    their own, nothing is drawn under the details, and they can take the whole panel. */
 .side-details {
   flex: 0 1 auto;
-  max-height: 58%;
+  max-height: var(--details, 58%);
   overflow: auto;
   padding: 14px 18px 8px;
   border-bottom: 1px solid var(--rule);
@@ -1361,6 +1390,15 @@ table.ledger a:hover,
   .board {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(360px, 65vh) auto;
+  }
+  /* Stacked: nothing to share sideways, and the results are always there. */
+  .board > .canvas-wrap,
+  .board > .side {
+    grid-column: 1;
+  }
+  .board > .board-rail,
+  .side > .splitter {
+    display: none;
   }
   .side {
     border-left: 0;
@@ -2593,4 +2631,265 @@ table.route-table tr.route-cross td {
 .report-part input {
   margin-top: 4px;
   flex: none;
+}
+
+/* ---- running traces and checks (ADR-0036 stage 6): a strip on every page ------------------ */
+
+/* The last row of the app: always in view, also where the page itself scrolls (narrow windows). */
+.task-strip {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  background: var(--surface);
+  border-top: 2px solid var(--trail);
+  padding: 6px 16px;
+  max-height: 34vh;
+  overflow: auto;
+  font-size: 0.88rem;
+}
+.task-strip:focus {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.task-strip ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+.task-what {
+  overflow-wrap: anywhere;
+}
+.task-state {
+  color: var(--muted);
+}
+/* The state is in words; the bar only repeats it. */
+.task-failed .task-state,
+.task-stopped .task-state {
+  color: var(--ink);
+  font-weight: 600;
+}
+.task-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.task-count {
+  border: 1px solid var(--trail);
+  background: transparent;
+  color: var(--trail);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ---- the board's bars (ADR-0036 stage 6): sizes set by the investigator ------------------- */
+
+.board-rail {
+  display: flex;
+  flex-direction: column;
+  width: 14px;
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--rule);
+}
+.board > .side {
+  border-left: 0;
+}
+.rail-toggle {
+  flex: none;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--ink);
+  padding: 6px 0;
+  width: 100%;
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.rail-toggle:hover {
+  background: var(--rule);
+}
+.rail-toggle[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.rail-toggle[aria-disabled="true"]:hover {
+  background: var(--surface-2);
+}
+.splitter {
+  flex: 1 1 auto;
+  touch-action: none;
+  background: transparent;
+}
+.splitter-vertical {
+  cursor: col-resize;
+  min-height: 40px;
+}
+.splitter-horizontal {
+  flex: none;
+  height: 9px;
+  cursor: row-resize;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+}
+/* A short mark in the middle of each bar says it can be moved. */
+.splitter {
+  display: grid;
+  place-items: center;
+}
+.splitter::after {
+  content: "";
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.55;
+}
+.splitter-vertical::after {
+  width: 3px;
+  height: 28px;
+}
+.splitter-horizontal::after {
+  width: 28px;
+  height: 3px;
+}
+.splitter:hover,
+.splitter:focus-visible {
+  background: color-mix(in srgb, var(--trail) 35%, transparent);
+}
+.splitter:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+/* No bar where there is nothing to share: no selection, or its details at full height. */
+.side-details:not(:has(.details)) + .splitter,
+.side.details-full > .splitter {
+  display: none;
+}
+@media (min-width: 901px) {
+  /* The bar under the details is their edge. */
+  .side-details {
+    box-shadow: none;
+  }
+  .board.side-hidden {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .board.side-hidden > .side {
+    display: none;
+  }
+  .board.side-hidden > .board-rail {
+    width: 30px;
+  }
+  .board.side-hidden .rail-toggle {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0;
+    border-bottom: 0;
+  }
+  .rail-text {
+    writing-mode: vertical-rl;
+    white-space: nowrap;
+    min-height: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* ---- keyboard shortcuts (ADR-0036 stage 6): a sheet over the page ------------------------- */
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.sheet {
+  width: min(880px, 100%);
+  max-height: min(86vh, 100%);
+  overflow: auto;
+  padding: 18px 22px 22px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.sheet:focus {
+  outline: none;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sheet-head h2 {
+  margin: 0;
+}
+.sheet-groups {
+  columns: 2 340px;
+  column-gap: 28px;
+  margin-top: 6px;
+}
+.sheet-groups section {
+  break-inside: avoid;
+  padding-top: 10px;
+}
+.sheet-groups h3 {
+  margin: 0 0 2px;
+  font-size: 0.95rem;
+}
+.sheet-groups p {
+  margin: 0 0 4px;
+}
+.keys {
+  margin: 4px 0 0;
+  display: grid;
+  gap: 5px;
+}
+.keys > div {
+  display: grid;
+  grid-template-columns: 9.5em minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+.keys dt {
+  white-space: nowrap;
+}
+.keys dd {
+  margin: 0;
+  font-size: 0.88rem;
+}
+kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-s);
+  background: var(--paper);
+  font-family: var(--font);
+  font-size: 0.8rem;
+  text-align: center;
+  white-space: nowrap;
+}
+.shortcuts-open {
+  white-space: nowrap;
 }

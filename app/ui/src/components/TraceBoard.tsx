@@ -4,15 +4,32 @@
 // Ethereum/Tron) own the form and the running trace; they hand a finished trace here as the
 // model (lib/model.ts).
 
-import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { isMock, startTrace } from "../api/client";
 import type { TraceProgress, Verification, VerifyRequest } from "../api/types";
 import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
 import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, leadPath, leadSpine, nodeForLead, routeToNode } from "../lib/graph";
-import { formatInt } from "../lib/format";
+import { CHAIN_NAMES } from "../lib/assets";
+import { formatInt, shortId } from "../lib/format";
+import {
+  DETAILS_DEFAULT,
+  DETAILS_MAX,
+  DETAILS_MIN,
+  DETAILS_STEP,
+  type Layout,
+  SIDE_MAX,
+  SIDE_MIN,
+  SIDE_STEP,
+  clampDetails,
+  clampSide,
+  defaultSide,
+  useLayout,
+} from "../lib/layout";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
 import { routeLines } from "../lib/routeTable";
+import { type Task, tasks } from "../lib/tasks";
+import { verdict } from "../lib/verification";
 import { DataRecord } from "./Advanced";
 import { ErrorBox } from "./bits";
 import { CaseContext } from "./CaseNotes";
@@ -22,6 +39,7 @@ import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
 import { RouteView } from "./RouteView";
 import { type Saveable, SaveToCase } from "./SaveToCase";
+import { Splitter } from "./Splitter";
 import { Glossed } from "./Term";
 import { VerifyPanel } from "./VerifyPanel";
 
@@ -82,20 +100,55 @@ export function TraceBoard(props: {
   focusLead?: number | null;
 }) {
   const { trace, running } = props;
+  const [layout, setLayout] = useLayout();
+  const side = useId();
   // A new trace starts its board afresh (selection, slider, groups), from `restore` if any.
   if (trace && !running) return <Board key={traceKey(trace)} {...props} trace={trace} />;
   return (
-    <div className="board">
+    <div className={`board${layout.sideHidden ? " side-hidden" : ""}`} style={boardStyle(layout)}>
       <div className="canvas-wrap">
         {!running && props.canvasEmpty}
         {running && props.canvasRunning}
       </div>
-      <aside className="side" aria-label="Results">
+      <div className="board-rail">
+        <SideToggle hidden={layout.sideHidden} controls={side} onToggle={() => setLayout({ sideHidden: !layout.sideHidden })} />
+      </div>
+      <aside id={side} className="side" aria-label="Results">
         <div className="side-scroll" tabIndex={-1}>
           <p className="muted small">Results appear here: where the funds went, how much, and how sure we are.</p>
         </div>
       </aside>
     </div>
+  );
+}
+
+/** The board's sizes as the styles read them (ADR-0036 stage 6). */
+function boardStyle(layout: Layout): CSSProperties {
+  return { ...(layout.side !== null ? { "--side": `${layout.side}px` } : {}), "--details": `${layout.details}%` } as CSSProperties;
+}
+
+/** Hides or shows the results panel, from the bar between it and the graph. `held`: the
+ * panel says something that has to be read, and stays open until that is gone. */
+function SideToggle({ hidden, controls, onToggle, what, held }: { hidden: boolean; controls: string; onToggle: () => void; what?: string; held?: boolean }) {
+  return (
+    <button
+      type="button"
+      className="rail-toggle"
+      aria-expanded={!hidden}
+      aria-controls={controls}
+      aria-disabled={held || undefined}
+      title={
+        held
+          ? "The results panel stays open while it says something to read first (an error, or facts found wrong)"
+          : hidden
+            ? "Show the results panel again"
+            : "Hide the results panel: the graph takes the whole width"
+      }
+      onClick={held ? undefined : onToggle}
+    >
+      <span aria-hidden="true">{hidden ? "‹" : "›"}</span>
+      {hidden ? <span className="rail-text">Show results{what ? ` (${what})` : ""}</span> : <span className="sr-only">Hide the results panel</span>}
+    </button>
   );
 }
 
@@ -165,22 +218,73 @@ function Board({
   const [verification, setVerification] = useState<Verification | null>(null);
   const [verifying, setVerifying] = useState<{ progress: TraceProgress | null; stop: () => void } | null>(null);
   const [verifyError, setVerifyError] = useState<unknown>(null);
-  const verify = () => {
-    if (!target || verifying) return;
-    setVerifyError(null);
-    const run = startTrace("verify_trace", target, (p) => setVerifying((v) => (v ? { ...v, progress: p } : v)));
-    setVerifying({ progress: null, stop: run.stop });
-    run.result.then(
+  // The check goes on when this page is left (ADR-0036 stage 6): it is listed in the strip at
+  // the bottom of the window, and coming back joins it or finds how it ended. The demo's
+  // target is the same for every trace, so the trace itself is part of what names the check.
+  const checkKey = target ? `verify_trace:${JSON.stringify(target)}:${trace.chain}:${trace.direction}:${trace.seed}` : null;
+  const watching = useRef<(() => void) | null>(null);
+  const follow = (t: Task<Verification>) => {
+    setVerifying({ progress: t.progress(), stop: t.stop });
+    const unwatch = t.watch((p) => setVerifying((v) => (v ? { ...v, progress: p } : v)));
+    watching.current = unwatch;
+    // Only the page still showing this check takes its outcome.
+    const mine = () => watching.current === unwatch;
+    t.result.then(
       (v) => {
+        if (!mine()) return;
         setVerification(v);
         setVerifying(null);
       },
       (e: unknown) => {
+        if (!mine()) return;
         setVerifyError(e);
         setVerifying(null);
       },
     );
   };
+  const verify = () => {
+    if (!target || !checkKey || verifying) return;
+    setVerifyError(null);
+    try {
+      follow(
+        tasks.start<Verification>({
+          key: checkKey,
+          kind: "verify",
+          title: `Facts of ${trace.direction === "backward" ? "backward" : "forward"} from ${shortId(trace.seed)}, ${CHAIN_NAMES[trace.chain]}`,
+          href: window.location.hash || "#/",
+          run: (onProgress) => startTrace("verify_trace", target, onProgress),
+          // The verdict says it where the check was stopped: it is then not a full check.
+          summary: (v) => verdict(v).title,
+        }),
+      );
+    } catch (e) {
+      // As many traces or checks as may run at once are running.
+      setVerifyError(e);
+    }
+  };
+  useEffect(() => {
+    if (!checkKey) return;
+    const kept = tasks.take<Verification>(checkKey);
+    if (kept && "error" in kept) setVerifyError(kept.error);
+    else if (kept) setVerification(kept.value);
+    else {
+      const running = tasks.find<Verification>(checkKey);
+      if (running) follow(running);
+    }
+    return () => {
+      watching.current?.();
+      watching.current = null;
+    };
+    // Once per trace (the board is keyed by it).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkKey]);
+  // Where things are drawn (ADR-0036 stage 6): the results panel's width, whether it is shown,
+  // and the share of it the details take. Kept for the next trace and the next visit.
+  const [layout, setLayout] = useLayout();
+  const sideId = useId();
+  const boardRef = useRef<HTMLDivElement>(null);
+  const sideRef = useRef<HTMLElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
   /** The details of the selection take the whole side panel (the list is hidden). */
   const [detailsFull, setDetailsFull] = useState(false);
   const [selectedLead, setSelectedLead] = useState<number | null>(initial.lead);
@@ -374,8 +478,22 @@ function Board({
     ? `Amounts on lines are in the asset of the point they leave (lines out of a swap say their asset); line widths use the share of the traced ${trace.seedAsset.symbol} they stand for.`
     : "Amounts on lines are BTC.";
 
+  // What only the results panel says and has to be read keeps it open whatever the layout
+  // says: an error, or a check that found facts wrong ("do not rely on this trace").
+  const checked = verification ? verdict(verification) : null;
+  const mustShow = Boolean(error || verifyError || checked?.kind === "wrong");
+  const sideHidden = layout.sideHidden && !mustShow;
+  const sideNow = layout.side ?? defaultSide(window.innerWidth);
+  // Hidden, the bar says what is waiting in the panel.
+  const waiting = [
+    selection || selectedLead !== null ? "details of what is selected" : null,
+    `${formatInt(trace.leads.length)} lead${trace.leads.length === 1 ? "" : "s"}`,
+    verifying ? "the facts are being checked" : checked ? "the result of the check of the facts" : null,
+  ]
+    .filter((x) => x !== null)
+    .join("; ");
   return (
-    <div className="board">
+    <div className={`board${sideHidden ? " side-hidden" : ""}`} style={boardStyle(layout)} ref={boardRef}>
       <div className="canvas-wrap">
         <div className="view-tabs" role="tablist" aria-label="How the trace is shown">
           <button
@@ -560,10 +678,40 @@ function Board({
         )}
       </div>
 
-      <aside className={`side${detailsFull ? " details-full" : ""}`} aria-label="Results">
+      <div className="board-rail">
+        <SideToggle
+          hidden={sideHidden}
+          controls={sideId}
+          what={waiting}
+          held={mustShow}
+          onToggle={() => setLayout({ sideHidden: !layout.sideHidden })}
+        />
+        {!sideHidden && (
+          <Splitter
+            orientation="vertical"
+            label="Width of the results panel"
+            valueText={`${formatInt(sideNow)} pixels${layout.side === null ? " (the default)" : ""}`}
+            value={sideNow}
+            min={SIDE_MIN}
+            max={SIDE_MAX}
+            step={SIDE_STEP}
+            grow="ArrowLeft"
+            shrink="ArrowRight"
+            controls={sideId}
+            current={() => Math.round(sideRef.current?.getBoundingClientRect().width ?? sideNow)}
+            fromDrag={(start, dx) => clampSide(start - dx, boardRef.current?.clientWidth)}
+            onLive={(v) => boardRef.current?.style.setProperty("--side", `${v}px`)}
+            onChange={(v) => setLayout({ side: clampSide(v, boardRef.current?.clientWidth) })}
+            // Enter or a double click: back to the default width.
+            onEnter={() => setLayout({ side: null })}
+          />
+        )}
+      </div>
+
+      <aside id={sideId} ref={sideRef} className={`side${detailsFull ? " details-full" : ""}`} aria-label="Results">
         {/* The selection's details and the list scroll separately: nothing is drawn under
             the details, and the details can take the whole panel. */}
-        <div className="side-details">
+        <div className="side-details" id={`${sideId}-details`} ref={detailsRef}>
           <button
             type="button"
             className="linklike small details-size"
@@ -588,6 +736,28 @@ function Board({
             }}
           />
         </div>
+        <Splitter
+          orientation="horizontal"
+          label="How much of the results panel the details take"
+          valueText={`At most ${layout.details} percent of the panel`}
+          value={layout.details}
+          min={DETAILS_MIN}
+          max={DETAILS_MAX}
+          step={DETAILS_STEP}
+          grow="ArrowDown"
+          shrink="ArrowUp"
+          controls={`${sideId}-details`}
+          // From the share the details take now: they are often shorter than the most they may take.
+          current={() => {
+            const all = sideRef.current?.getBoundingClientRect().height ?? 0;
+            const taken = detailsRef.current?.getBoundingClientRect().height ?? 0;
+            return all > 0 && taken > 0 ? clampDetails((taken / all) * 100) : layout.details;
+          }}
+          fromDrag={(start, _dx, dy) => clampDetails(start + (dy / Math.max(1, sideRef.current?.getBoundingClientRect().height ?? 1)) * 100)}
+          onLive={(v) => boardRef.current?.style.setProperty("--details", `${v}%`)}
+          onChange={(v) => setLayout({ details: clampDetails(v) })}
+          onEnter={() => setLayout({ details: DETAILS_DEFAULT })}
+        />
         <div className="side-scroll" tabIndex={-1}>
           {header}
           {error ? <ErrorBox error={error} /> : null}

@@ -10,6 +10,7 @@ import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 
 import cytoscape, { type Core, type EdgeSingular, type Position } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import { type Display, type Palette, graphStyle, isGroupId, labelWidth } from "../lib/graph";
+import { graphKey } from "../lib/shortcuts";
 import type { NodeStyleKey } from "../lib/meaning";
 import { NODE_STYLES } from "../lib/meaning";
 
@@ -553,7 +554,7 @@ export function GraphCanvas({
     const cy = cytoscape({
       container: host.current,
       elements: [],
-      style: graphStyle(readPalette()),
+      style: graphStyle(readPalette(), reducedMotion()),
       minZoom: MIN_OVERVIEW_ZOOM,
       maxZoom: 3,
       boxSelectionEnabled: false,
@@ -758,12 +759,14 @@ export function GraphCanvas({
     cy.autoungrabify(locked);
   }, [locked]);
 
-  // Follow the system theme.
+  // Follow the system theme, and its "reduce motion" setting.
   useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
-    const restyle = () => cyRef.current?.style(graphStyle(readPalette()));
-    mq?.addEventListener("change", restyle);
-    return () => mq?.removeEventListener("change", restyle);
+    const queries = ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)"].map((q) => window.matchMedia?.(q));
+    const restyle = () => cyRef.current?.style(graphStyle(readPalette(), reducedMotion()));
+    for (const mq of queries) mq?.addEventListener("change", restyle);
+    return () => {
+      for (const mq of queries) mq?.removeEventListener("change", restyle);
+    };
   }, []);
 
   // Clean up on unmount.
@@ -842,6 +845,25 @@ export function GraphCanvas({
       setSaid("Opened");
       return;
     }
+    // F and R act only here, with the graph in focus, so typing elsewhere never sets them off.
+    const letter = graphKey(e);
+    if (letter === "frame") {
+      e.preventDefault();
+      // What is selected in the graph, or the place the selected lead ends at.
+      const shown = selected?.id ?? focusRef.current;
+      if (shown && controls.current?.focus(shown)) setSaid("The selection is in view");
+      else {
+        controls.current?.fit();
+        setSaid("The whole graph is in view");
+      }
+      return;
+    }
+    if (letter === "relayout") {
+      e.preventDefault();
+      controls.current?.relayout();
+      setSaid("The graph is laid out again");
+      return;
+    }
     if (!["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
     const current = selected?.type === "node" ? cy.getElementById(selected.id) : cy.collection();
@@ -891,7 +913,7 @@ export function GraphCanvas({
         role="application"
         tabIndex={0}
         aria-roledescription="trace graph"
-        aria-label="Trace graph. Arrow keys move between addresses: right follows the funds onward, left goes back towards the start, up and down move within a column. Escape clears the selection."
+        aria-label="Trace graph. Arrow keys move between addresses: right follows the funds onward, left goes back towards the start, up and down move within a column. Escape clears the selection. F brings the selection into view, or the whole graph when nothing is selected. R lays the graph out again."
         onKeyDown={onKeyDown}
       />
       <div className="sr-only" aria-live="polite">

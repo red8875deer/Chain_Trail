@@ -5,12 +5,15 @@ import { StatusContext } from "./components/Advanced";
 import { ErrorBox } from "./components/bits";
 import { CaseProvider } from "./components/CaseNotes";
 import { Search } from "./components/Search";
+import { Shortcuts } from "./components/Shortcuts";
+import { TaskCount, TaskStrip } from "./components/TaskStrip";
 import { useCurrentCase } from "./lib/cases";
 import { extractId, formatInt } from "./lib/format";
 import { storeLevel, useAdvanced } from "./lib/level";
 import { addRecent, recentEntry } from "./lib/recent";
 import { go, href, useRoute } from "./lib/route";
 import { useSaveStatus } from "./lib/saveStatus";
+import { tasks } from "./lib/tasks";
 import { AccountAddressView } from "./views/AccountAddressView";
 import { AccountTraceView } from "./views/AccountTraceView";
 import { AccountTxView } from "./views/AccountTxView";
@@ -88,6 +91,13 @@ export function App() {
   }, []);
 
   useEffect(() => setSearchError(null), [route]);
+  // Closing or reloading the window stops every trace and check that is running (leaving a
+  // page does not: they stay listed in the strip at the bottom, ADR-0036 stage 6).
+  useEffect(() => {
+    const leave = () => tasks.stopAll();
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
   // Addresses, transactions and traces opened, for the list on the start page.
   useEffect(() => {
     const e = recentEntry(route);
@@ -201,6 +211,7 @@ export function App() {
           </a>
         </nav>
         <LevelSwitch />
+        <Shortcuts />
         {current && (
           <a
             className="current-case"
@@ -210,6 +221,7 @@ export function App() {
             Case: <strong>{current.title}</strong>
           </a>
         )}
+        <TaskCount />
         <SaveIndicator />
         {status && (
           <span className="status" title={`Data from ${status.provider}`}>
@@ -227,6 +239,7 @@ export function App() {
       <StatusContext.Provider value={status}>
         {casePage ? page : <CaseProvider id={current?.id}>{page}</CaseProvider>}
       </StatusContext.Provider>
+      <TaskStrip />
     </div>
   );
 }

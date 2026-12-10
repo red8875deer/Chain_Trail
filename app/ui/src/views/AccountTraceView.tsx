@@ -5,6 +5,7 @@
 import { addRecent, recentEntry } from "../lib/recent";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, startTrace } from "../api/client";
+import { tasks } from "../lib/tasks";
 import type {
   AccountChain,
   AccountTraceRequest,
@@ -66,7 +67,12 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
   /** The transaction in the hash field, to pick a transfer from (and know its decimals). */
   const [tx, setTx] = useState<AccountTxView | null>(null);
   const runId = useRef(0);
-  const stopRef = useRef<(() => void) | null>(null);
+  /** The running trace this page is showing: how to stop it, and how to let go of it. */
+  const held = useRef<{ stop: () => void; unwatch: () => void } | null>(null);
+  const release = () => {
+    held.current?.unwatch();
+    held.current = null;
+  };
   const txRef = useRef<AccountTxView | null>(null);
   txRef.current = tx;
 
@@ -142,6 +148,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
       }
       // Listed on the start page (the address bar changed without a page change).
       const listed = recentEntry({ page: "atrace", chain, params: target });
+      const limits = customLimits(f, f.token.trim() ? "of the token" : NATIVE[chain].symbol);
       if (listed) addRecent(listed);
       const id = ++runId.current;
       setRunning(true);
@@ -150,16 +157,41 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
       setProgress(null);
       setStarted(Date.now());
       setRunningBudget(req.max_addresses ?? DEFAULT_MAX_ADDRESSES);
-      stopRef.current?.();
-      stopRef.current = null;
+      // A trace this page was showing goes on without it: it stays listed in the strip at the
+      // bottom of the window, where it can be stopped or opened again (ADR-0036 stage 6).
+      release();
       try {
         const key = JSON.stringify(req);
+        const work = `account_trace:${key}`;
         let v = !fresh ? recent.get(key) : undefined;
+        if (!v && !fresh) {
+          // It ended while no page was showing it: taken as it ended, a failure too.
+          const kept = tasks.take<View>(work);
+          if (kept && "error" in kept) throw kept.error;
+          if (kept) v = kept.value;
+        }
         if (!v) {
-          const t = startTrace("account_trace", req, (p) => id === runId.current && setProgress(p));
-          stopRef.current = t.stop;
-          v = await t.result;
-          if (stopRef.current === t.stop) stopRef.current = null;
+          // Started here, or joined where the same trace is already running.
+          const t = tasks.start<View>({
+            key: work,
+            kind: "trace",
+            // The limits that are not the defaults are part of its name: the same payment traced
+            // twice with different limits is two lines in the strip.
+            title: `${listed?.label ?? "Trace"}, ${CHAIN_NAMES[chain]}${limits.length ? ` (${limits.join(", ")})` : ""}`,
+            href: url,
+            run: (onProgress) => startTrace("account_trace", req, onProgress),
+            stopped: (r) => r.report.leads.some((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === "stopped"),
+            summary: (r) => plural(r.report.leads.length, "lead"),
+          });
+          setStarted(t.started);
+          setProgress(t.progress());
+          const unwatch = t.watch((p) => id === runId.current && setProgress(p));
+          held.current = { stop: t.stop, unwatch };
+          try {
+            v = await t.result;
+          } finally {
+            if (held.current?.unwatch === unwatch) release();
+          }
         }
         if (id !== runId.current) return;
         const stopped = v.report.leads.some((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === "stopped");
@@ -185,15 +217,15 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
     [chain, decimalsFor],
   );
 
-  // Leaving the page (or closing it) stops a running trace instead of leaving it to run on.
-  useEffect(() => {
-    const leave = () => stopRef.current?.();
-    window.addEventListener("pagehide", leave);
-    return () => {
-      window.removeEventListener("pagehide", leave);
-      leave();
-    };
-  }, []);
+  // Leaving the page lets go of a running trace without stopping it: it stays in the strip
+  // (closing or reloading the window stops everything, `App.tsx`).
+  useEffect(
+    () => () => {
+      runId.current += 1;
+      release();
+    },
+    [],
+  );
 
   // Start immediately when opened from a "Trace…" link.
   useEffect(() => {
@@ -202,9 +234,9 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
     if (params?.run) {
       void run(f);
     } else if (!params) {
+      // A trace still running goes on in the strip.
       runId.current += 1;
-      stopRef.current?.();
-      stopRef.current = null;
+      release();
       setRunning(false);
       setView(null);
       setError(null);
@@ -497,7 +529,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
                   At most about {formatElapsed(left * 1000)} left at this pace (it often ends sooner).
                 </span>
               )}
-              <button type="button" className="btn" onClick={() => stopRef.current?.()} disabled={!stopRef.current}>
+              <button type="button" className="btn" onClick={() => held.current?.stop()}>
                 Stop and show what was found
               </button>
             </div>

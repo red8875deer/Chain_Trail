@@ -91,7 +91,11 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   `components/CaseReport.tsx`: the check before it (`lib/caseChecks.ts`; `lib/caseReportData.ts` reads the
   saved traces and each one's latest facts check from the activity log), the parts to print, and PDF or
   HTML (`lib/html.ts`, `lib/htmlExport.ts`: the same blocks, one file that loads and runs nothing; a new
-  block kind needs both writers)
+  block kind needs both writers); ADR-0036 stage 6: traces and facts checks start through `lib/tasks.ts`
+  and go on when their page is left, listed on every page by `components/TaskStrip.tsx` (a new kind of
+  long work goes through it too, never around it); the board's bars `components/Splitter.tsx` with the
+  remembered layout `lib/layout.ts`; the shortcut sheet `components/Shortcuts.tsx` lists `lib/shortcuts.ts`
+  (a new key handler needs its line there; no bare character key outside the control that owns it)
 - `app/src-tauri` – Tauri 2 shell (own Cargo workspace; MPL deps allowed here only, ADR-0009)
 
 ## Commands
@@ -124,10 +128,10 @@ CT_UPDATE_RULES=1 cargo test -p ct-trace rules   # regenerate app/ui/src/lib/rul
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… cargo test -p ct-providers alchemy   # record the reader's fixtures (filed without keys)
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
-(cd app/ui && npm run e2e)            # graph, case-file, report (PDF, HTML) and glossary browser checks on recorded traces (after build)
+(cd app/ui && npm run e2e)            # graph, case-file, report (PDF, HTML), glossary and layout browser checks on recorded traces (after build)
 #   CT_E2E_PDF_DIR=<folder> keeps the reports the checks make; read the PDFs with pdftotext / pdftoppm
 (cd app/ui && npm run dev)            # http://localhost:5173/#token=devtoken (proxies /api to 7979)
-http://localhost:5173/?mock=1         # UI on recorded fixtures, no network
+http://localhost:5173/?mock=1         # UI on recorded fixtures, no network (&delay=5000: traces and checks take that long, to try the running-work strip)
 cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings
 (cd app/src-tauri && npx @tauri-apps/cli@2 build --bundles deb)   # Linux installer
 # after any desktop/UI dependency change (CI checks it is current):

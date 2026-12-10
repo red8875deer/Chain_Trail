@@ -9,6 +9,7 @@ import { TraceBoard, type ViewState, savedViewState } from "../components/TraceB
 import { ChainSwitch } from "../components/account";
 import { partialNotes } from "../lib/export";
 import { toTrace } from "../lib/model";
+import { tasks } from "../lib/tasks";
 import { extractId, formatBtc, formatElapsed, formatInt, looksLikeAccountAddress, looksLikeAddress, parseBtc, shortSeed } from "../lib/format";
 import {
   DEFAULT_MAX_HOPS,
@@ -190,6 +191,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     }
     // Listed on the start page (the address bar changed without a page change).
     const listed = recentEntry({ page: "trace", params: target });
+    const limits = customLimits(f);
     if (listed) addRecent(listed);
     const id = ++runId.current;
     setRunning(true);
@@ -199,17 +201,41 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     setProgress(null);
     setStarted(Date.now());
     setRunningTxs(req.max_txs ?? DEFAULT_MAX_TXS);
-    // A trace still running from before is stopped: its result would be thrown away.
-    stopRef.current?.();
-    stopRef.current = null;
+    // A trace this page was showing goes on without it: it stays listed in the strip at the
+    // bottom of the window, where it can be stopped or opened again (ADR-0036 stage 6).
+    release();
     try {
       const key = JSON.stringify(req);
+      const work = `btc_trace:${key}`;
       let v = !fresh ? recent.get(key) : undefined;
+      if (!v && !fresh) {
+        // It ended while no page was showing it: taken as it ended, a failure too.
+        const kept = tasks.take<View>(work);
+        if (kept && "error" in kept) throw kept.error;
+        if (kept) v = kept.value;
+      }
       if (!v) {
-        const t = startTrace("btc_trace", req, (p) => id === runId.current && setProgress(p));
-        stopRef.current = t.stop;
-        v = await t.result;
-        if (stopRef.current === t.stop) stopRef.current = null;
+        // Started here, or joined where the same trace is already running.
+        const t = tasks.start<View>({
+          key: work,
+          kind: "trace",
+          // The limits that are not the defaults are part of its name: the same payment traced
+          // twice with different limits is two lines in the strip.
+          title: `${listed?.label ?? "Trace"}, Bitcoin${limits.length ? ` (${limits.join(", ")})` : ""}`,
+          href: url,
+          run: (onProgress) => startTrace("btc_trace", req, onProgress),
+          stopped: (r) => r.report.leads.some((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === "stopped"),
+          summary: (r) => plural(r.report.leads.length, "lead"),
+        });
+        setStarted(t.started);
+        setProgress(t.progress());
+        const unwatch = t.watch((p) => id === runId.current && setProgress(p));
+        held.current = { stop: t.stop, unwatch };
+        try {
+          v = await t.result;
+        } finally {
+          if (held.current?.unwatch === unwatch) release();
+        }
       }
       if (id !== runId.current) return;
       const stopped = v.report.leads.some((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === "stopped");
@@ -234,17 +260,21 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       if (id === runId.current) setRunning(false);
     }
   }, []);
-  /** Stops the trace that is running, if any. */
-  const stopRef = useRef<(() => void) | null>(null);
-  // Leaving the page (or closing it) stops a running trace instead of leaving it to run on.
-  useEffect(() => {
-    const leave = () => stopRef.current?.();
-    window.addEventListener("pagehide", leave);
-    return () => {
-      window.removeEventListener("pagehide", leave);
-      leave();
-    };
-  }, []);
+  /** The running trace this page is showing: how to stop it, and how to let go of it. */
+  const held = useRef<{ stop: () => void; unwatch: () => void } | null>(null);
+  const release = () => {
+    held.current?.unwatch();
+    held.current = null;
+  };
+  // Leaving the page lets go of a running trace without stopping it: it stays in the strip
+  // (closing or reloading the window stops everything, `App.tsx`).
+  useEffect(
+    () => () => {
+      runId.current += 1;
+      release();
+    },
+    [],
+  );
 
   // Start immediately when opened from a "Trace…" link.
   useEffect(() => {
@@ -253,10 +283,9 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     if (params?.run) {
       void run(f);
     } else if (!params) {
-      // A fresh trace page: drop the previous result and stop any trace still running.
+      // A fresh trace page: drop the previous result. A trace still running goes on in the strip.
       runId.current += 1;
-      stopRef.current?.();
-      stopRef.current = null;
+      release();
       setRunning(false);
       setView(null);
       setError(null);
@@ -488,7 +517,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
                   .
                 </span>
               )}
-              <button type="button" className="btn" onClick={() => stopRef.current?.()} disabled={!stopRef.current}>
+              <button type="button" className="btn" onClick={() => held.current?.stop()}>
                 Stop and show what was found
               </button>
             </div>
