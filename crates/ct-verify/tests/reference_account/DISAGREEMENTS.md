@@ -11,7 +11,15 @@ Round 1 result: the 80 listed recordings (Ethereum and Tron) all agree; of the s
 `leads[].first_time` and every one the case of D1. Raising `CT_REF_CASES` to 30,000 shows no
 other kind of difference; with the reference switched to the engine's reading of D1, none differ.
 
-## D1: the time of an ended key's lead when traced funds reach it later (OPEN)
+Re-run after the round 1 adjudication (engine fix 0da8d55, TRACING.md §4.5 rule 9 and Terms as
+they now read; the reference needed no change, it already took the reading the adjudication
+upheld): the 80 listed recordings all agree; the default synthetic run (5,007 graphs: 4,651 the
+same, 356 refused by both) and a run of 100,002 graphs (`CT_REF_CASES=100000`: 93,293 the same,
+6,709 refused by both) show no difference, and every rule in `RULES` is reached. Every mutation
+is still caught by a difference. No disagreement is open. Graph #12356 (D1's forward case) is
+now one of the extra graphs of every run, so the default run has 5,008 graphs.
+
+## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
 **Smallest case** (fixed case "fixed D1", `generator.rs` `d1_case`; Ethereum token, 6
 decimals, backward, pro rata, `max-hops` 2, `max-addresses` 8, history limit 20, no minimum):
@@ -47,7 +55,8 @@ keeps hop count, path, transaction and other side. Lead 0 (A's data-error lead, 
 **Engine:** `first_time` 1,600,001,212 (block 101): the time the lead had when the key ended is
 kept, as if "route unchanged" (Terms: the route includes the time) also kept the time.
 
-**Status:** OPEN. TRACING.md says both things; it should say which one holds. If the engine is
+**Status:** RESOLVED (engine bug, fixed in 0da8d55; see the adjudication below). Was OPEN:
+TRACING.md said both things; it should say which one holds. If the engine is
 right, rule 9 could read "(route and time unchanged; mixing point §6)"; if the reference is
 right, "(route unchanged, time the earliest of them all; mixing point §6)".
 
@@ -113,7 +122,10 @@ graphs, which reach every rule listed in `RULES` in `reference_account.rs`).
 13. **"Credited without a transfer" leads** (rule 10): they carry the traced outflow's mixing
     point (possibly none) and are never facts, even with no mixing point (§6 "an inference …
     with `certain` 0"; rule 12 only turns funds at rest and not-followed leads into facts).
-14. **Recomputing an ended key's lead**: see D1 (the engine disagrees).
+14. **Recomputing an ended key's lead**: its time is again the earliest of every traced amount
+    that reached the key, the later ones included; hop count, path, transaction and other side
+    stay. This was D1; TRACING.md §4.5 rule 9 and Terms now say so, and the engine agrees since
+    0da8d55.
 15. **The zero address on Tron** (rule 4 step 2): `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb`, the Base58Check
     form of 20 zero bytes, compared as text; on Ethereum `0x000…000` compared without case.
 16. **Pending when a traced inflow joins another** (rule 3, "Every time traced funds reach it …

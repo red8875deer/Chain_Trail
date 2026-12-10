@@ -362,9 +362,10 @@ pub fn fixed_cases() -> Vec<Case> {
 }
 
 /// Graphs past the default count that reach rules the first ones reach rarely (found by
-/// `search_rare_rules`): `over_allocated` (12050, 25415, 23157) and a key taken past the
-/// work-step budget after it had ended (14598, 29136).
-pub const EXTRA_CASES: &[u64] = &[12050, 25415, 23157, 14598, 29136];
+/// `search_rare_rules`): `over_allocated` (12050, 25415, 23157), a key taken past the
+/// work-step budget after it had ended (14598, 29136), and the one forward graph of D1 (12356,
+/// Poison: an ended key's lead recomputed with an earlier time).
+pub const EXTRA_CASES: &[u64] = &[12050, 25415, 23157, 14598, 29136, 12356];
 
 fn fixed_builder(chain: Chain, token: bool, seed: u64) -> (Builder, Rng) {
     let asset = if token {
