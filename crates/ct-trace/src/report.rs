@@ -184,7 +184,8 @@ pub struct LabelSeen {
 pub struct TraceStats {
     pub txs_examined: u32,
     pub addresses_checked: u32,
-    /// Traced value spent on fees (forward) — includes rounding.
+    /// Traced value spent on fees (forward), and what rounding the pro-rata shares lost (both
+    /// directions; backward only rounding, a few base units).
     pub fees: u64,
     /// Traced value in branches below the minimum amount.
     pub below_threshold: u64,

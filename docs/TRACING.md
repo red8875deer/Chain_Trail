@@ -89,7 +89,9 @@ confidence and the evidence.
 - Transactions fetched only to look at (the age of a consolidation's inputs, whether they
   came out of CoinJoins) do not use the trace's transaction budget.
 - **Accounting always balances:** leads + fees + small branches = the traced amount.
-  Forward, fees and rounding go to "fees". Backward, rounding goes to the largest input.
+  Forward, fees go to "fees". In both directions what rounding loses (a few satoshis) is
+  counted with fees too: shares are rounded down (section 5), so no coin is credited with
+  more than it holds.
 - Leads that stop because of limits or data errors are reported as **not followed**,
   separately from real endpoints. They and funds at rest are one lead per coin
   (`txid:vout`), so each can be continued, or frozen, exactly.
@@ -529,9 +531,14 @@ carry the traced funds? Selectable rules:
 The default for automatic tracing is **pro-rata** (no single payment is overstated). On
 Bitcoin every rule but pro-rata is planned; on Ethereum and Tron all five are implemented
 (`ct_trace::account::allocate`, exact `u128` arithmetic with 256-bit intermediate products).
-Shares are rounded down to the satoshi (within one split, the remainder goes to the largest
-output); what rounding loses is counted as fees, so amounts can be a few satoshis below a
-coin's value when several traced coins meet in one transaction.
+On Bitcoin a transaction's traced amount is shared pro rata over its outputs (forward) or
+its inputs (backward): each part is the amount traced into the transaction so far, times the
+part's value, divided by the transaction's total, rounded down to the satoshi; a coin traced
+in later adds only what it raises each part by. So no part is credited with more than its
+coin's value, a transaction whose inputs are all traced passes on exactly its outputs'
+values, and the order in which coins reach a transaction does not change what each part gets.
+What rounding loses is counted as fees, so amounts can be a few satoshis below a coin's value
+when only some of a transaction's inputs are traced.
 The rule used is recorded with every trace. Under Poison, once other funds have been
 counted as traced (they arrived while traced funds were held, or were held when traced
 funds arrived), every later amount from that address is an upper bound, never a fact.

@@ -422,7 +422,7 @@ function Exposure({
               disabled={b.key === "fees" || b.key === "small"}
               title={
                 b.key === "fees"
-                  ? "Not a lead: paid as transaction fees"
+                  ? "Not a lead: paid as transaction fees (and, on Bitcoin, the few satoshis rounding leaves)"
                   : b.key === "small"
                     ? `Not a lead: branches under the minimum of ${exactText(trace, trace.minAmount, trace.seedAsset)} were not followed`
                     : "Show only these leads"
@@ -634,7 +634,10 @@ function Accounting({ trace }: { trace: Trace }) {
             : `Where traced funds were mixed with other funds, amounts follow the ${RULE_NAMES[trace.rule]} rule.`}
         </p>
       ) : (
-        <p className="muted small">Every satoshi is accounted for. Mixed funds are split in proportion to value (pro-rata).</p>
+        <p className="muted small">
+          Every satoshi is accounted for. Mixed funds are split in proportion to value (pro-rata), rounded down; the few satoshis
+          rounding leaves are counted with fees.
+        </p>
       )}
     </section>
   );
