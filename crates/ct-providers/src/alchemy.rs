@@ -136,6 +136,8 @@ pub struct Alchemy {
     cu_rate: f64,
     /// Contract names from verified source (ADR-0024); `None`: contracts stay unnamed.
     names: Option<Arc<crate::Sourcify>>,
+    /// Rows asked for per history request ([`PAGE_ROWS`] unless made smaller).
+    page_rows: usize,
 }
 
 impl Alchemy {
@@ -186,7 +188,16 @@ impl Alchemy {
             next: Mutex::new(Instant::now()),
             cu_rate: CU_PER_SECOND,
             names: None,
+            page_rows: PAGE_ROWS,
         }
+    }
+
+    /// Smaller history pages (at least 1, at most [`PAGE_ROWS`] rows a request): a trace that
+    /// reads only the start of busy histories (the short-trace set, ADR-0035) then reads, and
+    /// leaves to be checked, fewer transactions. Pages still end on whole blocks.
+    pub fn with_page_rows(mut self, rows: usize) -> Self {
+        self.page_rows = rows.clamp(1, PAGE_ROWS);
+        self
     }
 
     /// Name contracts from their verified source on Sourcify (ADR-0024).
@@ -728,7 +739,7 @@ impl Alchemy {
                 Dir::Asc,
                 from,
                 tip,
-                PAGE_ROWS,
+                self.page_rows,
             )
             .await?;
         for r in &rows {
@@ -774,7 +785,7 @@ impl Alchemy {
                 Dir::Asc,
                 from,
                 tip,
-                PAGE_ROWS,
+                self.page_rows,
             )
             .await?;
         let last_block = match h {

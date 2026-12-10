@@ -13,11 +13,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ct_core::{AccountSummary, Address, Chain};
+use ct_core::{AccountSummary, Address, Chain, TransferKind};
 use ct_providers::Transport;
 use ct_trace::account::testing::AccountRecording;
 use ct_verify::account::tron::{TronNode, Tronscan};
-use ct_verify::account::{Activity, FactSource, verify_account_recording};
+use ct_verify::account::{Activity, FactSource, ListedFee, Move, Span, verify_account_recording};
 use ct_verify::{Severity, Verification};
 
 mod common;
@@ -193,4 +193,74 @@ async fn a_busy_wallet_band_the_counts_do_not_support_is_not_verified() {
         "{:#?}",
         v.findings
     );
+}
+
+#[tokio::test]
+async fn older_rows_take_their_fee_from_the_node() {
+    // Tronscan's rows of 2021 and before carry a fee's parts but not its total: the fee is
+    // the node's (here energy burned for a USDT payment; the node leaves zero fees out).
+    const PAYER: &str = "TXLJetYFzdaeVs9pEUnVysUxtHpq9HVz45";
+    const PAYMENT: &str = "21f7ea0a5d9f149d6ba510e3429a4cb684db71faca98ae5e5bf972e6228c6316";
+    let s = scan(Fixtures::open("tron_hist_old_fees"));
+    let span = Span {
+        from_block: 29_525_131,
+        to_block: 29_525_131,
+        from_time: None,
+        to_time: None,
+    };
+    let h = s.history(PAYER, None, span).await.unwrap();
+    assert_eq!(
+        h.fees,
+        vec![ListedFee {
+            tx_hash: PAYMENT.into(),
+            block: 29_525_131,
+            amount: 2_048_340,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn transfers_from_before_contract_results_executed() {
+    // June 2018: the node's result holds only the fee, no contract result. A TRX transfer in
+    // a block executed (Tronscan, which records the result, says so too).
+    const EARLY: &str = "00b43c3a766b35c2e72fd5c695b46fb8de3f6b271b090cb61ba6ca5b585cb9ec";
+    let n = node(Fixtures::open("tron_early"));
+    let t = n.tx(EARLY, None).await.unwrap().unwrap();
+    assert!(t.success);
+    assert_eq!(t.block_height, 40_529);
+    assert_eq!(
+        t.moves,
+        vec![Move {
+            kind: TransferKind::Native,
+            from: "TBA6CypYJizwA9XdC7Ubgc5F1bxrQ7SqPt".into(),
+            to: "TJZA9568grrnpu3JRb2FCtcboHCYhDHkhq".into(),
+            token: None,
+            amount: 23_648_900_000,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn transfers_in_blocks_without_results_executed() {
+    // June 2019: two block producers wrote no results. Tronscan's list says DEFAULT (its
+    // transaction page SUCCESS); the node gives `ret: [{}]`. The 93 TRX are the account's first
+    // movement, and it sent 92.9 TRX on: both are in its history, as both sources read them.
+    const JUNE: &str = "c8191d350a6a4e2795803042bc9439dce759c84db87f0be1159241ab06e168f8";
+    const TO: &str = "THveZzpunqVpyp6JRzXozV1oHV28yxY28b";
+    let t = Fixtures::open("tron_june2019");
+    let n = node(t.clone());
+    let tx = n.tx(JUNE, None).await.unwrap().unwrap();
+    assert!(tx.success);
+    assert_eq!(tx.moves.len(), 1);
+    assert_eq!(tx.moves[0].amount, 93_000_000);
+    let span = Span {
+        from_block: 10_420_080,
+        to_block: 10_420_106,
+        from_time: None,
+        to_time: None,
+    };
+    let h = scan(t).history(TO, None, span).await.unwrap();
+    let amounts: Vec<u128> = h.moves.iter().map(|m| m.m.amount).collect();
+    assert!(amounts.contains(&93_000_000), "{amounts:?}");
+    assert!(amounts.contains(&92_900_000), "{amounts:?}");
 }

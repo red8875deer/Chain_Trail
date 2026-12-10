@@ -1,4 +1,5 @@
-//! Accuracy gate (ADR-0015) for the Ethereum and Tron golden recordings, checked live.
+//! Accuracy gate (ADR-0015) for the Ethereum and Tron golden recordings, checked live, one
+//! test per chain (the gate runs the chains in parallel jobs, ADR-0035).
 //! Needs the network: `cargo test -p ct-verify --test golden_account_live -- --ignored`.
 //!
 //! Tron: nothing wrong and nothing left unverified. Ethereum: checked against Infura
@@ -48,10 +49,34 @@ fn is_known(f: &Finding, defects: &[KnownDefect]) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "live: checks the Ethereum and Tron golden recordings against second sources"]
-async fn account_golden_recordings_have_no_wrong_facts() {
+#[ignore = "live: checks the Ethereum golden recordings against second sources"]
+async fn ethereum_golden_recordings_have_no_wrong_facts() {
+    check_goldens(false).await;
+}
+
+#[tokio::test]
+#[ignore = "live: checks the Tron golden recordings against second sources"]
+async fn tron_golden_recordings_have_no_wrong_facts() {
+    check_goldens(true).await;
+}
+
+/// The HTTP client with the optional Tron keys from the environment (ADR-0020): the gate
+/// sets them, and they make the Tron checks faster.
+fn http_client() -> ct_providers::HttpClient {
+    let env = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+    };
+    let keys = ct_providers::HostKeys::default();
+    ct_providers::set_tron_keys(&keys, env("CT_TRONGRID_KEY"), env("CT_TRONSCAN_KEY"));
+    ct_providers::http_client_with_keys(keys).unwrap()
+}
+
+async fn check_goldens(tron_only: bool) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ct-trace/tests/golden/account");
-    let http = ct_providers::default_http_client().unwrap();
+    let http = http_client();
     let node = TronNode::trongrid(http.clone());
     let scan = Tronscan::mainnet(http.clone());
     let infura = std::env::var("CT_INFURA_KEY")
@@ -71,10 +96,15 @@ async fn account_golden_recordings_have_no_wrong_facts() {
         .collect();
     paths.sort();
     assert!(paths.len() >= 4);
+    let mut cases = 0;
     for path in paths {
         let rec: AccountRecording =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let tron = rec.chain == Some(ct_core::Chain::Tron);
+        if tron != tron_only {
+            continue;
+        }
+        cases += 1;
         let sources: Vec<&dyn FactSource> = if tron {
             vec![&node, &scan]
         } else {
@@ -122,6 +152,7 @@ async fn account_golden_recordings_have_no_wrong_facts() {
             failures.push(format!("{}: {shown:#?}", path.display()));
         }
     }
+    assert!(cases >= 2, "{cases} cases");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

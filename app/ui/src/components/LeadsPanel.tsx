@@ -130,7 +130,7 @@ function LeadRow({
         {trace.chain !== "bitcoin" && lead.mixed_in && isCertain(lead) && (
           <span
             className="small muted"
-            title={`Other funds reached the address in or after transaction ${lead.mixed_in}, but too little to replace any of the traced funds (e.g. dust from a look-alike address): the amount is an on-chain fact under every rule.`}
+            title={`Other funds reached the address (mixing point: transaction ${lead.mixed_in}), but too little to replace any of the traced funds (e.g. dust from a look-alike address): the amount is an on-chain fact under every rule.`}
           >
             fact whatever the rule
           </span>
@@ -422,7 +422,7 @@ function Exposure({
               disabled={b.key === "fees" || b.key === "small"}
               title={
                 b.key === "fees"
-                  ? "Not a lead: paid as transaction fees"
+                  ? "Not a lead: paid as transaction fees (and, on Bitcoin, the few satoshis rounding leaves)"
                   : b.key === "small"
                     ? `Not a lead: branches under the minimum of ${exactText(trace, trace.minAmount, trace.seedAsset)} were not followed`
                     : "Show only these leads"
@@ -634,7 +634,10 @@ function Accounting({ trace }: { trace: Trace }) {
             : `Where traced funds were mixed with other funds, amounts follow the ${RULE_NAMES[trace.rule]} rule.`}
         </p>
       ) : (
-        <p className="muted small">Every satoshi is accounted for. Mixed funds are split in proportion to value (pro-rata).</p>
+        <p className="muted small">
+          Every satoshi is accounted for. Mixed funds are split in proportion to value (pro-rata), rounded down; the few satoshis
+          rounding leaves are counted with fees.
+        </p>
       )}
     </section>
   );
@@ -818,6 +821,8 @@ export function LeadsPanel({
             ` ${btc.stats.address_checks_failed} address check${btc.stats.address_checks_failed === 1 ? "" : "s"} failed (data source error): those branches are listed as not followed; try again later.`}
           {(btc.stats.address_checks_skipped ?? 0) > 0 &&
             ` ${btc.stats.address_checks_skipped} address checks were skipped (their budget was used up): only labels were used there.`}
+          {(btc.stats.start_input_checks_failed ?? 0) > 0 &&
+            ` At the start, the inputs of ${btc.stats.start_input_checks_failed} transaction${btc.stats.start_input_checks_failed === 1 ? "" : "s"} could not all be checked (age, CoinJoin origin, funders): followed anyway, since nothing at the start is a service stop; the edge's note says what could not be checked.`}
         </p>
       )}
       {acct && (
