@@ -13,9 +13,20 @@ Round 1: 161 of 161 recordings compared, no difference. Synthetic (default 2,400
 9424). Each differing case prints the readings below it used; all nine used only
 "witness script key not 33 bytes".
 
+Re-run after the round-1 adjudication (the reference updated to §3.3 "Lightning channels" as it
+now reads: the two key items are not examined): 161 of 161 recordings compared, no difference;
+synthetic, default 2,400 graphs (2,142 compared, 258 refused by both), no difference; 10,000
+and 40,000 graphs (`CT_REFERENCE_CASES`), no difference. The generator now also gives
+channel closes a key item of 64 or 68 hex characters or of other characters (`OP_0`, `zz`), and
+two spaces between two items now and then. Every mutation is caught by a difference. Nothing
+is OPEN.
+
 ## D1. A 2-of-2 witness script whose key is not 33 bytes is a channel close to the engine
 
-- **Status:** adjudicated (round 1): DOC GAP
+- **Status:** RESOLVED (adjudicated in round 1: DOC GAP). The reference now follows §3.3 as
+  changed: the third and fifth items are not examined, so `d1_case(64)` is a mutual channel
+  close for both, and `d1_smallest_case` passes. (The generator draws more for a channel
+  close now, so the case numbers above name other graphs; every synthetic case agrees.)
 - **Smallest case:** `generator::d1_case(64)`, run by the test `d1_smallest_case`
   (`cargo test -p ct-verify --test reference_btc d1_smallest_case`). Transaction S (block 100)
   pays one output, 9,990,000 sats, to address A. Transaction C (block 101, locktime 0,
@@ -63,10 +74,13 @@ Places where TRACING.md left a choice; the reference takes the reading given. Th
 with a coverage key are counted in the synthetic run (`INTERPRETED` in `../reference_btc.rs`)
 and each is reached at least once; "agrees" means no compared case differs on it.
 
-1. **Channel-close keys** (§3.3, "Lightning channels", "the seven items `OP_PUSHNUM_2
-   OP_PUSHBYTES_33 ‹key› …`"): each ‹key› is 66 hex characters (33 bytes, as pushed); the
-   other five items must be exactly those opcodes. Key: "witness script key not 33 bytes".
-   The engine disagrees: D1.
+1. **Channel-close items** (§3.3, "Lightning channels", "seven items separated by spaces"):
+   one or more spaces separate two items, so an item is never empty and two spaces in a row
+   are one separator (the data source prints one). The two ‹key› items are not examined (the
+   text now says so; D1, resolved), which the synthetic run reaches under the rule key
+   "channel-close key item not 66 hex characters". Key: "witness script items separated by
+   several spaces". Agrees; the reading is tested, not idle: splitting at every single space
+   (two spaces making an empty item) makes 5 of the default 2,400 synthetic cases differ.
 2. **Busy-address counts** (§3.3a table, "Busy address: transactions and spent outputs"): the
    address summary's `tx_count` and `spent_outputs` as given; its unconfirmed counts are not
    added. Exercised with 999 or 9,999 transactions plus 10 unconfirmed ones. Agrees.

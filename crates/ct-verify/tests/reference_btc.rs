@@ -408,6 +408,7 @@ const RULES: &[&str] = &[
     "Tx0 High (backward, ordinary)",
     "channel close (forward)",
     "channel close (backward)",
+    "channel-close key item not 66 hex characters",
     "lead newly mined",
     "mining payout High",
     "mining payout Medium",
@@ -465,7 +466,7 @@ const INTERPRETED: &[&str] = &[
     "small part to an address whose check failed",
     "backward CoinJoin at a whole-transaction seed",
     "sample failure then another rule tried",
-    "witness script key not 33 bytes",
+    "witness script items separated by several spaces",
     "Tx0 premix address shared with another output",
     "budget decided with a failed fetch not counted",
 ];
@@ -541,13 +542,9 @@ fn synthetic_graphs_match_the_reference() {
     assert!(missing.is_empty(), "rules never reached: {missing:?}");
 }
 
-/// Each mutation of the reference (one documented rule turned around) must be caught by a
-/// difference from the engine on at least one case where the reference as written agrees.
-/// A mutated reference that refuses a case, or asks a recording for what it lacks, is counted
-/// apart: that is not a difference the comparison found.
-/// DISAGREEMENTS.md D1 at its smallest: with 66-hex-character keys (33 bytes) both sides see a
-/// channel close; with a 64-character second key the reference does not (it fails while D1 is
-/// OPEN).
+/// DISAGREEMENTS.md D1 at its smallest (RESOLVED, doc gap): §3.3 does not examine the two key
+/// items, so with a second key of 66 hex characters (33 bytes) or of 64, both sides see a
+/// channel close and agree.
 #[test]
 fn d1_smallest_case() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -589,6 +586,10 @@ fn mutation_counts(m: &Muts, agreeing: &[&Synthetic], recs: &[&Recorded]) -> [u3
     n
 }
 
+/// Each mutation of the reference (one documented rule turned around) must be caught by a
+/// difference from the engine on at least one case where the reference as written agrees.
+/// A mutated reference that refuses a case, or asks a recording for what it lacks, is counted
+/// apart: that is not a difference the comparison found.
 #[test]
 fn every_mutation_is_caught_by_a_difference() {
     let corpus = synthetic();

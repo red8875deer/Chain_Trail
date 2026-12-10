@@ -546,7 +546,16 @@ pub fn peel_step(tx: &UtxoTx, m: &Muts) -> Option<usize> {
     (tx.outputs[c].value as u128 >= 5 * tx.outputs[other].value as u128).then_some(c)
 }
 
-/// §3.3 Lightning channels, exactly.
+/// The items of a witness script as §3.3 "Lightning channels" reads it: "seven items separated
+/// by spaces". One or more spaces separate two items; an item is never empty (DISAGREEMENTS.md,
+/// Interpretations).
+pub fn script_items(ws: &str) -> Vec<&str> {
+    ws.split(' ').filter(|s| !s.is_empty()).collect()
+}
+
+/// §3.3 Lightning channels, exactly: the first, second, fourth, sixth and seventh of the seven
+/// items are exactly those words; "the two ‹key› items (the third and the fifth) are not
+/// examined at all, whatever their length or characters".
 pub fn channel_close(tx: &UtxoTx) -> bool {
     if tx.inputs.len() != 1 {
         return false;
@@ -555,14 +564,11 @@ pub fn channel_close(tx: &UtxoTx) -> bool {
     let Some(ws) = &i.witness_script else {
         return false;
     };
-    let items: Vec<&str> = ws.split_whitespace().collect();
-    let key = |s: &str| s.len() == 66 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let items = script_items(ws);
     let two_of_two = items.len() == 7
         && items[0] == "OP_PUSHNUM_2"
         && items[1] == "OP_PUSHBYTES_33"
-        && key(items[2])
         && items[3] == "OP_PUSHBYTES_33"
-        && key(items[4])
         && items[5] == "OP_PUSHNUM_2"
         && items[6] == "OP_CHECKMULTISIG";
     if !two_of_two {

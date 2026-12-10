@@ -1568,9 +1568,13 @@ impl St<'_> {
         if tx.inputs.len() == 1
             && let Some(ws) = &tx.inputs[0].witness_script
         {
-            let items: Vec<&str> = ws.split_whitespace().collect();
-            if items.len() == 7 && (items[2].len() != 66 || items[4].len() != 66) {
-                self.hit("witness script key not 33 bytes");
+            let items = rules::script_items(ws);
+            let key = |s: &str| s.len() == 66 && s.bytes().all(|b| b.is_ascii_hexdigit());
+            if rules::channel_close(tx) && !(key(items[2]) && key(items[4])) {
+                self.hit("channel-close key item not 66 hex characters");
+            }
+            if ws.contains("  ") && rules::channel_close(tx) {
+                self.hit("witness script items separated by several spaces");
             }
         }
         if let Some(t) = rules::tx0(tx) {

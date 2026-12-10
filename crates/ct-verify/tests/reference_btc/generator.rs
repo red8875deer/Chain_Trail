@@ -1068,15 +1068,29 @@ impl World {
             self.rng.next()
         );
         let bad = self.rng.chance(8);
+        // §3.3: the two key items are not examined, whatever their length or characters.
         let k2 = if self.rng.chance(8) {
             k2[..64].to_string()
+        } else if self.rng.chance(12) {
+            format!("{k2}ab")
         } else {
             k2
+        };
+        let k1 = match self.rng.below(16) {
+            0 => "OP_0".to_string(),
+            1 => "zz".to_string(),
+            _ => k1,
         };
         let ws = if bad {
             format!("{MULTISIG} {k1} OP_PUSHNUM_2 OP_CHECKMULTISIG")
         } else {
             format!("{MULTISIG} {k1} OP_PUSHBYTES_33 {k2} OP_PUSHNUM_2 OP_CHECKMULTISIG")
+        };
+        // "Seven items separated by spaces": now and then two spaces between two of them.
+        let ws = if self.rng.chance(16) {
+            ws.replacen(" OP_PUSHNUM_2", "  OP_PUSHNUM_2", 1)
+        } else {
+            ws
         };
         let lock = 0x2000_0000 | (self.rng.below(1 << 24) as u32);
         let seq = 0x8000_0000 | (self.rng.below(1 << 24) as u32);
@@ -2266,10 +2280,9 @@ pub fn case(i: usize, base: u64) -> Case {
     }
 }
 
-/// The cases of a run: `n` from `base`.
-/// DISAGREEMENTS.md D1, smallest case: S pays one output; C spends it alone with a 2-of-2
-/// witness script whose second key is `key_hex` hex characters, and has one output, unspent.
-/// Forward from S:0, every check off.
+/// DISAGREEMENTS.md D1 (RESOLVED), smallest case: S pays one output; C spends it alone with a
+/// 2-of-2 witness script whose second key is `key_hex` hex characters, and has one output,
+/// unspent. Forward from S:0, every check off.
 pub fn d1_case(key_hex: usize) -> Case {
     let mut w = World::new(1);
     let src = w.source(10_000_000, 99, Src::Funded);
@@ -2311,6 +2324,7 @@ pub fn d1_case(key_hex: usize) -> Case {
     }
 }
 
+/// The cases of a run: `n` from `base`.
 pub fn cases(n: usize, base: u64) -> impl Iterator<Item = Case> {
     (0..n).map(move |i| case(i, base))
 }
