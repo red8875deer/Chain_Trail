@@ -449,9 +449,14 @@ BTC without trailing zeros (0.001, 0.01, 0.05, 0.5).
   funds (not one only sampled) that is not confirmed (the first such on the path is named): a
   fact becomes a Medium inference ("unconfirmed"), an inference is at most Medium, a label's
   title says "(reached through an unconfirmed transaction)"; the lead's confidence is at most
-  Medium. Then a mixed lead whose
-  mixing transaction is neither on its path, nor its own transaction, nor the mixing the
-  trace started with, says in its evidence that the mixing happened on another route.
+  Medium. This holds for every lead, funds at rest in an unconfirmed coin included: the coin's
+  own transaction is on its path (last), so when an earlier transaction on the path is not
+  confirmed either, the evidence names that earlier one as well as the coin's own (if the
+  earlier one is dropped or replaced, the coin's transaction goes with it); when the coin's
+  own transaction is the first not confirmed, the evidence already names it, once. Then a
+  mixed lead whose mixing transaction is neither on its path, nor its own transaction, nor
+  the mixing the trace started with, says in its evidence that the mixing happened on another
+  route.
 
 **Flows** (`flows`, the graph's edges). Forward, an ordinary transaction gives one edge per
 output whose part is more than 0 (a High Tx0's premix outputs excepted), in output order:

@@ -328,7 +328,9 @@ pub async fn trace_bitcoin(
                 confidence,
                 mut evidence,
             } => {
-                if heuristic != "unconfirmed" {
+                // Funds at rest in an unconfirmed coin already name their own transaction;
+                // an earlier one on the route is named too (it comes first, §2).
+                if heuristic != "unconfirmed" || l.txid.as_deref() != Some(u.as_str()) {
                     evidence.push(why);
                 }
                 Claim::Inference {

@@ -43,6 +43,12 @@ report's `min_amount` itself, while a part exactly at a default minimum of 100,0
 minimum" turns around. D2 is resolved (the reference follows §2 as
 changed; `d2_whole_transaction_burning_everything` passes). OPEN: D3.
 
+Follow-up round 1 (D3 adjudicated: ENGINE BUG, the engine fixed). Re-run: 161 of 161
+recordings compared, no difference; synthetic, default 3,200 graphs: 2,936 compared, 264
+refused by both (as-of 155, minimum 69, no seed output 25, share 15), none differ; 10,000
+graphs: 9,200 compared, 800 refused by both, none differ; every mutation is still caught.
+Nothing is OPEN.
+
 ## D1. A 2-of-2 witness script whose key is not 33 bytes is a channel close to the engine
 
 - **Status:** RESOLVED (adjudicated in round 1: DOC GAP). The reference now follows §3.3 as
@@ -127,7 +133,9 @@ engine change, no short-trace report changed.
 
 ## D3. Funds at rest in an unconfirmed coin, reached through an earlier unconfirmed transaction
 
-- **Status:** OPEN.
+- **Status:** RESOLVED (adjudicated in follow-up round 1: ENGINE BUG; the engine now names
+  the first unconfirmed transaction on the path for these leads too, and the smallest case
+  agrees).
 - **Smallest case:** `boundaries::d3_case()`, run by the test `d3_smallest_case`
   (`cargo test -p ct-verify --test reference_btc d3_smallest_case`). Transaction S (block 199)
   pays one output X, 5,000,000 sats, to a fresh address; U1, not confirmed, spends X alone and
@@ -159,6 +167,26 @@ engine change, no short-trace report changed.
   saying so in its evidence, is left as it is (the engine). The text does not except it, and
   it does not say whether the coin's own transaction counts as on its path; either way U1 is
   on it and comes first.
+
+Adjudication (follow-up round 1): ENGINE BUG. The reference reads the sentence right: the
+first transaction not confirmed on a lead's path is named, and the text makes no exception
+for funds at rest in an unconfirmed coin. The engine left such a lead's evidence as it was
+(naming only the coin's own transaction), a skip whose only purpose is not to name the
+coin's own transaction twice when it is the first not confirmed. When an earlier
+transaction on the path is not confirmed (U1 here), the skip dropped it with no reason,
+although it is the one that matters first: if U1 is dropped or replaced, U2 goes with it,
+and the funds never reach Z. The engine now names it: the lead at Z says that U2 is not
+confirmed yet and that U1 on the route is not confirmed yet; when the coin's own
+transaction is the first not confirmed, it is named once, as before. The lead's claim kind,
+heuristic, confidence (Medium already) and amount are unchanged, so no guess becomes a fact
+and the accounting is untouched; only the evidence gains the name. A test on the D3 graph
+(and on the same graph with U1 confirmed, which must name U2 once and nothing else) failed
+before the fix and passes after it. TRACING.md §2, "Two passes at the end", now says in
+plain words that the rule holds for funds at rest in an unconfirmed coin too: the coin's own
+transaction is on its path (last), an earlier unconfirmed one is named as well, and the
+coin's own is named once. No recording, short-trace report or fixture has such a lead
+(every short trace replays to its stored report), so none was refreshed. Re-run: the
+counts above; every synthetic case that differed only as D3 now agrees.
 
 ## Interpretations
 
@@ -270,6 +298,6 @@ and each is reached at least once; "agrees" means no compared case differs on it
     inference "adds that evidence") and the first unconfirmed transaction on its path (§2 "Two
     passes at the end"); a name is a txid found in the evidence text. Evidence saying "the
     mixing happened on another route" names no transaction the text fixes, so it is not
-    compared. Differs only as D3.
+    compared. Agrees (it differed only as D3, now resolved).
 26. **"Trace stopped by you"** (§2): the in-memory and replay providers used here cannot cancel
     a trace, so a stop by the user is not compared; nothing is read into it.

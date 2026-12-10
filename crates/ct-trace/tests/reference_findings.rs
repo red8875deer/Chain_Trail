@@ -372,3 +372,74 @@ async fn a_coinjoin_output_another_input_also_matches_is_not_its_change() {
         .expect("the mixer lead");
     assert_eq!(mixer.amount, 50_000_000);
 }
+
+/// The evidence texts of a lead's claim (none for a fact or a label).
+fn evidence(l: &ct_trace::Lead) -> Vec<String> {
+    match &l.claim {
+        ct_core::Claim::Inference { evidence, .. } => evidence.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// D3 (§2 "Two passes at the end"): funds at rest in a coin not confirmed, reached through
+/// an earlier transaction not confirmed, name that earlier one (the first not confirmed on
+/// the path) in the evidence, like every other lead behind it; when the coin's own
+/// transaction is the first, it is named once.
+#[tokio::test]
+async fn funds_at_rest_unconfirmed_name_the_first_unconfirmed_transaction_on_the_path() {
+    let s = tx(
+        &txid(1),
+        199,
+        &[(&txid(900), 0, &addr(1), 5_010_000)],
+        &[(&addr(2), 5_000_000)],
+    );
+    let u1 = |confirmed: bool| {
+        let mut u1 = tx(
+            &txid(2),
+            200,
+            &[(&txid(1), 0, &addr(2), 5_000_000)],
+            &[(&addr(3), 4_990_000)],
+        );
+        if !confirmed {
+            u1.block = None;
+        }
+        u1
+    };
+    let mut u2 = tx(
+        &txid(3),
+        201,
+        &[(&txid(2), 0, &addr(3), 4_990_000)],
+        &[(&addr(4), 4_980_000)],
+    );
+    u2.block = None;
+    let config = TraceConfig {
+        max_hops: 4,
+        max_txs: 50,
+        min_amount: Some(1),
+        check_addresses: false,
+        ..Default::default()
+    };
+    let seed = Seed::Output {
+        txid: txid(1),
+        vout: 0,
+    };
+    for u1_confirmed in [false, true] {
+        let p = MemoryBitcoin::new([s.clone(), u1(u1_confirmed), u2.clone()]);
+        let r = run(&p, seed.clone(), config.clone()).await;
+        let l = r
+            .leads
+            .iter()
+            .find(|l| l.kind == LeadKind::AtRest)
+            .expect("funds at rest");
+        assert_eq!(l.title, "Funds at rest (unconfirmed)");
+        assert_eq!(l.path, vec![txid(1), txid(2), txid(3)]);
+        let ev = evidence(l);
+        let naming = |t: &str| ev.iter().filter(|e| e.contains(t)).count();
+        if u1_confirmed {
+            assert_eq!((naming(&txid(2)), naming(&txid(3))), (0, 1), "{ev:#?}");
+        } else {
+            assert_eq!(naming(&txid(2)), 1, "the first unconfirmed, U1: {ev:#?}");
+            assert_eq!(naming(&txid(3)), 1, "the coin's own: {ev:#?}");
+        }
+    }
+}
