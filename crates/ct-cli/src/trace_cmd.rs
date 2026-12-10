@@ -342,6 +342,13 @@ fn render(r: &TraceReport, source: &str) -> Result<String> {
             "Note        transaction budget used up; raise --max-txs to go further"
         )?;
     }
+    if r.stats.start_input_checks_failed > 0 {
+        writeln!(
+            out,
+            "Note        the inputs of {} start transaction(s) could not all be checked; followed anyway (nothing at the start is a service stop), see the edge notes",
+            r.stats.start_input_checks_failed
+        )?;
+    }
     writeln!(
         out,
         "Caution     inferred leads are leads, not proof. Verify each one before acting."
