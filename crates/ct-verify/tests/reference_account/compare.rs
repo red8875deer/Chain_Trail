@@ -1,6 +1,7 @@
 //! The engine's report reduced to the fields TRACING.md makes rules, and the exact comparison
-//! with the reference's (no tolerance). Evidence texts and edge notes are explanations, not
-//! rules, and are not compared.
+//! with the reference's (no tolerance). Evidence is compared where TRACING.md gives its text
+//! exactly (§6 allocations, §4.5 rule 10 credits); other evidence and edge notes are
+//! explanations, not rules, and are not compared.
 
 #![allow(dead_code)]
 
@@ -51,6 +52,10 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
                 },
                 path: l.path.clone(),
                 mixed_in: l.mixed_in.clone(),
+                evidence: match &l.claim {
+                    Claim::Inference { evidence, .. } => Some(evidence.clone()),
+                    _ => None,
+                },
             })
             .collect(),
         flows: r
@@ -98,6 +103,9 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
             shortfalls: r.stats.shortfalls,
             over_allocated: r.stats.over_allocated,
             budget_exhausted: r.stats.budget_exhausted,
+            swaps: r.stats.swaps,
+            unlisted_placed: r.stats.unlisted_placed,
+            addresses_checked: r.stats.addresses_checked,
         },
         conserves: r.config.rule != ct_trace::account::AllocationRule::Poison,
     }
@@ -146,6 +154,10 @@ fn lead_diff(out: &mut Vec<String>, at: &str, a: &RLead, b: &RLead) {
     field(out, &format!("{at}.claim"), &a.claim, &b.claim);
     field(out, &format!("{at}.path"), &a.path, &b.path);
     field(out, &format!("{at}.mixed_in"), &a.mixed_in, &b.mixed_in);
+    // Evidence only where TRACING.md gives the text (the reference then says it).
+    if a.evidence.is_some() {
+        field(out, &format!("{at}.evidence"), &a.evidence, &b.evidence);
+    }
 }
 
 /// Every difference between the reference's report and the engine's, field by field. Leads,

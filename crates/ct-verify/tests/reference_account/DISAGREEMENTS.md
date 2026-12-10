@@ -16,8 +16,41 @@ they now read; the reference needed no change, it already took the reading the a
 upheld): the 80 listed recordings all agree; the default synthetic run (5,007 graphs: 4,651 the
 same, 356 refused by both) and a run of 100,002 graphs (`CT_REF_CASES=100000`: 93,293 the same,
 6,709 refused by both) show no difference, and every rule in `RULES` is reached. Every mutation
-is still caught by a difference. No disagreement is open. Graph #12356 (D1's forward case) is
-now one of the extra graphs of every run, so the default run has 5,008 graphs.
+is still caught by a difference. No disagreement is open. (This paragraph first named graph
+#12356 as D1's forward case and added it to the extra graphs; it is not one: it shows no
+difference against the engine as it was before the D1 fix. See round 2.)
+
+Round 2 (after review): the comparison now also covers
+- the evidence texts TRACING.md gives exactly: §6's two allocation texts (funds at rest, every
+  other lead) and rule 10's two "Credited without a transfer" texts, compared word for word;
+- the statistics outside the exact rules (`swaps`, `unlisted_placed`, `addresses_checked`),
+  which must be 0;
+- the kind of a refusal where both refuse (interpretation 23);
+- each account set (Ethereum, Tron) listing at least one recording, all of them compared;
+
+and the corpus has fixed cases that make decisive what the generated graphs never did (each
+with a mutation it catches): a payment's equal largest parts (rule 7), Poison's equal holdings
+(§5.1), the second matching pass's amount (rule 5), an ending key's part of `over_allocated`
+(rule 9), the funds-at-rest mixing point from the held inflow with the fewest hops (§6), a
+hop-limit lead that drops to nothing and one whose first inflow leaves it (rule 6), products
+past 128 bits (§5.1), and rule 1's seeds the generator never makes (a seed transaction without a
+transfer of the asset to the seed address, one where the seed address also pays itself or only
+pays itself, one carrying other assets too, a failed or unconfirmed seed, a share of 0 or above
+the sum). Wide graphs (`generate_wide`: 18-decimal tokens with amounts past 2^64, a tenth as many
+as the generated graphs) make the 256-bit products decisive in every run. The extra graphs are
+now #24875 and #19362 (D1's forward cases), #41402 (an apportioning over weights that are all 0;
+rule 8 with nothing held), #129685 and wide #863 (a hop-limit lead emptied into an ending lead,
+from a generated graph) besides the five of round 1.
+
+Round 2 result: the 80 listed recordings (40 Ethereum, 40 Tron) all agree; the default synthetic
+run (5,529 graphs: 19 fixed cases, graphs 0..5000, wide graphs 0..500 and 10 extra graphs) has
+5,134 the same, 394 refused by both (the same kind), none differ, and one the reference does not
+run: the fixed case of D2 (OPEN). A run of 110,020 graphs (`CT_REF_CASES=100000`: 100,000
+generated, 10,000 wide, the fixed and extra ones) has 102,644 the same, 7,375 refused by both,
+none differ, and again only D2's case the reference does not run. Every rule in `RULES` is
+reached, those in `GENERATED_RULES` also by a generated graph. Every mutation, the 9 new ones included, is caught by a difference.
+Interpretation 6 turned out to be observable (a fixed case and a mutation now pin it; the engine
+agrees with the reading taken).
 
 ## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
@@ -35,7 +68,10 @@ the only source of C→B 40, so a traced outflow of A of 40 at block 100 is made
 again: it has ended, so its lead is recomputed (rule 9) and now holds 140.
 
 Also seen in synthetic graphs #470, #591, #678, #734, #860 and 22 more of the default run (all
-backward, all rules; in a run of 30,000 graphs one forward Poison graph too, #12356).
+backward, all rules); in a run of 30,000 graphs two forward graphs too: #24875 (Ethereum native,
+Poison) and #19362 (Tron native, FIFO). (Round 1 named #12356 here; it does not show D1.) Both
+are extra graphs of every run, and the mutation "a recomputed ended lead keeps its time" (the
+engine's reading before the fix) differs on them, on the fixed case and on the backward graphs.
 
 **TRACING.md**, §4.5 rule 9 ("Ending a key"):
 > Its route is that of the one with the fewest hops (of equal ones the first in key order
@@ -76,11 +112,40 @@ traced amounts that reached the key, the later ones included; Terms ("route") no
 ended key's lead sets its time apart. No short-trace recording's report changed; the default
 synthetic run (5,007 graphs) and a run of 30,000 now show no difference.
 
+## D2: an unconfirmed seed without an as-of block (OPEN)
+
+**Smallest case** (fixed case "D2: an unconfirmed seed without an as-of block", `generator.rs`
+`refused_case(Refused::Unconfirmed)`; Ethereum token, 6 decimals, forward, pro rata, `max-hops`
+3, no as-of block): the seed transaction, F pays S 100, is in no block; S pays Z 60 in block 101.
+
+**TRACING.md**, §4.5 rule 1:
+> The seed transaction must have succeeded; as of a block, it must be confirmed at or below that
+> block. […] Each other one is traced on its own: […] with the lookup's position, time = the
+> seed block's time, […]
+
+**Reference:** rule 1 asks for a confirmed seed only as of a block, but every seed transfer takes
+the lookup's position and "the seed block's time", which a transaction in no block does not
+have, and nothing says what replaces them: the trace is outside the rules as written, and the
+reference refuses to guess (`Refusal::OutOfScope`, so the synthetic test reports the case as one
+the reference does not run). With an as-of block the same seed is refused by rule 1, and both
+refuse it (fixed case "rule 1 refuses: UnconfirmedAsOf").
+
+**Engine:** traces it: S's funds at rest (40) have no time (`first_time` none), Z's (60) the
+time of block 101. (The testing provider still lists the seed's transfer in S's history with the
+builder's block height; a real source would not list an unconfirmed transfer in a history, so
+this shows that the engine accepts the seed, not what it would report on real data.)
+
+**Status:** OPEN. TRACING.md should say either that a seed must be confirmed also without an
+as-of block (rule 1 refuses it), or how an unconfirmed seed's transfers are positioned and
+timed and what a lead reached through them shows as its time.
+
 ## Interpretations
 
 Places where the text admits more than one reading. Unless marked, the comparison shows the
 engine agrees with the reading taken (no difference over the recordings and the synthetic
-graphs, which reach every rule listed in `RULES` in `reference_account.rs`).
+graphs, which reach every rule listed in `RULES` in `reference_account.rs`). Marked
+*unobservable*: no output can differ between the readings, so the comparison cannot tell which
+one the engine took. Marked *never reached*: no recording or synthetic graph has the case.
 
 1. **A minimum above the traced amount** (§4.5 rule 1, "the one given (at most the traced
    amount, raised to 1 if 0)"): read as a condition, like the share's "more than 0 and at most
@@ -105,7 +170,17 @@ graphs, which reach every rule listed in `RULES` in `reference_account.rs`).
    only has its lead recomputed; that alone does not set `budget_exhausted`.
 6. **The forward hop-limit lead's route** (rule 6, "It is made at the first work step … its
    route is that of the one with the fewest hops among them"): fixed when the lead is made;
-   later steps update only its sums and (per §6) its mixing point.
+   later steps update only its sums and (per §6) its mixing point. *Observable* (the review
+   expected otherwise): the traced inflow whose route the lead took can leave the hop limit when
+   the same transfer reaches the key again by a shorter route (rule 6, "it can drop to
+   nothing"), while another inflow at the limit stays. Fixed case "rule 6, a hop-limit lead
+   keeps its route when its first inflow leaves it" (`hop_lead_dropped_case(true)`): K's
+   hop-limit lead is made with X's first payment (300 of 700, 4 hops); X's later step sends the
+   rest of that payment on a 3-hop route, which joins it and takes it off the limit; the lead
+   then holds only X's second payment (100) but keeps the first one's transaction, path and
+   time. The engine agrees; the mutation "the hop-limit lead's route recomputed at each update"
+   (the other reading) differs on that case (transaction, path and time). A lead naming a
+   transaction none of its funds now came through may deserve a sentence in rule 6 either way.
 7. **Data-error text** (rule 4 step 4, "Not followed: data error (…)"): the text in the brackets
    is the provider error's own message; a busy seed address uses the documented message.
 8. **Fees in a history** (rule 2, "for the native coin, every fee it paid"): a fee counts only
@@ -115,6 +190,11 @@ graphs, which reach every rule listed in `RULES` in `reference_account.rs`).
    the amount at rest, each in base units, before the cut to the lead's amount.
 10. **"Paid from more than one source"** (§6, a source part's mixing point): counts sources whose
     part of the outflow under the rule is above 0; the credit part is not a source.
+    *Unobservable:* backward, every incoming transfer is a source, so the credit part is above 0
+    exactly when the outflow needed a credit, and then, if any source paid it, the outflow is
+    mixed under every rule (§5.1: traced funds and a credit both held; LIBR: the balance raised
+    above what is traced): its transaction is the mixing point whichever way the credit is
+    counted.
 11. **A flow's time** (rule 7 "the transfer's transaction, time and amount"; rule 10 "the
     source's transaction and time"): the time of the block of that transfer.
 12. **A backward small branch's hop**: the source part's hop (the traced outflow's hop + 1), as
@@ -150,5 +230,19 @@ graphs, which reach every rule listed in `RULES` in `reference_account.rs`).
     included) ends "budget used up" before anything else; with history limit 0 any address
     with a movement is busy.
 22. **A page cursor given twice** (rule 2, "is a data error"): the error's text is not
-    documented, so the reference refuses such a trace instead of guessing the lead's title. No
-    recording or synthetic graph has one.
+    documented, so the reference refuses such a trace instead of guessing the lead's title.
+    *Never reached:* no recording or synthetic graph has one (the testing provider never repeats
+    a cursor), so the comparison says nothing about it.
+23. **The kind of a refusal** (rule 1): TRACING.md gives the conditions under which a seed is
+    refused (a failed transaction; not confirmed at or below the as-of block; no seed transfer; a
+    share of 0 or above the sum; and, interpretation 1, a minimum above the traced amount), not
+    the refusals' texts. Where both refuse, the comparison requires the engine to refuse the
+    caller's input (`ProviderError::InvalidInput`, the error `ct-providers` documents for "the
+    caller passed something malformed"), not to fail for another reason (a source's error, a
+    lookup that found nothing); which condition its text names is not compared. The reference
+    checks the conditions in rule 1's order. Each condition is reached (`refused.*` in the
+    tally).
+24. **Evidence compared exactly**: where §6 or rule 10 gives an inference's evidence, the
+    evidence is that one text and nothing else, *m* the mixing point's transaction hash as the
+    report writes it and *rule* the rule's name as in `allocation.<rule>` (`pro-rata`, `fifo`,
+    `lifo`, `libr`, `poison`). A busy wallet's evidence is not given, so it is not compared.

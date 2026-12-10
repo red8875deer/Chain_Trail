@@ -84,6 +84,9 @@ pub struct RLead {
     pub claim: RClaim,
     pub path: Vec<String>,
     pub mixed_in: Option<String>,
+    /// The claim's evidence where TRACING.md gives it exactly (§6 allocations, §4.5 rule 10
+    /// credits); `None` where it does not (busy wallets) or the claim is a fact.
+    pub evidence: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +127,11 @@ pub struct RStats {
     pub shortfalls: u32,
     pub over_allocated: u128,
     pub budget_exhausted: bool,
+    /// Outside the exact rules (§4.5's first paragraph): 0 in every trace they cover (no swap
+    /// is recognised with address checks off, no unlisted ether, no address checked).
+    pub swaps: u32,
+    pub unlisted_placed: u32,
+    pub addresses_checked: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,11 +159,29 @@ impl RReport {
     }
 }
 
+/// The documented refusals of a seed or its settings (§4.5 rule 1; the minimum: DISAGREEMENTS.md
+/// interpretation 1). TRACING.md gives the conditions, not the texts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SeedRefusal {
+    /// "The seed transaction must have succeeded."
+    Failed,
+    /// "As of a block, it must be confirmed at or below that block" (a seed not confirmed at
+    /// all is refused the same way).
+    NotConfirmedAsOf,
+    /// "With none [no seed transfers] the trace is refused."
+    NoTransfer,
+    /// "The share to follow (more than 0 and at most the sum)."
+    Share,
+    /// "The one given (at most the traced amount …)."
+    Minimum,
+}
+
 /// Why the reference gives no report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// A documented refusal of the seed or settings (§4.5 rule 1): the engine must refuse too.
-    Seed(String),
+    /// A documented refusal of the seed or settings (§4.5 rule 1): the engine must refuse too,
+    /// for the same reason.
+    Seed(SeedRefusal),
     /// A trace outside the exact rules (§4.5's first paragraph): refused, not guessed.
     OutOfScope(String),
     /// The data lacks something the rules need (a recording made by a different trace).
@@ -185,6 +211,27 @@ pub struct Mutations {
     pub fifo_newest: bool,
     /// The lower bound ignores other funds (only credits count as other).
     pub bound_ignores_other: bool,
+    /// Rule 7: a payment's route from the first of equal largest parts (the rule: the latest).
+    pub route_first_of_equal: bool,
+    /// §5.1: a product past 128 bits wraps (the rule: exact 256-bit products).
+    pub product_wraps: bool,
+    /// §5.1: a product past 128 bits is divided first (a ÷ W × w).
+    pub product_divides_first: bool,
+    /// §5.1 Poison: other funds join the first of equal largest holdings (the rule: the
+    /// latest).
+    pub poison_first_of_equal: bool,
+    /// Rule 5: the second matching pass ignores "of at least the traced inflow's amount".
+    pub match_ignores_amount: bool,
+    /// Rule 9: an ending key's part of `over_allocated` left at 0.
+    pub end_over_zero: bool,
+    /// §6: the funds-at-rest mixing point from the first traced inflow (key order), not the
+    /// held one with the fewest hops.
+    pub rest_mixing_first: bool,
+    /// Rule 9 (D1): a recomputed ended key's lead keeps the time it had.
+    pub ended_time_kept: bool,
+    /// Rule 6 (interpretation 6, the other reading): the forward hop-limit lead's route
+    /// recomputed at every update from the traced inflows it then holds.
+    pub hop_route_recomputed: bool,
 }
 
 impl Mutations {
@@ -247,6 +294,69 @@ impl Mutations {
                     ..base
                 },
             ),
+            (
+                "payment route from the first of equal largest parts",
+                Mutations {
+                    route_first_of_equal: true,
+                    ..base
+                },
+            ),
+            (
+                "products wrap at 128 bits",
+                Mutations {
+                    product_wraps: true,
+                    ..base
+                },
+            ),
+            (
+                "wide products divided first",
+                Mutations {
+                    product_divides_first: true,
+                    ..base
+                },
+            ),
+            (
+                "Poison: other funds join the first of equal holdings",
+                Mutations {
+                    poison_first_of_equal: true,
+                    ..base
+                },
+            ),
+            (
+                "second matching pass ignores the amount",
+                Mutations {
+                    match_ignores_amount: true,
+                    ..base
+                },
+            ),
+            (
+                "an ending key's over_allocated part left at 0",
+                Mutations {
+                    end_over_zero: true,
+                    ..base
+                },
+            ),
+            (
+                "funds-at-rest mixing point from the first inflow",
+                Mutations {
+                    rest_mixing_first: true,
+                    ..base
+                },
+            ),
+            (
+                "a recomputed ended lead keeps its time (D1)",
+                Mutations {
+                    ended_time_kept: true,
+                    ..base
+                },
+            ),
+            (
+                "the hop-limit lead's route recomputed at each update",
+                Mutations {
+                    hop_route_recomputed: true,
+                    ..base
+                },
+            ),
         ]
     }
 }
@@ -304,18 +414,71 @@ fn mul_div(a: u128, b: u128, d: u128) -> u128 {
     q
 }
 
+/// What the arithmetic met in the current trace (read and cleared by [`run`]): a product past
+/// 128 bits in a split or apportioning over two or more weights above 0, and an apportioning
+/// of an amount above 0 over weights that are all 0.
+#[derive(Debug, Clone, Copy, Default)]
+struct ArithSeen {
+    wide: bool,
+    all_zero: bool,
+}
+
+thread_local! {
+    static ARITH: std::cell::Cell<ArithSeen> = const {
+        std::cell::Cell::new(ArithSeen {
+            wide: false,
+            all_zero: false,
+        })
+    };
+}
+
+fn arith_note(f: impl FnOnce(&mut ArithSeen)) {
+    ARITH.with(|c| {
+        let mut v = c.get();
+        f(&mut v);
+        c.set(v);
+    });
+}
+
+/// Each part's floor(a × wᵢ ÷ W), exact (§5.1), or as a mutation computes it. `cap(i)` is what
+/// part i may not pass (the mutations keep within it so the replay stays consistent).
+fn floor_parts(
+    a: u128,
+    w: &[u128],
+    total: u128,
+    m: Mutations,
+    cap: impl Fn(usize) -> u128,
+) -> Vec<u128> {
+    let nonzero = w.iter().filter(|&&x| x > 0).count();
+    if nonzero >= 2 && w.iter().any(|&wi| mul_wide(a, wi).0 != 0) {
+        arith_note(|s| s.wide = true);
+    }
+    let mut parts = vec![0u128; w.len()];
+    let mut left = a;
+    for (i, &wi) in w.iter().enumerate() {
+        let (hi, lo) = mul_wide(a, wi);
+        let p = if hi != 0 && m.product_wraps {
+            (lo / total).min(cap(i)).min(left)
+        } else if hi != 0 && m.product_divides_first {
+            a / total * wi
+        } else {
+            mul_div(a, wi, total)
+        };
+        left -= p.min(left);
+        parts[i] = p;
+    }
+    parts
+}
+
 /// §5.1 Split: `a` over weights `w` (a ≤ their total); remainder to the parts in order of
 /// weight, largest first (of equal weights the first), none past its weight.
 fn split(a: u128, w: &[u128], m: Mutations) -> Vec<u128> {
     let total: u128 = w.iter().sum();
-    let mut parts = vec![0u128; w.len()];
     if total == 0 || a == 0 {
-        return parts;
+        return vec![0u128; w.len()];
     }
-    for (i, &wi) in w.iter().enumerate() {
-        parts[i] = mul_div(a, wi, total);
-    }
-    let mut rem = a - parts.iter().sum::<u128>();
+    let mut parts = floor_parts(a, w, total, m, |i| w[i]);
+    let mut rem = a.saturating_sub(parts.iter().sum::<u128>());
     let mut order: Vec<usize> = (0..w.len()).collect();
     if m.remainder_smallest {
         order.sort_by(|&x, &y| w[x].cmp(&w[y]).then(x.cmp(&y)));
@@ -342,13 +505,14 @@ fn apportion(a: u128, w: &[u128], m: Mutations) -> Vec<u128> {
     }
     let total: u128 = w.iter().sum();
     if total == 0 {
+        if a > 0 {
+            arith_note(|s| s.all_zero = true);
+        }
         parts[0] = a;
         return parts;
     }
-    for (i, &wi) in w.iter().enumerate() {
-        parts[i] = mul_div(a, wi, total);
-    }
-    let rem = a - parts.iter().sum::<u128>();
+    parts = floor_parts(a, w, total, m, |_| a);
+    let rem = a.saturating_sub(parts.iter().sum::<u128>());
     let j = if m.remainder_smallest {
         (0..w.len())
             .filter(|&i| w[i] > 0)
@@ -384,6 +548,9 @@ struct Alloc {
     credited: bool,
     end: Vec<u128>,
     end_mixed: bool,
+    /// Poison: other funds above 0 joined a traced holding while two or more were the largest
+    /// (the rule's "of equal ones the latest" decided where they went).
+    poison_tie: bool,
 }
 
 fn allocate(rule: AllocationRule, evs: &[Ev], n: usize, m: Mutations) -> Alloc {
@@ -393,6 +560,7 @@ fn allocate(rule: AllocationRule, evs: &[Ev], n: usize, m: Mutations) -> Alloc {
         credited: false,
         end: vec![0; n],
         end_mixed: false,
+        poison_tie: false,
     };
     match rule {
         AllocationRule::ProRata | AllocationRule::Poison => {
@@ -415,9 +583,16 @@ fn allocate(rule: AllocationRule, evs: &[Ev], n: usize, m: Mutations) -> Alloc {
                     Ev::In(None, a) => {
                         if poison && h.iter().any(|&x| x > 0) {
                             // Joins the largest traced holding (of equal ones the latest).
-                            let j = (0..n)
-                                .max_by(|&x, &y| h[x].cmp(&h[y]).then(x.cmp(&y)))
-                                .unwrap();
+                            let top = *h.iter().max().unwrap();
+                            let tied: Vec<usize> = (0..n).filter(|&x| h[x] == top).collect();
+                            if tied.len() > 1 && a > 0 {
+                                out.poison_tie = true;
+                            }
+                            let j = if m.poison_first_of_equal {
+                                tied[0]
+                            } else {
+                                *tied.last().unwrap()
+                            };
                             h[j] += a;
                             if a > 0 {
                                 poisoned = true;
@@ -727,7 +902,15 @@ struct LeadState {
     equiv: u128,
     certain: u128,
     mixed: Option<String>,
+    /// A credit lead's evidence (§4.5 rule 10).
+    credit_evidence: Option<&'static str>,
 }
+
+/// §4.5 rule 10: the evidence of a credit part's lead and of a lead for a traced outflow the
+/// sender's history lacks.
+const CREDIT_PART_EVIDENCE: &str =
+    "credited without a transfer the history shows (rewards, withdrawals or other credits)";
+const CREDIT_NO_OUTFLOW_EVIDENCE: &str = "the transfer is not in the sender's history";
 
 struct Trace<'a> {
     data: &'a Data,
@@ -793,19 +976,43 @@ pub fn run(
     if tx.internal_unlisted {
         return Err(Refusal::OutOfScope("ether the source does not list".into()));
     }
+    ARITH.with(|c| c.set(ArithSeen::default()));
     // Rule 1: the seed.
     if !tx.success {
-        return Err(Refusal::Seed("the seed transaction failed".into()));
+        hit(cov, "seed.refused");
+        return Err(Refusal::Seed(SeedRefusal::Failed));
     }
     let Some(block) = tx.block.clone() else {
-        return Err(Refusal::Seed(
-            "the seed transaction is not confirmed".into(),
+        if cfg.as_of_height.is_some() {
+            hit(cov, "seed.refused");
+            return Err(Refusal::Seed(SeedRefusal::NotConfirmedAsOf));
+        }
+        // Rule 1 asks for a confirmed seed only as of a block, and needs the seed block (its
+        // time, the transfers' positions) in any case: not covered (DISAGREEMENTS.md, D2).
+        return Err(Refusal::OutOfScope(
+            "an unconfirmed seed without an as-of block (D2): rule 1 gives it no block or time"
+                .into(),
         ));
     };
     if let Some(h) = cfg.as_of_height
         && block.height > h
     {
-        return Err(Refusal::Seed("the seed is after the as-of block".into()));
+        hit(cov, "seed.refused");
+        return Err(Refusal::Seed(SeedRefusal::NotConfirmedAsOf));
+    }
+    if tx
+        .transfers
+        .iter()
+        .any(|t| t.to == seed.to && t.from == seed.to && t.asset.contract == seed.token)
+    {
+        hit(cov, "seed.self_transfer");
+    }
+    if tx
+        .transfers
+        .iter()
+        .any(|t| t.to == seed.to && t.asset.contract != seed.token)
+    {
+        hit(cov, "seed.other_assets");
     }
     let seeds: Vec<&ct_core::Transfer> = tx
         .transfers
@@ -813,14 +1020,21 @@ pub fn run(
         .filter(|t| t.to == seed.to && t.from != seed.to && t.asset.contract == seed.token)
         .collect();
     if seeds.is_empty() {
-        return Err(Refusal::Seed(
-            "no transfer of the asset to the seed address".into(),
-        ));
+        hit(cov, "seed.no_transfer");
+        return Err(Refusal::Seed(SeedRefusal::NoTransfer));
     }
     let sum: u128 = seeds.iter().map(|t| t.amount.raw).sum();
     let traced = match cfg.seed_share {
         Some(s) if s == 0 || s > sum => {
-            return Err(Refusal::Seed("share not in 1..=sum".into()));
+            hit(
+                cov,
+                if s == 0 {
+                    "seed.share_zero"
+                } else {
+                    "seed.share_above"
+                },
+            );
+            return Err(Refusal::Seed(SeedRefusal::Share));
         }
         Some(s) => {
             hit(cov, "seed.share");
@@ -830,7 +1044,8 @@ pub fn run(
     };
     let min = match cfg.min_amount {
         Some(x) if x > traced => {
-            return Err(Refusal::Seed("minimum above the traced amount".into()));
+            hit(cov, "seed.refused");
+            return Err(Refusal::Seed(SeedRefusal::Minimum));
         }
         Some(x) => x.max(1),
         None => (traced / 1000).max(1),
@@ -922,6 +1137,13 @@ pub fn run(
         t.reach(&at, item);
     }
     t.work()?;
+    let seen = ARITH.with(|c| c.get());
+    if seen.wide {
+        hit(t.cov, "split.wide");
+    }
+    if seen.all_zero {
+        hit(t.cov, "apportion.all_zero");
+    }
     let stats = RStats {
         histories: t.histories,
         fees: t.fees,
@@ -929,6 +1151,7 @@ pub fn run(
         shortfalls: t.shortfalls,
         over_allocated: t.keys.iter().map(|k| k.over).sum(),
         budget_exhausted: t.budget_exhausted,
+        ..RStats::default()
     };
     let leads = t.finish();
     Ok(RReport {
@@ -1393,14 +1616,21 @@ impl Trace<'_> {
             if in_match[ai].is_some() {
                 continue;
             }
-            if let Some(m) = (0..hist.len()).find(|&m| {
+            let candidate = |m: usize| {
                 let mv = &hist[m];
                 mv.kind == Kind::In
                     && mv_match[m].is_none()
                     && mv.tx == t.tx
                     && mv.other.as_ref() == Some(&t.other)
-                    && mv.amount >= t.amount
-            }) {
+            };
+            let ignore_amount = self.m.match_ignores_amount;
+            let found = (0..hist.len())
+                .find(|&m| candidate(m) && (ignore_amount || hist[m].amount >= t.amount));
+            if found != (0..hist.len()).find(|&m| candidate(m)) {
+                // "Of at least the traced inflow's amount" decided the match.
+                hit(self.cov, "match.amount_decides");
+            }
+            if let Some(m) = found {
                 mv_match[m] = Some(ai);
                 in_match[ai] = Some(m);
                 hit(self.cov, "match.second_pass");
@@ -1524,6 +1754,9 @@ impl Trace<'_> {
             .collect();
         let n = tr.len();
         let al = allocate(self.cfg.rule, &evs, n, self.m);
+        if al.poison_tie {
+            hit(self.cov, "poison.equal_holdings");
+        }
         let (bounds, end_bound) = lower_bound(&evs, &sure, self.m);
         if al.credited {
             hit(self.cov, "credit.forward");
@@ -1591,9 +1824,17 @@ impl Trace<'_> {
                 r.sc += dc;
             }
             // The inflow with the largest part (of equal ones the latest in key order).
-            let big = (0..n)
-                .max_by(|&x, &y| al.parts[ei][x].cmp(&al.parts[ei][y]).then(x.cmp(&y)))
-                .unwrap();
+            let top = *al.parts[ei].iter().max().unwrap();
+            let tied: Vec<usize> = (0..n).filter(|&x| al.parts[ei][x] == top).collect();
+            let (first, latest) = (tied[0], *tied.last().unwrap());
+            if tr[first].hop != tr[latest].hop || tr[first].path != tr[latest].path {
+                hit(self.cov, "route.equal_largest");
+            }
+            let big = if self.m.route_first_of_equal {
+                first
+            } else {
+                latest
+            };
             let hop = tr[big].hop + 1;
             let mut path = tr[big].path.clone();
             if path.last() != Some(&mv.tx) {
@@ -1694,23 +1935,41 @@ impl Trace<'_> {
                 .enumerate()
                 .any(|(ei, ev)| matches!(ev, Ev::Out(_)) && al.mixed[ei]);
         // The held inflow with the fewest hops (of equal ones the first), else the first.
-        let route_of = (0..n)
+        let held_route = (0..n)
             .filter(|&ai| al.end[ai] > 0)
-            .min_by(|&x, &y| tr[x].hop.cmp(&tr[y].hop).then(x.cmp(&y)))
-            .or(if n > 0 { Some(0) } else { None });
-        let mixing = (0..n)
+            .min_by(|&x, &y| tr[x].hop.cmp(&tr[y].hop).then(x.cmp(&y)));
+        let route_of = held_route.or(if n > 0 { Some(0) } else { None });
+        let mix_from = if self.m.rest_mixing_first {
+            if n > 0 { Some(0) } else { None }
+        } else {
+            route_of
+        };
+        let held_mixing = (0..n)
             .filter(|&ai| al.end[ai] > 0)
-            .find_map(|ai| tr[ai].mixed.clone())
-            .or_else(|| {
-                if any_mixed || held_c < held_a {
-                    route_of.map(|ai| tr[ai].tx.clone())
-                } else {
-                    None
-                }
-            });
+            .find_map(|ai| tr[ai].mixed.clone());
+        let own_mixing = (held_mixing.is_none() && (any_mixed || held_c < held_a))
+            .then(|| mix_from.map(|ai| tr[ai].tx.clone()))
+            .flatten();
+        let mixing = held_mixing.or(own_mixing.clone());
+        let takes_mixing = match self.keys[k].rest {
+            None => held_a > 0 || held_e > 0,
+            Some(id) => self.leads[id].mixed.is_none(),
+        };
+        if takes_mixing && own_mixing.is_some() {
+            if route_of.is_some_and(|ai| tr[ai].tx != tr[0].tx) {
+                // The fewest hops, not the first inflow, named the mixing point.
+                hit(self.cov, "rest.mixing_fewest_hops");
+            }
+            if held_route.is_none() {
+                hit(self.cov, "rest.none_held");
+            }
+        }
         match self.keys[k].rest {
             None => {
                 if held_a > 0 || held_e > 0 {
+                    if held_route.is_none() {
+                        hit(self.cov, "rest.none_held");
+                    }
                     let r = &tr[route_of.expect("an inflow")];
                     let title = match self.cfg.as_of_height {
                         Some(h) => format!("Funds at rest (still held as of block {h})"),
@@ -1730,6 +1989,7 @@ impl Trace<'_> {
                         equiv: held_e,
                         certain: held_c,
                         mixed: mixing,
+                        credit_evidence: None,
                     });
                     self.keys[k].rest = Some(id);
                 }
@@ -1757,12 +2017,31 @@ impl Trace<'_> {
         let e: u128 = at.iter().map(|&i| tr[i].equiv).sum();
         let c: u128 = at.iter().map(|&i| tr[i].certain).sum();
         let mixing = at.iter().find_map(|&i| tr[i].mixed.clone());
+        let fewest = at
+            .iter()
+            .copied()
+            .min_by(|&x, &y| tr[x].hop.cmp(&tr[y].hop).then(x.cmp(&y)))
+            .map(|r| tr[r].clone());
         match self.keys[k].hop_lead {
             Some(id) => {
                 if a == 0 && e == 0 && self.leads[id].equiv > 0 {
                     hit(self.cov, "hop.lead_dropped");
                 }
+                if let Some(r) = &fewest
+                    && self.leads[id].tx.as_ref() != Some(&r.tx)
+                {
+                    // The route it was made with is no longer its fewest-hops inflow's.
+                    hit(self.cov, "hop.lead_route_kept");
+                }
+                let recompute = self.m.hop_route_recomputed;
                 let l = &mut self.leads[id];
+                if recompute && let Some(r) = fewest {
+                    l.via = Some(r.other.clone());
+                    l.tx = Some(r.tx.clone());
+                    l.time = Some(r.time);
+                    l.hops = r.hop;
+                    l.path = r.path.clone();
+                }
                 l.amount = a;
                 l.equiv = e;
                 l.certain = c;
@@ -1798,6 +2077,7 @@ impl Trace<'_> {
                     equiv: e,
                     certain: c,
                     mixed: mixing,
+                    credit_evidence: None,
                 });
                 self.keys[k].hop_lead = Some(id);
             }
@@ -1827,6 +2107,9 @@ impl Trace<'_> {
         let shared_order: Vec<usize> = (0..hist.len()).collect();
         let shared_evs: Vec<Ev> = shared_order.iter().map(|&mi| ev_of(mi)).collect();
         let shared = allocate(self.cfg.rule, &shared_evs, n, self.m);
+        if shared.poison_tie {
+            hit(self.cov, "poison.equal_holdings");
+        }
         let addr = self.keys[k].addr.clone();
         let count = self.keys[k].traced.len();
         for ti in 0..count {
@@ -1912,6 +2195,9 @@ impl Trace<'_> {
                 own_order = o;
                 let evs: Vec<Ev> = own_order.iter().map(|&mi| ev_of(mi)).collect();
                 own_alloc = allocate(self.cfg.rule, &evs, n, self.m);
+                if own_alloc.poison_tie {
+                    hit(self.cov, "poison.equal_holdings");
+                }
                 (&own_order, &own_alloc)
             };
             let evs: Vec<Ev> = ord.iter().map(|&mi| ev_of(mi)).collect();
@@ -2018,7 +2304,7 @@ impl Trace<'_> {
         }
     }
 
-    fn credit_lead(&mut self, k: usize, t: &Traced, a: u128, e: u128, _part: bool) {
+    fn credit_lead(&mut self, k: usize, t: &Traced, a: u128, e: u128, part: bool) {
         let addr = self.keys[k].addr.clone();
         self.new_lead(LeadState {
             class: Class::Credit,
@@ -2034,6 +2320,11 @@ impl Trace<'_> {
             equiv: e,
             certain: 0,
             mixed: t.mixed.clone(),
+            credit_evidence: Some(if part {
+                CREDIT_PART_EVIDENCE
+            } else {
+                CREDIT_NO_OUTFLOW_EVIDENCE
+            }),
         });
     }
 
@@ -2078,6 +2369,7 @@ impl Trace<'_> {
                 equiv: e,
                 certain: c,
                 mixed: mixing,
+                credit_evidence: None,
             });
         }
     }
@@ -2165,6 +2457,7 @@ impl Trace<'_> {
             equiv: e,
             certain: c,
             mixed: mixing,
+            credit_evidence: None,
         });
         if let Some(h) = self.keys[k].hop_lead {
             if self.leads[h].equiv > 0 {
@@ -2176,7 +2469,15 @@ impl Trace<'_> {
             l.certain = 0;
         }
         self.keys[k].ended = Some((how, id));
-        self.keys[k].over = over;
+        self.set_end_over(k, over);
+    }
+
+    /// Rule 9: the ending key's part of `over_allocated`.
+    fn set_end_over(&mut self, k: usize, over: u128) {
+        if over > 0 {
+            hit(self.cov, "ended.over_allocated");
+        }
+        self.keys[k].over = if self.m.end_over_zero { 0 } else { over };
     }
 
     fn recompute(&mut self, k: usize) {
@@ -2185,15 +2486,21 @@ impl Trace<'_> {
         let mixing = self.keys[k].traced.iter().find_map(|x| x.mixed.clone());
         let time = self.keys[k].traced.iter().map(|x| x.time).min();
         let (_, id) = self.keys[k].ended.expect("ended");
+        let keep_time = self.m.ended_time_kept;
         let l = &mut self.leads[id];
         l.amount = a;
         l.equiv = e;
         l.certain = c;
-        l.time = time;
+        if time != l.time && !keep_time {
+            hit(self.cov, "ended.earlier_time");
+        }
+        if !keep_time {
+            l.time = time;
+        }
         if l.mixed.is_none() {
             l.mixed = mixing;
         }
-        self.keys[k].over = over;
+        self.set_end_over(k, over);
     }
 
     fn new_lead(&mut self, l: LeadState) -> usize {
@@ -2211,21 +2518,45 @@ impl Trace<'_> {
                 continue;
             }
             let certain = l.certain.min(l.amount);
-            let (claim, category) = match l.class {
+            let (claim, category, evidence) = match l.class {
                 Class::Rest | Class::NotFollowed => {
                     let fact = l.mixed.is_none() || (l.amount > 0 && certain == l.amount);
                     if l.mixed.is_some() && fact {
                         hit(self.cov, "dust.fact_lead");
                     }
                     if fact {
-                        (RClaim::Fact, None)
+                        (RClaim::Fact, None, None)
                     } else {
+                        // §6: the evidence names the mixing point; funds at rest say what is
+                        // still held, every other lead what amounts are.
+                        let m = l
+                            .mixed
+                            .as_deref()
+                            .expect("an allocation has a mixing point");
+                        let tail = if l.class == Class::Rest {
+                            "the amount still held is their share"
+                        } else {
+                            "amounts are their share"
+                        };
+                        let text = format!(
+                            "the traced funds were mixed with other funds (mixing point: transaction {m}); {tail} under the {} rule",
+                            rule_name(self.cfg.rule)
+                        );
+                        hit(
+                            self.cov,
+                            if l.class == Class::Rest {
+                                "evidence.at_rest"
+                            } else {
+                                "evidence.not_followed"
+                            },
+                        );
                         (
                             RClaim::Inference {
                                 heuristic: rule.clone(),
                                 confidence: Confidence::Medium,
                             },
                             None,
+                            Some(vec![text]),
                         )
                     }
                 }
@@ -2235,14 +2566,16 @@ impl Trace<'_> {
                         confidence: Confidence::Medium,
                     },
                     Some(EntityCategory::UnknownService),
+                    None,
                 ),
-                Class::Burned | Class::Issued => (RClaim::Fact, None),
+                Class::Burned | Class::Issued => (RClaim::Fact, None, None),
                 Class::Credit => (
                     RClaim::Inference {
                         heuristic: "account.unexplained_credit".into(),
                         confidence: Confidence::Medium,
                     },
                     None,
+                    l.credit_evidence.map(|e| vec![e.to_string()]),
                 ),
             };
             let confidence = match &claim {
@@ -2268,6 +2601,7 @@ impl Trace<'_> {
                     claim,
                     path: l.path.clone(),
                     mixed_in: l.mixed.clone(),
+                    evidence,
                 },
             ));
         }
@@ -2299,7 +2633,166 @@ mod tests {
         assert_eq!(split(10, &[2, 5, 5], smallest), vec![2, 4, 4]);
         assert_eq!(apportion(10, &[1, 1, 1], m), vec![4, 3, 3]);
         assert_eq!(apportion(7, &[0, 0], m), vec![7, 0]);
+        assert_eq!(apportion(10, &[3, 0, 2], m), vec![6, 0, 4]);
+        // 14/5, 14/5, 7/5 rounded down: 2, 2, 1; the remainder 2 to the first largest.
+        assert_eq!(apportion(7, &[2, 2, 1], m), vec![4, 2, 1]);
         assert_eq!(mul_div(u128::MAX, u128::MAX, u128::MAX), u128::MAX);
         assert_eq!(mul_div(1 << 100, 1 << 100, 1 << 101), 1 << 99);
+        // Products past 2^128: 10^30 × 3·10^30 ÷ 4·10^30 = 7.5·10^29.
+        let e30: u128 = 1_000_000_000_000_000_000_000_000_000_000;
+        assert_eq!(
+            mul_div(e30, 3 * e30, 4 * e30),
+            750_000_000_000_000_000_000_000_000_000
+        );
+        // (10^30 + 1) over 3·10^30 and 10^30: 7.5·10^29 + 3/4 and 2.5·10^29 + 1/4 rounded
+        // down, the remainder 1 to the larger weight.
+        let wide = [3 * e30, e30];
+        assert_eq!(
+            split(e30 + 1, &wide, m),
+            vec![
+                750_000_000_000_000_000_000_000_000_001,
+                250_000_000_000_000_000_000_000_000_000
+            ]
+        );
+        // The mutations of the wide product differ there.
+        let divide_first = Mutations {
+            product_divides_first: true,
+            ..m
+        };
+        assert_eq!(split(e30 + 1, &wide, divide_first), vec![e30 + 1, 0]);
+        let wraps = Mutations {
+            product_wraps: true,
+            ..m
+        };
+        assert_ne!(split(e30 + 1, &wide, wraps), split(e30 + 1, &wide, m));
+        every_rule_on_one_history();
+    }
+
+    /// One small history under every rule (§5.1), worked by hand. Events: other funds 20; an
+    /// outflow of 30 (a credit of 10); traced inflow 0 of 60; other funds 30; an outflow of 50;
+    /// traced inflow 1 of 40; other funds 10; an outflow of 70.
+    fn every_rule_on_one_history() {
+        let m = Mutations::default();
+        let evs = [
+            Ev::In(None, 20),
+            Ev::Out(30),
+            Ev::In(Some(0), 60),
+            Ev::In(None, 30),
+            Ev::Out(50),
+            Ev::In(Some(1), 40),
+            Ev::In(None, 10),
+            Ev::Out(70),
+        ];
+        // Each outflow's traced parts and mixing, then the end and its mixing.
+        let outcome = |a: &Alloc| {
+            let outs: Vec<(Vec<u128>, bool)> = [1, 4, 7]
+                .iter()
+                .map(|&i| (a.parts[i].clone(), a.mixed[i]))
+                .collect();
+            (outs, a.end.clone(), a.end_mixed, a.credited)
+        };
+        // Pro rata: 30 needs a credit of 10 (nothing traced held: not mixed); 50 over 60, 0
+        // and 30 other: 33, 0, 16 and the remainder 1 to the largest, 34; then 26 and 40
+        // traced, 24 other: 70 over them is 20, 31, 18 and the remainder to 40's part, 32.
+        assert_eq!(
+            outcome(&allocate(AllocationRule::ProRata, &evs, 2, m)),
+            (
+                vec![
+                    (vec![0, 0], false),
+                    (vec![34, 0], true),
+                    (vec![20, 32], true)
+                ],
+                vec![6, 8],
+                true,
+                true
+            )
+        );
+        // Poison: the 30 other funds join inflow 0 (90), which pays all 50; the 10 other
+        // funds find 40 and 40 and join the latest (40, 50); 70 over 40 and 50: 31 and 38,
+        // the remainder to 50's part, 39.
+        let poison = allocate(AllocationRule::Poison, &evs, 2, m);
+        assert!(poison.poison_tie);
+        assert_eq!(
+            outcome(&poison),
+            (
+                vec![
+                    (vec![0, 0], false),
+                    (vec![50, 0], true),
+                    (vec![31, 39], true)
+                ],
+                vec![9, 11],
+                true,
+                true
+            )
+        );
+        let first_of_equal = Mutations {
+            poison_first_of_equal: true,
+            ..m
+        };
+        assert_eq!(
+            allocate(AllocationRule::Poison, &evs, 2, first_of_equal).end,
+            vec![11, 9]
+        );
+        // FIFO: the credit of 10 is the oldest lot; 50 comes from inflow 0's lot; 70 from the
+        // rest of it (10), the other 30 and 30 of inflow 1's lot.
+        assert_eq!(
+            outcome(&allocate(AllocationRule::Fifo, &evs, 2, m)),
+            (
+                vec![
+                    (vec![0, 0], false),
+                    (vec![50, 0], true),
+                    (vec![10, 30], true)
+                ],
+                vec![0, 10],
+                true,
+                true
+            )
+        );
+        // LIFO: 50 takes the other 30 and 20 of inflow 0; 70 the other 10, all of inflow 1
+        // and 20 of inflow 0, leaving only traced funds (not mixed).
+        assert_eq!(
+            outcome(&allocate(AllocationRule::Lifo, &evs, 2, m)),
+            (
+                vec![
+                    (vec![0, 0], false),
+                    (vec![20, 0], true),
+                    (vec![20, 40], true)
+                ],
+                vec![20, 0],
+                false,
+                true
+            )
+        );
+        // LIBR: the credit raises the balance to 30; 50 leaves a balance of 40 under 60
+        // traced: 20 leaves; 70 leaves 20 under 80 traced: 60 leaves, split 30 and 30. The end
+        // holds 20 traced in a balance of 20: not mixed.
+        assert_eq!(
+            outcome(&allocate(AllocationRule::Libr, &evs, 2, m)),
+            (
+                vec![
+                    (vec![0, 0], false),
+                    (vec![20, 0], true),
+                    (vec![30, 30], true)
+                ],
+                vec![10, 10],
+                false,
+                true
+            )
+        );
+        // The lower bound with inflow 0 sure for 45 of its 60 and inflow 1 for all 40: other
+        // funds 20, a credit of 10 (bound 0); then sure 45, other 15 + 30: 50 is at least
+        // 50 − 45 = 5 traced; then sure 40, other 40 + 10: 70 at least 20; nothing sure is
+        // left.
+        let sure = [0, 0, 45, 0, 0, 40, 0, 0];
+        assert_eq!(
+            lower_bound(&evs, &sure, m),
+            (vec![0, 0, 0, 0, 5, 0, 0, 20], 0)
+        );
+        // Backward, for inflow 1 alone (sure for all of it): 70 is at least 20 of it.
+        let one = [0, 0, 0, 0, 0, 40, 0, 0];
+        assert_eq!(
+            lower_bound(&evs, &one, m),
+            (vec![0, 0, 0, 0, 0, 0, 0, 20], 0)
+        );
     }
 }

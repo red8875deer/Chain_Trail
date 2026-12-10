@@ -50,6 +50,19 @@ impl Rng {
     pub fn pick<T: Clone>(&mut self, v: &[T]) -> T {
         v[self.below(v.len() as u64) as usize].clone()
     }
+
+    /// `below` for amounts past 2^64 (the same draws as `below` up to it).
+    pub fn below128(&mut self, n: u128) -> u128 {
+        if n <= u64::MAX as u128 {
+            self.below(n as u64) as u128
+        } else {
+            (((self.next() as u128) << 64) | self.next() as u128) % n
+        }
+    }
+
+    pub fn range128(&mut self, lo: u128, hi: u128) -> u128 {
+        lo + self.below128(hi - lo + 1)
+    }
 }
 
 /// One synthetic trace: the graph, the seed, the settings and how the source numbers rows.
@@ -355,21 +368,57 @@ impl Builder {
     }
 }
 
-/// Hand-made cases, each the smallest graph for a disagreement (DISAGREEMENTS.md) or a rule
-/// the random graphs reach rarely.
+/// Hand-made cases, each the smallest graph for a disagreement (DISAGREEMENTS.md), a rule
+/// the random graphs reach rarely, or a rule whose choice they never make decisive (each with
+/// the mutation it catches).
 pub fn fixed_cases() -> Vec<Case> {
-    vec![d1_case(), hop_lead_emptied_case()]
+    vec![
+        d1_case(),
+        hop_lead_emptied_case(),
+        route_tie_case(),
+        poison_tie_case(),
+        match_amount_case(),
+        rest_mixing_case(),
+        hop_lead_dropped_case(false),
+        hop_lead_dropped_case(true),
+        ended_over_allocated_case(),
+        wide_split_case(),
+        seed_self_transfer_case(false),
+        seed_self_transfer_case(true),
+        seed_other_assets_case(),
+        refused_case(Refused::Failed),
+        refused_case(Refused::UnconfirmedAsOf),
+        refused_case(Refused::NoTransfer),
+        refused_case(Refused::ShareZero),
+        refused_case(Refused::ShareAbove),
+        refused_case(Refused::Unconfirmed),
+    ]
 }
 
 /// Graphs past the default count that reach rules the first ones reach rarely (found by
 /// `search_rare_rules`): `over_allocated` (12050, 25415, 23157), a key taken past the
-/// work-step budget after it had ended (14598, 29136), and the one forward graph of D1 (12356,
-/// Poison: an ended key's lead recomputed with an earlier time).
-pub const EXTRA_CASES: &[u64] = &[12050, 25415, 23157, 14598, 29136, 12356];
+/// work-step budget after it had ended (14598, 29136), the forward graphs of D1 found in
+/// 30,000 (24875, Ethereum native, Poison; 19362, Tron native, FIFO: an ended key's lead
+/// recomputed with an earlier time; the mutation "a recomputed ended lead keeps its time"
+/// differs on them), an apportioning over weights that are all 0 that leaves funds at rest
+/// with an equivalent and no amount, so that rule 8 takes the first traced inflow's route
+/// (41402; the first of 220,000), and a hop-limit lead emptied into the lead of a key that
+/// ends "budget used up" (129685; the first of 220,000).
+pub const EXTRA_CASES: &[u64] = &[
+    12050, 25415, 23157, 14598, 29136, 24875, 19362, 41402, 129685,
+];
+
+/// Wide graphs past the default count (`generate_wide`), for the same purpose: a hop-limit
+/// lead emptied into a "budget used up" lead (863; the only one of 30,000).
+pub const EXTRA_WIDE_CASES: &[u64] = &[863];
 
 fn fixed_builder(chain: Chain, token: bool, seed: u64) -> (Builder, Rng) {
+    fixed_builder_decimals(chain, token, 6, seed)
+}
+
+fn fixed_builder_decimals(chain: Chain, token: bool, decimals: u8, seed: u64) -> (Builder, Rng) {
     let asset = if token {
-        Asset::token(chain, address(chain, 0xC0FFEE), "TOK", 6)
+        Asset::token(chain, address(chain, 0xC0FFEE), "TOK", decimals)
     } else {
         Asset::native(chain)
     };
@@ -484,22 +533,414 @@ fn hop_lead_emptied_case() -> Case {
     }
 }
 
+fn config(direction: Direction, rule: AllocationRule, max_hops: u32) -> AccountTraceConfig {
+    AccountTraceConfig {
+        direction,
+        max_hops,
+        max_addresses: 8,
+        max_history: 20,
+        min_amount: None,
+        rule,
+        check_addresses: false,
+        ..AccountTraceConfig::default()
+    }
+}
+
+/// A fixed case from a built graph (token cases: the token at 0xC0FFEE).
+fn fixed(name: &str, b: Builder, seed_tx: String, to: Address, config: AccountTraceConfig) -> Case {
+    let (chain, token) = (b.chain, b.token);
+    Case {
+        name: format!("fixed: {name}"),
+        chain,
+        txs: b.txs,
+        seed: AccountSeed {
+            tx_hash: seed_tx,
+            to,
+            token: token.then(|| address(chain, 0xC0FFEE)),
+        },
+        config,
+        failing: Vec::new(),
+        page: 10,
+        strip_positions: chain == Chain::Ethereum && token,
+        ordinals: false,
+        ghost: None,
+    }
+}
+
+/// Each payment in a block of its own, in order.
+fn payments(b: &mut Builder, rng: &mut Rng, moves: &[(&Address, &Address, u128)]) -> Vec<String> {
+    moves
+        .iter()
+        .map(|(from, to, amount)| {
+            b.block += 1;
+            b.tx(
+                rng,
+                from,
+                &[((*from).clone(), (*to).clone(), *amount)],
+                true,
+            )
+        })
+        .collect()
+}
+
+/// Rule 7 (mutation "payment route from the first of equal largest parts"): K holds 50 from S
+/// (hop 1) and 50 by way of A (hop 2) and pays all 100 on: equal parts, the latest (A's, hop 2)
+/// gives the payment its route.
+fn route_tie_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 3);
+    let a = |n| address(chain, n);
+    let (f, s, k, aa, z) = (a(0xF), a(0x5), a(0x1C), a(0xA), a(0x2A));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 100)], true);
+    payments(
+        &mut b,
+        &mut rng,
+        &[(&s, &k, 50), (&s, &aa, 50), (&aa, &k, 50), (&k, &z, 100)],
+    );
+    let cfg = config(Direction::Forward, AllocationRule::ProRata, 5);
+    fixed("rule 7, equal largest parts in a payment", b, seed, s, cfg)
+}
+
+/// §5.1 Poison (mutation "other funds join the first of equal holdings"): K holds 50 from S
+/// and 50 by way of A when 30 other funds arrive: they join the latest (A's), whose larger part
+/// of K's payment of 65 (40 of it) then gives the payment its route.
+fn poison_tie_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 4);
+    let a = |n| address(chain, n);
+    let (f, s, k, aa, d, z) = (a(0xF), a(0x5), a(0x1C), a(0xA), a(0xD), a(0x2A));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 100)], true);
+    payments(
+        &mut b,
+        &mut rng,
+        &[
+            (&s, &k, 50),
+            (&s, &aa, 50),
+            (&aa, &k, 50),
+            (&d, &k, 30),
+            (&k, &z, 65),
+        ],
+    );
+    let cfg = config(Direction::Forward, AllocationRule::Poison, 5);
+    fixed("Poison, other funds and equal holdings", b, seed, s, cfg)
+}
+
+/// Rule 5 (mutation "second matching pass ignores the amount"): Tron token histories number an
+/// address's own transfers per transaction, so X's payment of 100 to S (X's third transfer)
+/// matches S's history only in the second pass, where S's earlier transfer of 10 from X in the
+/// same transaction is passed over for being less than the traced inflow.
+fn match_amount_case() -> Case {
+    let chain = Chain::Tron;
+    let (mut b, mut rng) = fixed_builder(chain, true, 5);
+    let a = |n| address(chain, n);
+    let (f, x, y, s) = (a(0xF), a(0x10), a(0x11), a(0x5));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), x.clone(), 115)], true);
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &x,
+        &[
+            (x.clone(), y.clone(), 5),
+            (x.clone(), s.clone(), 10),
+            (x.clone(), s.clone(), 100),
+        ],
+        true,
+    );
+    let cfg = AccountTraceConfig {
+        min_amount: Some(50),
+        ..config(Direction::Forward, AllocationRule::ProRata, 4)
+    };
+    let mut c = fixed("rule 5, the second pass's amount", b, seed, x, cfg);
+    c.ordinals = true;
+    c
+}
+
+/// §6 funds at rest (mutation "funds-at-rest mixing point from the first inflow"): K's first
+/// traced inflow is spent before other funds arrive; the second is held with them (FIFO), so
+/// the mixing point is the held inflow's transaction, not the first's.
+fn rest_mixing_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 6);
+    let a = |n| address(chain, n);
+    let (f, s, k, d, z) = (a(0xF), a(0x5), a(0x1C), a(0xD), a(0x2A));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 100)], true);
+    payments(
+        &mut b,
+        &mut rng,
+        &[(&s, &k, 50), (&k, &z, 50), (&d, &k, 20), (&s, &k, 50)],
+    );
+    let cfg = config(Direction::Forward, AllocationRule::Fifo, 5);
+    fixed(
+        "§6, funds at rest mixed after the first inflow left",
+        b,
+        seed,
+        s,
+        cfg,
+    )
+}
+
+/// Rule 6 (`hop.lead_dropped`): X's payment to K first carries funds 3 hops from the seed
+/// (K's traced inflow at the hop limit 4: a hop-limit lead), then, once W's payment to X is
+/// traced (2 hops), mostly W's (FIFO): the same transfer reaches K by a route of 3 hops, joins
+/// the first and takes its route, and the hop-limit lead drops to nothing. With `second`, X
+/// also pays K 100 more at the hop limit, which stays there: the lead then holds only that
+/// (DISAGREEMENTS.md, interpretation 6: its route stays the one it was made with).
+fn hop_lead_dropped_case(second: bool) -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 7);
+    let a = |n| address(chain, n);
+    let (f, s, aa, bb, w, x, k) = (a(0xF), a(0x5), a(0xA), a(0xB), a(0x3), a(0x10), a(0x1C));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 1_800)], true);
+    let mut moves = vec![
+        (&s, &aa, 800),
+        (&s, &w, 400),
+        (&s, &k, 500),
+        (&aa, &bb, 800),
+        (&w, &x, 400),
+        (&bb, &x, 800),
+        (&x, &k, 700),
+    ];
+    if second {
+        moves.push((&x, &k, 100));
+    }
+    payments(&mut b, &mut rng, &moves);
+    let cfg = config(Direction::Forward, AllocationRule::Fifo, 4);
+    let name = if second {
+        "rule 6, a hop-limit lead keeps its route when its first inflow leaves it"
+    } else {
+        "rule 6, a hop-limit lead drops to nothing"
+    };
+    fixed(name, b, seed, s, cfg)
+}
+
+/// Rule 9 (mutation "an ending key's over_allocated part left at 0"), Poison, `max-addresses`
+/// 4 (32 work steps): P first pays the zero address 500 and 1,000 out of S's 990 and the other
+/// funds they absorb (equivalents 165 and 330). Q's payment of 1,000 to P carries only 50 of
+/// the seed (Q's 50 absorbed 950 other funds); traced on P's second step, it absorbs the other
+/// funds that follow it, takes most of the 1,000 and brings 20 of equivalent where S's funds
+/// brought 330: the payment already sent on carries 216 now (P's part of `over_allocated`
+/// 114). K2 then pays P 1 and 29 other addresses 1 each; those end "budget used up" (no history
+/// left to read) and use up the work steps, so P is taken past them and ends "budget used up":
+/// its part is what it sent on and holds (830 + 324) less all that reached it (1,041), 113.
+fn ended_over_allocated_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 12);
+    let a = |n| address(chain, n);
+    let (f, s, q, e, p, d, k2, z) = (
+        a(0xF),
+        a(0x5),
+        a(0x9),
+        a(0xE),
+        a(0x1C),
+        a(0xD),
+        a(0x2C),
+        zero(chain),
+    );
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 2_000)], true);
+    payments(
+        &mut b,
+        &mut rng,
+        &[
+            (&s, &q, 50),
+            (&e, &q, 950),
+            (&s, &p, 990),
+            (&p, &z, 500),
+            (&q, &p, 1_000),
+            (&d, &p, 1_000),
+            (&p, &z, 1_000),
+            (&s, &k2, 30),
+        ],
+    );
+    let mut fan = vec![(k2.clone(), p.clone(), 1)];
+    fan.extend((0..29).map(|i| (k2.clone(), a(0x500 + i), 1)));
+    b.block += 1;
+    b.tx(&mut rng, &k2, &fan, true);
+    let cfg = AccountTraceConfig {
+        max_addresses: 4,
+        max_history: 100,
+        min_amount: Some(1),
+        ..config(Direction::Forward, AllocationRule::Poison, 3)
+    };
+    fixed(
+        "rule 9, an ending key's part of over_allocated",
+        b,
+        seed,
+        s,
+        cfg,
+    )
+}
+
+/// §5.1 (mutations "products wrap at 128 bits", "wide products divided first"): an 18-decimal
+/// token, S holding 50,000 tokens of other funds and 30,000 traced pays 70,000 on: each part's
+/// product is past 2^128.
+fn wide_split_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder_decimals(chain, true, 18, 8);
+    let a = |n| address(chain, n);
+    let (f, s, d, z) = (a(0xF), a(0x5), a(0xD), a(0x2A));
+    b.tx(
+        &mut rng,
+        &d,
+        &[(d.clone(), s.clone(), 50_000_000_000_000_000_000_017)],
+        true,
+    );
+    b.block += 1;
+    let seed = b.tx(
+        &mut rng,
+        &f,
+        &[(f.clone(), s.clone(), 30_000_000_000_000_000_000_011)],
+        true,
+    );
+    payments(
+        &mut b,
+        &mut rng,
+        &[(&s, &z, 70_000_000_000_000_000_000_003)],
+    );
+    let cfg = config(Direction::Forward, AllocationRule::ProRata, 3);
+    fixed("§5.1, products past 128 bits", b, seed, s, cfg)
+}
+
+/// Rule 1: a seed transaction in which the seed address also pays itself (left out of the seed
+/// transfers); with `only`, that is its only transfer to the seed address (refused).
+fn seed_self_transfer_case(only: bool) -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 9);
+    let a = |n| address(chain, n);
+    let (f, s, z) = (a(0xF), a(0x5), a(0x2A));
+    let mut moves = vec![(s.clone(), s.clone(), 30)];
+    if !only {
+        moves.push((f.clone(), s.clone(), 70));
+    }
+    let seed = b.tx(&mut rng, &f, &moves, true);
+    payments(&mut b, &mut rng, &[(&s, &z, 50)]);
+    let cfg = config(Direction::Forward, AllocationRule::ProRata, 3);
+    let name = if only {
+        "rule 1, the seed address only pays itself (refused)"
+    } else {
+        "rule 1, the seed address also pays itself"
+    };
+    fixed(name, b, seed, s, cfg)
+}
+
+/// Rule 1: the seed transaction also pays the seed address ether and another token; only the
+/// traced token's transfer is a seed transfer.
+fn seed_other_assets_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 10);
+    let a = |n| address(chain, n);
+    let (f, s, z) = (a(0xF), a(0x5), a(0x2A));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 100)], true);
+    let t = b.txs.last_mut().unwrap();
+    let first = t.transfers[0].clone();
+    let other = Asset::token(chain, a(0xBEEF), "OTH", 6);
+    for (i, (asset, amount, kind)) in [
+        (
+            Asset::native(chain),
+            5_000_000_000_000_000_000,
+            TransferKind::Native,
+        ),
+        (other, 7, TransferKind::Token),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t.transfers.push(Transfer {
+            index: first.index + 1 + i as u32,
+            amount: Amount::new(amount, asset.decimals),
+            asset,
+            kind,
+            ..first.clone()
+        });
+    }
+    payments(&mut b, &mut rng, &[(&s, &z, 60)]);
+    let cfg = config(Direction::Forward, AllocationRule::ProRata, 3);
+    fixed(
+        "rule 1, a seed transaction with other assets too",
+        b,
+        seed,
+        s,
+        cfg,
+    )
+}
+
+/// Seeds rule 1 refuses.
+#[derive(Debug, Clone, Copy)]
+pub enum Refused {
+    /// The seed transaction failed (its transfers still listed).
+    Failed,
+    /// The seed transaction is not in a block, traced as of a block.
+    UnconfirmedAsOf,
+    /// The seed transaction is not in a block, and no as-of block: not covered by rule 1
+    /// (DISAGREEMENTS.md, D2).
+    Unconfirmed,
+    /// No transfer of the asset to the seed address.
+    NoTransfer,
+    /// A share of 0.
+    ShareZero,
+    /// A share above the seed transfers' sum.
+    ShareAbove,
+}
+
+fn refused_case(kind: Refused) -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 11);
+    let a = |n| address(chain, n);
+    let (f, s, other, z) = (a(0xF), a(0x5), a(0x6), a(0x2A));
+    let to = if matches!(kind, Refused::NoTransfer) {
+        other
+    } else {
+        s.clone()
+    };
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), to, 100)], true);
+    payments(&mut b, &mut rng, &[(&s, &z, 60)]);
+    match kind {
+        Refused::Failed => b.txs[0].success = false,
+        Refused::Unconfirmed | Refused::UnconfirmedAsOf => b.txs[0].block = None,
+        _ => {}
+    }
+    let cfg = AccountTraceConfig {
+        seed_share: match kind {
+            Refused::ShareZero => Some(0),
+            Refused::ShareAbove => Some(101),
+            _ => None,
+        },
+        as_of_height: matches!(kind, Refused::UnconfirmedAsOf).then_some(b.block),
+        ..config(Direction::Forward, AllocationRule::ProRata, 3)
+    };
+    let name = match kind {
+        Refused::Unconfirmed => "D2: an unconfirmed seed without an as-of block".to_string(),
+        _ => format!("rule 1 refuses: {kind:?}"),
+    };
+    fixed(&name, b, seed, s, cfg)
+}
+
 /// Case number `n` (deterministic).
 pub fn generate(n: u64) -> Case {
-    let mut rng = Rng::new(n + 1);
+    generate_in(n, false)
+}
+
+/// Wide case number `n`: an 18-decimal token whose amounts are past 2^64, so that the
+/// products of §5.1's splits need more than 128 bits.
+pub fn generate_wide(n: u64) -> Case {
+    generate_in(n, true)
+}
+
+fn generate_in(n: u64, wide: bool) -> Case {
+    let mut rng = Rng::new(if wide { n + 1 + (1 << 40) } else { n + 1 });
     let chain = if rng.chance(50) {
         Chain::Ethereum
     } else {
         Chain::Tron
     };
-    let token = rng.chance(50);
+    let token = rng.chance(50) || wide;
     let contract = address(chain, 0xC0FFEE);
     let asset = if token {
-        Asset::token(chain, contract.clone(), "TOK", 6)
+        Asset::token(chain, contract.clone(), "TOK", if wide { 18 } else { 6 })
     } else {
         Asset::native(chain)
     };
     let unit: u128 = match (chain, token) {
+        _ if wide => 100_000_000_000_000_000_000,
         (Chain::Ethereum, false) => 1_000_000_000_000_000,
         _ => 1_000_000,
     };
@@ -531,7 +972,7 @@ pub fn generate(n: u64) -> Case {
             if rng.chance(40) {
                 b.new_block(&mut rng);
             }
-            let a = rng.range(5, 500) as u128 * unit + rng.below(unit as u64) as u128;
+            let a = rng.range(5, 500) as u128 * unit + rng.below128(unit);
             let src = if token && rng.chance(15) {
                 z.clone()
             } else {
@@ -733,8 +1174,8 @@ pub fn generate(n: u64) -> Case {
                 .collect::<Vec<_>>(),
         );
         let a = b.amount(&mut rng, &s2).max(3);
-        let a2 = rng.range(1, a as u64) as u128;
-        let a3 = rng.range(1, a2 as u64) as u128;
+        let a2 = rng.range128(1, a);
+        let a3 = rng.range128(1, a2);
         if rng.chance(50) {
             b.new_block(&mut rng);
         }
@@ -891,7 +1332,8 @@ pub fn generate(n: u64) -> Case {
     motifs.dedup();
     Case {
         name: format!(
-            "synthetic #{n} ({:?} {} {:?} {:?}; {})",
+            "synthetic {}#{n} ({:?} {} {:?} {:?}; {})",
+            if wide { "wide " } else { "" },
             chain,
             if token { "token" } else { "native" },
             direction,
