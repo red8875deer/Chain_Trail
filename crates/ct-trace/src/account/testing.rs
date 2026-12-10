@@ -110,6 +110,9 @@ pub struct MemoryAccount {
     /// Native histories leave out internal transfers and report them, summed, as unlisted
     /// ether on their last page (a rollup source without internal transfers, ADR-0026).
     pub unlisted_internal: bool,
+    /// Transfers an address's history leaves out (address, transaction hash): a source that
+    /// misses one; transaction lookups still show them.
+    pub missing: HashSet<(Address, String)>,
     pub calls: Mutex<HashMap<&'static str, u32>>,
 }
 
@@ -167,6 +170,12 @@ impl MemoryAccount {
     /// Native histories leave out internal transfers, reporting them as unlisted ether.
     pub fn without_internal(mut self) -> Self {
         self.unlisted_internal = true;
+        self
+    }
+
+    /// The history of `address` leaves out its transfers in transaction `tx_hash`.
+    pub fn without_history_transfer(mut self, address: &Address, tx_hash: &str) -> Self {
+        self.missing.insert((address.clone(), tx_hash.to_string()));
         self
     }
 
@@ -287,7 +296,7 @@ impl AccountProvider for MemoryAccount {
                     amount: t.fee,
                 }));
             }
-            if !t.success {
+            if !t.success || self.missing.contains(&(address.clone(), t.hash.clone())) {
                 continue;
             }
             let mut ordinal = 0;

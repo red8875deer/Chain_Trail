@@ -1019,7 +1019,10 @@ impl<'a> AccountTracer<'a> {
         if l.claim == Claim::Fact
             && matches!(l.kind, LeadKind::AtRest | LeadKind::Unexplored { .. })
         {
-            l.claim = amount_claim(&Some(m), rule);
+            l.claim = match l.kind {
+                LeadKind::AtRest => rest_claim(&Some(m), rule),
+                _ => amount_claim(&Some(m), rule),
+            };
             l.confidence = l.claim.confidence();
         }
     }
@@ -1726,17 +1729,7 @@ impl<'a> AccountTracer<'a> {
         if amount == 0 && equiv == 0 {
             return;
         }
-        let claim = match &mixed_in {
-            None => Claim::Fact,
-            Some(m) => Claim::Inference {
-                heuristic: format!("allocation.{}", self.config.rule.as_str()),
-                confidence: Confidence::Medium,
-                evidence: vec![format!(
-                    "the traced funds were mixed with other funds (mixing point: transaction {m}); the amount still held is their share under the {} rule",
-                    self.config.rule.as_str()
-                )],
-            },
-        };
+        let claim = rest_claim(&mixed_in, self.config.rule);
         self.leads.push(AccountLead {
             kind: LeadKind::AtRest,
             title: match self.config.as_of_height {
@@ -2622,6 +2615,22 @@ fn amount_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
             confidence: Confidence::Medium,
             evidence: vec![format!(
                 "the traced funds were mixed with other funds (mixing point: transaction {m}); amounts are their share under the {} rule",
+                rule.as_str()
+            )],
+        },
+    }
+}
+
+/// The claim about funds at rest: a fact unless the funds were mixed, whether when the lead
+/// was made or at a later step.
+fn rest_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
+    match mixed_in {
+        None => Claim::Fact,
+        Some(m) => Claim::Inference {
+            heuristic: format!("allocation.{}", rule.as_str()),
+            confidence: Confidence::Medium,
+            evidence: vec![format!(
+                "the traced funds were mixed with other funds (mixing point: transaction {m}); the amount still held is their share under the {} rule",
                 rule.as_str()
             )],
         },

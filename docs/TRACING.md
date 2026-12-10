@@ -1508,8 +1508,9 @@ Claims: funds at rest and leads not followed (hop limit, budget, data error) are
 Medium); at the end, those whose amount is above 0 and all `certain` are facts again
 (Certain), the mixing point still shown. The evidence of such an inference names the mixing point
 without saying when the mixing happened (that depends on the kind of mixing point, above):
-funds at rest "the traced funds were mixed with other funds (mixing point: transaction *m*);
-the amount still held is their share under the *rule* rule", every other lead "the traced
+funds at rest, whether the step that made the lead or a later step gave it its mixing point,
+"the traced funds were mixed with other funds (mixing point: transaction *m*); the amount
+still held is their share under the *rule* rule", every other lead "the traced
 funds were mixed with other funds (mixing point: transaction *m*); amounts are their share
 under the *rule* rule" (*rule* as in `allocation.<rule>`). "Likely service (busy
 wallet)" is an inference (Medium, `service.busy_wallet`) whatever the mixing. "Destroyed" and

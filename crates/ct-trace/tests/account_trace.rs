@@ -1566,6 +1566,45 @@ async fn an_endpoint_reached_again_through_a_mixed_wallet_is_an_allocation() {
     assert_eq!(l.confidence, Confidence::Medium);
 }
 
+/// Funds at rest made as a fact that a later step gives a mixing point (TRACING.md §6) say,
+/// like funds at rest mixed from the start, that the amount still held is their share.
+///
+/// As [`two_routes_one_mixed`], but 3's history leaves out 4's payment (its source should list
+/// it, §4.5 rule 5). 3's first step holds only the 60 from 2: a fact. 4 then pays 3 its 35
+/// (pro-rata, mixed in tx 4; 30 of them certain), added at its own position: 3's lead holds
+/// 95, 90 of them certain, so it stays an allocation to the end. (With complete histories the
+/// generated graphs that reach this hold only certain funds at the end: a fact again.)
+#[tokio::test]
+async fn funds_at_rest_that_become_an_allocation_say_what_is_still_held() {
+    let p = two_routes_one_mixed().without_history_transfer(&eth(3), &hash(4));
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    let text = |m: &str| {
+        format!(
+            "the traced funds were mixed with other funds (mixing point: transaction {m}); the amount still held is their share under the pro-rata rule"
+        )
+    };
+    let later = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(later.kind, LeadKind::AtRest);
+    assert_eq!((later.amount, later.certain), (95_000_000, 90_000_000));
+    assert_eq!(later.mixed_in, Some(hash(4)), "{later:#?}");
+    assert_eq!(later.confidence, Confidence::Medium);
+    assert_eq!(
+        later.claim,
+        Claim::Inference {
+            heuristic: "allocation.pro-rata".into(),
+            confidence: Confidence::Medium,
+            evidence: vec![text(&hash(4))],
+        }
+    );
+    // 4's funds at rest were mixed from its first step: the same wording.
+    let first = r.leads.iter().find(|l| l.address == Some(eth(4))).unwrap();
+    assert_eq!(first.kind, LeadKind::AtRest);
+    let Claim::Inference { evidence, .. } = &first.claim else {
+        panic!("an allocation: {first:#?}");
+    };
+    assert_eq!(evidence, &vec![text(first.mixed_in.as_ref().unwrap())]);
+}
+
 /// Backward through a swap whose payer is at the hop limit: the funds are counted once
 /// (the swap contract's targets were also reported as "hop limit" once: 200%).
 #[tokio::test]
