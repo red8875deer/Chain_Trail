@@ -322,28 +322,33 @@ pub async fn trace_account(
 ) -> Result<AccountTraceReport, ProviderError> {
     let chain = provider.chain();
     let tx = provider.tx(&seed.tx_hash).await?;
+    // §4.5 rule 1: a transaction in no block has moved nothing yet (sources report it as not
+    // succeeded) and can still be replaced or dropped; its transfers have no position or time.
+    let Some(block) = &tx.block else {
+        return Err(ProviderError::InvalidInput(match config.as_of_height {
+            Some(h) => format!(
+                "transaction {} is not confirmed: it is not in the chain as of block {h}",
+                seed.tx_hash
+            ),
+            None => format!(
+                "transaction {} is not confirmed: it is in no block yet, so it has moved nothing and can still be replaced or dropped",
+                seed.tx_hash
+            ),
+        }));
+    };
     if !tx.success {
         return Err(ProviderError::InvalidInput(format!(
             "transaction {} failed: it moved no value",
             seed.tx_hash
         )));
     }
-    if let Some(h) = config.as_of_height {
-        match &tx.block {
-            Some(b) if b.height <= h => {}
-            Some(b) => {
-                return Err(ProviderError::InvalidInput(format!(
-                    "transaction {} is in block {}, after block {h}: it did not exist yet",
-                    seed.tx_hash, b.height
-                )));
-            }
-            None => {
-                return Err(ProviderError::InvalidInput(format!(
-                    "transaction {} is not confirmed: it is not in the chain as of block {h}",
-                    seed.tx_hash
-                )));
-            }
-        }
+    if let Some(h) = config.as_of_height
+        && block.height > h
+    {
+        return Err(ProviderError::InvalidInput(format!(
+            "transaction {} is in block {}, after block {h}: it did not exist yet",
+            seed.tx_hash, block.height
+        )));
     }
     let seed_transfers: Vec<_> = tx
         .transfers
@@ -927,13 +932,18 @@ impl<'a> AccountTracer<'a> {
         // Sent on or held beyond what reached it: the key's part of `over_allocated`.
         let surplus = (sent.1 + rest.1).saturating_sub(items.iter().map(|c| c.equiv).sum());
         let terminal = st.terminal.clone();
+        // The lead's time: the earliest of every traced amount that reached the key (the
+        // route's own time may be later).
+        let first_time = items.iter().filter_map(|c| c.time).min();
         self.set_over(key, surplus);
         if let Some(term) = terminal {
-            // More funds reached a key that already ended: its lead takes them.
+            // More funds reached a key that already ended: its lead takes them. Its route
+            // stays; its time is again the earliest, which funds reaching it now can move back.
             let lead = &mut self.leads[term.lead];
             lead.amount = amount;
             lead.seed_equivalent = equiv;
             lead.certain = certain;
+            lead.first_time = first_time;
             self.note_mixing(term.lead, mixed_in);
             return;
         }
@@ -986,7 +996,7 @@ impl<'a> AccountTracer<'a> {
             amount,
             seed_equivalent: equiv,
             certain,
-            first_time: items.iter().filter_map(|c| c.time).min(),
+            first_time,
             hops: main.hop,
             confidence,
             claim,
@@ -1014,7 +1024,10 @@ impl<'a> AccountTracer<'a> {
         if l.claim == Claim::Fact
             && matches!(l.kind, LeadKind::AtRest | LeadKind::Unexplored { .. })
         {
-            l.claim = amount_claim(&Some(m), rule);
+            l.claim = match l.kind {
+                LeadKind::AtRest => rest_claim(&Some(m), rule),
+                _ => amount_claim(&Some(m), rule),
+            };
             l.confidence = l.claim.confidence();
         }
     }
@@ -1209,11 +1222,20 @@ impl<'a> AccountTracer<'a> {
         let certain: u128 = parked.iter().map(|c| c.certain).sum();
         match self.keys[key].parked_lead {
             // Always what is parked now: an inflow first reached by a long route and later
-            // by a shorter one is followed, and leaves this lead.
+            // by a shorter one is followed, and leaves this lead. So does its route: the lead
+            // never names a transfer whose funds were followed.
             Some((i, _, _)) => {
-                self.leads[i].amount = amount;
-                self.leads[i].seed_equivalent = equiv;
-                self.leads[i].certain = certain;
+                let lead = &mut self.leads[i];
+                lead.amount = amount;
+                lead.seed_equivalent = equiv;
+                lead.certain = certain;
+                if let Some(main) = parked.iter().min_by_key(|c| c.hop) {
+                    lead.via = main.from.clone();
+                    lead.tx_hash = Some(main.tx_hash.clone());
+                    lead.first_time = main.time;
+                    lead.hops = main.hop;
+                    lead.path = main.path.clone();
+                }
                 self.keys.get_mut(key).expect("known").parked_lead = Some((i, amount, equiv));
                 self.note_mixing(i, parked.iter().find_map(|c| c.mixed_at.clone()));
             }
@@ -1721,17 +1743,7 @@ impl<'a> AccountTracer<'a> {
         if amount == 0 && equiv == 0 {
             return;
         }
-        let claim = match &mixed_in {
-            None => Claim::Fact,
-            Some(m) => Claim::Inference {
-                heuristic: format!("allocation.{}", self.config.rule.as_str()),
-                confidence: Confidence::Medium,
-                evidence: vec![format!(
-                    "the traced funds were mixed with other funds (mixing point: transaction {m}); the amount still held is their share under the {} rule",
-                    self.config.rule.as_str()
-                )],
-            },
-        };
+        let claim = rest_claim(&mixed_in, self.config.rule);
         self.leads.push(AccountLead {
             kind: LeadKind::AtRest,
             title: match self.config.as_of_height {
@@ -2617,6 +2629,22 @@ fn amount_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
             confidence: Confidence::Medium,
             evidence: vec![format!(
                 "the traced funds were mixed with other funds (mixing point: transaction {m}); amounts are their share under the {} rule",
+                rule.as_str()
+            )],
+        },
+    }
+}
+
+/// The claim about funds at rest: a fact unless the funds were mixed, whether when the lead
+/// was made or at a later step.
+fn rest_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
+    match mixed_in {
+        None => Claim::Fact,
+        Some(m) => Claim::Inference {
+            heuristic: format!("allocation.{}", rule.as_str()),
+            confidence: Confidence::Medium,
+            evidence: vec![format!(
+                "the traced funds were mixed with other funds (mixing point: transaction {m}); the amount still held is their share under the {} rule",
                 rule.as_str()
             )],
         },
