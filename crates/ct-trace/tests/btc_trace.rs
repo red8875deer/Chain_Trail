@@ -389,6 +389,61 @@ async fn oversized_share_or_minimum_is_refused() {
     assert_eq!(ct_trace::btc::default_min_amount(200_000), 1_000);
 }
 
+/// TRACING.md §2 "The start": a whole transaction whose outputs outside OP_RETURN hold
+/// nothing (a burn) has no seed outputs. Backward its amount is still the sum of all its
+/// outputs, traced back to the coins that paid it; forward its amount is 0, refused under the
+/// default minimum and traced to nothing under a minimum of 0.
+#[tokio::test]
+async fn a_whole_transaction_burning_everything() {
+    // A coinbase (block 98) pays 1,000,000 sats to addr 1; tx 2 sends 990,000 of them to an
+    // OP_RETURN and pays 10,000 in fees.
+    let mined = coinbase(&txid(10), 98, &addr(1), 1_000_000);
+    let mut burn = tx(&txid(2), 100, &[(&txid(10), 0, &addr(1), 1_000_000)], &[]);
+    burn.outputs.push(ct_core::TxOutput {
+        index: 0,
+        address: None,
+        value: 990_000,
+        script_type: ct_core::ScriptType::OpReturn,
+        script_pubkey: String::new(),
+    });
+    burn.fee = 10_000;
+    let p = MemoryBitcoin::new([mined, burn]);
+    let seed = || Seed::Tx { txid: txid(2) };
+
+    let back = TraceConfig {
+        direction: Direction::Backward,
+        ..Default::default()
+    };
+    let r = run(&p, seed(), back).await;
+    assert_eq!(r.seed_amount, 990_000);
+    assert!(r.seed_outputs.is_empty(), "{:#?}", r.seed_outputs);
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    let l = &r.leads[0];
+    assert_eq!(l.kind, LeadKind::Mined);
+    assert_eq!(l.title, "Newly mined coins (block 98)");
+    assert_eq!(l.amount, 990_000);
+    assert_eq!(l.claim, Claim::Fact);
+
+    let e = trace_bitcoin(&p, &NoLabels, seed(), TraceConfig::default(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("larger than the amount traced (0 sats)"),
+        "{e}"
+    );
+
+    let none = TraceConfig {
+        min_amount: Some(0),
+        ..Default::default()
+    };
+    let r = run(&p, seed(), none).await;
+    assert_eq!(r.seed_amount, 0);
+    assert!(r.seed_outputs.is_empty());
+    assert!(r.leads.is_empty() && r.flows.is_empty() && r.small_branches.is_empty());
+    assert_eq!(r.stats.txs_examined, 1);
+}
+
 #[tokio::test]
 async fn whole_tx_seed_outputs_are_checked_as_endpoints() {
     // Tracing a whole transaction: its output to a labelled exchange is an endpoint at once
@@ -1132,8 +1187,10 @@ async fn backward_finds_mined_coins_and_service_withdrawals() {
     assert_eq!(service.address, None);
     assert!(service.txid.is_some());
     let _ = hot;
-    // Pro-rata by input value: 6.25 : 1.
-    assert_eq!(mined.amount + service.amount, r.seed_amount);
+    // Pro-rata by input value: 6.25 : 1, rounded down; the rounding (under one unit per
+    // input) is counted with fees.
+    assert_eq!(mined.amount + service.amount + r.stats.fees, r.seed_amount);
+    assert!(r.stats.fees < 2);
     assert!(mined.amount > 6 * service.amount);
 }
 
@@ -2604,4 +2661,156 @@ async fn listed_persons_deposit_swept_by_a_service_is_an_endpoint() {
         l.title
     );
     assert!(r.labels_seen.iter().any(|s| s.address == addr(9)));
+}
+
+/// Three traced coins spent together (found by review): each output's share was rounded per
+/// coin with the remainder on the largest output, so an unspent output could be credited a
+/// few sats more than it holds while its amount stayed a fact. Shares are now taken of the
+/// total traced into the transaction (TRACING.md §5): all of it traced, exactly the outputs.
+#[tokio::test]
+async fn coins_spent_together_pass_on_exactly_their_outputs() {
+    let (a, b, c) = (423_452_626u64, 112_728_629u64, 50_400_481u64);
+    let t1 = tx(
+        &txid(1),
+        100,
+        &[(&txid(900), 0, &addr(1), a + b + c)],
+        &[(&addr(2), a), (&addr(3), b), (&addr(4), c)],
+    );
+    let outs = [30_437_867u64, 388_116_153, 167_995_544];
+    let t2 = tx(
+        &txid(2),
+        101,
+        &[
+            (&txid(1), 0, &addr(2), a),
+            (&txid(1), 1, &addr(3), b),
+            (&txid(1), 2, &addr(4), c),
+        ],
+        &[
+            (&addr(5), outs[0]),
+            (&addr(6), outs[1]),
+            (&addr(7), outs[2]),
+        ],
+    );
+    let fee = a + b + c - outs.iter().sum::<u64>();
+    let p = MemoryBitcoin::new([t1, t2]);
+    let r = run(&p, Seed::Tx { txid: txid(1) }, forward()).await;
+    for (k, v) in outs.iter().enumerate() {
+        let l = r
+            .leads
+            .iter()
+            .find(|l| l.kind == LeadKind::AtRest && l.vout == Some(k as u32))
+            .unwrap();
+        assert_eq!(l.amount, *v, "{l:?}");
+        assert_eq!(l.claim, Claim::Fact);
+    }
+    assert_eq!(r.stats.fees, fee);
+}
+
+/// Random coins meeting in one transaction, forward and backward: no coin is ever credited
+/// with more than it holds, and a transaction whose inputs are all traced passes on exactly
+/// its outputs' values.
+#[tokio::test]
+async fn no_share_exceeds_its_coin() {
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut below = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n.max(1)
+    };
+    let mut checked_backward = 0;
+    for round in 0..300u32 {
+        // t1: one funding input, k outputs (all traced from the seed); t2 spends some of
+        // them, maybe with an untraced coin, into m outputs with a fee of a few sats.
+        let base = 10_000 + round * 10;
+        let (t1id, t2id, otherid) = (txid(base), txid(base + 3), txid(base + 2));
+        let k = 2 + below(4) as usize;
+        let outs1: Vec<_> = (0..k)
+            .map(|i| (addr(10 + i as u8), 1_000 + below(500_000_000)))
+            .collect();
+        let total: u64 = outs1.iter().map(|o| o.1).sum();
+        let t1 = tx(
+            &t1id,
+            100,
+            &[(&txid(base + 1), 0, &addr(1), total)],
+            &outs1.iter().map(|(a, v)| (a, *v)).collect::<Vec<_>>(),
+        );
+        let mut spent: Vec<usize> = (0..k).filter(|_| below(4) != 0).collect();
+        if spent.is_empty() {
+            spent.push(0);
+        }
+        let extra = (below(3) == 0).then(|| 1_000 + below(100_000_000));
+        let a9 = addr(9);
+        let mut ins: Vec<(&str, u32, &ct_core::Address, u64)> = spent
+            .iter()
+            .map(|&i| (t1id.as_str(), i as u32, &outs1[i].0, outs1[i].1))
+            .collect();
+        if let Some(x) = extra {
+            ins.push((otherid.as_str(), 0, &a9, x));
+        }
+        let t_in: u64 = ins.iter().map(|i| i.3).sum();
+        let fee = below(ins.len() as u64 * 3 + 1);
+        let m = 1 + below(5) as usize;
+        let out_addrs: Vec<_> = (0..m).map(|j| addr(40 + j as u8)).collect();
+        let mut rest = t_in - fee;
+        let mut outs2 = Vec::new();
+        for (j, a) in out_addrs.iter().enumerate() {
+            let v = if j + 1 == m {
+                rest
+            } else {
+                1 + below(rest / 2)
+            };
+            rest -= v;
+            outs2.push((a, v));
+        }
+        let t2 = tx(&t2id, 101, &ins, &outs2);
+        let mut txs = vec![t1, t2.clone()];
+        if let Some(x) = extra {
+            txs.push(tx(
+                &otherid,
+                50,
+                &[(&txid(base + 4), 0, &a9, x)],
+                &[(&a9, x)],
+            ));
+        }
+        let p = MemoryBitcoin::new(txs);
+        let config = TraceConfig {
+            check_addresses: false,
+            ..forward()
+        };
+        let r = run(&p, Seed::Tx { txid: t1id.clone() }, config).await;
+        let all_traced = extra.is_none() && spent.len() == k;
+        for l in r.leads.iter().filter(|l| l.kind == LeadKind::AtRest) {
+            if l.txid.as_deref() == Some(t2id.as_str()) {
+                let v = outs2[l.vout.unwrap() as usize].1;
+                assert!(l.amount <= v, "round {round}: {} > {v}", l.amount);
+                if all_traced {
+                    assert_eq!(l.amount, v, "round {round}: all inputs traced");
+                }
+            }
+        }
+        // Backward over t2: no input is credited with more than it holds.
+        let back = TraceConfig {
+            direction: Direction::Backward,
+            max_hops: 1,
+            check_addresses: false,
+            ..forward()
+        };
+        let r = run(&p, Seed::Tx { txid: t2id.clone() }, back).await;
+        let mut credited: std::collections::HashMap<String, u64> = Default::default();
+        for f in r.flows.iter().filter(|f| f.txid == t2id) {
+            *credited.entry(f.from_coin.clone().unwrap()).or_default() += f.amount;
+        }
+        checked_backward += usize::from(!credited.is_empty());
+        for i in &t2.inputs {
+            let coin = format!("{}:{}", i.prev_txid.as_deref().unwrap(), i.prev_vout);
+            let got = credited.get(&coin).copied().unwrap_or(0);
+            assert!(
+                got <= i.value,
+                "round {round}: {coin} credited {got} > {}",
+                i.value
+            );
+        }
+    }
+    assert!(checked_backward > 250, "{checked_backward}");
 }

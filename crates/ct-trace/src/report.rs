@@ -43,6 +43,11 @@ pub struct TraceConfig {
     /// is at rest. The seed must be confirmed at or below it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_height: Option<u64>,
+    /// Peel-chain steps followed outside the transaction budget at most. `None`:
+    /// [`crate::btc::MAX_CHAIN_TXS`]. Short traces (ADR-0035) set it small, so a trace that
+    /// meets a long peel chain stays short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chain_steps: Option<u32>,
 }
 
 impl Default for TraceConfig {
@@ -58,6 +63,7 @@ impl Default for TraceConfig {
             mixed_in: None,
             continued_from: None,
             as_of_height: None,
+            max_chain_steps: None,
         }
     }
 }
@@ -191,7 +197,8 @@ pub struct LabelSeen {
 pub struct TraceStats {
     pub txs_examined: u32,
     pub addresses_checked: u32,
-    /// Traced value spent on fees (forward) — includes rounding.
+    /// Traced value spent on fees (forward), and what rounding the pro-rata shares lost (both
+    /// directions; backward only rounding, a few base units).
     pub fees: u64,
     /// Traced value in branches below the minimum amount.
     pub below_threshold: u64,
@@ -205,6 +212,13 @@ pub struct TraceStats {
     /// already made were used there).
     #[serde(default)]
     pub address_checks_skipped: u32,
+    /// Transactions at the start whose inputs could not all be read to check them (their
+    /// age, whether they came out of CoinJoins, who funded them): a data source error, or past
+    /// the allowance for transactions read only to look at. Nothing at the start is a service
+    /// stop, so it is followed anyway, and its edges' note says what could not be checked.
+    /// Elsewhere such a failure stops the branch ("not followed"), so it is not counted here.
+    #[serde(default)]
+    pub start_input_checks_failed: u32,
     /// Transactions fetched to follow peel chains along their change: outside the
     /// transaction budget (up to `MAX_CHAIN_TXS`), included in `txs_examined`.
     #[serde(default)]

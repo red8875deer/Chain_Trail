@@ -98,6 +98,7 @@ pub async fn trace_bitcoin(
         whole_tx_seed: matches!(seed, Seed::Tx { .. }),
         small: Vec::new(),
         start_addresses: HashSet::new(),
+        split: Splits::default(),
     };
     let seed_tx = t.tx(seed.txid()).await?;
     if let Some(h) = config.as_of_height {
@@ -327,7 +328,9 @@ pub async fn trace_bitcoin(
                 confidence,
                 mut evidence,
             } => {
-                if heuristic != "unconfirmed" {
+                // Funds at rest in an unconfirmed coin already name their own transaction;
+                // an earlier one on the route is named too (it comes first, §2).
+                if heuristic != "unconfirmed" || l.txid.as_deref() != Some(u.as_str()) {
                     evidence.push(why);
                 }
                 Claim::Inference {
@@ -397,7 +400,7 @@ struct Coin {
     /// peel chain is one flow, however long).
     depth: u32,
     /// The change of a peel-chain step: where it goes is fetched outside the transaction
-    /// budget (up to `MAX_CHAIN_TXS`).
+    /// budget (up to `MAX_CHAIN_TXS`, or the trace's `max_chain_steps`).
     on_chain: bool,
     time: Option<u64>,
     path: Vec<String>,
@@ -431,7 +434,7 @@ struct Source {
     /// output is its change do not (a peel chain is one flow, however long; as forward).
     depth: u32,
     /// Reached back along a peel chain: this transaction is fetched outside the transaction
-    /// budget (up to `MAX_CHAIN_TXS`).
+    /// budget (up to `MAX_CHAIN_TXS`, or the trace's `max_chain_steps`).
     on_chain: bool,
     receivers: Vec<Receiver>,
     path: Vec<String>,
@@ -487,6 +490,59 @@ struct Tracer<'a> {
     /// Forward from a chosen output or payment: its address. Funds coming back to it later
     /// (change to itself) do not make it an endpoint either.
     start_addresses: HashSet<Address>,
+    /// What each transaction has passed on so far (cumulative pro-rata shares).
+    split: Splits,
+}
+
+/// Pro-rata shares kept per transaction (TRACING.md §5): each part is the traced amount that
+/// has entered so far × its weight ÷ the whole, rounded down, and a later part of a coin
+/// passes on only the increase. So the shares depend on the total traced, not on the order
+/// or the number of parts the funds arrived in; no part ever exceeds its coin's value; and a
+/// transaction whose inputs are all traced passes on exactly its outputs' values. What
+/// rounding loses is counted as fees (backward: as rounding, in the same total).
+#[derive(Default)]
+struct Splits {
+    /// Traced amount that entered, by split key.
+    entered: HashMap<String, u128>,
+    /// Amount passed on so far, by split key and part.
+    passed: HashMap<(String, usize), u64>,
+    /// Amount lost to rounding (and fees) so far, by split key.
+    lost: HashMap<String, u64>,
+}
+
+impl Splits {
+    /// `amount` more traced funds enter split `key` over parts of these `weights` out of
+    /// `whole`: the increase of each part, and the change in the split's rounding loss
+    /// (old, new) for the fee total.
+    fn add(
+        &mut self,
+        key: &str,
+        amount: u64,
+        weights: &[u64],
+        whole: u128,
+    ) -> (Vec<u64>, u64, u64) {
+        let whole = whole.max(1);
+        let entered = self.entered.entry(key.to_string()).or_default();
+        *entered += amount as u128;
+        let total = (*entered).min(whole);
+        let mut kept = 0u128;
+        let incs = weights
+            .iter()
+            .enumerate()
+            .map(|(k, &w)| {
+                let now = (total * w as u128 / whole) as u64;
+                kept += now as u128;
+                let before = self.passed.entry((key.to_string(), k)).or_default();
+                let inc = now.saturating_sub(*before);
+                *before = (*before).max(now);
+                inc
+            })
+            .collect();
+        let entered = self.entered[key];
+        let lost = (entered - kept.min(entered)) as u64;
+        let old = self.lost.insert(key.to_string(), lost).unwrap_or(0);
+        (incs, old, lost)
+    }
 }
 
 /// A service named through labels on addresses of the same wallet.
@@ -578,6 +634,16 @@ pub(crate) fn label_evidence(label: &Label) -> String {
 
 fn block_time(tx: &UtxoTx) -> Option<u64> {
     tx.block.as_ref().map(|b| b.time)
+}
+
+/// Backward, a lead at a transaction is drawn next to the traced output with the largest
+/// amount among those it stands for (the last of equal ones), by that output's address
+/// (`docs/TRACING.md` §2, "Exact rules for a Bitcoin trace").
+fn largest_receiver_address(receivers: &[Receiver]) -> Option<Address> {
+    receivers
+        .iter()
+        .max_by_key(|r| r.amount)
+        .and_then(|r| r.address.clone())
 }
 
 /// Work queue: the entry with the largest amount first (ties: lowest key, for
@@ -721,7 +787,12 @@ impl<'a> Tracer<'a> {
     /// Whether where a coin went can be fetched outside the budget: it continues a peel chain
     /// and the chain allowance is not used up.
     fn chain_step(&self, coin: &Coin, txid: &str) -> bool {
-        coin.on_chain && !self.txs.contains_key(txid) && self.stats.chain_txs < MAX_CHAIN_TXS
+        coin.on_chain && !self.txs.contains_key(txid) && self.stats.chain_txs < self.chain_cap()
+    }
+
+    /// Peel-chain steps that may be fetched outside the budget.
+    fn chain_cap(&self) -> u32 {
+        self.config.max_chain_steps.unwrap_or(MAX_CHAIN_TXS)
     }
 
     async fn outspend(&mut self, txid: &str, vout: u32) -> Result<OutputSpend, ProviderError> {
@@ -1087,7 +1158,12 @@ impl<'a> Tracer<'a> {
         self.sample_failed = None;
         let mut v = at_start(start, self.service_shape(tx, shape).await, shape);
         if let Some(stop) = self.sample_failed.take() {
-            return Err(stop);
+            if !start {
+                return Err(stop);
+            }
+            // Nothing is a service stop at the start, so a sample that could not be read
+            // does not stop it either; the report still says what could not be checked.
+            v.1 = self.unchecked_at_start(v.1.take(), &stop, shape);
         }
         if v.0.is_some()
             && let Some((l, n, d)) = labelled
@@ -1106,6 +1182,28 @@ impl<'a> Tracer<'a> {
         }
         self.verdicts.insert(tx.txid.clone(), v.clone());
         Ok(v)
+    }
+
+    /// At the start, a sample that could not be read does not stop the branch (nothing there
+    /// is a service stop), but it is never silent: the transaction is counted and its edges'
+    /// note says what could not be checked. A stop by the user is not a data error.
+    fn unchecked_at_start(
+        &mut self,
+        note: Option<String>,
+        stop: &StopReason,
+        shape: &TxShape,
+    ) -> Option<String> {
+        let why = match stop {
+            StopReason::Stopped => return note,
+            StopReason::Budget => "past the allowance for transactions read only to look at, as many as the transaction budget".to_string(),
+            StopReason::Error(e) => e.clone(),
+            other => format!("{other:?}"),
+        };
+        self.stats.start_input_checks_failed += 1;
+        Some(format!(
+            "{}; its inputs could not all be checked (their age, whether they came out of CoinJoins, who funded them): {why}",
+            note.unwrap_or_else(|| shape.describe())
+        ))
     }
 
     /// Address lookups allowed in one trace: a few per transaction fetched.
@@ -1438,7 +1536,7 @@ impl<'a> Tracer<'a> {
                 // limit is not followed either way: it is reported as that, not as budget.
                 if self.budget_used() >= self.config.max_txs
                     && coin.depth < self.config.max_hops
-                    && !(coin.on_chain && self.stats.chain_txs < MAX_CHAIN_TXS)
+                    && !(coin.on_chain && self.stats.chain_txs < self.chain_cap())
                 {
                     let known = self
                         .spends
@@ -1682,8 +1780,16 @@ impl<'a> Tracer<'a> {
                     if let Some(p) = pair
                         && let Some(out) = stx.outputs.iter().find(|o| o.index == p.output)
                     {
-                        let v = stx.inputs[p.input].value.max(1) as u128;
-                        let change = (coin.amount as u128 * out.value as u128 / v) as u64;
+                        // This input's traced amount so far × change ÷ input, rounded down
+                        // (`Splits`): later parts of the coin pass on only the increase.
+                        let v = stx.inputs[p.input].value as u128;
+                        let (inc, _, _) = self.split.add(
+                            &format!("{}#{}", stx.txid, p.input),
+                            coin.amount,
+                            &[out.value],
+                            v,
+                        );
+                        let change = inc[0];
                         mixed = coin.amount - change;
                         let matched = format!(
                             "this input's change, output {} ({} sats = input − {} sats mixed {} {} sats fee), was matched by amount and followed",
@@ -1907,23 +2013,17 @@ impl<'a> Tracer<'a> {
                     })
                     .or(dormant_note)
                     .or_else(|| (shape != TxShape::Simple).then(|| shape.describe()));
-                let mut allocated = 0u64;
-                // Pro-rata shares, rounded down; the rounding remainder goes to the largest
-                // output so only the fee's own rounding is lost (unmixed amounts stay exact).
+                // Pro-rata shares of everything traced into this transaction so far, rounded
+                // down (`Splits`): a transaction whose inputs are all traced passes on exactly
+                // its outputs' values; rounding and the fee's share are counted as fees.
                 let spendable: Vec<_> = stx
                     .outputs
                     .iter()
                     .filter(|o| o.script_type.is_spendable())
                     .collect();
-                let mut shares: Vec<u64> = spendable
-                    .iter()
-                    .map(|o| (coin.amount as u128 * o.value as u128 / total_in) as u64)
-                    .collect();
-                let paid: u128 = spendable.iter().map(|o| o.value as u128).sum();
-                let target = (coin.amount as u128 * paid / total_in) as u64;
-                if let Some(m) = (0..spendable.len()).max_by_key(|&i| spendable[i].value) {
-                    shares[m] += target.saturating_sub(shares.iter().sum::<u64>());
-                }
+                let weights: Vec<u64> = spendable.iter().map(|o| o.value).collect();
+                let (shares, lost_before, lost_now) =
+                    self.split.add(&stx.txid, coin.amount, &weights, total_in);
                 // A Whirlpool Tx0: the premix outputs go on into mixes (one mixer lead for
                 // all of them); the change and the coordinator fee are followed as usual.
                 // A weaker (Medium) Tx0 reading is followed instead: if the premix outputs
@@ -1939,7 +2039,6 @@ impl<'a> Tracer<'a> {
                     if share == 0 {
                         continue;
                     }
-                    allocated += share;
                     if tx0.as_ref().is_some_and(|i| o.value == i.premix_value) {
                         premix += share;
                         continue;
@@ -2024,7 +2123,7 @@ impl<'a> Tracer<'a> {
                         &path,
                     );
                 }
-                self.stats.fees += coin.amount - allocated;
+                self.stats.fees = self.stats.fees - lost_before + lost_now;
             }
             // Coins stopped at the hop limit that were later reached by a shorter route are
             // followed by that route; the rest are "not followed".
@@ -2162,11 +2261,7 @@ impl<'a> Tracer<'a> {
         loop {
             while let Some(src) = pending.pop() {
                 self.mixed_in = src.mixed_at.clone();
-                self.via = src
-                    .receivers
-                    .iter()
-                    .max_by_key(|r| r.amount)
-                    .and_then(|r| r.address.clone());
+                self.via = largest_receiver_address(&src.receivers);
                 progress(Progress {
                     txs_examined: self.stats.txs_examined,
                     pending: pending.len(),
@@ -2196,7 +2291,7 @@ impl<'a> Tracer<'a> {
                 }
                 let chain_step = src.on_chain
                     && !self.txs.contains_key(&src.txid)
-                    && self.stats.chain_txs < MAX_CHAIN_TXS;
+                    && self.stats.chain_txs < self.chain_cap();
                 if !chain_step && !self.budget_left(&src.txid) {
                     self.unexplored_receivers(StopReason::Budget, &src);
                     continue;
@@ -2363,6 +2458,12 @@ impl<'a> Tracer<'a> {
                                 },
                             );
                         }
+                        // What came out of the mix keeps the branch's own mixing: only the
+                        // changes' routes are inferences from here on. It is drawn next to the
+                        // largest traced output that came out of the mix (as any lead at a
+                        // transaction is), not at a participant's input checked above.
+                        self.mixed_in = src.mixed_at.clone();
+                        self.via = largest_receiver_address(&rest.receivers);
                         let mixed: u64 = rest.receivers.iter().map(|r| r.amount).sum();
                         if mixed > 0 {
                             self.flows_from_tx(&tx, &rest, time, Some(shape.describe()));
@@ -2392,14 +2493,20 @@ impl<'a> Tracer<'a> {
                 // A service payout stops even at the start transaction (that is where the funds
                 // came from); a consolidation at the start does not: the user traces back from its
                 // output, and its inputs are where the funds came from.
-                self.sample_failed = None;
-                let verdict = self.service_shape(&tx, &shape).await;
-                if let Some(stop) = self.sample_failed.take() {
-                    self.unexplored_receivers(stop, &src);
-                    continue;
-                }
                 let at_start_consolidation =
                     src.hop == 0 && matches!(shape, TxShape::Consolidation { .. });
+                self.sample_failed = None;
+                let verdict = self.service_shape(&tx, &shape).await;
+                // A consolidation at the start is followed back whatever its inputs' age or
+                // origin: a sample that could not be read does not stop it (the report says
+                // what could not be checked, below).
+                let unchecked = self.sample_failed.take();
+                if let Some(stop) = &unchecked
+                    && !at_start_consolidation
+                {
+                    self.unexplored_receivers(stop.clone(), &src);
+                    continue;
+                }
                 // Perpetrators' labelled addresses as at least half the inputs: their own
                 // wallet (a few among many are customers of a service).
                 let perpetrator = if verdict.0.is_some() && !at_start_consolidation {
@@ -2428,6 +2535,10 @@ impl<'a> Tracer<'a> {
                         (None, Some(note))
                     }
                     (v, _) => v,
+                };
+                let dormant_note = match &unchecked {
+                    Some(stop) => self.unchecked_at_start(dormant_note, stop, &shape),
+                    None => dormant_note,
                 };
                 if let Some(conf) = service {
                     // Funds left a service wallet (withdrawal batch or swept hot wallet). The
@@ -2518,10 +2629,9 @@ impl<'a> Tracer<'a> {
                     continue;
                 }
 
-                // Allocate each traced output's amount pro-rata to the inputs (remainder to the
-                // largest input, so the amounts add up exactly), one edge per input and output.
-                // If the inputs also paid outputs that are not traced, the inputs' shares are
-                // pro-rata from here on.
+                // Allocate each traced output's amount pro-rata to the inputs, one edge per
+                // input and output (rounding counted with fees). If the inputs also paid
+                // outputs that are not traced, the inputs' shares are pro-rata from here on.
                 let total_in = tx.total_in().max(1) as u128;
                 // Mixed here if the inputs also paid an output that is not traced (fees are not
                 // other people's funds; a whole transaction traced back is all traced).
@@ -2546,7 +2656,6 @@ impl<'a> Tracer<'a> {
                     .clone()
                     .or_else(|| (untraced_output || channel.is_some()).then(|| tx.txid.clone()));
                 self.mixed_in = mixed_at.clone();
-                let largest = (0..tx.inputs.len()).max_by_key(|&i| tx.inputs[i].value);
                 // A peel-chain step whose traced outputs are all its change: going back through
                 // it stays on the chain, so the step uses neither a hop nor the transaction
                 // budget (as forward: a peel chain is one flow, however long).
@@ -2568,16 +2677,16 @@ impl<'a> Tracer<'a> {
                     })
                     .or(dormant_note)
                     .or_else(|| (shape != TxShape::Simple).then(|| shape.describe()));
+                let weights: Vec<u64> = tx.inputs.iter().map(|i| i.value).collect();
                 for r in &src.receivers {
-                    let mut shares: Vec<u64> = tx
-                        .inputs
-                        .iter()
-                        .map(|i| (r.amount as u128 * i.value as u128 / total_in) as u64)
-                        .collect();
-                    let remainder = r.amount - shares.iter().sum::<u64>();
-                    if let Some(m) = largest {
-                        shares[m] += remainder;
-                    }
+                    // The amount traced into the transaction so far, over all its traced
+                    // outputs, split pro rata over the inputs and rounded down (`Splits`, one
+                    // per transaction, §5); each output is credited with what it raised each
+                    // input's part by. The rounding is counted with fees, so no input is
+                    // credited with more than it held.
+                    let (shares, lost_before, lost_now) =
+                        self.split.add(&tx.txid, r.amount, &weights, total_in);
+                    self.stats.fees = self.stats.fees - lost_before + lost_now;
                     for (k, input) in tx.inputs.iter().enumerate() {
                         let share = shares[k];
                         if share == 0 {
