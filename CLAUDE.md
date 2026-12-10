@@ -93,6 +93,9 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
   by `crates/ct-service/examples/synthetic_ui_fixtures.rs` until real recordings replace them);
   `lib/model.ts` turns Bitcoin and account traces into one model for graph, leads, details and exports;
+  the board's Route tab (`lib/routeTable.ts`, `components/RouteView.tsx`: a lead's route as a table, sharing
+  the graph's selection) and cross-chain links (`lib/cross.ts`: status from a lead's bridge records, drawn
+  by `lib/model.ts` and `lib/graph.ts`, details in `components/CrossDetails.tsx`) are ADR-0036 stage 4c;
   PDF reports (ADR-0014): `lib/report.ts` says what is in them, `lib/pdf.ts` lays them out (pdf-lib, fonts
   bundled by `lib/fonts.ts`), `lib/pdfExport.ts` saves them
 - `app/src-tauri` – Tauri 2 shell (own Cargo workspace; MPL deps allowed here only, ADR-0009)

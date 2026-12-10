@@ -178,6 +178,7 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     short: "The transactions by which the traced funds reached a lead from the start.",
     long: [
       "Funds can reach one address by several routes. One is highlighted on the graph, and the details say how much of the lead's amount it carried.",
+      "The Route view lists a lead's route as a table: every transfer in the order the funds moved, with its time, its amount and whether that amount is an on-chain fact or an allocation. Where the funds were first mixed with others, a line across the table says so. Choosing a row selects the same transfer on the graph.",
     ],
     see: ["hop", "lead"],
     words: ["route", "routes"],
@@ -511,6 +512,21 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     short: "Funds leaving a rollup (Arbitrum One, OP Mainnet or Base) for Ethereum through its bridge. The app reads the withdrawal's record and looks for the transaction that finalizes it on Ethereum.",
     see: ["bridge-deposit", "bridge-arrival"],
     words: ["bridge withdrawal"],
+  },
+  {
+    id: "cross-chain-link",
+    term: "Cross-chain link",
+    group: "account",
+    short: "A line from a bridge to who receives on the other chain, as the bridge's record names them. Its marker and its words say how far that is known: arrived, recorded, not delivered or not known.",
+    long: [
+      "Arrived: the bridge's record names the recipient and the other chain shows the funds delivered there. Both are on-chain facts, each of its own chain.",
+      "Recorded: the bridge's record names the recipient, and the other chain was not read or what it shows is not known. This is where the funds were sent, not where they were seen to arrive.",
+      "Not delivered: the transaction the record leads to on the other chain is there, but it did not deliver the funds to the recipient.",
+      "Not known: no single record could be tied to the transfer, so no recipient is named. Nothing is guessed.",
+      "The line is drawn dash-dot, and the point it leads to is filled only when the funds were seen to arrive. That point is an address on the other chain: an address written the same way on this chain is not shown to have the same owner.",
+    ],
+    see: ["bridge-deposit", "bridge-arrival", "bridge-withdrawal", "continuation"],
+    words: ["cross-chain link", "cross-chain links"],
   },
   {
     id: "unexplained-credit",

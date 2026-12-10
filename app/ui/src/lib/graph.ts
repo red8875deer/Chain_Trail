@@ -13,10 +13,13 @@
 //
 // Meaning is encoded by shape AND colour AND border (never colour alone):
 // what a node is (category), what happened there (lead kind), and how sure we are
-// (dashed border = inferred, solid = fact or label).
+// (dashed border = inferred, solid = fact or label). A cross-chain link (a bridge to who
+// receives on the other chain) is a dash-dot line whose marker and words say how far it is
+// known (lib/cross.ts).
 
 import type { ElementDefinition, StylesheetJsonBlock } from "cytoscape";
 import type { AccountTraceView, TraceView } from "../api/types";
+import { CROSS_SHORT, type CrossStatus } from "./cross";
 import { formatUnitsShort, shareBasisPoints, shortId } from "./format";
 import { NODE_STYLES, type NodeStyleKey, nodeStyleKey } from "./meaning";
 import { type MAsset, type MEdge, type MNode, type Trace, assetKey, groupByAsset, nodeAmountText, toTrace } from "./model";
@@ -48,6 +51,7 @@ export const NODE_SHAPES: Record<NodeStyleKey, string> = {
   transaction: "round-tag",
   swap: "concave-hexagon",
   origin: "barrel",
+  remote: "rhomboid",
   address: "ellipse",
 };
 
@@ -160,7 +164,18 @@ export function leadPath(view: AnyTrace, leadIndex: number): { nodes: Set<string
       }
     }
   }
+  addCrossLinks(t, leadIndex, nodes, edges);
   return { nodes, edges };
+}
+
+/** A lead at a bridge: its cross-chain links belong to what is shown for it (where the bridge's
+ * records send these funds on). */
+function addCrossLinks(t: Trace, leadIndex: number, nodes: Set<string>, edges: Set<string>) {
+  for (const e of t.graph.edges) {
+    if (e.cross?.lead !== leadIndex) continue;
+    edges.add(e.id);
+    nodes.add(e.target);
+  }
 }
 
 /** The main route from a lead back to the start: at each step the largest transfer on the
@@ -188,6 +203,7 @@ export function leadSpine(view: AnyTrace, leadIndex: number): { nodes: Set<strin
     nodes.add(next);
     cur = next;
   }
+  addCrossLinks(t, leadIndex, nodes, edges);
   return { nodes, edges };
 }
 
@@ -423,7 +439,7 @@ export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
         size: nodeSize(equiv, seedAmount),
         isLead: n.lead ? 1 : 0,
       },
-      classes: [styleKey, n.lead ? "lead" : "", b].filter(Boolean).join(" "),
+      classes: [styleKey, n.lead ? "lead" : "", b, n.cross ? `cross-${n.cross.status}` : ""].filter(Boolean).join(" "),
     });
   }
   for (const g of groups.values()) {
@@ -496,9 +512,25 @@ export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
     const from = byId.get(m.members[0]!.source);
     return !from?.asset || assetKey(from.asset) !== assetKey(m.amounts[0]!.asset);
   };
-  const labelOf = (m: Merged) =>
-    amountsLabel(m.amounts, unitNeeded(m)) +
-    (m.members.length > 1 ? (m.source === m.target ? `, to itself ${m.members.length} times` : ` (${m.members.length} tx)`) : "");
+  // A cross-chain link says how far it is known instead of an amount (the amount is on the
+  // point it leads to); links of different outcomes drawn as one line (into a group) say so.
+  const crossOf = (m: Merged): CrossStatus | "mixed" | null => {
+    const statuses = new Set<CrossStatus>();
+    for (const e of m.members) {
+      if (e.role.role !== "bridge") return null;
+      statuses.add(e.role.status);
+    }
+    return statuses.size === 1 ? [...statuses][0]! : "mixed";
+  };
+  const labelOf = (m: Merged) => {
+    const cross = crossOf(m);
+    if (cross)
+      return (cross === "mixed" ? "bridge: several outcomes" : CROSS_SHORT[cross]) + (m.members.length > 1 ? ` (${m.members.length} transfers)` : "");
+    return (
+      amountsLabel(m.amounts, unitNeeded(m)) +
+      (m.members.length > 1 ? (m.source === m.target ? `, to itself ${m.members.length} times` : ` (${m.members.length} tx)`) : "")
+    );
+  };
   // A fan's stubs are as long as its widest amount needs: the amount sits between the
   // node and the trunk, never over the node or across the trunk.
   const sizeOf = new Map<string, number>();
@@ -532,6 +564,7 @@ export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
     const fanOut = (outDeg.get(m.source) ?? 0) >= FAN && (inDeg.get(m.target) ?? 0) === 1;
     const width = loop ? Math.min(edgeWidth(m.equiv, seedAmount), 3) : edgeWidth(m.equiv, seedAmount);
     const label = labelOf(m);
+    const cross = crossOf(m);
     elements.push({
       group: "edges",
       data: {
@@ -560,6 +593,7 @@ export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
       },
       classes: [
         roles.size === 1 ? first.role.role : "payment",
+        cross ? `cross-${cross}` : "",
         peel ? "peel" : "",
         loop ? "loop" : "",
         minor ? "minor" : "",
@@ -701,6 +735,14 @@ export function graphStyle(p: Palette): StylesheetJsonBlock[] {
     },
     { selector: "node.unexplored", style: { "border-style": "dotted", "background-opacity": 0.35, "border-color": p.muted } },
     { selector: "node.seed", style: { "border-width": 3, "border-color": p.amber } },
+    // Who receives on another chain: its own shape; filled only where that chain shows the
+    // funds delivered, hollow where the bridge's record is all there is.
+    { selector: "node.remote", style: { "border-width": 2, "border-color": p.nodes.remote, "text-max-width": "170px" } },
+    {
+      selector: "node.cross-recorded, node.cross-not_delivered, node.cross-not_known",
+      style: { "background-opacity": 0.2 },
+    },
+    { selector: "node.cross-not_known", style: { "border-style": "dotted" } },
     // Long names (chains, transactions) may use a wider label.
     { selector: "node.chain, node.transaction, node.group", style: { "text-max-width": "190px" } },
     // Groups look stacked (double outline); chains are pills. Both expand on click.
@@ -778,6 +820,24 @@ export function graphStyle(p: Palette): StylesheetJsonBlock[] {
     { selector: "edge.change", style: { "line-style": "dashed", "line-dash-pattern": [7, 4] } },
     // Value exchanged into another asset (into and out of a swap node): dotted.
     { selector: "edge.swap", style: { "line-style": "dashed", "line-dash-pattern": [2, 3] } },
+    // A cross-chain link: dash-dot, with a marker for how far it is known (filled arrow:
+    // arrived; hollow arrow: recorded only; bar: not delivered; hollow circle: not known) and
+    // the same in words on the line.
+    { selector: "edge.bridge", style: { "line-style": "dashed", "line-dash-pattern": [12, 4, 2, 4], "arrow-scale": 1.3 } },
+    {
+      selector: "edge.cross-recorded, edge.cross-not_known, edge.cross-mixed",
+      style: { "mid-target-arrow-fill": "hollow", "target-arrow-fill": "hollow" },
+    },
+    { selector: "edge.cross-not_delivered", style: { "mid-target-arrow-shape": "tee" } },
+    { selector: "edge.cross-not_known", style: { "mid-target-arrow-shape": "circle" } },
+    {
+      selector: "edge.cross-not_delivered.fan-in, edge.cross-not_delivered.fan-out",
+      style: { "mid-target-arrow-shape": "none", "target-arrow-shape": "tee" },
+    },
+    {
+      selector: "edge.cross-not_known.fan-in, edge.cross-not_known.fan-out",
+      style: { "mid-target-arrow-shape": "none", "target-arrow-shape": "circle" },
+    },
     { selector: "edge.flat", style: { "text-rotation": "none" } },
     // Self-transfers loop over the top: arrows arrive from the left, labels sit below.
     { selector: "edge.loop", style: { label: "", "loop-direction": "0deg", "loop-sweep": "-50deg", "text-margin-y": -14 } },
@@ -845,7 +905,7 @@ export function findNodes(view: AnyTrace, query: string): MNode[] {
   const q = query.trim().toLowerCase();
   if (q.length < 4) return [];
   const score = (n: MNode) => {
-    const ids = [n.address, n.txid].filter(Boolean).map((s) => s!.toLowerCase());
+    const ids = [n.address, n.txid, n.cross?.recipient].filter(Boolean).map((s) => s!.toLowerCase());
     if (ids.includes(q)) return 3;
     if (ids.some((s) => s.startsWith(q) || s.endsWith(q))) return 2;
     if (ids.some((s) => s.includes(q)) || n.label.toLowerCase().includes(q) || (n.entity ?? "").toLowerCase().includes(q))

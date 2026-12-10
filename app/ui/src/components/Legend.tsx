@@ -1,9 +1,19 @@
 // Graph legend: shape + colour per meaning, and how edges are drawn.
 
+import { CROSS_ORDER, type CrossStatus } from "../lib/cross";
 import { NODE_SHAPES } from "../lib/graph";
 import type { Trace } from "../lib/model";
 import { NODE_STYLES, type NodeStyleKey, nodeStyleKey } from "../lib/meaning";
+import { CrossMark } from "./CrossDetails";
 import { Term } from "./Term";
+
+/** What each cross-chain link's marker says. */
+const CROSS_LEGEND: Record<CrossStatus, string> = {
+  arrived: "arrived: the other chain shows the funds delivered (filled arrow)",
+  recorded: "recorded by the bridge, arrival not read (hollow arrow)",
+  not_delivered: "recorded, but not delivered on the other chain (bar)",
+  not_known: "no record tied to the transfer: recipient not known (circle)",
+};
 
 /** Meanings the glossary explains. */
 const NODE_TERMS: Partial<Record<NodeStyleKey, string>> = {
@@ -15,6 +25,7 @@ const NODE_TERMS: Partial<Record<NodeStyleKey, string>> = {
   swap: "swap",
   origin: "origin",
   mining: "mining",
+  remote: "cross-chain-link",
 };
 
 function points(n: number, r: number, rot = -Math.PI / 2): string {
@@ -60,6 +71,9 @@ export function ShapeIcon({ k }: { k: NodeStyleKey }) {
     case "round-rectangle":
       el = <rect x="1.5" y="3" width="13" height="10" rx="2.5" {...common} {...dashed} />;
       break;
+    case "rhomboid":
+      el = <polygon points="5,3 15,3 11,13 1,13" {...common} />;
+      break;
     default:
       el = <circle cx="8" cy="8" r="6" {...common} {...rest} />;
   }
@@ -92,6 +106,7 @@ export function Legend({ trace }: { trace: Trace }) {
   const keys = (Object.keys(NODE_STYLES) as NodeStyleKey[]).filter((k) => present.has(k));
   const hasChange = trace.graph.edges.some((e) => e.role.role === "change");
   const hasSwap = trace.graph.edges.some((e) => e.role.role === "swap");
+  const cross = new Set(trace.graph.edges.flatMap((e) => (e.role.role === "bridge" ? [e.role.status] : [])));
   const account = trace.chain !== "bitcoin";
   return (
     <details
@@ -138,6 +153,14 @@ export function Legend({ trace }: { trace: Trace }) {
             </span>
           </li>
         )}
+        {CROSS_ORDER.filter((s) => cross.has(s)).map((s) => (
+          <li key={s}>
+            <CrossMark status={s} />
+            <span>
+              <Term id="cross-chain-link">Cross-chain link</Term>, {CROSS_LEGEND[s]}
+            </span>
+          </li>
+        ))}
         {hasChange && (
           <li>
             <svg width="16" height="16" aria-hidden="true">

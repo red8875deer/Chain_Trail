@@ -389,7 +389,15 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       leaves a trace. A Standard/Advanced switch in the top bar: Advanced adds rule ids, the raw fields of
       a lead, flow or point as the report has them, the record of what a trace was made with value by
       value, and a looked-up page's data source and when it was received. It changes only what is shown
-- [ ] Stage 4c: flow view of a lead's path; cross-chain link styles by status
+- [x] Stage 4c: a Route tab beside the graph: the selected lead's route as a table, one row per transfer in
+      the order the funds moved (when and in which transaction, from, to, what it is, the traced amount, how
+      the amount is known, and the chain where a route crosses one), with a notice above the first amount
+      that is an allocation: from there on amounts are what the rule counts as traced, not the same coins.
+      The rows are the lines the graph highlights for the lead, and the two views share one selection.
+      Cross-chain links on the graph: every transfer into a bridge is drawn from the bridge to the recipient
+      its record names, a point "on another chain" with a shape of its own, by a dash-dot line whose ending
+      and label say how far it is known (arrived, recorded, not delivered, recipient not known), with its
+      own details, legend lines and glossary entry; never by colour alone
 - [ ] Stage 5: completeness check before case reports, section picker, HTML export
 - [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide
 
