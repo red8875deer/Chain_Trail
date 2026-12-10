@@ -149,3 +149,98 @@ async fn an_unconfirmed_seed_is_refused_also_without_an_as_of_block() {
         assert!(e.to_string().contains("not confirmed"), "{e}");
     }
 }
+
+/// D3 (§4.5 rule 6): a hop-limit lead holds exactly the key's traced inflows at the hop limit,
+/// and its route is that of the one with the fewest hops among those it holds at each update.
+/// When the inflow whose route it took leaves the hop limit (a shorter route reached the same
+/// transfer, which is then followed), the lead takes the route of an inflow it still holds: it
+/// must not name a transaction whose funds were followed.
+///
+/// Forward from S, FIFO, hop limit 4: S pays A 800, W 400 and K 500; A pays B 800, W pays X 400,
+/// B pays X 800, then X pays K 700 and 100. Traced first through A and B (3 hops), X's payments
+/// carry 300 and 100 at the hop limit: K's hop-limit lead is made with the 700 payment's route.
+/// Once W's payment is traced, X's 700 payment carries W's 400 too and reaches K by a route of
+/// 3 hops: it is followed, and the lead holds only the 100 payment, whose route it now shows.
+#[tokio::test]
+async fn a_hop_limit_lead_takes_the_route_of_an_inflow_it_still_holds() {
+    let tok = token(500);
+    let (f, s, a, b, w, x, k) = (eth(15), eth(5), eth(10), eth(11), eth(3), eth(16), eth(28));
+    let pay = |n: u32, block: u64, from: &ct_core::Address, to: &ct_core::Address, amount| {
+        atx(
+            n,
+            block,
+            0,
+            from,
+            0,
+            &[(from.clone(), to.clone(), tok.clone(), amount)],
+        )
+    };
+    let p = MemoryAccount::new([
+        pay(1, 100, &f, &s, 1_800),
+        pay(2, 101, &s, &a, 800),
+        pay(3, 102, &s, &w, 400),
+        pay(4, 103, &s, &k, 500),
+        pay(5, 104, &a, &b, 800),
+        pay(6, 105, &w, &x, 400),
+        pay(7, 106, &b, &x, 800),
+        pay(8, 107, &x, &k, 700),
+        pay(9, 108, &x, &k, 100),
+    ]);
+    let r = run(
+        &p,
+        AccountSeed {
+            tx_hash: hash(1),
+            to: s,
+            token: Some(eth(500)),
+        },
+        AccountTraceConfig {
+            direction: Direction::Forward,
+            max_hops: 4,
+            max_addresses: 8,
+            max_history: 20,
+            min_amount: None,
+            rule: AllocationRule::Fifo,
+            check_addresses: false,
+            ..AccountTraceConfig::default()
+        },
+    )
+    .await;
+    // X's 700 payment carries traced funds in full, the last of them by W's route (3 hops).
+    let paid: u128 = r
+        .flows
+        .iter()
+        .filter(|fl| fl.tx_hash == hash(8))
+        .map(|fl| fl.amount)
+        .sum();
+    assert_eq!(paid, 700, "{r:#?}");
+    assert!(
+        r.flows
+            .iter()
+            .any(|fl| fl.tx_hash == hash(8) && fl.hop == 3),
+        "{r:#?}"
+    );
+    let lead = r
+        .leads
+        .iter()
+        .find(|l| {
+            l.address == Some(k.clone())
+                && matches!(
+                    l.kind,
+                    LeadKind::Unexplored {
+                        stop: StopReason::HopLimit
+                    }
+                )
+        })
+        .expect("K's hop-limit lead");
+    assert_eq!(lead.amount, 100, "{lead:#?}");
+    // The route of the 100 payment, the only inflow it holds: not the followed 700 payment's.
+    assert_eq!(lead.tx_hash.as_deref(), Some(hash(9).as_str()), "{lead:#?}");
+    assert_eq!(
+        lead.path,
+        vec![hash(1), hash(2), hash(5), hash(7), hash(9)],
+        "{lead:#?}"
+    );
+    assert_eq!(lead.hops, 4, "{lead:#?}");
+    assert_eq!(lead.via, Some(x.clone()), "{lead:#?}");
+    assert_eq!(lead.first_time, Some(block_time(108)), "{lead:#?}");
+}

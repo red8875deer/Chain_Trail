@@ -1185,8 +1185,13 @@ traced inflows at the limit (the sums of their amounts, seed equivalents and `ce
 updated at every work step at the key that does not end it; it can drop to nothing when a
 shorter route reached one of them (a lead of nothing is dropped at the end). It is made at the
 first work step at the key that finds any (rule 4 step 3 or 5), after that step's funds-at-rest
-lead: its route is that of the one with the fewest hops among them (of equal ones the first in
-key order); its mixing point is the first one's among them that has one (later ones: §6).
+lead. When it is made and at every update, its route (hop count, path, transaction, other side
+and time) is that of the one with the fewest hops among the inflows it holds then (of equal ones
+the first in key order), so that it never names a transfer whose funds were followed: when that
+inflow leaves the hop limit, the lead takes the route of one it still holds, and a lead that
+holds none keeps the route it had. Its mixing point is the first one's among them that has one;
+it keeps the first mixing point it gets, also when the inflow that gave it leaves the lead (the
+amount stays an allocation; later ones: §6).
 
 **7. Following payments.** Each work step replays the whole history afresh with all the traced
 inflows below the hop limit (§5.1). Each traced inflow's seed equivalent is apportioned (§5.1)
@@ -1228,7 +1233,12 @@ step that leaves something held (an amount or an equivalent above 0); its route 
 held traced inflow with the fewest hops (of equal ones the first in key order), or, if none is
 held, of the first traced inflow below the hop limit (key order). Later steps update only its
 amount, equivalent and `certain` (possibly to nothing: then it is dropped at the end), and its
-mixing point (§6). Its kind is `at_rest`; it is a fact unless it is an allocation (§6).
+mixing point (§6). Its route is kept even when a later step leaves nothing held of the inflow it
+came from, because that inflow's traced funds did reach the address and stay in what every
+replay there pools (an inflow below the hop limit never leaves it), and which inflow's funds are
+the ones still held is only the rule's choice, never a fact (the lower bound, §5.1, pools them
+too), whereas a hop-limit lead holds exactly the transfers that were not followed (rule 6). Its
+kind is `at_rest`; it is a fact unless it is an allocation (§6).
 
 **9. Ending a key.** A key ends when it is busy, out of budget, a data error, the zero address,
 or (backward) when all its traced outflows are at the hop limit. It gets one lead holding every

@@ -1222,11 +1222,20 @@ impl<'a> AccountTracer<'a> {
         let certain: u128 = parked.iter().map(|c| c.certain).sum();
         match self.keys[key].parked_lead {
             // Always what is parked now: an inflow first reached by a long route and later
-            // by a shorter one is followed, and leaves this lead.
+            // by a shorter one is followed, and leaves this lead. So does its route: the lead
+            // never names a transfer whose funds were followed.
             Some((i, _, _)) => {
-                self.leads[i].amount = amount;
-                self.leads[i].seed_equivalent = equiv;
-                self.leads[i].certain = certain;
+                let lead = &mut self.leads[i];
+                lead.amount = amount;
+                lead.seed_equivalent = equiv;
+                lead.certain = certain;
+                if let Some(main) = parked.iter().min_by_key(|c| c.hop) {
+                    lead.via = main.from.clone();
+                    lead.tx_hash = Some(main.tx_hash.clone());
+                    lead.first_time = main.time;
+                    lead.hops = main.hop;
+                    lead.path = main.path.clone();
+                }
                 self.keys.get_mut(key).expect("known").parked_lead = Some((i, amount, equiv));
                 self.note_mixing(i, parked.iter().find_map(|c| c.mixed_at.clone()));
             }
