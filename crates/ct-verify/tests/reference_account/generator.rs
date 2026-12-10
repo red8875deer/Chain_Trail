@@ -381,6 +381,7 @@ pub fn fixed_cases() -> Vec<Case> {
         rest_mixing_case(),
         hop_lead_dropped_case(false),
         hop_lead_dropped_case(true),
+        rest_route_case(),
         ended_over_allocated_case(),
         wide_split_case(),
         seed_self_transfer_case(false),
@@ -685,8 +686,9 @@ fn rest_mixing_case() -> Case {
 /// (K's traced inflow at the hop limit 4: a hop-limit lead), then, once W's payment to X is
 /// traced (2 hops), mostly W's (FIFO): the same transfer reaches K by a route of 3 hops, joins
 /// the first and takes its route, and the hop-limit lead drops to nothing. With `second`, X
-/// also pays K 100 more at the hop limit, which stays there: the lead then holds only that
-/// (DISAGREEMENTS.md, interpretation 6: its route stays the one it was made with).
+/// also pays K 100 more at the hop limit, which stays there: the lead then holds only that and
+/// takes its route (transaction, path, time), not the followed payment's (DISAGREEMENTS.md D3;
+/// mutation "the hop-limit lead keeps the route it was made with").
 fn hop_lead_dropped_case(second: bool) -> Case {
     let chain = Chain::Ethereum;
     let (mut b, mut rng) = fixed_builder(chain, true, 7);
@@ -708,11 +710,45 @@ fn hop_lead_dropped_case(second: bool) -> Case {
     payments(&mut b, &mut rng, &moves);
     let cfg = config(Direction::Forward, AllocationRule::Fifo, 4);
     let name = if second {
-        "rule 6, a hop-limit lead keeps its route when its first inflow leaves it"
+        "rule 6, a hop-limit lead takes the route of an inflow it still holds"
     } else {
         "rule 6, a hop-limit lead drops to nothing"
     };
     fixed(name, b, seed, s, cfg)
+}
+
+/// Rule 8 (mutation "the funds-at-rest lead's route recomputed at each step"), pro rata: S pays
+/// K 2 and A 1; A pays K 1, D (not traced) pays K 1, and K pays Z 2. K's first step (A's
+/// payment not traced yet) splits the 2 over S's 2 and other funds 2: S's inflow keeps 1, and
+/// the funds-at-rest lead takes its route. K's second step splits it over S's 2, A's 1 and D's
+/// 1: the remainder goes to the largest weight, S's, which is now all spent, so only A's
+/// inflow is held. The lead keeps S's route (rule 8): A's inflow (2 hops, another transaction,
+/// path, time and sender) would give another.
+fn rest_route_case() -> Case {
+    let chain = Chain::Ethereum;
+    let (mut b, mut rng) = fixed_builder(chain, true, 18);
+    let a = |n| address(chain, n);
+    let (f, s, k, aa, d, z) = (a(0xF), a(0x5), a(0x1C), a(0xA), a(0xD), a(0x2A));
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), 3)], true);
+    payments(
+        &mut b,
+        &mut rng,
+        &[
+            (&s, &k, 2),
+            (&s, &aa, 1),
+            (&aa, &k, 1),
+            (&d, &k, 1),
+            (&k, &z, 2),
+        ],
+    );
+    let cfg = config(Direction::Forward, AllocationRule::ProRata, 5);
+    fixed(
+        "rule 8, funds at rest keep their route when the inflow it came from is spent",
+        b,
+        seed,
+        s,
+        cfg,
+    )
 }
 
 /// Rule 9 (mutation "an ending key's over_allocated part left at 0"), Poison, `max-addresses`

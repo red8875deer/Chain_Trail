@@ -120,7 +120,7 @@ const RULES: &[&str] = &[
     "refused.minimum",
     // Each a case where the rule's choice changes the report.
     "hop.lead_dropped",
-    "hop.lead_route_kept",
+    "hop.lead_route_retaken",
     "route.equal_largest",
     "split.wide",
     "apportion.all_zero",
@@ -130,6 +130,7 @@ const RULES: &[&str] = &[
     "ended.earlier_time",
     "rest.mixing_fewest_hops",
     "rest.none_held",
+    "rest.route_kept",
     // Evidence TRACING.md gives exactly.
     "evidence.at_rest",
     "evidence.not_followed",
@@ -624,6 +625,8 @@ async fn search_rare_rules() {
         "ended.earlier_time",
         "rest.mixing_fewest_hops",
         "rest.none_held",
+        "rest.route_kept",
+        "hop.lead_route_retaken",
         "evidence.not_followed",
         "seed.self_transfer",
     ];

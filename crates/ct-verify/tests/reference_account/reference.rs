@@ -231,9 +231,14 @@ pub struct Mutations {
     pub rest_mixing_first: bool,
     /// Rule 9 (D1): a recomputed ended key's lead keeps the time it had.
     pub ended_time_kept: bool,
-    /// Rule 6 (interpretation 6, the other reading): the forward hop-limit lead's route
-    /// recomputed at every update from the traced inflows it then holds.
-    pub hop_route_recomputed: bool,
+    /// Rule 6 as it read before D3: the forward hop-limit lead keeps the route it was made
+    /// with (the rule: at every update, the route of the inflow with the fewest hops among
+    /// those it then holds).
+    pub hop_route_kept: bool,
+    /// Rule 8, the other reading: the funds-at-rest lead's route recomputed at every step the
+    /// way it is when the lead is made (the rule: kept even when the inflow it came from no
+    /// longer holds anything).
+    pub rest_route_recomputed: bool,
     /// Rule 1 before D2: a seed in no block asked to be confirmed only as of a block, and
     /// traced from a stand-in block (height 0, time 0) without one.
     pub unconfirmed_traced: bool,
@@ -356,9 +361,16 @@ impl Mutations {
                 },
             ),
             (
-                "the hop-limit lead's route recomputed at each update",
+                "the hop-limit lead keeps the route it was made with (D3)",
                 Mutations {
-                    hop_route_recomputed: true,
+                    hop_route_kept: true,
+                    ..base
+                },
+            ),
+            (
+                "the funds-at-rest lead's route recomputed at each step",
+                Mutations {
+                    rest_route_recomputed: true,
                     ..base
                 },
             ),
@@ -916,6 +928,25 @@ struct LeadState {
     mixed: Option<String>,
     /// A credit lead's evidence (§4.5 rule 10).
     credit_evidence: Option<&'static str>,
+}
+
+/// Whether a lead has a traced inflow's (or outflow's) route: hop count, path, transaction,
+/// other side and time (§4.5 Terms).
+fn same_route(l: &LeadState, r: &Traced) -> bool {
+    l.hops == r.hop
+        && l.path == r.path
+        && l.tx.as_ref() == Some(&r.tx)
+        && l.via.as_ref() == Some(&r.other)
+        && l.time == Some(r.time)
+}
+
+/// Gives a lead a traced inflow's (or outflow's) route (§4.5 Terms: all five).
+fn take_route(l: &mut LeadState, r: &Traced) {
+    l.via = Some(r.other.clone());
+    l.tx = Some(r.tx.clone());
+    l.time = Some(r.time);
+    l.hops = r.hop;
+    l.path = r.path.clone();
 }
 
 /// §4.5 rule 10: the evidence of a credit part's lead and of a lead for a traced outflow the
@@ -2013,7 +2044,20 @@ impl Trace<'_> {
                 }
             }
             Some(id) => {
+                // Rule 8: later steps keep its route, even when the inflow it came from holds
+                // nothing now (that inflow's funds stay in what every replay here pools).
+                let made_now = route_of.map(|ai| &tr[ai]);
+                if (held_a > 0 || held_e > 0)
+                    && let Some(r) = made_now
+                    && !same_route(&self.leads[id], r)
+                {
+                    hit(self.cov, "rest.route_kept");
+                }
+                let recompute = self.m.rest_route_recomputed;
                 let l = &mut self.leads[id];
+                if recompute && let Some(r) = made_now {
+                    take_route(l, r);
+                }
                 l.amount = held_a;
                 l.equiv = held_e;
                 l.certain = held_c;
@@ -2025,7 +2069,11 @@ impl Trace<'_> {
         self.update_hop_lead(k);
     }
 
-    /// Rule 6: the key's hop-limit lead holds exactly its traced inflows at the limit.
+    /// Rule 6: the key's hop-limit lead holds exactly its traced inflows at the limit; when it
+    /// is made and at every update its route is that of the one with the fewest hops among
+    /// them (of equal ones the first in key order), so that it never names a transfer whose
+    /// funds were followed; holding none, it keeps the route it had. Its mixing point is the
+    /// first one's that has one, kept once it has one (§6).
     fn update_hop_lead(&mut self, k: usize) {
         let at: Vec<usize> = (0..self.keys[k].traced.len())
             .filter(|&i| self.at_limit(self.keys[k].traced[i].hop))
@@ -2046,19 +2094,16 @@ impl Trace<'_> {
                     hit(self.cov, "hop.lead_dropped");
                 }
                 if let Some(r) = &fewest
-                    && self.leads[id].tx.as_ref() != Some(&r.tx)
+                    && !same_route(&self.leads[id], r)
                 {
-                    // The route it was made with is no longer its fewest-hops inflow's.
-                    hit(self.cov, "hop.lead_route_kept");
+                    // The route it had is no longer that of its fewest-hops inflow: it takes
+                    // the route of one it still holds (D3).
+                    hit(self.cov, "hop.lead_route_retaken");
                 }
-                let recompute = self.m.hop_route_recomputed;
+                let retake = !self.m.hop_route_kept;
                 let l = &mut self.leads[id];
-                if recompute && let Some(r) = fewest {
-                    l.via = Some(r.other.clone());
-                    l.tx = Some(r.tx.clone());
-                    l.time = Some(r.time);
-                    l.hops = r.hop;
-                    l.path = r.path.clone();
+                if retake && let Some(r) = &fewest {
+                    take_route(l, r);
                 }
                 l.amount = a;
                 l.equiv = e;
@@ -2072,12 +2117,7 @@ impl Trace<'_> {
                     return;
                 }
                 hit(self.cov, "hop.forward_lead");
-                let r = at
-                    .iter()
-                    .copied()
-                    .min_by(|&x, &y| tr[x].hop.cmp(&tr[y].hop).then(x.cmp(&y)))
-                    .unwrap();
-                let r = tr[r].clone();
+                let r = fewest.expect("an inflow at the limit");
                 let addr = self.keys[k].addr.clone();
                 let id = self.new_lead(LeadState {
                     class: Class::NotFollowed,

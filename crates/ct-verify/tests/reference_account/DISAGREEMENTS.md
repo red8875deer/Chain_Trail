@@ -66,11 +66,31 @@ none the reference cannot run. Every rule in `RULES` is reached, those in `GENER
 also by a generated graph. Every mutation (18) is caught by a difference. No disagreement is
 open.
 
-After round 3: D3 (OPEN) was raised from the engine side, not by a difference: on the fixed case
-of interpretation 6 the reference and the engine agreed on a reading that states something
-false, and TRACING.md §4.5 rule 6 now takes the other one (engine fix 29d678f). Until the
-reference follows it, that fixed case differs and the mutation that took the new reading is
-not caught.
+After round 3: D3 (OPEN then; resolved in round 4) was raised from the engine side, not by a
+difference: on the fixed case of interpretation 6 the reference and the engine agreed on a
+reading that states something false, and TRACING.md §4.5 rule 6 now takes the other one (engine
+fix 29d678f). Until the reference follows it, that fixed case differs and the mutation that took
+the new reading is not caught.
+
+Round 4 (after D3: engine fix 29d678f, TRACING.md §4.5 rules 6 and 8 as they now read): the
+reference's hop-limit lead takes, when it is made and at every update, the route of the inflow
+with the fewest hops among those it then holds (rule 6; see D3's re-run). The mutation that took
+this reading is now the reference itself and is replaced by the old reading ("the hop-limit lead
+keeps the route it was made with (D3)"); rule 8's new sentence (the funds-at-rest lead keeps its
+route) states the reading the reference already took, now made decisive by a fixed case with its
+rule (`rest.route_kept`) and a mutation ("the funds-at-rest lead's route recomputed at each
+step"). `hop.lead_route_kept` is now `hop.lead_route_retaken`. Result: the 80 listed recordings
+(40 Ethereum, 40 Tron) all agree; the default synthetic run (5,532 graphs: 22 fixed cases,
+graphs 0..5000, wide graphs 0..500 and 10 extra graphs) has 5,135 the same, 397 refused by both
+(the same kind), none differ and none the reference cannot run; a run of 110,023 graphs
+(`CT_REF_CASES=100000`) has 102,645 the same, 7,378 refused by both, none differ, none the
+reference cannot run. Every rule in `RULES` is reached, those in `GENERATED_RULES` also by a
+generated graph (`hop.lead_route_retaken` only by D3's fixed case, also in the large run;
+`rest.route_kept` by its fixed case and generated graphs: 4 times in the default run, 18 in the
+large one). Every mutation (19) is caught by a difference: the old reading of rule 6 on D3's
+fixed case, the recomputed funds-at-rest route on 3 cases of the default run (its fixed case
+among them); in the large run too (the old reading of rule 6 on 1 case, the recomputed
+funds-at-rest route on 11). No disagreement is open.
 
 ## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
@@ -197,10 +217,11 @@ as it read before: confirmation asked only as of a block, the seed traced from a
 block) is caught by a difference on D2's fixed case: the engine refuses, the mutated
 reference traces it.
 
-## D3: a hop-limit lead's route once the inflow that gave it leaves the hop limit (OPEN)
+## D3: a hop-limit lead's route once the inflow that gave it leaves the hop limit (RESOLVED)
 
-**Smallest case** (fixed case "rule 6, a hop-limit lead keeps its route when its first inflow
-leaves it", `generator.rs` `hop_lead_dropped_case(true)`; Ethereum token, 6 decimals, forward,
+**Smallest case** (fixed case "rule 6, a hop-limit lead takes the route of an inflow it still
+holds", named "… keeps its route when its first inflow leaves it" until the re-run below;
+`generator.rs` `hop_lead_dropped_case(true)`; Ethereum token, 6 decimals, forward,
 FIFO, `max-hops` 4, `max-addresses` 8, history limit 20, no minimum): F pays S 1,800 (the seed;
 the seed address is S); then, each in a block of its own (blocks 101 to 108), S pays A 800, W
 400 and K 500; A pays B 800; W pays X 400; B pays X 800; X pays K 700, then 100.
@@ -226,9 +247,10 @@ X→K 700] and time (block 107). The engine agreed until 29d678f.
 A→B, B→X, X→K 100] and time (block 108); hop count (4), other side (X), amount, seed
 equivalent, `certain` and mixing point unchanged.
 
-**Status:** OPEN (engine changed first: the old reading had the report say that funds stopped
+**Status:** RESOLVED (engine changed first, in 29d678f; the reference follows rule 6 as it now
+reads, see the re-run below). Was OPEN: the old reading had the report say that funds stopped
 at the hop limit via a transfer whose funds were in fact followed; a lead must not name a route
-none of its funds took). TRACING.md §4.5 rule 6 now says:
+none of its funds took. TRACING.md §4.5 rule 6 now says:
 > When it is made and at every update, its route (hop count, path, transaction, other side and
 > time) is that of the one with the fewest hops among the inflows it holds then (of equal ones
 > the first in key order), so that it never names a transfer whose funds were followed: when
@@ -255,6 +277,32 @@ it shows no difference on that case (and is caught on none). Test:
 `a_hop_limit_lead_takes_the_route_of_an_inflow_it_still_holds` in
 `crates/ct-trace/tests/reference_account_findings.rs` (fails before the change: the lead names
 the 700 payment's transaction).
+
+Re-run (round 4, after D3): the reference follows rule 6 as it now reads. When the hop-limit
+lead is made and at every update, its route (hop count, path, transaction, other side and time)
+is that of the inflow with the fewest hops among those it holds then (of equal ones the first in
+key order); holding none, it keeps the route it had; its mixing point is the first it gets, kept
+(unchanged). On D3's case the reference now gives the engine's lead: K, 100, the 100 payment's
+transaction, path [seed, S→A, A→B, B→X, X→K 100] and time (block 108). The mutation that took
+this reading before is now the reference itself; its place is taken by the old reading, "the
+hop-limit lead keeps the route it was made with (D3)", caught by a difference on D3's fixed case
+(`leads[].tx_hash`, `leads[].path`, `leads[].first_time`). The coverage rule
+`hop.lead_route_kept` is now `hop.lead_route_retaken` (an update at which the lead's route is no
+longer that of its fewest-hops inflow, all five compared). Rule 8's new sentence states the
+reading the reference already took (the funds-at-rest lead keeps its route); no fixed case or
+mutation pinned it, so a fixed case now makes it decisive: "rule 8, funds at rest keep their
+route when the inflow it came from is spent" (`rest_route_case`; Ethereum token, 6 decimals,
+forward, pro rata, `max-hops` 5): F pays S 3 (the seed); then, each in a block of its own, S
+pays K 2 and A 1, A pays K 1, D (not traced) pays K 1, and K pays Z 2. K's first step (A's
+payment not traced yet) splits the 2 over S's 2 and other funds 2 (1 each): S's inflow holds 1
+and the funds-at-rest lead takes its route (1 hop, via S). K's second step splits the 2 over S's
+2, A's 1 and D's 1: the parts rounded down are 1, 0 and 0 and the remainder goes to the largest
+weight, S's, which is then all spent; only A's inflow is held. The reference and the engine both
+keep S's route; the mutation "the funds-at-rest lead's route recomputed at each step" (the route
+rule 8 gives a new lead, taken again at every step) gives A's (2 hops, via A, its transaction,
+path and time) and is caught by a difference on that case. Its rule is `rest.route_kept` in
+`RULES` (an update that leaves something held at which the route a new lead would take differs
+from the lead's, all five compared). Results: see round 4 at the top.
 
 ## Interpretations
 
@@ -285,20 +333,20 @@ one the engine took. Marked *never reached*: no recording or synthetic graph has
    of them ends … without a step (one that had already ended keeps its lead, recomputed). …
    Either sets `budget_exhausted`"): a key that had already ended before the step budget ran out
    only has its lead recomputed; that alone does not set `budget_exhausted`.
-6. **The forward hop-limit lead's route** (rule 6, "It is made at the first work step … its
-   route is that of the one with the fewest hops among them"): fixed when the lead is made;
-   later steps update only its sums and (per §6) its mixing point. *Observable* (the review
-   expected otherwise): the traced inflow whose route the lead took can leave the hop limit when
-   the same transfer reaches the key again by a shorter route (rule 6, "it can drop to
-   nothing"), while another inflow at the limit stays. Fixed case "rule 6, a hop-limit lead
-   keeps its route when its first inflow leaves it" (`hop_lead_dropped_case(true)`): K's
-   hop-limit lead is made with X's first payment (300 of 700, 4 hops); X's later step sends the
-   rest of that payment on a 3-hop route, which joins it and takes it off the limit; the lead
-   then holds only X's second payment (100) but keeps the first one's transaction, path and
-   time. The engine agrees; the mutation "the hop-limit lead's route recomputed at each update"
-   (the other reading) differs on that case (transaction, path and time). A lead naming a
-   transaction none of its funds now came through may deserve a sentence in rule 6 either way.
-   *Superseded:* rule 6 now takes the other reading (D3, OPEN).
+6. **The forward hop-limit lead's route** (rule 6): no longer a reading; rule 6 now states it
+   (D3): when the lead is made and at every update, its route (hop count, path, transaction,
+   other side and time) is that of the inflow with the fewest hops among those it holds then
+   (of equal ones the first in key order), so that it never names a transfer whose funds were
+   followed; a lead that holds none keeps the route it had (*unobservable*: it holds nothing,
+   so it is dropped at the end unless a later inflow at the limit gives it a route again); its
+   mixing point is the first it gets, kept also when the inflow that gave it leaves the lead.
+   Until D3 the reference read rule 6's old text ("It is made at the first work step … its
+   route is that of the one with the fewest hops among them") as fixing the route when the lead
+   is made, and the engine agreed; the fixed case "rule 6, a hop-limit lead takes the route of
+   an inflow it still holds" (`hop_lead_dropped_case(true)`) showed that this names the
+   transaction, path and time of a payment whose funds were followed. The mutation "the
+   hop-limit lead keeps the route it was made with (D3)" (the old reading) differs on that case
+   (transaction, path and time).
 7. **Data-error text** (rule 4 step 4, "Not followed: data error (…)"): the text in the brackets
    is the provider error's own message; a busy seed address uses the documented message.
 8. **Fees in a history** (rule 2, "for the native coin, every fee it paid"): a fee counts only
@@ -331,7 +379,11 @@ one the engine took. Marked *never reached*: no recording or synthetic graph has
     already has (Terms, "Reaching a key again").
 17. **The funds-at-rest lead** (rule 8, "made at the first step that leaves something held"):
     not made at a step that leaves an amount of 0 and an equivalent of 0; once made it is
-    updated (possibly to nothing) and dropped at the end only if both are 0 (rule 12).
+    updated (possibly to nothing) and dropped at the end only if both are 0 (rule 12). Its
+    route is the one it was made with, also when a later step leaves nothing held of the inflow
+    it came from: rule 8 now says so (D3). Fixed case "rule 8, funds at rest keep their route
+    when the inflow it came from is spent"; the mutation "the funds-at-rest lead's route
+    recomputed at each step" differs on it.
 18. **A traced outflow skipped backward** (rule 10, "Both 0: skip"): nothing is recorded as
     traced back for it and no lead or shortfall is made.
 19. **A seed share without a mixing point** (rule 1, "`certain` = its share (0 when continuing
