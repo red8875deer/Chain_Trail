@@ -1502,6 +1502,7 @@ impl St<'_> {
                 inc,
                 FlowRole::Change {
                     confidence: Confidence::High,
+                    evidence: Vec::new(),
                 },
                 false,
                 Some(NOTE_ANY),
@@ -2033,7 +2034,10 @@ impl St<'_> {
             let pos = tx.outputs.iter().position(|x| x.index == o.index).unwrap();
             let on_chain = peel == Some(pos);
             let role = match change {
-                Some((p, level)) if p == pos => FlowRole::Change { confidence: level },
+                Some((p, level)) if p == pos => FlowRole::Change {
+                    confidence: level,
+                    evidence: Vec::new(),
+                },
                 _ => FlowRole::Payment,
             };
             if on_chain {
