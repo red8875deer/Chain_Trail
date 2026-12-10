@@ -2,8 +2,10 @@ import { type FormEvent, useEffect, useState } from "react";
 import { call } from "../api/client";
 import type { AddLabelRequest, EntityCategory, LabelView, OfacUpdateView } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
+import { Why } from "../components/Why";
 import { formatInt } from "../lib/format";
 import { CATEGORY_NAMES, CATEGORY_ORDER } from "../lib/meaning";
+import { reasons, ruleById } from "../lib/rules";
 import { LabelList } from "./AddressView";
 
 export function LabelsView({ address: initial }: { address?: string }) {
@@ -113,6 +115,7 @@ export function LabelsView({ address: initial }: { address?: string }) {
                 {looked.address}
               </p>
               <LabelList labels={looked.labels} />
+              {looked.labels.length > 0 && <Why reasons={reasons(ruleById("label"))} />}
             </div>
           )}
         </section>

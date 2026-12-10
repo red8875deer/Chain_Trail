@@ -361,7 +361,14 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       in the cases (titles, notes, saved traces, notes on addresses, findings, bookmarks; ids also in saved
       traces' data), each result with its case, place and chain, keyboard and screen reader friendly;
       breadcrumbs on case pages
-- [ ] Stage 4: "Why am I seeing this?", glossary, Standard/Advanced, flow view, cross-chain link styles
+- [x] Stage 4a: "Why am I seeing this?" under every verdict: on leads, flows (change outputs with the
+      signals that picked them, peel steps, swaps, allocations), labels and a transaction's page: the rule,
+      how it decides, the records it rests on and what it does not establish. The rules and their thresholds
+      are the engine's own list (`ct_trace::rules`, written from the code's constants; `rules.json` for the
+      UI is generated from it and a test fails when it is out of date)
+- [ ] Stage 4b: glossary page with short tooltips linked to it; Standard/Advanced toggle (rule ids, raw
+      fields, provider and fetch time)
+- [ ] Stage 4c: flow view of a lead's path; cross-chain link styles by status
 - [ ] Stage 5: completeness check before case reports, section picker, HTML export
 - [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide
 

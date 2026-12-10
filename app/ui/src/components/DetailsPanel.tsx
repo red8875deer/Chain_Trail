@@ -26,6 +26,7 @@ import {
   txHref,
 } from "../lib/model";
 import { type Route, continuationTrail, href } from "../lib/route";
+import { claimRule, combinedReasons, edgeMixed, edgeReasons, leadReasons, leadRecords, reasons, ruleById } from "../lib/rules";
 import { AccountFreezeBlock, AccountRequestBlock } from "./AccountBlocks";
 import { Amount, Basis, CategoryTag, Id, Meter } from "./bits";
 import { MemoryActions } from "./CaseMemory";
@@ -33,6 +34,7 @@ import { ItemNote } from "./CaseNotes";
 import { FreezeBlock } from "./FreezeBlock";
 import { RequestBlock, useOnChainAmount } from "./RequestBlock";
 import type { Selection } from "./GraphCanvas";
+import { Why } from "./Why";
 
 function ClaimExplained({ claim }: { claim: Claim }) {
   const t = describeClaim(claim);
@@ -473,6 +475,7 @@ function DetailsBody({
           ))}
           {members.length > 30 && <li>and {members.length - 30} more</li>}
         </ul>
+        <Why trace={t} reasons={combinedReasons(t, members)} />
       </section>
     );
   }
@@ -501,7 +504,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
   // Traced funds can reach the payment from several input addresses (one line each).
   const siblings = t.graph.edges.filter((x) => x.txid === e.txid && x.target === e.target && x.source !== x.target);
   const tracedInPayment = siblings.reduce((s, x) => s + x.amount, 0n);
-  const mixed = t.flows.some((f) => f.txid === e.txid && f.to === to?.address && f.mixed_in);
+  const mixed = edgeMixed(t, e);
   return (
     <section className="details" aria-label="Selected flow">
       <div className="details-head">
@@ -543,6 +546,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
         {e.peel &&
           ". Part of a peel chain: a large amount repeatedly splits off a smaller payment and moves the rest on, to a new address or back to the same one."}
       </p>
+      <Why trace={t} reasons={edgeReasons(t, e, mixed)} />
       <p className="small">
         Transaction <Id value={e.txid} short href={txHref(t, e.txid)} />
       </p>
@@ -631,6 +635,7 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
           )}
         </p>
       )}
+      <Why trace={t} reasons={edgeReasons(t, e)} />
       <p className="small">{formatUtc(e.time, "time not recorded")}</p>
       <p className="small">
         Transaction <Id value={e.txid} short href={txHref(t, e.txid)} />
@@ -699,6 +704,7 @@ function SwapDetails({ trace, node, onClose }: { trace: Trace; node: MNode; onCl
         allocations (medium confidence), not on-chain facts; the trace continues {trace.direction === "forward" ? "in the asset received" : "back through the asset given"}.
         The DEX is named from a label or the contract's verified name.
       </p>
+      <Why trace={trace} reasons={reasons(ruleById("swap"))} />
     </section>
   );
 }
@@ -945,6 +951,7 @@ function NodeDetails({
               . The identification above has its own confidence.
             </p>
           )}
+          <Why trace={t} reasons={leadReasons(t, lead)} records={leadRecords(lead)} route={lead.path.length} />
           <p className="small muted">
             {lead.hops === 0 ? "At the start of the trace" : `Reached after ${lead.hops} hop${lead.hops === 1 ? "" : "s"}`}
             {lead.first_time !== null ? `, first on ${formatUtc(lead.first_time)}` : ""}.
@@ -983,7 +990,12 @@ function NodeDetails({
           )}
         </div>
       )}
-      {!lead && seen && <ClaimExplained claim={seen.claim} />}
+      {!lead && seen && (
+        <>
+          <ClaimExplained claim={seen.claim} />
+          <Why trace={t} reasons={reasons(claimRule(seen.claim))} />
+        </>
+      )}
       {twins.length > 0 && (
         <p className="small muted">
           This address is also drawn for its traced {twins.map((n) => n.asset?.symbol ?? "").filter(Boolean).join(" and ")}: the

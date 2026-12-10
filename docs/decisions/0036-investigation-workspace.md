@@ -60,6 +60,19 @@ traces and a few views.
      view of a lead's path that says later amounts are allocations where they are
      (`isAllocated`). A distinct edge style and marker for cross-chain links by their status
      (recorded, arrived, not found), never colour alone.
+     *Done first (4a):* the rules are one list in the engine (`ct_trace::rules`): for each, what it
+     detects, how it decides, its `TRACING.md` section and what it does not establish. The
+     thresholds in it are formatted from the constants the code uses (literals that had no name
+     got one), so the explanation cannot say a number the code does not apply; tests check that
+     every heuristic the engines write has a rule and that every section exists. The UI reads a
+     generated copy (`app/ui/src/lib/rules.json`; a test fails when it is out of date) rather
+     than asking the service: the list is fixed per build, and reports can use it without a
+     request. The box is closed until asked for and sits under the verdict it explains: a lead
+     (its claim's rule, and the allocation or swap its amount rests on), a flow (change, peel
+     step, swap, allocation), a label, and a Bitcoin transaction's page. A change output now
+     carries the signals that picked it (`FlowRole::Change::evidence`; a trace saved before says
+     they were not recorded). Rules explain, they never decide: nothing in the UI recomputes a
+     verdict from them.
    - **Stage 5, evidence and reports.** A completeness check before a case report: findings
      without supporting records, partial traces, traces whose facts were not verified or were
      wrong, links to traces no longer in the case. It warns and lists; it never drops anything

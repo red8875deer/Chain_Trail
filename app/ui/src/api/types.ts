@@ -280,7 +280,9 @@ export interface Lead {
 }
 
 export type FlowRole =
-  | { role: "change"; confidence: Confidence }
+  /** `evidence`: what picked this output as change (the signals, or a CoinJoin change match);
+   * absent in traces saved before it was recorded. */
+  | { role: "change"; confidence: Confidence; evidence?: string[] }
   | { role: "payment" }
   | { role: "source" };
 
