@@ -88,14 +88,16 @@ The UI draws each kind differently, and nothing is ever upgraded from inference 
 
 An investigation is a case: a folder of JSON files in the app's data folder, kept by
 `ct-service` (`cases.rs`), never in the disposable cache ([ADR-0013](decisions/0013-case-files.md)).
-`case.json` holds the title, notes, a summary of each saved trace and the notes on addresses
-and transactions; `traces/t<n>.json` holds each saved trace as the engine returned it. Every
+`case.json` (version 2) holds the title, notes, a summary of each saved trace, the notes on
+addresses and transactions, the investigator's findings and bookmarks (`cases/memory.rs`); `traces/t<n>.json` holds each saved trace as the engine returned it. Every
 trace records what it was made with (`TraceData`: app version, data source, chain tip when it
 finished, and the SHA3-256 of every label pack file), so a saved trace or an export says
 exactly which chain data and label data it reflects. A saved trace is never re-run in place:
 running it again makes a new trace. `workspace.json` remembers the saved trace left open and what
 was on screen, so the case page can offer to resume it ([ADR-0036](decisions/0036-investigation-workspace.md));
-it is UI state, never read by the engine and not part of an export.
+it is UI state, never read by the engine and not part of an export. `activity.jsonl` is the
+case's append-only log of what was done in it, with the version each change replaced, so notes
+and findings can be put back (`cases/activity.rs`); it stays on this computer, not exported.
 
 ## Amounts
 

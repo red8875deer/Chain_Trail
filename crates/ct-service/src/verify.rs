@@ -61,7 +61,7 @@ impl AppService {
             })
         };
         let verified_at = now_secs();
-        Ok(match evidence.as_ref() {
+        let v = match evidence.as_ref() {
             Evidence::Bitcoin { recording } => {
                 let a = EsploraProofs::mempool_space(http.clone());
                 let b = EsploraProofs::blockstream(http);
@@ -150,7 +150,38 @@ impl AppService {
                 }
                 v
             }
-        })
+        };
+        // A saved trace's verification goes into its case's activity log (ADR-0036).
+        if let (Some(case), Some(trace)) = (&req.case, &req.trace) {
+            let wrong = v.count(ct_verify::Severity::Mismatch);
+            let unverified = v.count(ct_verify::Severity::Unverified);
+            let text = if wrong > 0 {
+                format!("Facts of saved trace {trace} checked: {wrong} wrong (do not rely on it)")
+            } else if v.passed() {
+                format!("Facts of saved trace {trace} checked: all verified, none wrong")
+            } else {
+                format!(
+                    "Facts of saved trace {trace} checked: none wrong, but not everything could be checked ({unverified} not verified, {} kinds of fact not checked yet)",
+                    v.gaps.len()
+                )
+            };
+            self.case_store()?.log_locked(
+                case,
+                crate::cases::ActivityEntry::new(
+                    crate::cases::ActivityKind::FactsVerified,
+                    format!("trace:{trace}"),
+                    text,
+                )
+                .with_data(serde_json::json!({
+                    "passed": v.passed(),
+                    "wrong": wrong,
+                    "unverified": unverified,
+                    "gaps": v.gaps.len(),
+                    "verified_at": v.verified_at,
+                })),
+            );
+        }
+        Ok(v)
     }
 
     /// Ethereum read from Alchemy with this key from now on (`None`: no key, so none).

@@ -12,7 +12,8 @@ requirements against the code as of `main` b504517 and classifies it:
 - **Not applicable**: the requirement assumes something the app does not have.
 
 ADR-0036 records which parts are adopted and the order. The spec is a source of UX ideas, not a
-contract: where it and an ADR disagree, the ADR wins until a new ADR changes it.
+contract: where it and an ADR disagree, the ADR wins until a new ADR changes it. Rows that a
+stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe b504517.
 
 ## Architecture (spec §3, §16, §20)
 
@@ -33,7 +34,7 @@ contract: where it and an ADR disagree, the ADR wins until a new ADR changes it.
 | Requirement | Status | Evidence / note |
 |---|---|---|
 | Consistent primary navigation | Partial | Top bar nav: Trace, Cases, Labels, Settings (`App.tsx`). No left nav; fine for four sections. |
-| Persistent top bar with current investigation | Partial | Current case named in the top bar (`App.tsx`, `lib/cases.ts`); no save status, no task indicator, no help. |
+| Persistent top bar with current investigation | Partial | Current case named in the top bar (`App.tsx`, `lib/cases.ts`); save status for every case write (stage 1, `lib/saveStatus.ts`); no task indicator, no help. |
 | Breadcrumbs | Partial | "Back to the case" and "Case: …" links on saved traces (`CaseTraceView.tsx`); no general breadcrumb. |
 | App-level back/forward preserving state | Done | Hash routes (`lib/route.ts`); the trace board keeps its view state in the history entry (`TraceBoard.tsx` `ViewState`); Back reuses the trace (6 most recent kept in memory). |
 | Global search (address, tx) with network | Partial | "Look up" resolves an address or tx id to its chain (`resolve` in `ct-service/src/lib.rs`), accepts explorer links. Not Ctrl+K; does not search cases, notes, titles; no recent searches. |
@@ -54,12 +55,12 @@ contract: where it and an ADR disagree, the ADR wins until a new ADR changes it.
 
 | Requirement | Status | Evidence / note |
 |---|---|---|
-| Notebook per investigation | Partial | Case notes, a note per saved trace, notes on addresses and transactions, with a conflict check (`cases.rs` `Annotation`, `CaseNotes.tsx`). Plain text; no links to objects, no author/history. |
-| Structured findings (observation vs assessment, confidence, limitations, links) | Missing | Nothing. Must follow ADR-0005: an assessment is never shown as a fact. |
-| Bookmarks | Missing | |
+| Notebook per investigation | Partial | Case notes, a note per saved trace, notes on addresses and transactions, with a conflict check (`cases.rs` `Annotation`, `CaseNotes.tsx`); earlier versions kept and restorable (stage 2). Plain text; links to objects through findings. Single user, so no author. |
+| Structured findings (observation vs assessment, confidence, limitations, links) | Done (stage 2) | `cases/memory.rs` `Finding`, `CaseMemory.tsx`: the observation and its linked records apart from the assessment, which is labelled as the investigator's in the app and the case PDF; confidence is the investigator's, never computed. |
+| Bookmarks | Done (stage 2) | A named pin on an address, transaction, saved trace, lead or finding (`cases/memory.rs` `Bookmark`). |
 | Saved named workspace states | Partial | Each saved trace keeps its own screen state; no named states. |
-| Activity history | Missing | Case has `created_at`/`updated_at` and trace `saved_at` only. |
-| Resume investigation | Missing | Case page lists traces and notes; no "where was I". |
+| Activity history | Done (stage 2) | `activity.jsonl` per case, append-only, meaningful actions only (`cases/activity.rs`); listed and filtered on the case page. |
+| Resume investigation | Done (stage 1) | "Pick up where you left off" on the case page: last trace open, as it was left (`workspace.json`), incomplete traces, open questions in findings (stage 2). |
 | Side-by-side comparison | Missing | |
 
 ## Information design and help (spec §7)
@@ -111,7 +112,7 @@ contract: where it and an ADR disagree, the ADR wins until a new ADR changes it.
 |---|---|---|
 | Evidence records with provenance | Done | Evidence recordings per trace, kept in the case (`*.evidence.json`), "Verify facts" against independent sources (ADR-0016). |
 | Hash of preserved material, no false verification claim | Done | Label pack SHA3-256; verification states proved/agreed/not verified/wrong. |
-| Finding-to-evidence links | Missing | Needs findings first. |
+| Finding-to-evidence links | Done (stage 2) | A finding links addresses, transactions, saved traces and leads; links to what left the case stay listed, marked; the case PDF lists them with full ids. |
 | Completeness checker before a report | Partial | Partial traces and "Do not rely on this trace" carried into every export; no pre-report check across a case. |
 | PDF report, JSON | Done | ADR-0014 (`lib/report.ts`, `lib/pdf.ts`); JSON, CSV, PNG exports. |
 | Section selection, HTML, DOCX | Missing | DOCX not adopted. |
@@ -122,7 +123,7 @@ contract: where it and an ADR disagree, the ADR wins until a new ADR changes it.
 |---|---|---|
 | Task manager | Missing | One trace per page with progress and Stop. |
 | Crash safety of user work | Done | Atomic writes with sync and `case.json.bak` (`fsutil.rs`, `cases.rs`). |
-| Undo for notes and edits | Missing | Conflict check only. |
+| Undo for notes and edits | Partial | Conflict check; earlier versions of notes and findings kept in the activity log and restorable (stage 2); a removed finding can be added again. No general undo. |
 | Confirm destructive actions | Done | Case delete asks and suggests export (`CaseView.tsx`). |
 | Clear errors with what to do | Done | `ErrorBox` and service error kinds (`ct-service/src/error.rs`). |
 

@@ -1768,6 +1768,121 @@ h1.mono {
   overflow-wrap: anywhere;
 }
 
+/* Findings, bookmarks and the case's activity (ADR-0036 stage 2). A finding is the
+   investigator's own: the same amber edge as their notes. */
+.finding,
+.finding-editor {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--amber);
+  border-radius: var(--radius-m);
+}
+
+.finding h3 {
+  margin: 0;
+}
+
+.finding p {
+  margin: 0;
+}
+
+.finding-part {
+  display: grid;
+  gap: 4px;
+}
+
+.finding-editor textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.record-list,
+.history-list,
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.record-list li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What a record points to was removed from the case: listed, struck through, never hidden. */
+.record-list li.gone > :first-child {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.gone-tag {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.small-btn {
+  padding: 2px 8px;
+  font-size: 0.8rem;
+}
+
+.record-adder {
+  padding: 8px 10px;
+  background: var(--paper);
+  border-radius: var(--radius-s);
+}
+
+.error-text {
+  color: var(--danger);
+}
+
+.history-list > li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+}
+
+.history-list p {
+  margin: 0;
+}
+
+.earlier-versions {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.activity-list li {
+  overflow-wrap: anywhere;
+}
+
+.activity-list time {
+  display: inline-block;
+  min-width: 17ch;
+}
+
+.memory-actions {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
 /* "Verify facts" (ADR-0016): the verdict's colour says pass, wrong, or not fully checked. */
 .verify-panel {
   display: grid;

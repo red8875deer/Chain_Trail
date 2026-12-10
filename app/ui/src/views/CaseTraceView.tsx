@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api/client";
 import type { AccountTraceView, CaseTraceView as Saved, CaseWorkspace, TraceData, TraceView } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
+import { SavedTraceContext } from "../components/CaseMemory";
 import { CaseProvider, NoteEditor, caseChanged } from "../components/CaseNotes";
 import { TraceBoard, type ViewState, savedViewState } from "../components/TraceBoard";
 import { CHAIN_NAMES } from "../lib/assets";
@@ -60,7 +61,8 @@ export function openingView(
   return left ?? asViewState(kept);
 }
 
-export function CaseTraceView({ id, trace: traceId }: { id: string; trace: string }) {
+/** `lead`: a lead to select on opening (from a link to it in a finding or bookmark). */
+export function CaseTraceView({ id, trace: traceId, lead }: { id: string; trace: string; lead?: number }) {
   const saved = useLoad(
     async () => {
       const [trace, workspace] = await Promise.all([
@@ -77,7 +79,7 @@ export function CaseTraceView({ id, trace: traceId }: { id: string; trace: strin
       {saved.loading ? (
         <Loading what="Opening the saved trace…" />
       ) : saved.data ? (
-        <SavedTrace saved={saved.data.trace} workspace={saved.data.workspace} />
+        <SavedTrace saved={saved.data.trace} workspace={saved.data.workspace} lead={lead} />
       ) : (
         <div className="page">
           <div className="page-inner">
@@ -92,14 +94,15 @@ export function CaseTraceView({ id, trace: traceId }: { id: string; trace: strin
   );
 }
 
-function SavedTrace({ saved, workspace }: { saved: Saved; workspace: CaseWorkspace | null }) {
+function SavedTrace({ saved, workspace, lead }: { saved: Saved; workspace: CaseWorkspace | null; lead?: number }) {
   const trace = useMemo(() => toTrace(saved.view), [saved.view]);
-  const restore = useMemo(
-    () => openingView(asViewState(savedViewState()), workspace, saved.entry.id, saved.view_state),
+  const [restore, focusLead] = useMemo(() => {
+    const history = asViewState(savedViewState());
+    // A linked lead is selected on opening; Back and Forward return to the screen as it was left.
+    return [openingView(history, workspace, saved.entry.id, saved.view_state), history ? null : (lead ?? null)] as const;
     // Decided once, when the trace opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  }, []);
   // The case remembers this trace as the one open, and what is on screen in it (ADR-0036).
   const lastKept = useRef<string | null>(null);
   const remember = (view: ViewState | null) => {
@@ -138,71 +141,74 @@ function SavedTrace({ saved, workspace }: { saved: Saved; workspace: CaseWorkspa
     }
   };
   return (
-    <div className="workspace">
-      <div className="trace-form saved-trace-bar" role="region" aria-label="Saved trace">
-        <div style={{ display: "grid", gap: 4, flex: "1 1 420px" }}>
-          <span className="small">
-            <a href={href({ page: "case", id: saved.case_id })}>Case: {saved.case_title}</a>
-          </span>
-          <strong>{entry.title}</strong>
+    <SavedTraceContext.Provider value={{ case: saved.case_id, trace: entry.id }}>
+      <div className="workspace">
+        <div className="trace-form saved-trace-bar" role="region" aria-label="Saved trace">
+          <div style={{ display: "grid", gap: 4, flex: "1 1 420px" }}>
+            <span className="small">
+              <a href={href({ page: "case", id: saved.case_id })}>Case: {saved.case_title}</a>
+            </span>
+            <strong>{entry.title}</strong>
+          </div>
+          {rerun && (
+            <a className="btn primary" href={href(rerun)} title="A new trace with today's data and the same settings">
+              Run again with current data
+            </a>
+          )}
+          {rerunAsOf && tip !== null && (
+            <a
+              className="btn"
+              href={href(rerunAsOf)}
+              title="A new trace with the same settings that ignores every transaction after the block the saved trace recorded"
+            >
+              Run again as of block {formatInt(tip)}
+            </a>
+          )}
+          <button type="button" className="btn subtle" onClick={() => void keepView()} title="Keep the selected lead, hidden flows and open groups with the trace">
+            Keep this view
+          </button>
+          {kept && (
+            <span className="small" role="status">
+              {kept}
+            </span>
+          )}
+          <p className="continuation saved-record" role="note">
+            <strong>Saved trace, not updated.</strong> {recordText(saved.view)}. Saved into the case {formatUtc(entry.saved_at)}.
+            Funds may have moved and labels may have changed since: run it again to see today's picture (the saved one stays
+            as it is).
+          </p>
         </div>
-        {rerun && (
-          <a className="btn primary" href={href(rerun)} title="A new trace with today's data and the same settings">
-            Run again with current data
-          </a>
-        )}
-        {rerunAsOf && tip !== null && (
-          <a
-            className="btn"
-            href={href(rerunAsOf)}
-            title="A new trace with the same settings that ignores every transaction after the block the saved trace recorded"
-          >
-            Run again as of block {formatInt(tip)}
-          </a>
-        )}
-        <button type="button" className="btn subtle" onClick={() => void keepView()} title="Keep the selected lead, hidden flows and open groups with the trace">
-          Keep this view
-        </button>
-        {kept && (
-          <span className="small" role="status">
-            {kept}
-          </span>
-        )}
-        <p className="continuation saved-record" role="note">
-          <strong>Saved trace, not updated.</strong> {recordText(saved.view)}. Saved into the case {formatUtc(entry.saved_at)}.
-          Funds may have moved and labels may have changed since: run it again to see today's picture (the saved one stays
-          as it is).
-        </p>
+        <TraceBoard
+          trace={trace}
+          running={false}
+          error={null}
+          restore={restore}
+          canvasEmpty={null}
+          canvasRunning={null}
+          verifyTarget={{ case: saved.case_id, trace: entry.id }}
+          onViewState={remember}
+          focusLead={focusLead}
+          report={{
+            heading: `Saved trace ${entry.id}: ${entry.title}`,
+            caseTitle: saved.case_title,
+            savedAt: entry.saved_at,
+            traceNote: entry.note,
+          }}
+          header={
+            <NoteEditor
+              label="Note on this trace"
+              value={entry.note}
+              rows={3}
+              onSave={async (text, previous) => {
+                const next = await call("case_update_trace", { id: saved.case_id, trace: entry.id, note: text, previous_note: previous });
+                caseChanged(next);
+                const e = next.traces.find((t) => t.id === entry.id);
+                if (e) setEntry(e);
+              }}
+            />
+          }
+        />
       </div>
-      <TraceBoard
-        trace={trace}
-        running={false}
-        error={null}
-        restore={restore}
-        canvasEmpty={null}
-        canvasRunning={null}
-        verifyTarget={{ case: saved.case_id, trace: entry.id }}
-        onViewState={remember}
-        report={{
-          heading: `Saved trace ${entry.id}: ${entry.title}`,
-          caseTitle: saved.case_title,
-          savedAt: entry.saved_at,
-          traceNote: entry.note,
-        }}
-        header={
-          <NoteEditor
-            label="Note on this trace"
-            value={entry.note}
-            rows={3}
-            onSave={async (text, previous) => {
-              const next = await call("case_update_trace", { id: saved.case_id, trace: entry.id, note: text, previous_note: previous });
-              caseChanged(next);
-              const e = next.traces.find((t) => t.id === entry.id);
-              if (e) setEntry(e);
-            }}
-          />
-        }
-      />
-    </div>
+    </SavedTraceContext.Provider>
   );
 }

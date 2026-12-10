@@ -80,7 +80,8 @@ export type Route =
   | { page: "cases" }
   | { page: "case"; id: string }
   /** A trace saved in a case, shown as it was saved. */
-  | { page: "ctrace"; id: string; trace: string };
+  /** `lead`: a lead to select on opening (its index in the trace's leads). */
+  | { page: "ctrace"; id: string; trace: string; lead?: number };
 
 export function parseRoute(hash: string): Route {
   const h = hash.replace(/^#/, "");
@@ -132,7 +133,13 @@ export function parseRoute(hash: string): Route {
       return { page: "cases" };
     case "case":
       if (!parts[1]) return { page: "cases" };
-      if (parts[2] === "trace" && parts[3]) return { page: "ctrace", id: parts[1], trace: parts[3] };
+      if (parts[2] === "trace" && parts[3]) {
+        // Shown from 1 in the link, as leads are numbered on screen.
+        const lead = num("lead");
+        return lead !== undefined && lead >= 1
+          ? { page: "ctrace", id: parts[1], trace: parts[3], lead: lead - 1 }
+          : { page: "ctrace", id: parts[1], trace: parts[3] };
+      }
       return { page: "case", id: parts[1] };
     case "address":
       return parts[1] ? { page: "address", address: parts[1] } : { page: "home" };
@@ -186,7 +193,9 @@ export function href(route: Route): string {
     case "case":
       return `#/case/${encodeURIComponent(route.id)}`;
     case "ctrace":
-      return `#/case/${encodeURIComponent(route.id)}/trace/${encodeURIComponent(route.trace)}`;
+      return `#/case/${encodeURIComponent(route.id)}/trace/${encodeURIComponent(route.trace)}${
+        route.lead !== undefined ? `?lead=${route.lead + 1}` : ""
+      }`;
     case "trace": {
       const p = route.params;
       if (!p) return "#/trace";

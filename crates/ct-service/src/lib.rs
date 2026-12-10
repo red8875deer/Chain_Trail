@@ -948,6 +948,36 @@ impl AppService {
         self.case_store()?.set_workspace(req)
     }
 
+    pub fn case_save_finding(&self, req: cases::CaseFindingRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.save_finding(req)
+    }
+
+    pub fn case_remove_finding(&self, req: cases::CaseFindingIdRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.remove_finding(req)
+    }
+
+    pub fn case_add_bookmark(&self, req: cases::CaseBookmarkRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.add_bookmark(req)
+    }
+
+    pub fn case_remove_bookmark(
+        &self,
+        req: cases::CaseBookmarkIdRequest,
+    ) -> Result<cases::CaseFile> {
+        self.case_store()?.remove_bookmark(req)
+    }
+
+    pub fn case_activity(
+        &self,
+        req: cases::CaseActivityRequest,
+    ) -> Result<cases::CaseActivityView> {
+        self.case_store()?.activity(req)
+    }
+
+    pub fn case_log(&self, req: cases::CaseLogRequest) -> Result<()> {
+        self.case_store()?.log(req)
+    }
+
     pub fn case_remove_trace(&self, req: cases::CaseTraceRequest) -> Result<cases::CaseFile> {
         self.case_store()?.remove_trace(&req.id, &req.trace)
     }

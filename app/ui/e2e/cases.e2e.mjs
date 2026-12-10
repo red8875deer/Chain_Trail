@@ -124,8 +124,84 @@ try {
   await page.waitForSelector(".saved-record", { timeout: 10000 });
   await page.waitForTimeout(600);
   check((await selectedLead()) === moved, "resuming opens the lead that was last selected");
+
+  // Findings and bookmarks (ADR-0036 stage 2), from the details of the saved trace: the
+  // selected address or transaction is bookmarked, then added to a new finding with its lead.
+  const memory = page.locator(".details .memory-actions");
+  await memory.getByRole("button", { name: "Bookmark", exact: true }).first().click();
+  await memory.getByRole("button", { name: "Save bookmark" }).click();
+  await memory.getByText(/^Bookmarked as/).first().waitFor({ timeout: 5000 });
+  check(true, "an address or transaction is bookmarked from the trace's details");
+  await memory.getByRole("button", { name: "Add to a finding…" }).click();
+  await memory.getByLabel("Title").fill("Ransom moved to a deposit");
+  check(await memory.getByRole("checkbox").isChecked(), "the selected lead is offered with it");
+  await memory.getByRole("button", { name: /^Add the / }).click();
+  await memory.getByText(/^Added as finding f1/).waitFor({ timeout: 5000 });
+  check(true, "it is added as a new finding");
+
+  // The case page: the finding with its two records, written up and kept apart from the assessment.
   await page.getByRole("link", { name: /^Case: Colonial/ }).first().click();
   await page.waitForSelector(".case-trace", { timeout: 5000 });
+  const finding = page.locator(".finding").first();
+  check((await finding.locator(".record-list li").count()) === 2, "the finding lists the address or transaction and the lead");
+  await finding.getByRole("button", { name: "Edit" }).click();
+  const editor = page.locator(".finding-editor");
+  await editor.getByLabel("Observation", { exact: true }).fill("The lead ends at this address after 3 hops.");
+  await editor.getByLabel("Assessment", { exact: true }).fill("Probably an exchange deposit; records to be asked.");
+  await editor.getByLabel("Your confidence in the assessment").selectOption("moderate");
+  await editor.getByRole("button", { name: "Save finding" }).click();
+  await finding.getByText("Your confidence: Moderate").waitFor({ timeout: 5000 });
+  const findingText = (await finding.textContent()) ?? "";
+  check(
+    findingText.includes("Observation") && findingText.includes("Assessment") && findingText.includes("yours, not computed by ChainTrail"),
+    "the finding shows the observation apart from the assessment, which is marked as the investigator's",
+  );
+  await finding.getByRole("button", { name: "Earlier versions" }).click();
+  await finding.locator(".history-list li").first().waitFor({ timeout: 5000 });
+  check((await finding.locator(".history-list li").count()) === 1, "the finding keeps the version its edit replaced");
+  check((await page.locator(".bookmarks li").count()) === 1, "the case lists the bookmark");
+
+  // The activity log: what was done, newest first, including the reports made.
+  const activity = (await page.locator(".activity-list").textContent()) ?? "";
+  check(
+    ["Finding f1 changed", "Finding f1 added", "Bookmark “", "Trace saved as t1", "Case notes changed", "Case report saved (PDF)", "Report on saved trace t1"].every(
+      (t) => activity.includes(t),
+    ),
+    "the case's activity lists traces, notes, findings, bookmarks and reports",
+  );
+
+  // Case notes: the earlier version (empty) can be put back, and the current one then becomes an earlier one.
+  const notesPanel = page.locator("section", { has: page.getByRole("heading", { name: "Case notes" }) });
+  await notesPanel.getByRole("button", { name: "Earlier versions" }).click();
+  await notesPanel.getByRole("button", { name: "Put this version back" }).first().click();
+  await notesPanel.getByText("Put back.").waitFor({ timeout: 5000 });
+  check((await notesPanel.locator(".note-editor textarea").inputValue()) === "", "an earlier version of the case notes is put back");
+  check((await notesPanel.locator(".history-list li").count()) === 2, "the replaced notes are kept as an earlier version too");
+  await notesPanel.getByRole("button", { name: "Put this version back" }).first().click();
+  await page.waitForTimeout(400);
+  check((await notesPanel.locator(".note-editor textarea").inputValue()).includes("Records asked"), "and can be put back in turn");
+
+  // A lead record opens the saved trace with that lead selected.
+  await finding.locator(".record-list a").filter({ hasText: /^Lead / }).click();
+  await page.waitForSelector(".saved-record", { timeout: 10000 });
+  await page.waitForTimeout(600);
+  check((await selectedLead()) === moved, "a lead in a finding opens the saved trace on that lead");
+  await page.getByRole("link", { name: /^Case: Colonial/ }).first().click();
+  await page.waitForSelector(".case-trace", { timeout: 5000 });
+
+  // A removed finding can be added again from the activity log.
+  await page.locator(".finding").first().getByRole("button", { name: "Remove…" }).click();
+  await page.getByRole("button", { name: "Remove finding" }).click();
+  await page.waitForTimeout(300);
+  check((await page.locator(".finding").count()) === 0, "a finding can be removed");
+  await page.getByRole("button", { name: "Removed findings" }).click();
+  await page.getByRole("button", { name: "Add it again as a new finding" }).click();
+  check((await page.locator(".finding-editor").getByLabel("Title").inputValue()) === "Ransom moved to a deposit", "a removed finding comes back in the editor");
+  await page.getByRole("button", { name: "Add finding" }).click();
+  await page.locator(".finding").first().waitFor({ timeout: 5000 });
+  check(((await page.locator(".finding h3").first().textContent()) ?? "").startsWith("f2"), "it is added again as a new finding, under a new id");
+  const casePdf2 = await pdfOf("Report (PDF)");
+  check(casePdf2.doc.getPageCount() >= casePdf.doc.getPageCount(), "the case report is made with the findings in it");
 
   // Run again: the live trace page with the saved settings (6 hops), started at once.
   await page.getByRole("link", { name: "Run again with current data" }).click();

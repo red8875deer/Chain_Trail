@@ -14,6 +14,10 @@
 //!   what was on screen), so the case can be resumed (ADR-0036). UI state only: never read by
 //!   the trace engine, not part of an export, and safe to lose.
 //!
+//! - `activity.jsonl`: the case's activity log, with what each edit replaced (`activity`).
+//!
+//! `case.json` also holds the findings and bookmarks (ADR-0036, `memory`).
+//!
 //! Every change holds the case's lock file, so two windows (or the app and `chaintrail serve`)
 //! never lose each other's changes. An edit of a note says what text it replaces and is
 //! refused when that text changed meanwhile ([`ErrorKind::Conflict`]): nothing is overwritten
@@ -32,6 +36,11 @@ use crate::error::{ErrorKind, Result, ServiceError};
 use crate::fsutil::{FileLock, write_atomic};
 use crate::views::{AccountTraceRequest, AccountTraceView, TraceRequest, TraceView};
 
+mod activity;
+mod memory;
+pub use activity::*;
+pub use memory::*;
+
 /// `format` of `case.json`.
 pub const CASE_FORMAT: &str = "chaintrail-case";
 /// `format` of a saved trace file.
@@ -40,9 +49,12 @@ pub const TRACE_FORMAT: &str = "chaintrail-case-trace";
 pub const EXPORT_FORMAT: &str = "chaintrail-case-export";
 /// `format` of `workspace.json`.
 pub const WORKSPACE_FORMAT: &str = "chaintrail-case-workspace";
-/// Version of all four formats. A file with a higher version was written by a newer
-/// ChainTrail and is not read (or changed).
+/// Version of saved trace and workspace files. A file with a higher version was written by a
+/// newer ChainTrail and is not read (or changed).
 pub const FORMAT_VERSION: u32 = 1;
+/// Version of `case.json` and of exports: 2 added findings and bookmarks (ADR-0036). An older
+/// ChainTrail would drop them when it rewrote the case, so it refuses the file instead.
+pub const CASE_VERSION: u32 = 2;
 
 /// Longest case or trace title (characters).
 pub const MAX_TITLE: usize = 200;
@@ -87,6 +99,21 @@ pub struct CaseFile {
     /// Notes on addresses and transactions, in the order they were first written.
     #[serde(default)]
     pub annotations: Vec<Annotation>,
+    /// Number of the next finding (`f<n>`); never reused.
+    #[serde(default = "one")]
+    pub next_finding: u32,
+    /// Structured findings, in the order they were added (ADR-0036).
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+    /// Number of the next bookmark (`b<n>`); never reused.
+    #[serde(default = "one")]
+    pub next_bookmark: u32,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// A saved trace as the case lists it: enough to tell traces apart without opening them.
@@ -184,6 +211,7 @@ pub struct CaseSummary {
     pub updated_at: u64,
     pub traces: usize,
     pub annotations: usize,
+    pub findings: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -429,7 +457,11 @@ fn check_format(value: &Value, format: &str, name: &str) -> Result<()> {
         )));
     }
     let v = value.get("version").and_then(Value::as_u64).unwrap_or(0);
-    if v > u64::from(FORMAT_VERSION) {
+    let max = match format {
+        CASE_FORMAT | EXPORT_FORMAT => CASE_VERSION,
+        _ => FORMAT_VERSION,
+    };
+    if v > u64::from(max) {
         return Err(ServiceError::invalid(format!(
             "{name} was written by a newer version of ChainTrail (format version {v}); update ChainTrail to open it"
         )));
@@ -628,7 +660,7 @@ impl CaseStore {
 
     fn write(&self, case: &mut CaseFile) -> Result<()> {
         case.updated_at = now().max(case.updated_at);
-        case.version = FORMAT_VERSION;
+        case.version = CASE_VERSION;
         let path = self.case_dir(&case.id)?.join("case.json");
         let json =
             serde_json::to_vec_pretty(case).map_err(|e| ServiceError::internal(e.to_string()))?;
@@ -636,12 +668,18 @@ impl CaseStore {
         Ok(())
     }
 
-    /// Read, change and write one case under its lock.
-    fn change(&self, id: &str, f: impl FnOnce(&mut CaseFile) -> Result<()>) -> Result<CaseFile> {
+    /// Read, change and write one case under its lock; then log what the change says it did.
+    fn change(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut CaseFile, &mut Vec<ActivityEntry>) -> Result<()>,
+    ) -> Result<CaseFile> {
         let _lock = self.lock(id)?;
         let mut case = self.read(id)?;
-        f(&mut case)?;
+        let mut log = Vec::new();
+        f(&mut case, &mut log)?;
         self.write(&mut case)?;
+        self.log_after(&case.id, &log);
         Ok(case)
     }
 
@@ -666,6 +704,7 @@ impl CaseStore {
                         updated_at: c.updated_at,
                         traces: c.traces.len(),
                         annotations: c.annotations.len(),
+                        findings: c.findings.len(),
                     }),
                     Err(err) => problems.push(format!("Case {name} could not be read: {err}")),
                 }
@@ -717,7 +756,7 @@ impl CaseStore {
         let t = now();
         let mut case = CaseFile {
             format: CASE_FORMAT.into(),
-            version: FORMAT_VERSION,
+            version: CASE_VERSION,
             id,
             title,
             notes,
@@ -726,11 +765,23 @@ impl CaseStore {
             next_trace: 1,
             traces: Vec::new(),
             annotations: Vec::new(),
+            next_finding: 1,
+            findings: Vec::new(),
+            next_bookmark: 1,
+            bookmarks: Vec::new(),
         };
         if let Err(e) = self.write(&mut case) {
             let _ = std::fs::remove_dir_all(self.dir.join(&case.id));
             return Err(e);
         }
+        self.log_after(
+            &case.id,
+            &[ActivityEntry::new(
+                ActivityKind::CaseCreated,
+                "case",
+                format!("Case started: {}", case.title),
+            )],
+        );
         Ok(case)
     }
 
@@ -753,15 +804,35 @@ impl CaseStore {
             .previous_notes
             .as_deref()
             .map(|n| n.replace("\r\n", "\n").replace('\r', "\n"));
-        self.change(&req.id, |c| {
+        self.change(&req.id, |c, log| {
             if let Some(n) = notes {
                 if previous.as_ref().is_some_and(|p| *p != c.notes) {
                     return Err(conflict("case notes"));
                 }
-                c.notes = n;
+                if n != c.notes {
+                    let old = std::mem::replace(&mut c.notes, n);
+                    log.push(
+                        ActivityEntry::new(
+                            ActivityKind::CaseNotesChanged,
+                            "notes",
+                            "Case notes changed",
+                        )
+                        .with_previous(old),
+                    );
+                }
             }
-            if let Some(t) = title {
-                c.title = t;
+            if let Some(t) = title
+                && t != c.title
+            {
+                let old = std::mem::replace(&mut c.title, t);
+                log.push(
+                    ActivityEntry::new(
+                        ActivityKind::CaseRenamed,
+                        "case",
+                        format!("Case renamed from “{old}” to “{}”", c.title),
+                    )
+                    .with_previous(old),
+                );
             }
             Ok(())
         })
@@ -818,7 +889,7 @@ impl CaseStore {
             view: req.view,
             view_state,
         };
-        self.change(&req.id, |c| {
+        self.change(&req.id, |c, log| {
             if c.traces.len() >= MAX_TRACES {
                 return Err(ServiceError::invalid(format!(
                     "A case holds at most {MAX_TRACES} traces; start another case."
@@ -838,6 +909,11 @@ impl CaseStore {
             if let Some(e) = &evidence {
                 write_atomic(&dir.join(format!("{id}.evidence.json")), e)?;
             }
+            log.push(ActivityEntry::new(
+                ActivityKind::TraceSaved,
+                format!("trace:{id}"),
+                format!("Trace saved as {id}: {}", entry.title),
+            ));
             c.traces.push(entry);
             Ok(())
         })
@@ -965,7 +1041,7 @@ impl CaseStore {
             Some(v) => Some(check_view_state(Some(v))?),
             None => None,
         };
-        self.change(&req.id, |c| {
+        self.change(&req.id, |c, log| {
             let e = c.traces.iter_mut().find(|t| t.id == trace).ok_or_else(|| {
                 ServiceError::new(ErrorKind::NotFound, format!("no saved trace {trace}"))
             })?;
@@ -973,10 +1049,30 @@ impl CaseStore {
                 if previous.as_ref().is_some_and(|p| *p != e.note) {
                     return Err(conflict("trace note"));
                 }
-                e.note = n;
+                if n != e.note {
+                    let old = std::mem::replace(&mut e.note, n);
+                    log.push(
+                        ActivityEntry::new(
+                            ActivityKind::TraceNoteChanged,
+                            format!("trace:{trace}"),
+                            format!("Note on saved trace {trace} changed"),
+                        )
+                        .with_previous(old),
+                    );
+                }
             }
-            if let Some(t) = title {
-                e.title = t;
+            if let Some(t) = title
+                && t != e.title
+            {
+                let old = std::mem::replace(&mut e.title, t);
+                log.push(
+                    ActivityEntry::new(
+                        ActivityKind::TraceRenamed,
+                        format!("trace:{trace}"),
+                        format!("Saved trace {trace} renamed to “{}”", e.title),
+                    )
+                    .with_previous(old),
+                );
             }
             if let Some(state) = view_state {
                 let mut saved = self.read_trace(&c.id, &trace)?;
@@ -997,15 +1093,22 @@ impl CaseStore {
 
     pub fn remove_trace(&self, id: &str, trace: &str) -> Result<CaseFile> {
         let trace = check_trace_id(trace)?.to_string();
-        self.change(id, |c| {
-            let before = c.traces.len();
-            c.traces.retain(|t| t.id != trace);
-            if c.traces.len() == before {
+        self.change(id, |c, log| {
+            let Some(at) = c.traces.iter().position(|t| t.id == trace) else {
                 return Err(ServiceError::new(
                     ErrorKind::NotFound,
                     format!("no saved trace {trace}"),
                 ));
-            }
+            };
+            let gone = c.traces.remove(at);
+            log.push(
+                ActivityEntry::new(
+                    ActivityKind::TraceRemoved,
+                    format!("trace:{trace}"),
+                    format!("Saved trace {trace} removed: {}", gone.title),
+                )
+                .with_previous(&gone),
+            );
             let dir = self.case_dir(&c.id)?.join("traces");
             let _ = std::fs::remove_file(dir.join(format!("{trace}.json")));
             let _ = std::fs::remove_file(dir.join(format!("{trace}.evidence.json")));
@@ -1020,7 +1123,25 @@ impl CaseStore {
             .previous
             .as_deref()
             .map(|n| n.replace("\r\n", "\n").replace('\r', "\n"));
-        self.change(&req.id, |c| {
+        self.change(&req.id, |c, log| {
+            let subject = format!(
+                "note:{}:{}:{item}",
+                req.chain.as_str(),
+                match req.target {
+                    AnnotationTarget::Address => "address",
+                    AnnotationTarget::Transaction => "transaction",
+                }
+            );
+            let what = memory::record_text(&match req.target {
+                AnnotationTarget::Address => RecordRef::Address {
+                    chain: req.chain,
+                    address: item.clone(),
+                },
+                AnnotationTarget::Transaction => RecordRef::Transaction {
+                    chain: req.chain,
+                    txid: item.clone(),
+                },
+            });
             let at = c
                 .annotations
                 .iter()
@@ -1031,11 +1152,21 @@ impl CaseStore {
             }
             match (at, note.trim().is_empty()) {
                 (Some(i), true) => {
-                    c.annotations.remove(i);
+                    let gone = c.annotations.remove(i);
+                    log.push(
+                        ActivityEntry::new(ActivityKind::NoteRemoved, subject, format!("Note on {what} removed"))
+                            .with_previous(gone.note),
+                    );
                 }
                 (Some(i), false) => {
-                    c.annotations[i].note = note;
-                    c.annotations[i].updated_at = now();
+                    if c.annotations[i].note != note {
+                        let old = std::mem::replace(&mut c.annotations[i].note, note);
+                        c.annotations[i].updated_at = now();
+                        log.push(
+                            ActivityEntry::new(ActivityKind::NoteChanged, subject, format!("Note on {what} changed"))
+                                .with_previous(old),
+                        );
+                    }
                 }
                 (None, true) => {}
                 (None, false) => {
@@ -1051,6 +1182,11 @@ impl CaseStore {
                         note,
                         updated_at: now(),
                     });
+                    log.push(ActivityEntry::new(
+                        ActivityKind::NoteWritten,
+                        subject,
+                        format!("Note on {what} written"),
+                    ));
                 }
             }
             Ok(())
@@ -1074,9 +1210,17 @@ impl CaseStore {
                 evidence.insert(t.id.clone(), text);
             }
         }
+        self.log_after(
+            id,
+            &[ActivityEntry::new(
+                ActivityKind::CaseExported,
+                "case",
+                "Case exported to a case file",
+            )],
+        );
         Ok(CaseExport {
             format: EXPORT_FORMAT.into(),
-            version: FORMAT_VERSION,
+            version: CASE_VERSION,
             exported_at: now(),
             app_version: crate::app_version(),
             case,
@@ -1092,14 +1236,18 @@ impl CaseStore {
         let export = CaseExport::deserialize(&bundle)
             .map_err(|e| ServiceError::invalid(format!("This case file is damaged: {e}")))?;
         let src = export.case;
-        if src.traces.len() > MAX_TRACES || src.annotations.len() > MAX_ANNOTATIONS {
+        if src.traces.len() > MAX_TRACES
+            || src.annotations.len() > MAX_ANNOTATIONS
+            || src.findings.len() > MAX_FINDINGS
+            || src.bookmarks.len() > MAX_BOOKMARKS
+        {
             return Err(ServiceError::invalid(
-                "This case file holds too many traces or notes.",
+                "This case file holds too many traces, notes, findings or bookmarks.",
             ));
         }
         let mut case = CaseFile {
             format: CASE_FORMAT.into(),
-            version: FORMAT_VERSION,
+            version: CASE_VERSION,
             id: String::new(),
             title: check_title("case", &src.title)?,
             notes: check_text("case notes", &src.notes, MAX_CASE_NOTES, true)?,
@@ -1108,6 +1256,10 @@ impl CaseStore {
             next_trace: 1,
             traces: Vec::new(),
             annotations: Vec::new(),
+            next_finding: 1,
+            findings: Vec::new(),
+            next_bookmark: 1,
+            bookmarks: Vec::new(),
         };
         let mut files = Vec::new();
         for entry in &src.traces {
@@ -1118,9 +1270,16 @@ impl CaseStore {
                 .ok_or_else(|| {
                     ServiceError::invalid(format!("This case file lacks its trace {}.", entry.id))
                 })?;
-            let n = case.next_trace;
-            case.next_trace += 1;
-            let id = format!("t{n}");
+            // Trace ids are kept (findings and bookmarks point to them); numbers are never
+            // reused, so the new case continues after the highest one the old case used.
+            let id = check_trace_id(&entry.id)?.to_string();
+            if case.traces.iter().any(|t| t.id == id) {
+                return Err(ServiceError::invalid(format!(
+                    "This case file lists its trace {id} twice."
+                )));
+            }
+            let n: u32 = id[1..].parse().unwrap_or(u32::MAX - 1);
+            case.next_trace = case.next_trace.max(src.next_trace).max(n.saturating_add(1));
             let mut e = summarize(id.clone(), saved.kind, &saved.request, &saved.view)?;
             e.title = check_title("trace", &entry.title)?;
             e.note = check_text("trace note", &entry.note, MAX_TRACE_NOTE, true)?;
@@ -1152,6 +1311,7 @@ impl CaseStore {
                 updated_at: a.updated_at,
             });
         }
+        memory::import_memory(&mut case, &src)?;
         case.id = self.new_folder()?;
         let written = (|| -> Result<()> {
             let dir = self.dir.join(&case.id).join("traces");
@@ -1171,6 +1331,23 @@ impl CaseStore {
             let _ = std::fs::remove_dir_all(self.dir.join(&case.id));
             return Err(e);
         }
+        self.log_after(
+            &case.id,
+            &[ActivityEntry::new(
+                ActivityKind::CaseImported,
+                "case",
+                format!(
+                    "Case imported from a case file exported {} (ChainTrail {})",
+                    ct_core::time::format_utc(export.exported_at),
+                    export
+                        .app_version
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(40)
+                        .collect::<String>()
+                ),
+            )],
+        );
         Ok(case)
     }
 }
