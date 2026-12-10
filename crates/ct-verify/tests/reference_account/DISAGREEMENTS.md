@@ -51,6 +51,22 @@ kept, as if "route unchanged" (Terms: the route includes the time) also kept the
 right, rule 9 could read "(route and time unchanged; mixing point §6)"; if the reference is
 right, "(route unchanged, time the earliest of them all; mixing point §6)".
 
+Adjudication (round 1): ENGINE BUG. Rule 9 states the ended key's lead's time apart from its
+route ("but its time is the earliest of them all"), and "recomputed the same way" recomputes
+that too; keeping the time the lead had when the key ended contradicts it with no reason: the
+lead then says its funds were first seen later than some of the funds it holds (A's lead shows
+block 101 while 40 of its 140 left A in block 100), and which time it shows depends only on
+the order of work. Bitcoin leads already keep the earliest time of merged parts (§2, *Time*).
+The reference's reading is right. Fixed in commit 0da8d55: the recomputed lead's time is again
+the earliest of every traced amount that reached the key; hop count, path, transaction and
+other side stay. Test: `an_ended_leads_time_is_the_earliest_also_after_later_funds_reach_it`
+in `crates/ct-trace/tests/reference_account_findings.rs` (fails before the fix: time of block
+101 instead of block 100). TRACING.md §4.5: rule 9's last sentence now says the hop count,
+path, transaction and other side stay unchanged but the time is again the earliest of all the
+traced amounts that reached the key, the later ones included; Terms ("route") notes that an
+ended key's lead sets its time apart. No short-trace recording's report changed; the default
+synthetic run (5,007 graphs) and a run of 30,000 now show no difference.
+
 ## Interpretations
 
 Places where the text admits more than one reading. Unless marked, the comparison shows the
