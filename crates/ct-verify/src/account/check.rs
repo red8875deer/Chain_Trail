@@ -50,6 +50,9 @@ fn transfer_key(t: &Transfer) -> MoveKey {
 
 /// An address's history of one asset that the trace read, the blocks it covers, and what
 /// it holds: each history is replayed on its own, so each must be complete.
+/// Ether found by the balance between two blocks (both included), net: in, less out.
+type Unlisted = (u64, u64, i128);
+
 struct History {
     address: String,
     token: Option<String>,
@@ -61,9 +64,11 @@ struct History {
     fees: HashSet<String>,
     /// The fees it holds, by transaction (native histories).
     fee_amounts: HashMap<String, u128>,
-    /// Ether the reader found by the balance but no list showed (rollups, ADR-0026), net:
-    /// in, less out.
-    unlisted: i128,
+    /// Ether the reader found by the balance but no list showed (rollups, ADR-0026): the
+    /// blocks it changed within, and the amount, net (in, less out).
+    unlisted: Vec<Unlisted>,
+    /// The block of each transaction it holds a movement or fee of.
+    blocks: HashMap<String, u64>,
 }
 
 impl History {
@@ -88,7 +93,8 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
     let mut items: HashMap<(String, String), HashMap<MoveKey, usize>> = HashMap::new();
     let mut fees: HashMap<(String, String), HashSet<String>> = HashMap::new();
     let mut fee_amounts: HashMap<(String, String), HashMap<String, u128>> = HashMap::new();
-    let mut unlisted: HashMap<(String, String), i128> = HashMap::new();
+    let mut unlisted: HashMap<(String, String), Vec<Unlisted>> = HashMap::new();
+    let mut blocks: HashMap<(String, String), HashMap<String, u64>> = HashMap::new();
     for (key, page) in &rec.history {
         let mut parts = key.splitn(3, '|');
         let (Some(a), Some(t), Some(cursor)) = (parts.next(), parts.next(), parts.next()) else {
@@ -108,8 +114,22 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
             .extend(page.fees.iter().map(|f| (f.tx_hash.clone(), f.amount)));
         for u in &page.unlisted {
             let x = u.amount as i128;
-            *unlisted.entry(id.clone()).or_default() += if u.inflow { x } else { -x };
+            unlisted.entry(id.clone()).or_default().push((
+                u.from_block,
+                u.to_block,
+                if u.inflow { x } else { -x },
+            ));
         }
+        blocks.entry(id.clone()).or_default().extend(
+            page.transfers
+                .iter()
+                .map(|t| (t.tx_hash.clone(), t.block_height))
+                .chain(
+                    page.fees
+                        .iter()
+                        .map(|f| (f.tx_hash.clone(), f.block_height)),
+                ),
+        );
         let e = by.entry(id).or_insert((None, None, false, false));
         if cursor.is_empty() {
             e.2 = true;
@@ -140,6 +160,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
                 fees: fees.remove(&id).unwrap_or_default(),
                 fee_amounts: fee_amounts.remove(&id).unwrap_or_default(),
                 unlisted: unlisted.remove(&id).unwrap_or_default(),
+                blocks: blocks.remove(&id).unwrap_or_default(),
                 address: a,
                 token: (!t.is_empty()).then_some(t),
                 // Read from the address's first movement: it covers everything before.
@@ -1652,8 +1673,11 @@ async fn balance_check_history(
 ) -> ct_providers::Result<Option<String>> {
     let a = h.address.as_str();
     let token = h.token.as_deref();
+    // A history not read to its end is checked up to the block before its last (that block
+    // may continue on the next page): what it holds of later blocks is left out.
+    let within = |tx: &str| h.blocks.get(tx).is_none_or(|b| *b <= to_block);
     let (mut moved_in, mut moved_out) = (0i128, 0i128);
-    for (k, n) in &h.items {
+    for (k, n) in h.items.iter().filter(|(k, _)| within(&k.0)) {
         let same_asset = match token {
             Some(t) => k.1 == "token" && k.4.as_deref() == Some(t),
             None => k.1 != "token" && k.4.is_none(),
@@ -1693,18 +1717,29 @@ async fn balance_check_history(
             s.name()
         )));
     }
-    let fees: i128 = h.fee_amounts.values().map(|f| *f as i128).sum();
+    let fees: i128 = h
+        .fee_amounts
+        .iter()
+        .filter(|(tx, _)| within(tx))
+        .map(|(_, f)| *f as i128)
+        .sum();
     // Transactions it sent: those that paid a fee, its own transfers, and OP Stack deposits
     // it sent (they raise its nonce but pay no fee here; each mints to its sender, ADR-0026).
     const ZERO: &str = "0x0000000000000000000000000000000000000000";
-    let mut sent_txs: HashSet<&str> = h.fee_amounts.keys().map(String::as_str).collect();
+    let mut sent_txs: HashSet<&str> = h
+        .fee_amounts
+        .keys()
+        .map(String::as_str)
+        .filter(|tx| within(tx))
+        .collect();
     sent_txs.extend(
         h.items
             .keys()
             .filter(|k| {
                 (k.1 == "native" && k.2 == a) || (k.1 == "internal" && k.2 == ZERO && k.3 == a)
             })
-            .map(|k| k.0.as_str()),
+            .map(|k| k.0.as_str())
+            .filter(|tx| within(tx)),
     );
     let sent = sent_txs.len() as u64;
     let nonce_before = match h.first.checked_sub(1) {
@@ -1714,15 +1749,22 @@ async fn balance_check_history(
     let nonce_after = s.nonce_at(a, to_block).await?;
     // Ether the reader reported unlisted (found by the balance, ADR-0026) counts as moved: it
     // was recorded as such, never as a listed transfer.
-    let listed = moved_in - moved_out - fees + h.unlisted;
+    // (A change found between two blocks that straddle the end counts: it cannot be split.)
+    let unlisted_net: i128 = h
+        .unlisted
+        .iter()
+        .filter(|(from, _, _)| *from <= to_block)
+        .map(|(_, _, x)| *x)
+        .sum();
+    let listed = moved_in - moved_out - fees + unlisted_net;
     let rose = nonce_after.saturating_sub(nonce_before);
     if changed == listed && rose == sent {
         return Ok(None);
     }
-    let unlisted = if h.unlisted == 0 {
+    let unlisted = if unlisted_net == 0 {
         String::new()
     } else {
-        format!(", unlisted {}", h.unlisted)
+        format!(", unlisted {unlisted_net}")
     };
     Ok(Some(format!(
         "its native history (blocks {} to {to_block}) is not confirmed by {}: the balance changed by {changed} and the nonce rose by {rose}; the history moved {listed} (in {moved_in}, out {moved_out}, fees {fees}{unlisted}) in {sent} sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)",

@@ -267,6 +267,8 @@ pub fn change_pairs(tx: &UtxoTx, info: &CoinJoinInfo) -> Vec<ChangePair> {
     let tol = (e * CHANGE_MATCH_TOLERANCE_PCT / 100).max(10_000) as i64;
     let candidates: Vec<_> = outputs.iter().filter(|o| counts[&o.value] == 1).collect();
     let mut pairs: Vec<ChangePair> = Vec::new();
+    // How many inputs each output matches, whether or not it is their only match.
+    let mut used: HashMap<u32, usize> = HashMap::new();
     for (k, input) in tx.inputs.iter().enumerate() {
         if input.value <= e {
             continue;
@@ -276,6 +278,9 @@ pub fn change_pairs(tx: &UtxoTx, info: &CoinJoinInfo) -> Vec<ChangePair> {
             .iter()
             .filter(|o| (o.value as i64 - want).abs() <= tol)
             .collect();
+        for o in &hits {
+            *used.entry(o.index).or_default() += 1;
+        }
         if let [o] = hits.as_slice() {
             pairs.push(ChangePair {
                 input: k,
@@ -284,11 +289,7 @@ pub fn change_pairs(tx: &UtxoTx, info: &CoinJoinInfo) -> Vec<ChangePair> {
             });
         }
     }
-    // An output matched by two inputs is not identified.
-    let mut used: HashMap<u32, usize> = HashMap::new();
-    for p in &pairs {
-        *used.entry(p.output).or_default() += 1;
-    }
+    // An output another input also matches is not identified.
     pairs.retain(|p| used[&p.output] == 1);
     pairs
 }

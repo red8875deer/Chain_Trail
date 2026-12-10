@@ -1,0 +1,215 @@
+//! The engine's report reduced to the fields TRACING.md makes rules, and the exact comparison
+//! with the reference's (no tolerance). Evidence is compared where TRACING.md gives its text
+//! exactly (§6 allocations, §4.5 rule 10 credits); other evidence and edge notes are
+//! explanations, not rules, and are not compared.
+
+#![allow(dead_code)]
+
+use ct_core::Claim;
+use ct_trace::account::{AccountFlowRole, AccountTraceReport};
+
+use super::reference::{RClaim, RFlow, RLead, RReport, RSmall, RStats};
+
+pub fn normalize(r: &AccountTraceReport) -> RReport {
+    RReport {
+        seed_amount: r.seed_amount,
+        min_amount: r.min_amount,
+        seed_from: r.seed_from.clone(),
+        seed_transfer_amount: r.seed_transfer_amount,
+        leads: r
+            .leads
+            .iter()
+            .map(|l| RLead {
+                kind: l.kind.clone(),
+                title: l.title.clone(),
+                category: l.category,
+                address: l.address.clone(),
+                via: l.via.clone(),
+                tx_hash: l.tx_hash.clone(),
+                asset: l.asset.clone(),
+                amount: l.amount,
+                seed_equivalent: l.seed_equivalent,
+                certain: l.certain,
+                first_time: l.first_time,
+                hops: l.hops,
+                confidence: l.confidence,
+                claim: match &l.claim {
+                    Claim::Fact => RClaim::Fact,
+                    Claim::Inference {
+                        heuristic,
+                        confidence,
+                        ..
+                    } => RClaim::Inference {
+                        heuristic: heuristic.clone(),
+                        confidence: *confidence,
+                    },
+                    Claim::Attribution {
+                        source, confidence, ..
+                    } => RClaim::Inference {
+                        heuristic: format!("attribution:{source}"),
+                        confidence: *confidence,
+                    },
+                },
+                path: l.path.clone(),
+                mixed_in: l.mixed_in.clone(),
+                evidence: match &l.claim {
+                    Claim::Inference { evidence, .. } => Some(evidence.clone()),
+                    _ => None,
+                },
+            })
+            .collect(),
+        flows: r
+            .flows
+            .iter()
+            .map(|f| RFlow {
+                tx_hash: f.tx_hash.clone(),
+                hop: f.hop,
+                time: f.time,
+                from: f.from.clone(),
+                to: f.to.clone(),
+                asset: f.asset.clone(),
+                amount: f.amount,
+                transfer_amount: f.transfer_amount,
+                seed_equivalent: f.seed_equivalent,
+                certain: f.certain,
+                role: match f.role {
+                    AccountFlowRole::Payment => "payment",
+                    AccountFlowRole::Source => "source",
+                    AccountFlowRole::Swap => "swap",
+                }
+                .into(),
+                mixed_in: f.mixed_in.clone(),
+                swap: f.swap.is_some(),
+            })
+            .collect(),
+        small_branches: r
+            .small_branches
+            .iter()
+            .map(|s| RSmall {
+                tx_hash: s.tx_hash.clone(),
+                from: s.from.clone(),
+                to: s.to.clone(),
+                asset: s.asset.clone(),
+                amount: s.amount,
+                seed_equivalent: s.seed_equivalent,
+                hop: s.hop,
+                mixed_in: s.mixed_in.clone(),
+            })
+            .collect(),
+        stats: RStats {
+            histories: r.stats.histories,
+            fees: r.stats.fees,
+            below_threshold: r.stats.below_threshold,
+            shortfalls: r.stats.shortfalls,
+            over_allocated: r.stats.over_allocated,
+            budget_exhausted: r.stats.budget_exhausted,
+            swaps: r.stats.swaps,
+            unlisted_placed: r.stats.unlisted_placed,
+            addresses_checked: r.stats.addresses_checked,
+        },
+        conserves: r.config.rule != ct_trace::account::AllocationRule::Poison,
+    }
+}
+
+fn field<T: PartialEq + std::fmt::Debug>(
+    out: &mut Vec<String>,
+    at: &str,
+    reference: &T,
+    engine: &T,
+) {
+    if reference != engine {
+        out.push(format!("{at}: reference {reference:?}, engine {engine:?}"));
+    }
+}
+
+fn lead_diff(out: &mut Vec<String>, at: &str, a: &RLead, b: &RLead) {
+    field(out, &format!("{at}.kind"), &a.kind, &b.kind);
+    field(out, &format!("{at}.title"), &a.title, &b.title);
+    field(out, &format!("{at}.category"), &a.category, &b.category);
+    field(out, &format!("{at}.address"), &a.address, &b.address);
+    field(out, &format!("{at}.via"), &a.via, &b.via);
+    field(out, &format!("{at}.tx_hash"), &a.tx_hash, &b.tx_hash);
+    field(out, &format!("{at}.asset"), &a.asset, &b.asset);
+    field(out, &format!("{at}.amount"), &a.amount, &b.amount);
+    field(
+        out,
+        &format!("{at}.seed_equivalent"),
+        &a.seed_equivalent,
+        &b.seed_equivalent,
+    );
+    field(out, &format!("{at}.certain"), &a.certain, &b.certain);
+    field(
+        out,
+        &format!("{at}.first_time"),
+        &a.first_time,
+        &b.first_time,
+    );
+    field(out, &format!("{at}.hops"), &a.hops, &b.hops);
+    field(
+        out,
+        &format!("{at}.confidence"),
+        &a.confidence,
+        &b.confidence,
+    );
+    field(out, &format!("{at}.claim"), &a.claim, &b.claim);
+    field(out, &format!("{at}.path"), &a.path, &b.path);
+    field(out, &format!("{at}.mixed_in"), &a.mixed_in, &b.mixed_in);
+    // Evidence only where TRACING.md gives the text (the reference then says it).
+    if a.evidence.is_some() {
+        field(out, &format!("{at}.evidence"), &a.evidence, &b.evidence);
+    }
+}
+
+/// Every difference between the reference's report and the engine's, field by field. Leads,
+/// flows and small branches are lists: TRACING.md fixes their order (§4.5 rule 12).
+pub fn diff(reference: &RReport, engine: &RReport) -> Vec<String> {
+    let mut out = Vec::new();
+    let (a, b) = (reference, engine);
+    field(&mut out, "seed_amount", &a.seed_amount, &b.seed_amount);
+    field(&mut out, "min_amount", &a.min_amount, &b.min_amount);
+    field(&mut out, "seed_from", &a.seed_from, &b.seed_from);
+    field(
+        &mut out,
+        "seed_transfer_amount",
+        &a.seed_transfer_amount,
+        &b.seed_transfer_amount,
+    );
+    field(&mut out, "stats", &a.stats, &b.stats);
+    if a.leads.len() != b.leads.len() {
+        out.push(format!(
+            "leads: reference {} leads, engine {}",
+            a.leads.len(),
+            b.leads.len()
+        ));
+    }
+    for (i, (x, y)) in a.leads.iter().zip(&b.leads).enumerate() {
+        lead_diff(&mut out, &format!("leads[{i}]"), x, y);
+    }
+    if a.flows.len() != b.flows.len() {
+        out.push(format!(
+            "flows: reference {} flows, engine {}",
+            a.flows.len(),
+            b.flows.len()
+        ));
+    }
+    for (i, (x, y)) in a.flows.iter().zip(&b.flows).enumerate() {
+        field(&mut out, &format!("flows[{i}]"), x, y);
+    }
+    if a.small_branches.len() != b.small_branches.len() {
+        out.push(format!(
+            "small_branches: reference {}, engine {}",
+            a.small_branches.len(),
+            b.small_branches.len()
+        ));
+    }
+    for (i, (x, y)) in a.small_branches.iter().zip(&b.small_branches).enumerate() {
+        field(&mut out, &format!("small_branches[{i}]"), x, y);
+    }
+    if !a.balances() {
+        out.push("the reference's accounting does not balance".into());
+    }
+    if !b.balances() {
+        out.push("the engine's accounting does not balance".into());
+    }
+    out
+}
