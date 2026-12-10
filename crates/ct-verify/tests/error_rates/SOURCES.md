@@ -2,7 +2,8 @@
 
 The corpus behind `docs/TRACING.md`'s "Measured error rates" section (ADR-0015 point 2,
 ADR-0035 Part B). Each file here is gzip-compressed JSON written by
-`cargo run -p ct-verify --example error_rates -- <wasabi|court|bitfinex>` and read by
+`cargo run -p ct-verify --example error_rates -- <wasabi|court|bitfinex>` (`wasabi-sources`
+re-checks the pinned Wasabi files without reading the chain again) and read by
 `cargo test -p ct-verify --test error_rates`, which recomputes every row from it. The format
 is `corpus.rs`. Every source file is pinned by its SHA-256 in the builder, so a changed
 document stops the run until it has been read again.
@@ -12,7 +13,7 @@ document stops the run until it has been read again.
 | `wasabi.json.gz` | CoinJoin detection | Wasabi 1.x source code (the coordinator's fee address) |
 | `court.json.gz` | Service stop at exchange accounts; no stop at the defendants' own addresses | Two US forfeiture complaints |
 | `bitfinex.json.gz` | Busy-wallet detection, hot and cold | Bitfinex's own wallet list |
-| `baseline.json` | All | The error counts as of the last release (ADR-0035 B.5) |
+| `baseline.json` | All | Each row's errors and decided cases (k of n) as of the last release (ADR-0035 B.5) |
 
 Chain data for every row was read from two independent operators of the Esplora API,
 mempool.space and blockstream.info (free, no key; `docs/DATA_SOURCES.md`). A transaction, a
@@ -24,31 +25,44 @@ read when the rows are measured or recomputed.
 
 **Documents.** The source code of Wasabi Wallet (repository zkSNACKs/WalletWasabi), read at
 release tags through `raw.githubusercontent.com` (commit dates read from the repository with
-git's own protocol):
+git's own protocol). The builder pins each file by its SHA-256 and checks the line it relies on
+(`cargo run -p ct-verify --example error_rates -- wasabi-sources` checks them again and writes
+them into the corpus without touching its chain data):
 
 | Id | File at commit | Release | Commit date | SHA-256 |
 |---|---|---|---|---|
+| `wasabi-v0.7.0-constants` | [`WalletWasabi/Helpers/Constants.cs` at 3fe805f5](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/3fe805f54f41758ab75894c1528d9dff1ef486c6/WalletWasabi/Helpers/Constants.cs) | v0.7.0 | 2018-07-09 | `d65bd5cd06b6935c802667585551f8c6556b148bfb6f232240809d83f68b03ee` |
+| `wasabi-v0.7.0-ccjround` | [`WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs` at 3fe805f5](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/3fe805f54f41758ab75894c1528d9dff1ef486c6/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs) | v0.7.0 | 2018-07-09 | `430592dcad7566b07c5c0059b564b5e95e6de5d3d6016ce5088620816df5bd51` |
 | `wasabi-v1.0-constants` | [`WalletWasabi/Helpers/Constants.cs` at 3a71200c](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/3a71200c7de850d7ba9ce0ead8b3e9ee4617a540/WalletWasabi/Helpers/Constants.cs) | v1.0 | 2018-10-31 | `5d5fe707cb24ad13573875e03ff55dd6b604d190724461adcc411640c6553594` |
-| `wasabi-v1.1.6-constants` | [same file at 664ca730](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/664ca730f39a96d6ef1058178d3cf056aeb73cd0/WalletWasabi/Helpers/Constants.cs) | v1.1.6 | 2019-07-07 | `a9d1847e530204acfd2e276f3205c9ec7b4e2ae849024b7a8af4e051d314e766` |
-| `wasabi-v1.1.7-constants` | [same file at 073e381b](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/073e381bb3212269baec1396381c8e094f8bc131/WalletWasabi/Helpers/Constants.cs) | v1.1.7 | 2019-09-11 | `57835fd9c11879a85937cd939f2aad0055c276433592942509a2ce7ddf4611a2` |
-| `wasabi-v1.1.10.3-constants` | [same file at d018d827](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/d018d8278356a57049c9114ed61c82bc9ebb7268/WalletWasabi/Helpers/Constants.cs) | v1.1.10.3 | 2020-03-03 | `e002d866df6a70f4fd1af8ca9e1b171a2ed83e6498144a1591278f5aacfc1870` |
-| `wasabi-v1.1.11-constants` | [same file at c4e33024](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/c4e330245bc1cfada1f9a68ea53ead2bda175362/WalletWasabi/Helpers/Constants.cs) | v1.1.11 | 2020-04-05 | `56f29f8967d0943c3bcb2ca800f1f4f13d69e21f9c9a9dac7ada8af51ea17802` |
+| `wasabi-v1.0-ccjround` | [`WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs` at 3a71200c](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/3a71200c7de850d7ba9ce0ead8b3e9ee4617a540/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs) | v1.0 | 2018-10-31 | `aa7b5b5f09b3b47e7704cb275d7aa73ba86c46203ffae134d945722c2046da71` |
+| `wasabi-v1.1.6-constants` | [`WalletWasabi/Helpers/Constants.cs` at 664ca730](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/664ca730f39a96d6ef1058178d3cf056aeb73cd0/WalletWasabi/Helpers/Constants.cs) | v1.1.6 | 2019-07-07 | `a9d1847e530204acfd2e276f3205c9ec7b4e2ae849024b7a8af4e051d314e766` |
+| `wasabi-v1.1.6-ccjround` | [`WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs` at 664ca730](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/664ca730f39a96d6ef1058178d3cf056aeb73cd0/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs) | v1.1.6 | 2019-07-07 | `8381de214ad875bc0de51e5c95cdb6216ad12cecad9b5aa14a22a5a5926a72ab` |
+| `wasabi-v1.1.7-constants` | [`WalletWasabi/Helpers/Constants.cs` at 073e381b](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/073e381bb3212269baec1396381c8e094f8bc131/WalletWasabi/Helpers/Constants.cs) | v1.1.7 | 2019-09-11 | `57835fd9c11879a85937cd939f2aad0055c276433592942509a2ce7ddf4611a2` |
 | `wasabi-v1.1.9-ccjround` | [`WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs` at d0b62b08](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/d0b62b08c3b55bf4ae8adfea302d0861da3cbe49/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs) | v1.1.9 | 2019-09-13 | `1878b0e014820d5ffb137289edb9e0369b6dd4010317653b362e3bf00f1de584` |
+| `wasabi-v1.1.10.3-constants` | [`WalletWasabi/Helpers/Constants.cs` at d018d827](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/d018d8278356a57049c9114ed61c82bc9ebb7268/WalletWasabi/Helpers/Constants.cs) | v1.1.10.3 | 2020-03-03 | `e002d866df6a70f4fd1af8ca9e1b171a2ed83e6498144a1591278f5aacfc1870` |
+| `wasabi-v1.1.11-constants` | [`WalletWasabi/Helpers/Constants.cs` at c4e33024](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/c4e330245bc1cfada1f9a68ea53ead2bda175362/WalletWasabi/Helpers/Constants.cs) | v1.1.11 | 2020-04-05 | `56f29f8967d0943c3bcb2ca800f1f4f13d69e21f9c9a9dac7ada8af51ea17802` |
+| `wasabi-v1.1.13.1-constants` | [`WalletWasabi/Helpers/Constants.cs` at 22704fff](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/22704fff005f1f7336fb9249e24393f614352f1d/WalletWasabi/Helpers/Constants.cs) | v1.1.13.1 | 2022-03-21 | `cd4556a2c76273f6e60d94641b3f9935ac5ea820d2fa9d750868752b77b089e1` |
+| `wasabi-v1.1.13.1-coordinatorround` | [`WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs` at 22704fff](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/22704fff005f1f7336fb9249e24393f614352f1d/WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs) | v1.1.13.1 | 2022-03-21 | `353bf10009d27b0f476192fc2f96cd1a69ffb5a12eaea7afcc086cc6a23f8433` |
 
 **Licence class (ADR-0008).** Data published by the entity itself, in its own repository
 under the MIT licence ([`LICENSE.md` at d0b62b08](https://raw.githubusercontent.com/zkSNACKs/WalletWasabi/d0b62b08c3b55bf4ae8adfea302d0861da3cbe49/LICENSE.md),
 "Copyright (c) 2019 zkSNACKs"). Only two addresses (facts) are taken from it.
 
 **What it says.** `Constants.cs` declares `MainNetCoordinatorAddress`, returned by
-`GetCoordinatorAddress(Network)`: `bc1qs604c7jv6amk4cxqlnvuxv26hv3e48cds4m0ew` in the 13
-release tags from v1.0 to v1.1.6, `bc1qa24tsgchvuxsaccp8vrnkfd85hrcpafg20kmjw` in the 9 from
-v1.1.7 to v1.1.10.3; from v1.1.11 (and in the 14 later 1.x tags read) the constant is gone
-(`FallBackCoordinatorExtPubKey`, an extended public key, takes its place). The pinned files are
-the first and last tag naming each address, the first without one, and the round code of a
-release that names the second address. `CcjRound.cs` builds each round's transaction: it pays
-the coordinator's address any denomination output a participant registered but did not claim
-(step 3, line 319) and the coordinator's fee when it is above 0.0003 BTC (step 6, lines
-396–400). The builder checks that each pinned file contains the line it relies on.
+`GetCoordinatorAddress(Network)`: `bc1qs604c7jv6amk4cxqlnvuxv26hv3e48cds4m0ew` in every tag
+read from v0.7.0 (2018-07-09) to v1.1.6 (v0.7.0, 0.7.2, 0.8.0, v0.9.1, v0.9.4 and the 13 from
+v1.0 to v1.1.6), `bc1qa24tsgchvuxsaccp8vrnkfd85hrcpafg20kmjw` in the 9 from v1.1.7 to
+v1.1.10.3. In v1.1.11 and in v1.1.13.1, the last 1.x release, the constant is gone (the builder
+checks that neither pinned file names a coordinator address): `FallBackCoordinatorExtPubKey`,
+an extended public key, takes its place, and v1.1.13.1's round code pays the coordinator at a
+script derived from it for each round (`RoundConfig.DeriveCoordinatorScript(derivationIndex)`).
+The pinned files are the first and last tag read naming each address, the round code of the
+first address's era at its first tag read, at v1.0 and at its last tag, the round code of a
+release naming the second address, and the first and last 1.x tags naming the extended key.
+The round code builds each round's transaction and pays the coordinator's address any
+denomination output a participant registered but did not claim, and the coordinator's fee when
+it is above 0.0003 BTC: v0.7.0 lines 261 and 297–299, v1.0 lines 264 and 302–304, v1.1.6 lines
+318 and 396–398, v1.1.9 lines 319 and 396–400. Wasabi 2.x (WabiSabi) source was not read.
 
 **Population.** Every confirmed transaction in the two addresses' histories (mempool.space's
 history list, and its paged history beyond the newest 5,000), with the net value to the
@@ -57,19 +71,31 @@ to what both say was received less spent. A transaction is in the population whe
 output to the fee address (the coordinator's own spends of its fees, which pay neither address,
 are kept in the file but are not rounds by this source). Cases are drawn in the order of
 SHA-256(`chaintrail/error-rates/v1/wasabi/<txid>`) until 400 are admitted (ADR-0035 B.2); a
-drawn transaction is left out only when the two hosts differ on it.
+drawn transaction is left out only when the two hosts differ on it. The chain was read on
+2026-12-10; the source files were checked again on the same day when the v0.7.0, v1.0, v1.1.6
+and v1.1.13.1 files were added (no chain data changed).
 
 **Why it is independent of the heuristic.** The CoinJoin rule (§3.3) reads output values,
 their counts and the input addresses; it never looks at this address, and labels (which
 include a fee-address pack) are off.
 
+**Not held out.** The rule was tuned on this family: its Wasabi 1.x clause (several groups of
+equal outputs count as mixed outputs; `n_out <= 2 * repeated + 1` in
+`crates/ct-heuristics/src/btc/coinjoin.rs`) was added in commit 62e3626 (2026-11-27) after a
+Wasabi 1.x round paying the first address (`253d7fce…4208`, block 593,826, the fixture
+`coinjoin_wasabi1_161out`; in the population, not drawn) was read as a batch payout. With the
+clause reverted to `n_out <= 2 * equal_count + 1`, 187 of the 400 cases are missed, each read as
+a batch payout (measured 2026-12-10). The row is a regression check on the family the rule was
+tuned on, not a held-out error rate (ADR-0035 B.6).
+
 **Limits.** The source says the coordinator's rounds pay the address, not that nothing else
 does: anyone can send to it, and such a payment would be counted as a missed round (every miss
 is listed in TRACING.md so it can be checked). Rounds with a fee of 0.0003 BTC or less and no
-unclaimed output pay nothing there and are missing from the population. The first address was paid from
-block 532,660 (19 July 2018), before the v1.0 tag, the earliest source read; the last payment
-to the second is in block 615,415 (31 January 2020). One coordinator and one implementation: nothing
-here says how other CoinJoin implementations are detected.
+unclaimed output pay nothing there and are missing from the population. The first address was
+paid from block 532,660 (19 July 2018), before the v1.0 tag (2018-10-31) and ten days after
+v0.7.0, the earliest tag read, which already names it; the last payment to the second is in
+block 615,415 (31 January 2020). One coordinator and one implementation: nothing here says how
+other CoinJoin implementations are detected.
 
 ## 2. Forfeiture complaints (`court.json.gz`)
 
@@ -89,40 +115,77 @@ the following virtual currency addresses and accounts"), 113 and 280 entries; th
 it with `pdftotext -layout` and stops unless it finds exactly that many, numbered in order. The
 body says what each property is; the builder's `SAID` table maps every numbered range to its
 paragraph, with the paragraph's words, and every Bitcoin address must fall in a range or the
-run stops. Exchange accounts (an error is no stop): 1:20-cv-00606 ¶¶ 35–36, 39–41, 44, 66, 71,
-83, 85, 89 (VCE1–VCE12; the Bitcoin addresses among them are DP50, 55, 57–61, 65, 66, 68, 69,
-71–80, 84 and 98–112: 37), and 1:20-cv-02396 ¶ 34 (DP4, "held within Target Actor 1's account
-at Exchange 4"). The defendants'
-own or intermediary addresses (an error is a stop): 1:20-cv-00606 ¶ 46 (DP35–43, peel-chain
-addresses that "maintained a balance"), ¶ 88 (DP1–34 and DP91, the "18 different clusters");
-1:20-cv-02396 ¶¶ 43–47 (DP8–24), 54 (DP131–163), 56–57 (DP166–168), 61 (DP172–280), and the
-intermediary addresses of ¶¶ 35 and 59 (Ethereum, so not in this Bitcoin set): 206 Bitcoin
-addresses (44 and 162). The other 149 properties are not Bitcoin addresses (exchange user and
-account numbers, Ethereum addresses, one Litecoin address, exchange transaction and order
-identifiers). The corpus holds every property with its class, exchange and quoted
-words.
+run stops. Three classes:
+
+- **Accounts at an exchange** (a trace should stop): 1:20-cv-00606 ¶¶ 35–36, 39–41, 44, 66,
+  71, 83, 85, 89 (VCE1–VCE12; the Bitcoin addresses among them are DP50, 55, 57–61, 65, 66,
+  68, 69, 71–80, 84 and 98–112: 37), and 1:20-cv-02396 ¶ 34 (DP4, "held within Target Actor
+  1's account at Exchange 4"). DP4 is left out with the reason: the deposits ¶34 describes were
+  Tether ("These two deposits were in a different cryptocurrency, Tether ("USDT")."), which at a
+  Bitcoin address moves on the Omni Layer; the bitcoin the address ever received, 40,126 sats
+  in 5 outputs, are small payments such as fee top-ups, not a deposit the complaint describes.
+- **The defendants' own** (a trace should not stop), only where the complaint uses words of
+  ownership or control: 1:20-cv-00606 ¶¶ 88–89 (DP1–34 and DP91: "To further connect these
+  clusters and illustrate the common ownership …"; "From these 18 clusters, the subjects began
+  to layer with peel chains and mix the BTC") and 1:20-cv-02396 ¶¶ 43–44 (DP8–23: cluster 1BHnp,
+  to which Target Actor 1 sent his withdrawals, and DP23, "further illustrating common
+  ownership"): 51 Bitcoin addresses (35 and 16).
+- **Connected only** (left out: the complaint does not say whose they are, so there is no
+  truth for a stop or for no stop): 1:20-cv-00606 ¶46 (DP35–43, peel-chain addresses that
+  "maintained a balance of BTC traceable to the theft"); 1:20-cv-02396 ¶47 (DP24, "has
+  transacted with cluster 1BHnp"), ¶54 (DP131–163, "withdrawn to four BTC clusters"), ¶¶56–57
+  (DP166–168, a cluster two accounts sent to) and ¶61 (DP172–280, "connected via cluster
+  1LEvp"): 155 Bitcoin addresses (9 and 146). The first version of this set counted them as
+  the defendants' own; an audit found that the complaints do not say so.
+
+The other 149 properties are not Bitcoin addresses (exchange user and account numbers,
+Ethereum addresses, one Litecoin address, exchange transaction and order identifiers). The
+corpus holds every property with its class, exchange and quoted words.
+
+**Documented transfers.** 1:20-cv-00606 ¶44 gives the time and amount of transfers into five
+of the account addresses; its times are the blocks' UTC times to the minute. For each, the
+builder takes the first transfer ¶44 documents into the address and finds the receipt paying
+exactly that amount in a block of that minute: DP59 (20 BTC, 12 July 2018 01:00; the first of
+two), DP68 (30 BTC, 12 July 2018 01:00; the first of six), DP57 (30 BTC, 14 July 2018 00:59),
+DP58 (35 BTC, 16 July 2018 03:29). The fifth, "25 BTC ... to an account at VCE5 (Defendant
+Property 65)" at 01:40 on 14 July 2018, is not among DP65's receipts (the only 25 BTC payment in
+that block's minute went to DP68's address; DP65 received 9.9 BTC in another transaction of the
+same block), so DP65's receipt is chosen by the fixed rule and the case says why.
 
 **Population and cases.** Every Defendant Property of both documents. A property is a case
-when it is a Bitcoin address that was used and spent from; otherwise it is left out with the
-reason (not a Bitcoin address; never used; never spent; none of its first 40 receipts spent;
-the two hosts disagreeing). For each case the trace starts from one receipt chosen by a fixed
-rule: among the address's first 40 receipts (oldest first) that pay it without spending from
-it and whose coin there was spent and confirmed, the oldest where that coin is the
-transaction's largest output, else the oldest. The trace (forward from that transaction, one
-transaction on, budget 16, address checks on, labels off) was recorded through the engine
-from both hosts, every fact it read was read again from each host and had to agree, and its
-replay from the recording had to give the same report.
+when it is a Bitcoin address of the account or own class that was used and spent from;
+otherwise it is left out with the reason (not a Bitcoin address; connected only; DP4's reason;
+never used; never spent; none of its first 40 receipts spent; the two hosts disagreeing). For
+each case a receipt R of the address is chosen: the documented transfer above, else by a fixed
+rule (among the address's first 40 receipts, oldest first, that pay it without spending from it
+and whose coin there was spent and confirmed: the oldest where that coin is R's largest output,
+else the oldest). The address is reached one transaction in, never as the trace's start: the
+trace starts at the coin R spends as its largest input (`Seed::Output`; the first of equal
+ones), so R is its first transaction and the coin R paid to the address is followed into the
+transaction S that spent it. Settings: the app's defaults (`TraceConfig::default()`) except at
+most 2 hops (`corpus::court_config`), labels off. The trace was recorded through the engine from
+both hosts, every fact it read was read again from each host and had to agree, and its replay
+from the recording had to give the same report.
 
 **Why it is independent of the heuristic.** The complaints rest on the investigation
 (exchange account information, the path of the stolen funds); the service rules read only an
 address's activity and the shape of the transaction that spent the coin.
 
 **Limits.** Allegations in complaints, not findings. They describe the addresses when the
-laundered funds passed, not necessarily when the receipt chosen here arrived. The exchanges
-are pseudonyms per document (VCE1–VCE12 in one, Exchange 1–11 in the other), so one exchange
-can be counted twice. All the addresses concern laundering for the same North Korean actors in
-2018–2019: these are not typical deposits or typical wallets. The defendants' clusters were
-partly found by common-input ownership (§3.1), which the service rules do not use.
+laundered funds passed, not necessarily when a receipt chosen by the fixed rule arrived. The
+exchanges are pseudonyms per document (VCE1–VCE12 in one, Exchange 1–11 in the other), so one
+exchange can be counted twice; entities are therefore given as a lower and an upper bound. All
+the addresses concern laundering for the same North Korean actors in 2018–2019: these are not
+typical deposits or typical wallets. The defendants' clusters were partly found by
+common-input ownership (§3.1), which the service rules do not use. With labels on (the app's
+default), 20 of the 37 account addresses (none of the 44 decided own ones) are in the built-in sanction packs
+(`ofac-sdn` and `gs-lazarus-ofac`, each listing all 20), and the engine treats them as a listed
+person's: followed through without the activity check; a transaction where such addresses are
+at least half of the input addresses is followed as that wallet's own; one where they are fewer
+than half stops by its shape as before, a sweep from 20 addresses instead of 50 when a
+sanctioned person's address is among them (TRACING.md §2, §3.3a). They would not simply stop
+by label. The rows, with labels off, do not measure that, and the corpus holds only what the
+traces with labels off read.
 
 ## 3. Bitfinex wallet list (`bitfinex.json.gz`)
 
@@ -159,7 +222,9 @@ hot wallets; cold wallets that move rarely) need not be another's.
 
 ## 4. Baseline (`baseline.json`)
 
-The error count and the number of cases of every row as of the last release (ADR-0035 B.5).
-The test fails when a row's count rises above it, unless that row's `accepted_adr` names an
-accepted ADR (its file under `docs/decisions/`, status Accepted) that allows the change. Lower
-counts pass; the baseline is updated at a release, in the release's commit.
+The errors (k) and the decided cases (n) of every row as of the last release (ADR-0035 B.5).
+The test fails when a row's errors rise above the baseline's or its decided cases fall below
+it, unless that row's `accepted_adr` names an ADR (its file under `docs/decisions/`) whose
+status is Accepted and whose text names the row's id. TRACING.md's section prints the baseline
+it was compared against, so raising the baseline shows in the same diff as the rows. Lower
+errors and more cases pass; the baseline is updated at a release, in the release's commit.

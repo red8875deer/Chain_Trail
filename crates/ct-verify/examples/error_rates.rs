@@ -5,7 +5,8 @@
 //!
 //! ```sh
 //! cargo run -p ct-verify --example error_rates -- wasabi     # CoinJoin detection (about 15 min)
-//! cargo run -p ct-verify --example error_rates -- court      # service stops (2 h or more; needs pdftotext)
+//! cargo run -p ct-verify --example error_rates -- wasabi-sources   # the pinned source files only
+//! cargo run -p ct-verify --example error_rates -- court      # service stops (hours; needs pdftotext)
 //! cargo run -p ct-verify --example error_rates -- bitfinex   # busy wallets (1 min)
 //! cargo test -p ct-verify --test error_rates                 # then: the rows, the section, the baseline
 //! ```
@@ -30,7 +31,7 @@ use corpus::*;
 use ct_core::{Address, AddressSummary, Chain, OutputSpend, UtxoTx};
 use ct_providers::{BitcoinProvider, Esplora};
 use ct_trace::testing::{Recorder, Recording, Replay};
-use ct_trace::{Direction, NoLabels, Seed, TraceConfig, trace_bitcoin};
+use ct_trace::{NoLabels, Seed, trace_bitcoin};
 use serde::{Deserialize, Serialize};
 
 /// Cases drawn from the Wasabi 1.x rounds (ADR-0035 B.2).
@@ -40,20 +41,6 @@ const WASABI_SAMPLE: usize = 400;
 const RECEIPTS_LOOKED_AT: usize = 40;
 /// Attempts at reading an address's counts the same from both hosts (busy wallets move).
 const COUNT_ATTEMPTS: usize = 4;
-
-/// The trace each court-documented address gets: forward from a receipt, one transaction on,
-/// a budget that leaves room for the shape samples of one consolidation (3 × 5), no peel-chain
-/// steps outside the budget, address checks on, labels off.
-fn court_config() -> TraceConfig {
-    TraceConfig {
-        direction: Direction::Forward,
-        max_hops: 1,
-        max_txs: 16,
-        check_addresses: true,
-        max_chain_steps: Some(0),
-        ..Default::default()
-    }
-}
 
 /// A file the population is read from, pinned by its SHA-256.
 struct Pin {
@@ -66,8 +53,29 @@ struct Pin {
 const RAW: &str = "https://raw.githubusercontent.com";
 
 /// Wasabi's source (MIT): the coordinator's fee address in `Constants.cs`
-/// (`GetCoordinatorAddress`), and `CcjRound.cs`, where the coordinator pays itself there.
-const WASABI_FILES: [(Pin, &str); 6] = [
+/// (`GetCoordinatorAddress`), and the round code (`CcjRound.cs`, later `CoordinatorRound.cs`),
+/// where the coordinator pays itself, with the line each file is relied on for. The first and
+/// last release read that name each address, the round code of each era, and the first and
+/// last 1.x releases read that name an extended public key instead.
+const WASABI_FILES: &[(Pin, &str)] = &[
+    (
+        Pin {
+            id: "wasabi-v0.7.0-constants",
+            url: "zkSNACKs/WalletWasabi/3fe805f54f41758ab75894c1528d9dff1ef486c6/WalletWasabi/Helpers/Constants.cs",
+            sha256: "d65bd5cd06b6935c802667585551f8c6556b148bfb6f232240809d83f68b03ee",
+            dated: "2018-07-09",
+        },
+        "MainNetCoordinatorAddress = new BitcoinWitPubKeyAddress(\"bc1qs604c7jv6amk4cxqlnvuxv26hv3e48cds4m0ew\"",
+    ),
+    (
+        Pin {
+            id: "wasabi-v0.7.0-ccjround",
+            url: "zkSNACKs/WalletWasabi/3fe805f54f41758ab75894c1528d9dff1ef486c6/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs",
+            sha256: "430592dcad7566b07c5c0059b564b5e95e6de5d3d6016ce5088620816df5bd51",
+            dated: "2018-07-09",
+        },
+        "transaction.AddOutput(coordinatorFee, coordinatorAddress);",
+    ),
     (
         Pin {
             id: "wasabi-v1.0-constants",
@@ -76,6 +84,15 @@ const WASABI_FILES: [(Pin, &str); 6] = [
             dated: "2018-10-31",
         },
         "MainNetCoordinatorAddress = new BitcoinWitPubKeyAddress(\"bc1qs604c7jv6amk4cxqlnvuxv26hv3e48cds4m0ew\"",
+    ),
+    (
+        Pin {
+            id: "wasabi-v1.0-ccjround",
+            url: "zkSNACKs/WalletWasabi/3a71200c7de850d7ba9ce0ead8b3e9ee4617a540/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs",
+            sha256: "aa7b5b5f09b3b47e7704cb275d7aa73ba86c46203ffae134d945722c2046da71",
+            dated: "2018-10-31",
+        },
+        "transaction.Outputs.Add(coordinatorFee, coordinatorAddress);",
     ),
     (
         Pin {
@@ -88,12 +105,30 @@ const WASABI_FILES: [(Pin, &str); 6] = [
     ),
     (
         Pin {
+            id: "wasabi-v1.1.6-ccjround",
+            url: "zkSNACKs/WalletWasabi/664ca730f39a96d6ef1058178d3cf056aeb73cd0/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs",
+            sha256: "8381de214ad875bc0de51e5c95cdb6216ad12cecad9b5aa14a22a5a5926a72ab",
+            dated: "2019-07-07",
+        },
+        "transaction.Outputs.AddWithOptimize(coordinatorFee, coordinatorAddress);",
+    ),
+    (
+        Pin {
             id: "wasabi-v1.1.7-constants",
             url: "zkSNACKs/WalletWasabi/073e381bb3212269baec1396381c8e094f8bc131/WalletWasabi/Helpers/Constants.cs",
             sha256: "57835fd9c11879a85937cd939f2aad0055c276433592942509a2ce7ddf4611a2",
             dated: "2019-09-11",
         },
         "MainNetCoordinatorAddress = new BitcoinWitPubKeyAddress(\"bc1qa24tsgchvuxsaccp8vrnkfd85hrcpafg20kmjw\"",
+    ),
+    (
+        Pin {
+            id: "wasabi-v1.1.9-ccjround",
+            url: "zkSNACKs/WalletWasabi/d0b62b08c3b55bf4ae8adfea302d0861da3cbe49/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs",
+            sha256: "1878b0e014820d5ffb137289edb9e0369b6dd4010317653b362e3bf00f1de584",
+            dated: "2019-09-13",
+        },
+        "transaction.Outputs.AddWithOptimize(coordinatorFee, coordinatorAddress);",
     ),
     (
         Pin {
@@ -115,20 +150,33 @@ const WASABI_FILES: [(Pin, &str); 6] = [
     ),
     (
         Pin {
-            id: "wasabi-v1.1.9-ccjround",
-            url: "zkSNACKs/WalletWasabi/d0b62b08c3b55bf4ae8adfea302d0861da3cbe49/WalletWasabi/Models/ChaumianCoinJoin/CcjRound.cs",
-            sha256: "1878b0e014820d5ffb137289edb9e0369b6dd4010317653b362e3bf00f1de584",
-            dated: "2019-09-13",
+            id: "wasabi-v1.1.13.1-constants",
+            url: "zkSNACKs/WalletWasabi/22704fff005f1f7336fb9249e24393f614352f1d/WalletWasabi/Helpers/Constants.cs",
+            sha256: "cd4556a2c76273f6e60d94641b3f9935ac5ea820d2fa9d750868752b77b089e1",
+            dated: "2022-03-21",
         },
-        "transaction.Outputs.AddWithOptimize(coordinatorFee, coordinatorAddress);",
+        "FallBackCoordinatorExtPubKey",
+    ),
+    (
+        Pin {
+            id: "wasabi-v1.1.13.1-coordinatorround",
+            url: "zkSNACKs/WalletWasabi/22704fff005f1f7336fb9249e24393f614352f1d/WalletWasabi/CoinJoin/Coordinator/Rounds/CoordinatorRound.cs",
+            sha256: "353bf10009d27b0f476192fc2f96cd1a69ffb5a12eaea7afcc086cc6a23f8433",
+            dated: "2022-03-21",
+        },
+        "RoundConfig.DeriveCoordinatorScript(derivationIndex)",
     ),
 ];
+
+/// Files that must not name a coordinator address (the releases that use an extended public
+/// key instead).
+const WITHOUT_ADDRESS: [&str; 2] = ["wasabi-v1.1.11-constants", "wasabi-v1.1.13.1-constants"];
 
 const FEE_ADDRESSES: [(&str, &str, &str); 2] = [
     (
         "bc1qs604c7jv6amk4cxqlnvuxv26hv3e48cds4m0ew",
-        "wasabi-v1.0-constants",
-        "v1.0 (2018-10-31) to v1.1.6 (2019-07-07)",
+        "wasabi-v0.7.0-constants",
+        "v0.7.0 (2018-07-09) to v1.1.6 (2019-07-07)",
     ),
     (
         "bc1qa24tsgchvuxsaccp8vrnkfd85hrcpafg20kmjw",
@@ -160,274 +208,386 @@ const DOCUMENTS: [(Pin, u32); 2] = [
     ),
 ];
 
-/// What each document says its Defendant Properties are: (document, first, last, class,
-/// exchange, where and in which words). Read by hand from the complaints (2026-12-10); every
-/// Bitcoin address in Attachment A must fall in a range here, or the run stops.
-const SAID: &[(&str, u32, u32, &str, &str, &str)] = &[
-    (
-        "1:20-cv-00606",
-        1,
-        34,
-        "own",
-        "",
-        "¶88: \"approximately 18 different clusters, comprised of approximately 200 different BTC addresses (including Defendant Properties 1 through 34 and Defendant Property 91), that received 383.79970162 BTC\"; ¶89: \"From these 18 clusters, the subjects began to layer with peel chains and mix the BTC\"",
-    ),
-    (
-        "1:20-cv-00606",
-        35,
-        43,
-        "own",
-        "",
-        "¶46: \"Within the many peel chains, multiple BTC address (Defendant Properties 35-43) maintained a balance of BTC traceable to the theft.\"",
-    ),
-    (
-        "1:20-cv-00606",
-        44,
-        49,
-        "account",
-        "VCE10",
-        "¶89: \"Some of the accounts that received the stolen ETH still maintain a balance of stolen virtual currency and are held at various virtual currency exchanges, including ... VCE10 (Defendant Properties 44-49)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        50,
-        52,
-        "account",
-        "VCE3",
-        "¶40: \"The account at VCE3 receiving the 264.454103 BTC ($1,818,972.13) (which included Defendant Properties 50 through 52)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        53,
-        54,
-        "account",
-        "VCE12",
-        "¶89: \"... and VCE12 (Defendant Properties 53 and 54)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        55,
-        62,
-        "account",
-        "VCE6",
-        "¶44: \"Accounts at VCE5 (Defendant Properties 65-70) and VCE6 (Defendant Properties 55-62) received the bulk of the laundered funds from the hack of The Exchange 1.\"",
-    ),
-    (
-        "1:20-cv-00606",
-        63,
-        64,
-        "account",
-        "VCE1",
-        "¶39: \"Another account at VCE1 (Defendant Property 63)\"; ¶35: \"one account at VCE1 (Defendant Property 64)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        65,
-        70,
-        "account",
-        "VCE5",
-        "¶44: \"Accounts at VCE5 (Defendant Properties 65-70) and VCE6 (Defendant Properties 55-62) received the bulk of the laundered funds from the hack of The Exchange 1.\"",
-    ),
-    (
-        "1:20-cv-00606",
-        71,
-        80,
-        "account",
-        "VCE8",
-        "¶71: \"Li Jiadong's advertisement on another virtual currency exchange (\"VCE8\") ... Li Jiadong maintained multiple addresses on VCE8, consisting of Defendant Properties 71 through 80.\"",
-    ),
-    (
-        "1:20-cv-00606",
-        81,
-        81,
-        "own",
-        "",
-        "¶33: \"they transferred all 11,000 LTC to LLzTJFu3UcwXRrwaq2gLKnJaWWt3oGHVMK (Defendant Property 81)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        82,
-        82,
-        "account",
-        "another exchange (¶83)",
-        "¶83: \"into an account at another exchange (Defendant Property 82)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        83,
-        84,
-        "account",
-        "VCE7",
-        "¶66: \"Tian Yinyin also had an account at VCE7 (Defendant Property 83, which included the deposit address identified as Defendant Property 84), a U.S.-based exchange\"",
-    ),
-    (
-        "1:20-cv-00606",
-        85,
-        90,
-        "account",
-        "VCE11",
-        "¶89: \"... VCE11 (Defendant Properties 85-90)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        91,
-        91,
-        "own",
-        "",
-        "¶88: \"approximately 18 different clusters, comprised of approximately 200 different BTC addresses (including Defendant Properties 1 through 34 and Defendant Property 91)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        92,
-        97,
-        "account",
-        "VCE4",
-        "¶89: \"... VCE 4 (Defendant Properties 92-97)\"",
-    ),
-    (
-        "1:20-cv-00606",
-        98,
-        111,
-        "account",
-        "VCE4",
-        "¶36: \"The account at VCE4 into which the funds were laundered controlled the addresses listed as Defendant Properties 98 through 111.\"",
-    ),
-    (
-        "1:20-cv-00606",
-        112,
-        112,
-        "account",
-        "VCE2",
-        "¶41: \"An account at VCE2 (Defendant Property 112) received approximately 406.095468 BTC ($3,408,849.46).\"",
-    ),
-    (
-        "1:20-cv-00606",
-        113,
-        113,
-        "account",
-        "VCE9",
-        "¶85: \"approximately 5 ETH was deposited into an account at another virtual currency exchange (\"VCE9\") (Defendant Property 113)\"",
-    ),
-    (
-        "1:20-cv-02396",
-        1,
-        1,
-        "account",
-        "Exchange 9",
-        "¶24: \"The funds associated with transaction ID 6918d31f (\"Defendant Property 1\") are currently frozen at Exchange 9\"",
-    ),
-    (
-        "1:20-cv-02396",
-        2,
-        3,
-        "account",
-        "Exchange 4",
-        "¶28-29: addresses starting with 0x52cb (\"Defendant Property 2\") and 0xeda8 (\"Defendant Property 3\"); \"Defendant Property 1 and Defendant Property 2 were hosted at a virtual currency exchange (\"Exchange 4\")\"",
-    ),
-    (
-        "1:20-cv-02396",
-        4,
-        4,
-        "account",
-        "Exchange 4",
-        "¶34: \"Target Actor 1 received Deposit Numbers 2 and 7 ... in another address (\"Defendant Property 4\") held within Target Actor 1's account at Exchange 4.\"",
-    ),
-    (
-        "1:20-cv-02396",
-        5,
-        5,
-        "own",
-        "",
-        "¶35: \"traced to an intermediary address starting with 0x1016 (\"Defendant Property 5\")\"",
-    ),
-    (
-        "1:20-cv-02396",
-        6,
-        6,
-        "account",
-        "Exchange 6",
-        "¶35: \"deposited to an account (\"Defendant Property 6\") at a virtual currency exchange (\"Exchange 6\")\"",
-    ),
-    (
-        "1:20-cv-02396",
-        8,
-        22,
-        "own",
-        "",
-        "¶43: \"Target Actor 1 sent the BTC successfully withdrawn from his Exchange 4 account to a cluster including the bitcoin address beginning with 1BHnp (\"Defendant Property 8\") and approximately 14 additional BTC addresses (\"Defendant Property 9\" through \"Defendant Property 22\").\"",
-    ),
-    (
-        "1:20-cv-02396",
-        23,
-        23,
-        "own",
-        "",
-        "¶44: \"BTC from cluster 1BHnp ... was sent primarily to three intermediary BTC clusters and then to a BTC address starting with 1DXbM (\"Defendant Property 23\"). Other BTC addresses and clusters associated with cluster 1BHnp sent to address Defendant Property 23 as well, further illustrating common ownership\"",
-    ),
-    (
-        "1:20-cv-02396",
-        24,
-        24,
-        "own",
-        "",
-        "¶47: \"converted to 0.15012721 BTC and sent to a BTC address starting with bc1qxsafg (\"Defendant Property 24\"). Defendant Property 24 has transacted with cluster 1BHnp\"",
-    ),
-    (
-        "1:20-cv-02396",
-        25,
-        130,
-        "account",
-        "Exchange 11",
-        "¶51: \"sent the tokens to approximately 106 different accounts (\"Defendant Property 25\" through \"Defendant Property 130\") held at another exchange (\"Exchange 11\")\"",
-    ),
-    (
-        "1:20-cv-02396",
-        131,
-        163,
-        "own",
-        "",
-        "¶54: \"approximately 208.1268 BTC were withdrawn to four BTC clusters, which contained addresses enumerated as \"Defendant Property 131\" through \"Defendant Property 163.\"\"",
-    ),
-    (
-        "1:20-cv-02396",
-        164,
-        165,
-        "account",
-        "Exchange 11",
-        "¶55: \"Exchange 10 - Partner 2 owned two accounts (\"Defendant Property 164\" and \"Defendant Property 165\") at Exchange 11.\"",
-    ),
-    (
-        "1:20-cv-02396",
-        166,
-        168,
-        "own",
-        "",
-        "¶56: \"these two accounts sent approximately 1.9995 BTC to a BTC cluster starting with bc1qkr8m4 (containing addresses enumerated as \"Defendant Property 166\" through \"Defendant Property 168\")\"; ¶57: \"Cluster bc1qkr8m4 sent BTC to one of the four previously mentioned BTC clusters\"",
-    ),
-    (
-        "1:20-cv-02396",
-        169,
-        169,
-        "account",
-        "Exchange 11",
-        "¶58: \"sent the stolen 144,363.89 USDT to another account (\"Defendant Property 169\") at Exchange 11\"",
-    ),
-    (
-        "1:20-cv-02396",
-        170,
-        171,
-        "own",
-        "",
-        "¶59: \"were both sent to the same address starting with 0x8bB (\"Defendant Property 170\"). Then the stolen USDT and ETH was sent to an address starting with 0x742 (\"Defendant Property 171\").\"",
-    ),
-    (
-        "1:20-cv-02396",
-        172,
-        280,
-        "own",
-        "",
-        "¶61: \"These four clusters are connected via cluster 1LEvp (containing \"Defendant Property 172\" through \"Defendant Property 280\") to cluster 1BHnp\"",
-    ),
+/// What a document says a range of its Defendant Properties are.
+struct Said {
+    doc: &'static str,
+    first: u32,
+    last: u32,
+    /// `account`, `own` or `connected` (see `corpus::Property::class`).
+    class: &'static str,
+    /// For `account`: the exchange, as the document names it.
+    entity: &'static str,
+    /// Where the document says so, and its words.
+    words: &'static str,
+    /// Why the range is left out without reading the chain ("" when it is traced).
+    left_out: &'static str,
+}
+
+/// Why addresses the complaints only connect to the laundering are left out.
+const CONNECTED: &str = "the complaint connects it to the laundering but does not say whose it \
+     is (no words of ownership or control): no truth for whether a trace should stop there";
+
+/// What each document says its Defendant Properties are. Read by hand from the complaints
+/// (2026-12-10); every Bitcoin address in Attachment A must fall in a range here, or the run
+/// stops. `own` only where the complaint uses words of ownership or control.
+const SAID: &[Said] = &[
+    Said {
+        doc: "1:20-cv-00606",
+        first: 1,
+        last: 34,
+        class: "own",
+        entity: "",
+        words: "¶88: \"approximately 18 different clusters, comprised of approximately 200 different BTC addresses (including Defendant Properties 1 through 34 and Defendant Property 91), that received 383.79970162 BTC ... To further connect these clusters and illustrate the common ownership, the diagram shows how accounts at various exchanges withdrew to multiple clusters listed and some of the clusters exchanged BTC amongst themselves.\"; ¶89: \"From these 18 clusters, the subjects began to layer with peel chains and mix the BTC\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 35,
+        last: 43,
+        class: "connected",
+        entity: "",
+        words: "¶46: \"Within the many peel chains, multiple BTC address (Defendant Properties 35-43) maintained a balance of BTC traceable to the theft.\"",
+        left_out: CONNECTED,
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 44,
+        last: 49,
+        class: "account",
+        entity: "VCE10",
+        words: "¶89: \"Some of the accounts that received the stolen ETH still maintain a balance of stolen virtual currency and are held at various virtual currency exchanges, including ... VCE10 (Defendant Properties 44-49)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 50,
+        last: 52,
+        class: "account",
+        entity: "VCE3",
+        words: "¶40: \"The account at VCE3 receiving the 264.454103 BTC ($1,818,972.13) (which included Defendant Properties 50 through 52) also involved altered KYC photos.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 53,
+        last: 54,
+        class: "account",
+        entity: "VCE12",
+        words: "¶89: \"... and VCE12 (Defendant Properties 53 and 54)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 55,
+        last: 62,
+        class: "account",
+        entity: "VCE6",
+        words: "¶44: \"Accounts at VCE5 (Defendant Properties 65-70) and VCE6 (Defendant Properties 55-62) received the bulk of the laundered funds from the hack of The Exchange 1.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 63,
+        last: 64,
+        class: "account",
+        entity: "VCE1",
+        words: "¶39: \"Another account at VCE1 (Defendant Property 63)\"; ¶35: \"one account at VCE1 (Defendant Property 64)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 65,
+        last: 70,
+        class: "account",
+        entity: "VCE5",
+        words: "¶44: \"Accounts at VCE5 (Defendant Properties 65-70) and VCE6 (Defendant Properties 55-62) received the bulk of the laundered funds from the hack of The Exchange 1.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 71,
+        last: 80,
+        class: "account",
+        entity: "VCE8",
+        words: "¶71: \"Li Jiadong's advertisement on another virtual currency exchange (\"VCE8\") ... Li Jiadong maintained multiple addresses on VCE8, consisting of Defendant Properties 71 through 80.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 81,
+        last: 81,
+        class: "connected",
+        entity: "",
+        words: "¶33: \"they transferred all 11,000 LTC to LLzTJFu3UcwXRrwaq2gLKnJaWWt3oGHVMK (Defendant Property 81)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 82,
+        last: 82,
+        class: "account",
+        entity: "another exchange (¶83)",
+        words: "¶83: \"into an account at another exchange (Defendant Property 82)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 83,
+        last: 84,
+        class: "account",
+        entity: "VCE7",
+        words: "¶66: \"Tian Yinyin also had an account at VCE7 (Defendant Property 83, which included the deposit address identified as Defendant Property 84), a U.S.-based exchange\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 85,
+        last: 90,
+        class: "account",
+        entity: "VCE11",
+        words: "¶89: \"... VCE11 (Defendant Properties 85-90)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 91,
+        last: 91,
+        class: "own",
+        entity: "",
+        words: "¶88: \"approximately 18 different clusters, comprised of approximately 200 different BTC addresses (including Defendant Properties 1 through 34 and Defendant Property 91), that received 383.79970162 BTC ... To further connect these clusters and illustrate the common ownership, the diagram shows how accounts at various exchanges withdrew to multiple clusters listed and some of the clusters exchanged BTC amongst themselves.\"; ¶89: \"From these 18 clusters, the subjects began to layer with peel chains and mix the BTC\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 92,
+        last: 97,
+        class: "account",
+        entity: "VCE4",
+        words: "¶89: \"... VCE 4 (Defendant Properties 92-97)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 98,
+        last: 111,
+        class: "account",
+        entity: "VCE4",
+        words: "¶36: \"The account at VCE4 into which the funds were laundered controlled the addresses listed as Defendant Properties 98 through 111.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 112,
+        last: 112,
+        class: "account",
+        entity: "VCE2",
+        words: "¶41: \"An account at VCE2 (Defendant Property 112) received approximately 406.095468 BTC ($3,408,849.46). This account at VCE2 was linked to the account at VCE4 (which included Defendant Properties 98 through 111) that received BTC from The Exchange 1\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-00606",
+        first: 113,
+        last: 113,
+        class: "account",
+        entity: "VCE9",
+        words: "¶85: \"approximately 5 ETH was deposited into an account at another virtual currency exchange (\"VCE9\") (Defendant Property 113)\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 1,
+        last: 1,
+        class: "account",
+        entity: "Exchange 9",
+        words: "¶24: \"The funds associated with transaction ID 6918d31f (\"Defendant Property 1\") are currently frozen at Exchange 9\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 2,
+        last: 3,
+        class: "account",
+        entity: "Exchange 4",
+        words: "¶28-29: addresses starting with 0x52cb (\"Defendant Property 2\") and 0xeda8 (\"Defendant Property 3\"); \"Defendant Property 1 and Defendant Property 2 were hosted at a virtual currency exchange (\"Exchange 4\")\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 4,
+        last: 4,
+        class: "account",
+        entity: "Exchange 4",
+        words: "¶34: \"At approximately 10:29 and 18:10, Target Actor 1 received Deposit Numbers 2 and 7 (in the chart of deposits above) in another address (\"Defendant Property 4\") held within Target Actor 1's account at Exchange 4. These two deposits were in a different cryptocurrency, Tether (\"USDT\").\"",
+        left_out: "the deposits the complaint describes were Tether (¶34: \"These two deposits were in a \
+             different cryptocurrency, Tether (\"USDT\").\"; ¶36: Deposit Number 4 \"in the form of \
+             USDT\"), which at a Bitcoin address moves on the Omni Layer; the bitcoin the address \
+             ever received, 40,126 sats in 5 outputs (both hosts, 2026-12-10), are small payments \
+             such as fee top-ups, not a deposit the complaint describes",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 5,
+        last: 5,
+        class: "connected",
+        entity: "",
+        words: "¶35: \"traced to an intermediary address starting with 0x1016 (\"Defendant Property 5\")\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 6,
+        last: 6,
+        class: "account",
+        entity: "Exchange 6",
+        words: "¶35: \"deposited to an account (\"Defendant Property 6\") at a virtual currency exchange (\"Exchange 6\")\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 8,
+        last: 22,
+        class: "own",
+        entity: "",
+        words: "¶43: \"Target Actor 1 sent the BTC successfully withdrawn from his Exchange 4 account to a cluster including the bitcoin address beginning with 1BHnp (\"Defendant Property 8\") and approximately 14 additional BTC addresses (\"Defendant Property 9\" through \"Defendant Property 22\").\"; ¶44: \"Other BTC addresses and clusters associated with cluster 1BHnp sent to address Defendant Property 23 as well, further illustrating common ownership as the funds regroup at the same destination after being layered.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 23,
+        last: 23,
+        class: "own",
+        entity: "",
+        words: "¶44: \"BTC from cluster 1BHnp, containing Defendant Property 8 through Defendant Property 22, was sent primarily to three intermediary BTC clusters and then to a BTC address starting with 1DXbM (\"Defendant Property 23\"). Other BTC addresses and clusters associated with cluster 1BHnp sent to address Defendant Property 23 as well, further illustrating common ownership as the funds regroup at the same destination after being layered.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 24,
+        last: 24,
+        class: "connected",
+        entity: "",
+        words: "¶47: \"converted to 0.15012721 BTC and sent to a BTC address starting with bc1qxsafg (\"Defendant Property 24\"). Defendant Property 24 has transacted with cluster 1BHnp, containing Defendant Property 8 through Defendant Property 22.\"",
+        left_out: CONNECTED,
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 25,
+        last: 130,
+        class: "account",
+        entity: "Exchange 11",
+        words: "¶51: \"sent the tokens to approximately 106 different accounts (\"Defendant Property 25\" through \"Defendant Property 130\") held at another exchange (\"Exchange 11\")\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 131,
+        last: 163,
+        class: "connected",
+        entity: "",
+        words: "¶54: \"approximately 208.1268 BTC were withdrawn to four BTC clusters, which contained addresses enumerated as \"Defendant Property 131\" through \"Defendant Property 163.\"\"",
+        left_out: CONNECTED,
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 164,
+        last: 165,
+        class: "account",
+        entity: "Exchange 11",
+        words: "¶55: \"Exchange 10 - Partner 2 owned two accounts (\"Defendant Property 164\" and \"Defendant Property 165\") at Exchange 11.\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 166,
+        last: 168,
+        class: "connected",
+        entity: "",
+        words: "¶56: \"these two accounts sent approximately 1.9995 BTC to a BTC cluster starting with bc1qkr8m4 (containing addresses enumerated as \"Defendant Property 166\" through \"Defendant Property 168\")\"; ¶57: \"Cluster bc1qkr8m4 sent BTC to one of the four previously mentioned BTC clusters\"",
+        left_out: CONNECTED,
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 169,
+        last: 169,
+        class: "account",
+        entity: "Exchange 11",
+        words: "¶58: \"sent the stolen 144,363.89 USDT to another account (\"Defendant Property 169\") at Exchange 11\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 170,
+        last: 171,
+        class: "connected",
+        entity: "",
+        words: "¶59: \"were both sent to the same address starting with 0x8bB (\"Defendant Property 170\"). Then the stolen USDT and ETH was sent to an address starting with 0x742 (\"Defendant Property 171\").\"",
+        left_out: "",
+    },
+    Said {
+        doc: "1:20-cv-02396",
+        first: 172,
+        last: 280,
+        class: "connected",
+        entity: "",
+        words: "¶61: \"These four clusters are connected via cluster 1LEvp (containing \"Defendant Property 172\" through \"Defendant Property 280\") to cluster 1BHnp\"",
+        left_out: CONNECTED,
+    },
+];
+
+/// A transfer into an address that a complaint documents with its time and amount: the
+/// first such transfer for each address (the complaint's times are the blocks' UTC times).
+struct Documented {
+    doc: &'static str,
+    dp: u32,
+    /// UTC date and minute, as `YYYY-MM-DD HH:MM`.
+    at: &'static str,
+    sats: u64,
+    /// How many transfers into the address the complaint documents.
+    of: usize,
+    words: &'static str,
+}
+
+const DOCUMENTED: &[Documented] = &[
+    Documented {
+        doc: "1:20-cv-00606",
+        dp: 57,
+        at: "2018-07-14 00:59",
+        sats: 3_000_000_000,
+        of: 1,
+        words: "¶44, July 14, 2018: \"At 12:59 am, the subjects peeled off 30 BTC from Address F and laundered it to an account at VCE6 (Defendant Property 57).\"",
+    },
+    Documented {
+        doc: "1:20-cv-00606",
+        dp: 58,
+        at: "2018-07-16 03:29",
+        sats: 3_500_000_000,
+        of: 1,
+        words: "¶44, July 16, 2018: \"At 3:29 am, the subjects peeled off 35 BTC from Address F and laundered it to an account at VCE6 (Defendant Property 58).\"",
+    },
+    Documented {
+        doc: "1:20-cv-00606",
+        dp: 59,
+        at: "2018-07-12 01:00",
+        sats: 2_000_000_000,
+        of: 2,
+        words: "¶44, July 12, 2018: \"At 1:00 am, the subjects laundered 20 BTC from Addresses A to an account at VCE6 (Defendant Property 59).\"",
+    },
+    Documented {
+        doc: "1:20-cv-00606",
+        dp: 65,
+        at: "2018-07-14 01:40",
+        sats: 2_500_000_000,
+        of: 1,
+        words: "¶44, July 14, 2018: \"At 1:40 am, the subjects peeled off 25 BTC from Address I and laundered it to an account at VCE5 (Defendant Property 65).\"",
+    },
+    Documented {
+        doc: "1:20-cv-00606",
+        dp: 68,
+        at: "2018-07-12 01:00",
+        sats: 3_000_000_000,
+        of: 6,
+        words: "¶44, July 12, 2018: \"At 1:00 am, the subjects laundered 30 BTC from Addresses A to an account at VCE5 (Defendant Property 68).\"",
+    },
 ];
 
 /// Bitfinex's own list of its wallets, at the repository's latest commit.
@@ -442,13 +602,14 @@ const BITFINEX: Pin = Pin {
 async fn main() {
     let what: Vec<String> = std::env::args().skip(1).collect();
     if what.is_empty() {
-        eprintln!("usage: error_rates <wasabi|court|bitfinex|all>...");
+        eprintln!("usage: error_rates <wasabi|wasabi-sources|court|bitfinex|all>...");
         std::process::exit(2);
     }
     let b = Builder::new();
     for w in &what {
         let r = match w.as_str() {
             "wasabi" => b.wasabi().await,
+            "wasabi-sources" => b.wasabi_sources_only().await,
             "court" => b.court().await,
             "bitfinex" => b.bitfinex().await,
             "all" => {
@@ -494,6 +655,9 @@ struct SummaryEntry {
     /// Absent or 0 while unconfirmed.
     #[serde(default)]
     height: Option<u64>,
+    /// Block time (Unix seconds); absent while unconfirmed.
+    #[serde(default)]
+    time: Option<u64>,
     value: i64,
 }
 
@@ -711,10 +875,12 @@ impl Builder {
                     .map(|o| o.value as i64)
                     .sum();
                 let height = t.block.as_ref().map(|b| b.height);
+                let time = t.block.as_ref().map(|b| b.time);
                 out.push((
                     SummaryEntry {
                         txid: t.txid.clone(),
                         height,
+                        time,
                         value: outv - inn,
                     },
                     Some(t),
@@ -737,13 +903,19 @@ impl Builder {
 
     // ---- CoinJoin detection: Wasabi 1.x rounds ----
 
-    async fn wasabi(&self) -> Result<(), String> {
+    /// Every pinned Wasabi file, read and checked: its SHA-256, the line it is relied on for,
+    /// and no coordinator address where the release uses an extended key instead.
+    async fn wasabi_sources(&self) -> Result<Vec<SourceFile>, String> {
         let mut sources = Vec::new();
-        for (pin, needle) in &WASABI_FILES {
+        for (pin, needle) in WASABI_FILES {
             let url = format!("{RAW}/{}", pin.url);
             let b = self.pinned(&url, pin.sha256).await?;
-            if !String::from_utf8_lossy(&b).contains(needle) {
+            let text = String::from_utf8_lossy(&b);
+            if !text.contains(needle) {
                 return Err(format!("{url} does not contain {needle}"));
+            }
+            if WITHOUT_ADDRESS.contains(&pin.id) && text.contains("MainNetCoordinatorAddress") {
+                return Err(format!("{url} names a coordinator address"));
             }
             sources.push(SourceFile {
                 id: pin.id.into(),
@@ -752,6 +924,37 @@ impl Builder {
                 dated: pin.dated.into(),
             });
         }
+        Ok(sources)
+    }
+
+    fn fee_addresses() -> Vec<FeeAddress> {
+        FEE_ADDRESSES
+            .iter()
+            .map(|(a, s, r)| FeeAddress {
+                address: a.to_string(),
+                source: s.to_string(),
+                releases: r.to_string(),
+            })
+            .collect()
+    }
+
+    /// The Wasabi corpus's sources read and checked again, and written with the committed
+    /// chain data unchanged (no chain request): for a source added after the chain was read.
+    async fn wasabi_sources_only(&self) -> Result<(), String> {
+        let mut corpus: WasabiCorpus = read_gz(WASABI)?;
+        corpus.sources = self.wasabi_sources().await?;
+        corpus.fee_addresses = Self::fee_addresses();
+        let sha = write_gz(WASABI, &corpus);
+        eprintln!(
+            "wasabi: {} source files checked and written; chain data as read {}; {WASABI} {sha}",
+            corpus.sources.len(),
+            corpus.read
+        );
+        Ok(())
+    }
+
+    async fn wasabi(&self) -> Result<(), String> {
+        let sources = self.wasabi_sources().await?;
         let mut population = Vec::new();
         for (address, _, _) in FEE_ADDRESSES {
             let a = btc(address)?;
@@ -817,14 +1020,7 @@ impl Builder {
         let corpus = WasabiCorpus {
             read: today(),
             sources,
-            fee_addresses: FEE_ADDRESSES
-                .iter()
-                .map(|(a, s, r)| FeeAddress {
-                    address: a.to_string(),
-                    source: s.to_string(),
-                    releases: r.to_string(),
-                })
-                .collect(),
+            fee_addresses: Self::fee_addresses(),
             population,
             sample_size: WASABI_SAMPLE,
             drawn,
@@ -865,7 +1061,7 @@ impl Builder {
                     .map(|a| a.as_str().to_string());
                 let said = SAID
                     .iter()
-                    .find(|(d, from, to, ..)| *d == pin.id && (*from..=*to).contains(&dp));
+                    .find(|s| s.doc == pin.id && (s.first..=s.last).contains(&dp));
                 if address.is_some() && said.is_none() {
                     return Err(format!(
                         "{} DP{dp} is a Bitcoin address the table does not describe: read the document",
@@ -877,9 +1073,11 @@ impl Builder {
                     dp,
                     listed: entry,
                     address,
-                    class: said.map(|s| s.3.to_string()),
-                    entity: said.filter(|s| !s.4.is_empty()).map(|s| s.4.to_string()),
-                    said: said.map(|s| s.5.to_string()),
+                    class: said.map(|s| s.class.to_string()),
+                    entity: said
+                        .filter(|s| !s.entity.is_empty())
+                        .map(|s| s.entity.to_string()),
+                    said: said.map(|s| s.words.to_string()),
                 });
             }
             documents.push(SourceFile {
@@ -905,7 +1103,7 @@ impl Builder {
             let Some(address) = &p.address else {
                 continue;
             };
-            if done.contains_key(&p.key()) {
+            if done.contains_key(&p.key()) || left_out(p).is_some() {
                 continue;
             }
             eprintln!(
@@ -959,6 +1157,13 @@ impl Builder {
                 excluded.push(Exclusion {
                     key: p.key(),
                     reason: "not a Bitcoin address".into(),
+                });
+                continue;
+            }
+            if let Some(reason) = left_out(p) {
+                excluded.push(Exclusion {
+                    key: p.key(),
+                    reason: reason.into(),
                 });
                 continue;
             }
@@ -1054,65 +1259,82 @@ impl Builder {
         let Some(hist) = hist else {
             return Ok(Err(format!("history not read whole: {last}")));
         };
-        // The receipt to trace from: the oldest that pays the address without spending from it,
-        // whose coin there was spent, and whose largest output is that coin (the engine
-        // follows the largest first, so the address is decided before the budget goes to the
-        // sender's other outputs); else the oldest such receipt whatever its size.
-        let mut largest = None;
-        let mut first = None;
-        for (e, _) in hist
-            .iter()
-            .filter(|(e, _)| e.value > 0)
-            .take(RECEIPTS_LOOKED_AT)
-        {
-            let tx = match self.agreed_tx(&e.txid).await? {
-                Ok(t) => t,
-                Err(d) => return Ok(Err(format!("data disagreement: {d}"))),
-            };
-            if spends(&tx, address) || !pays(&tx, address) {
-                continue;
-            }
-            let spent = match self.agreed_outspends(&e.txid).await? {
-                Ok(s) => s,
-                Err(d) => return Ok(Err(format!("data disagreement: {d}"))),
-            };
-            let mine: Vec<_> = tx
-                .outputs
+        // The receipt R: the transfer the complaint documents, when it documents one and it is
+        // among the address's receipts; else the fixed rule.
+        let documented = DOCUMENTED.iter().find(|d| d.doc == p.doc && d.dp == p.dp);
+        let mut chosen = None;
+        let mut not_found = String::new();
+        if let Some(d) = documented {
+            let mut found = Vec::new();
+            // The history's times narrow it down; the transactions themselves decide.
+            let minute = |t: u64| ct_core::time::format_utc(t).starts_with(d.at);
+            for (e, _) in hist
                 .iter()
-                .filter(|o| o.address.as_ref() == Some(&a))
-                .collect();
-            let all_spent = mine.iter().all(|o| {
-                spent
-                    .get(o.index as usize)
-                    .is_some_and(|s| s.spent && s.block.is_some())
-            });
-            if !all_spent {
-                continue;
+                .filter(|(e, _)| e.value > 0 && e.time.is_none_or(minute))
+            {
+                let tx = match self.agreed_tx(&e.txid).await? {
+                    Ok(t) => t,
+                    Err(x) => return Ok(Err(format!("data disagreement: {x}"))),
+                };
+                if !tx.block.as_ref().is_some_and(|b| minute(b.time)) || spends(&tx, address) {
+                    continue;
+                }
+                if tx
+                    .outputs
+                    .iter()
+                    .any(|o| o.address.as_ref() == Some(&a) && o.value == d.sats)
+                {
+                    found.push(tx.txid.clone());
+                }
             }
-            let top = tx
-                .outputs
-                .iter()
-                .filter(|o| o.script_type.is_spendable())
-                .map(|o| o.value)
-                .max()
-                .unwrap_or(0);
-            first.get_or_insert(e.txid.clone());
-            if mine.iter().any(|o| o.value == top) {
-                largest = Some(e.txid.clone());
-                break;
+            match found.as_slice() {
+                [one] => match self.receipt_spent(one, &a).await? {
+                    Ok(()) => {
+                        chosen = Some((
+                            one.clone(),
+                            format!(
+                                "the transfer the complaint documents (the first of {} it documents into the address)",
+                                d.of
+                            ),
+                        ));
+                    }
+                    Err(why) => not_found = format!("the documented transfer {one}: {why}"),
+                },
+                [] => {
+                    not_found = format!("no receipt of exactly {} sats at {} UTC", d.sats, d.at);
+                }
+                many => {
+                    not_found = format!("{} receipts match it", many.len());
+                }
             }
         }
-        let (deposit, chosen_by) = match (largest, first) {
-            (Some(t), _) => (t, "oldest spent receipt where it is the largest output"),
-            (None, Some(t)) => (t, "oldest spent receipt (never the largest output)"),
-            (None, None) => {
-                return Ok(Err(format!(
-                    "none of its first {RECEIPTS_LOOKED_AT} receipts was spent"
-                )));
+        let (receipt, chosen_by) = match chosen {
+            Some(c) => c,
+            None => {
+                let (r, rule) = match self.fixed_rule(&hist, address, &a).await? {
+                    Ok(x) => x,
+                    Err(why) => return Ok(Err(why)),
+                };
+                let by = if documented.is_some() {
+                    format!(
+                        "the fixed rule ({rule}); the documented transfer was not used: {not_found}"
+                    )
+                } else {
+                    format!("the fixed rule ({rule})")
+                };
+                (r, by)
             }
         };
-        let seed = Seed::Tx {
-            txid: deposit.clone(),
+        let receipt_tx = match self.agreed_tx(&receipt).await? {
+            Ok(t) => t,
+            Err(x) => return Ok(Err(format!("data disagreement: {x}"))),
+        };
+        let Some((seed_txid, seed_vout, _)) = seed_of(&receipt_tx) else {
+            return Ok(Err(format!("the receipt {receipt} spends no earlier coin")));
+        };
+        let seed = Seed::Output {
+            txid: seed_txid,
+            vout: seed_vout,
         };
         let config = court_config();
         let live = ct_providers::default_bitcoin_provider().map_err(|e| e.to_string())?;
@@ -1153,8 +1375,8 @@ impl Builder {
                     p.key()
                 ));
             }
-            let spending = spending_of(&recording, &deposit, address);
-            let decided = at_address(&report, address, &deposit, &spending);
+            let spending = spending_of(&recording, &receipt, address);
+            let decided = at_address(&report, address, &receipt, &spending);
             for t in recording.txs.values() {
                 if expand(&compact(t)) != *t {
                     return Err(format!("{}: the compact form loses data", t.txid));
@@ -1164,8 +1386,9 @@ impl Builder {
                 doc: p.doc.clone(),
                 dp: p.dp,
                 address: address.to_string(),
-                deposit: deposit.clone(),
-                chosen_by: chosen_by.to_string(),
+                receipt: receipt.clone(),
+                chosen_by: chosen_by.clone(),
+                documented: documented.map(|d| d.words.to_string()),
                 seed,
                 config,
                 txs: recording.txs.keys().cloned().collect(),
@@ -1178,6 +1401,92 @@ impl Builder {
             return Ok(Ok((case, recording)));
         }
         Ok(Err(format!("data disagreement: {last}")))
+    }
+
+    /// Whether every coin `receipt` paid to the address was spent in a confirmed transaction
+    /// (both hosts agreeing): `Ok(Err(why))` when not.
+    async fn receipt_spent(
+        &self,
+        receipt: &str,
+        a: &Address,
+    ) -> Result<Result<(), String>, String> {
+        let tx = match self.agreed_tx(receipt).await? {
+            Ok(t) => t,
+            Err(d) => return Ok(Err(format!("data disagreement: {d}"))),
+        };
+        let spent = match self.agreed_outspends(receipt).await? {
+            Ok(s) => s,
+            Err(d) => return Ok(Err(format!("data disagreement: {d}"))),
+        };
+        let all_spent = tx
+            .outputs
+            .iter()
+            .filter(|o| o.address.as_ref() == Some(a))
+            .all(|o| {
+                spent
+                    .get(o.index as usize)
+                    .is_some_and(|s| s.spent && s.block.is_some())
+            });
+        Ok(if all_spent {
+            Ok(())
+        } else {
+            Err("its coin there is not spent in a confirmed transaction".into())
+        })
+    }
+
+    /// The fixed rule for the receipt R when the complaint documents no transfer: among the
+    /// address's first receipts (oldest first) that pay it without spending from it and whose
+    /// coin there was spent and confirmed, the oldest where that coin is R's largest output
+    /// (the engine follows the largest first), else the oldest. `Ok(Err(why))`: none.
+    async fn fixed_rule(
+        &self,
+        hist: &[(SummaryEntry, Option<UtxoTx>)],
+        address: &str,
+        a: &Address,
+    ) -> Result<Result<(String, &'static str), String>, String> {
+        let mut first = None;
+        for (e, _) in hist
+            .iter()
+            .filter(|(e, _)| e.value > 0)
+            .take(RECEIPTS_LOOKED_AT)
+        {
+            let tx = match self.agreed_tx(&e.txid).await? {
+                Ok(t) => t,
+                Err(d) => return Ok(Err(format!("data disagreement: {d}"))),
+            };
+            if spends(&tx, address) || !pays(&tx, address) {
+                continue;
+            }
+            match self.receipt_spent(&e.txid, a).await? {
+                Ok(()) => {}
+                Err(why) if why.starts_with("data disagreement") => return Ok(Err(why)),
+                Err(_) => continue,
+            }
+            let top = tx
+                .outputs
+                .iter()
+                .filter(|o| o.script_type.is_spendable())
+                .map(|o| o.value)
+                .max()
+                .unwrap_or(0);
+            first.get_or_insert(e.txid.clone());
+            if tx
+                .outputs
+                .iter()
+                .any(|o| o.address.as_ref() == Some(a) && o.value == top)
+            {
+                return Ok(Ok((
+                    e.txid.clone(),
+                    "oldest spent receipt where it is the largest output",
+                )));
+            }
+        }
+        Ok(match first {
+            Some(t) => Ok((t, "oldest spent receipt; never the largest output")),
+            None => Err(format!(
+                "none of its first {RECEIPTS_LOOKED_AT} receipts was spent"
+            )),
+        })
     }
 
     /// Every fact a recording holds, read again from both hosts: all three must agree.
@@ -1228,6 +1537,14 @@ impl Builder {
     }
 }
 
+/// Why a property is left out without reading the chain: the table says so for its range.
+fn left_out(p: &Property) -> Option<&'static str> {
+    SAID.iter()
+        .find(|s| s.doc == p.doc && (s.first..=s.last).contains(&p.dp))
+        .map(|s| s.left_out)
+        .filter(|r| !r.is_empty())
+}
+
 /// One property's result, kept while the court part runs.
 #[derive(Serialize, Deserialize)]
 struct Progress {
@@ -1245,7 +1562,13 @@ fn progress_path(documents: &[SourceFile]) -> std::path::PathBuf {
     for d in documents {
         basis.push_str(&d.sha256);
     }
-    basis.push_str(&format!("{RECEIPTS_LOOKED_AT}/{COUNT_ATTEMPTS}/v1"));
+    basis.push_str(&format!("{RECEIPTS_LOOKED_AT}/{COUNT_ATTEMPTS}/v2"));
+    for d in DOCUMENTED {
+        basis.push_str(&format!("/{} {} {} {}", d.doc, d.dp, d.at, d.sats));
+    }
+    for s in SAID {
+        basis.push_str(&format!("/{} {}-{} {}", s.doc, s.first, s.last, s.class));
+    }
     std::env::temp_dir().join(format!(
         "ct-error-rates-court-{}.jsonl",
         &sha256_hex(basis.as_bytes())[..16]

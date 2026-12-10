@@ -15,6 +15,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use corpus::*;
+use ct_heuristics::btc::service::{
+    SERVICE_HIGH_SPENDS, SERVICE_HIGH_TXS, SERVICE_MEDIUM_SPENDS, SERVICE_MEDIUM_TXS,
+};
+use ct_heuristics::btc::shape::{
+    BATCH_MIN_OUTPUTS, BATCH_SERVICE_OUTPUTS, CONSOLIDATION_MIN_INPUTS,
+    CONSOLIDATION_SERVICE_INPUTS,
+};
 use ct_heuristics::btc::{TxShape, classify, service_from_summary};
 use ct_trace::testing::Replay;
 use ct_trace::{NoLabels, TraceConfig, trace_bitcoin};
@@ -54,10 +61,25 @@ struct Row {
     result: String,
     errors: usize,
     n: usize,
-    /// Cases per independent entity.
+    /// Cases per entity, counting apart what may be one (the upper bound).
     entities: BTreeMap<String, usize>,
+    /// Cases per entity, counting as one what may be one (the lower bound, which the printing
+    /// rule uses).
+    independent: BTreeMap<String, usize>,
     entity_note: String,
     not_covered: String,
+}
+
+impl Row {
+    /// The entity count as printed: one number, or the lower and upper bounds.
+    fn entity_count(&self) -> String {
+        let (lo, hi) = (self.independent.len(), self.entities.len());
+        if lo == hi {
+            lo.to_string()
+        } else {
+            format!("{lo}–{hi}")
+        }
+    }
 }
 
 /// Wilson score interval for `k` of `n` at 95%.
@@ -80,20 +102,27 @@ fn rate(row: &Row) -> String {
     if row.n < MIN_CASES {
         why.push(format!("{} cases, fewer than {MIN_CASES}", row.n));
     }
-    if row.entities.len() < MIN_ENTITIES {
+    // Entities as a lower bound: what may be one entity counts as one.
+    let lo = row.independent.len();
+    if lo < MIN_ENTITIES {
         why.push(format!(
-            "{} independent {}, fewer than {MIN_ENTITIES}",
-            row.entities.len(),
-            if row.entities.len() == 1 {
-                "entity"
+            "{} independent {}{}, fewer than {MIN_ENTITIES}",
+            if lo == row.entities.len() {
+                lo.to_string()
             } else {
-                "entities"
+                format!("at least {lo}")
+            },
+            if lo == 1 { "entity" } else { "entities" },
+            if lo == row.entities.len() {
+                ""
+            } else {
+                " (counting as one what may be one)"
             }
         ));
     }
-    if let Some((name, &m)) = row.entities.iter().max_by_key(|(name, m)| (**m, *name))
+    if let Some((name, &m)) = row.independent.iter().max_by_key(|(name, m)| (**m, *name))
         && m * MAX_ENTITY_SHARE.1 > row.n * MAX_ENTITY_SHARE.0
-        && row.entities.len() > 1
+        && lo > 1
     {
         why.push(format!(
             "{name} supplies {m} of the {} cases, more than a quarter",
@@ -142,7 +171,7 @@ fn reasons(list: &[&Exclusion]) -> String {
         *by.entry(e.reason.as_str()).or_default() += 1;
     }
     by.iter()
-        .map(|(r, n)| format!("{n} {r}"))
+        .map(|(r, n)| format!("{n}: {r}"))
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -285,7 +314,9 @@ fn wasabi_row(c: &WasabiCorpus, failures: &mut Vec<String>) -> Row {
     let n = admitted.len();
     Row {
         id: "coinjoin-wasabi-1x",
-        title: "CoinJoin detection: Wasabi 1.x coordinator rounds".into(),
+        title: "CoinJoin detection: Wasabi 1.x coordinator rounds (the family the rule was tuned \
+                on)"
+        .into(),
         decision: "whether a transaction is a CoinJoin (§3.3; `classify`, which the engine \
                    applies to every transaction it reaches). Forward, a CoinJoin of any level \
                    ends the branch at a mixer lead (\"Likely mixed in …\"). An error leaves a \
@@ -305,8 +336,11 @@ fn wasabi_row(c: &WasabiCorpus, failures: &mut Vec<String>) -> Row {
              output to one of the coordinator's two fee addresses, {} in all: {}; read {}. \
              Drawn in the order of SHA-256(\"chaintrail/error-rates/v1/wasabi/\" + txid) until \
              {} were admitted; {}. The admitted transactions were confirmed from {} to {}. The \
-             addresses' histories hold {} more transactions, which spend from a fee address \
-             without paying one: not rounds by this source, and not in the population.",
+             population starts before the v1.0 tag (2018-10-31): the first address was paid \
+             from block {} on, and release v0.7.0 (2018-07-09), the earliest read, already \
+             names it. The addresses' histories hold {} more transactions, which spend from a \
+             fee address without paying one: not rounds by this source, and not in the \
+             population.",
             thousands(population as u64),
             per_address.join("; "),
             c.read,
@@ -314,17 +348,33 @@ fn wasabi_row(c: &WasabiCorpus, failures: &mut Vec<String>) -> Row {
             left_out_text,
             date(first),
             date(last),
+            thousands(
+                c.population
+                    .iter()
+                    .filter(|h| h.pays)
+                    .map(|h| h.height)
+                    .min()
+                    .unwrap_or(0)
+            ),
             thousands(other_history as u64)
         ),
-        truth: "Wasabi's own source code (zkSNACKs/WalletWasabi, MIT): `Constants.cs` names \
-                the coordinator's address (`GetCoordinatorAddress`), and `CcjRound.cs` pays the \
-                coordinator's fee to it in every round whose fee is above 0.0003 BTC, together \
-                with any denomination output a participant failed to claim. Limits: the source \
-                says rounds pay that address, not that only rounds do (anyone can pay it; a \
-                miss below may be such a payment and is listed so it can be checked); rounds \
-                with a smaller fee and nothing unclaimed pay nothing there and are not in the \
-                population. Independent of the rule: the CoinJoin rule reads output values and \
-                counts and input addresses, never this address, and labels are off."
+        truth: "Wasabi's own source code (zkSNACKs/WalletWasabi, MIT, pinned files in \
+                `SOURCES.md`): `Constants.cs` names the coordinator's address \
+                (`GetCoordinatorAddress`), and the round code (`CcjRound.cs` at v0.7.0, v1.0, \
+                v1.1.6 and v1.1.9) pays the coordinator's fee to it in every round whose fee is \
+                above 0.0003 BTC, together with any denomination output a participant failed to \
+                claim. Limits: the source says rounds pay that address, not that only rounds do \
+                (anyone can pay it; a miss below may be such a payment and is listed so it can \
+                be checked); rounds with a smaller fee and nothing unclaimed pay nothing there \
+                and are not in the population. Independent of the rule's inputs: the CoinJoin \
+                rule reads output values and counts and input addresses, never this address, \
+                and labels are off. Not held out: the generic rule's Wasabi 1.x clause (several \
+                groups of equal outputs count as mixed outputs, §3.3) was added (commit \
+                62e3626, 2026-11-27) after a Wasabi 1.x round paying the first address was read \
+                as a batch payout, so this row checks the rule on the family it was tuned on: \
+                it is a regression check, not a held-out error rate (ADR-0035 B.6). With that \
+                clause reverted (`n_out <= 2 * equal_count + 1`), 187 of these 400 are missed, \
+                each read as a batch payout (measured 2026-12-10)."
             .into(),
         result: format!(
             "{} of {n} not classified as a CoinJoin. Classified: {}. Missed: {}.",
@@ -339,26 +389,68 @@ fn wasabi_row(c: &WasabiCorpus, failures: &mut Vec<String>) -> Row {
         errors: missed.len(),
         n,
         entities: BTreeMap::from([("the Wasabi 1.x coordinator".to_string(), n)]),
+        independent: BTreeMap::from([("the Wasabi 1.x coordinator".to_string(), n)]),
         entity_note: "one coordinator and one implementation, so the cases are not \
                       independent of each other."
             .into(),
         not_covered: "Wasabi 2.x (WabiSabi), Whirlpool, JoinMarket and any other \
-                      implementation; Wasabi 1.x rounds paid to the coordinator's later keys \
-                      (from release v1.1.11, April 2020); rounds that paid no fee to the \
-                      address; and false positives, ordinary transactions taken for CoinJoins \
-                      (see Not measured)."
+                      implementation; Wasabi 1.x rounds of release v1.1.11 (April 2020) and \
+                      later, which pay a new address each round derived from an extended \
+                      public key (v1.1.11 and v1.1.13.1 pinned); rounds that paid no fee to \
+                      the address; how other families fare under a rule tuned on this one; and \
+                      false positives, ordinary transactions taken for CoinJoins (see Not \
+                      measured)."
             .into(),
     }
 }
 
 // ---- Service stops at court-documented addresses ----
 
+/// Accounts a complaint says are linked: for the lower bound on independent entities they
+/// count as one (document, exchange, linked exchange, where it says so).
+const LINKED: &[(&str, &str, &str, &str)] = &[(
+    "1:20-cv-00606",
+    "VCE4",
+    "VCE2",
+    "¶41: the account at VCE2 \"was linked to the account at VCE4\"",
+)];
+
+/// The built-in packs that come from OFAC's sanctions lists.
+const SANCTION_PACKS: [&str; 2] = ["ofac-sdn", "gs-lazarus-ofac"];
+
 struct CourtOutcome<'a> {
     property: &'a Property,
+    case: &'a CourtCase,
     decided: AtAddress,
     spending: Vec<String>,
     /// Followed on, and stopped at a busy wallet the next transaction paid.
     busy_next: bool,
+    /// The spending transaction S also spends from the address the trace starts at, where
+    /// the engine never stops by shape (§2).
+    start_in_spend: bool,
+    /// The largest of S's distinct input addresses, output addresses, and outputs of one
+    /// value (over every S, when the address's coins were spent in several).
+    spend_inputs: usize,
+    spend_outputs: usize,
+    spend_equal: usize,
+    /// How S reads (§3.3, §3.3a), and the note on the edge out of the address.
+    spend_shape: Option<TxShape>,
+    note: Option<String>,
+    /// The address's counts (transactions, spent outputs) as the trace read them.
+    counts: Option<(u64, u64)>,
+}
+
+/// The largest number of spendable outputs that share one value.
+fn equal_outputs(tx: &ct_core::UtxoTx) -> usize {
+    let mut by: BTreeMap<u64, usize> = BTreeMap::new();
+    for o in tx
+        .outputs
+        .iter()
+        .filter(|o| o.script_type.is_spendable() && o.value > 0)
+    {
+        *by.entry(o.value).or_default() += 1;
+    }
+    by.values().copied().max().unwrap_or(0)
 }
 
 async fn court_outcomes<'a>(
@@ -391,7 +483,9 @@ async fn court_outcomes<'a>(
         let k = p.key();
         match (cases.get(&k), excluded.get(k.as_str())) {
             (Some(case), None) => {
-                if p.address.as_deref() != Some(case.address.as_str()) || p.class.is_none() {
+                if p.address.as_deref() != Some(case.address.as_str())
+                    || !matches!(p.class.as_deref(), Some("account" | "own"))
+                {
                     failures.push(format!("court: {k}'s case is not its address"));
                 }
             }
@@ -399,22 +493,23 @@ async fn court_outcomes<'a>(
             _ => failures.push(format!("court: {k} is not exactly one of case or left out")),
         }
     }
-    let config = c
+    // Every case is traced as the app traces by default, but for the hop limit: a change to
+    // the defaults means the corpus must be read again with them.
+    let config = serde_json::to_value(court_config()).unwrap();
+    let other: Vec<String> = c
         .cases
-        .first()
-        .map(|k| serde_json::to_value(&k.config).unwrap());
-    for case in &c.cases {
-        if Some(serde_json::to_value(&case.config).unwrap()) != config
-            || case.seed
-                != (ct_trace::Seed::Tx {
-                    txid: case.deposit.clone(),
-                })
-        {
-            failures.push(format!(
-                "court: {} is not traced like the others, from its receipt",
-                case.key()
-            ));
-        }
+        .iter()
+        .filter(|k| serde_json::to_value(&k.config).unwrap() != config)
+        .map(|k| k.key())
+        .collect();
+    if !other.is_empty() {
+        failures.push(format!(
+            "court: {} cases were traced with other settings than the app's defaults with at \
+             most {COURT_MAX_HOPS} hops ({}): rebuild with `cargo run -p ct-verify --example \
+             error_rates -- court`",
+            other.len(),
+            other.join(", ")
+        ));
     }
     let mut used_txs = BTreeSet::new();
     let mut used_spends = BTreeSet::new();
@@ -451,6 +546,20 @@ async fn court_outcomes<'a>(
                 .cloned(),
         );
         let recording = case.recording(&c.pool);
+        // The trace starts at the receipt's largest input, so the receipt is its first
+        // transaction and the address is reached one transaction in.
+        let start = recording.txs.get(&case.receipt).and_then(seed_of);
+        if start.as_ref().map(|(t, v, _)| ct_trace::Seed::Output {
+            txid: t.clone(),
+            vout: *v,
+        }) != Some(case.seed.clone())
+        {
+            failures.push(format!(
+                "court: {} is not traced from its receipt's largest input",
+                case.key()
+            ));
+            continue;
+        }
         let replay = Replay::new(recording.clone());
         let report = match trace_bitcoin(
             &replay,
@@ -476,8 +585,8 @@ async fn court_outcomes<'a>(
             ));
             continue;
         }
-        let spending = spending_of(&recording, &case.deposit, &case.address);
-        let decided = at_address(&report, &case.address, &case.deposit, &spending);
+        let spending = spending_of(&recording, &case.receipt, &case.address);
+        let decided = at_address(&report, &case.address, &case.receipt, &spending);
         let busy_next = decided == AtAddress::Followed
             && report.leads.iter().any(|l| {
                 l.kind == ct_trace::LeadKind::Endpoint
@@ -485,11 +594,52 @@ async fn court_outcomes<'a>(
                     && matches!(&l.claim, ct_core::Claim::Inference { heuristic, .. }
                         if heuristic == "service.busy_address")
             });
+        let start_address = start.and_then(|(_, _, a)| a);
+        let spends: Vec<&ct_core::UtxoTx> = spending
+            .iter()
+            .filter_map(|t| recording.txs.get(t))
+            .collect();
+        let here =
+            |a: &Option<ct_core::Address>| a.as_ref().is_some_and(|a| a.as_str() == case.address);
         out.push(CourtOutcome {
             property: p,
+            case,
             decided,
-            spending,
             busy_next,
+            start_in_spend: spends.iter().any(|s| {
+                s.inputs
+                    .iter()
+                    .any(|i| i.address.is_some() && i.address == start_address)
+            }),
+            spend_inputs: spends
+                .iter()
+                .map(|s| s.input_addresses().len())
+                .max()
+                .unwrap_or(0),
+            spend_outputs: spends
+                .iter()
+                .map(|s| {
+                    s.outputs
+                        .iter()
+                        .filter(|o| o.script_type.is_spendable())
+                        .filter_map(|o| o.address.as_ref())
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                })
+                .max()
+                .unwrap_or(0),
+            spend_equal: spends.iter().map(|s| equal_outputs(s)).max().unwrap_or(0),
+            spend_shape: spends.first().map(|s| classify(s)),
+            note: report
+                .flows
+                .iter()
+                .find(|f| here(&f.from) && spending.contains(&f.txid))
+                .and_then(|f| f.note.clone()),
+            counts: recording
+                .summaries
+                .get(&case.address)
+                .map(|s| (s.tx_count, s.spent_outputs)),
+            spending,
         });
     }
     if used_txs.len() != c.pool.txs.len() || used_spends.len() != c.pool.outspends.len() {
@@ -498,7 +648,78 @@ async fn court_outcomes<'a>(
     out
 }
 
-fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
+/// How a followed coin's spending transaction read, for the list of errors.
+fn why_followed(o: &CourtOutcome) -> String {
+    let stop = TraceConfig::default().stop_confidence;
+    let rule = |note: &Option<String>| {
+        let n = note.as_deref().unwrap_or("");
+        if n.contains("consolidating old coins") {
+            "the dormancy rule"
+        } else if n.contains("merging mixed coins") {
+            "the post-mix rule"
+        } else if n.contains("gathering coins it had spread out") {
+            "the regathering rule"
+        } else {
+            "another rule"
+        }
+    };
+    match &o.spend_shape {
+        Some(TxShape::Consolidation { confidence, .. }) if *confidence < stop => format!(
+            "a sweep of {}–{} input addresses (Low: noted, followed)",
+            CONSOLIDATION_MIN_INPUTS,
+            CONSOLIDATION_SERVICE_INPUTS - 1
+        ),
+        Some(TxShape::Consolidation { .. }) => format!(
+            "a sweep of {CONSOLIDATION_SERVICE_INPUTS} or more input addresses, followed by {}",
+            rule(&o.note)
+        ),
+        Some(TxShape::BatchPayout { confidence, .. }) if *confidence < stop => format!(
+            "a batch payout to {}–{} addresses (Low: noted, followed)",
+            BATCH_MIN_OUTPUTS,
+            BATCH_SERVICE_OUTPUTS - 1
+        ),
+        Some(TxShape::BatchPayout { .. }) => {
+            format!(
+                "a batch payout of Medium or above, followed by {}",
+                rule(&o.note)
+            )
+        }
+        Some(TxShape::WhirlpoolTx0(_)) => "a Whirlpool Tx0".into(),
+        _ => format!(
+            "no service shape (fewer than {CONSOLIDATION_MIN_INPUTS} input addresses, or too \
+             many recipients for a sweep, and fewer than {BATCH_MIN_OUTPUTS} output addresses)"
+        ),
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn dp_list(list: &[&CourtOutcome]) -> String {
+    let mut by_doc: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+    for o in list {
+        by_doc
+            .entry(&o.property.doc)
+            .or_default()
+            .push(o.property.dp);
+    }
+    by_doc
+        .iter()
+        .map(|(doc, dps)| {
+            let dps: Vec<String> = dps.iter().map(|d| d.to_string()).collect();
+            format!("{doc} DP{}", dps.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn court_row(
+    c: &CourtCorpus,
+    outcomes: &[CourtOutcome],
+    class: &str,
+    labels: &ct_labels::LabelIndex,
+) -> Row {
     let positive = class == "account";
     let members: Vec<&Property> = c
         .population
@@ -515,10 +736,11 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
         .filter(|o| o.property.class.as_deref() == Some(class))
         .collect();
     let mut decided: Vec<&CourtOutcome> = Vec::new();
-    let mut not_decided: BTreeMap<String, usize> = BTreeMap::new();
+    let mut not_decided: BTreeMap<String, Vec<&CourtOutcome>> = BTreeMap::new();
     let mut stops: BTreeMap<String, usize> = BTreeMap::new();
     let mut others: BTreeMap<String, usize> = BTreeMap::new();
-    let mut errors = Vec::new();
+    let mut errors: Vec<&CourtOutcome> = Vec::new();
+    let mut error_kinds: BTreeMap<String, usize> = BTreeMap::new();
     for o in &mine {
         match &o.decided {
             AtAddress::NotDecided(why) => {
@@ -527,11 +749,22 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
                     "Budget" => "transaction budget used up",
                     other => other,
                 };
-                *not_decided.entry(why.to_string()).or_default() += 1;
+                not_decided.entry(why.to_string()).or_default().push(o);
                 continue;
             }
             AtAddress::AtRest => {
-                *not_decided.entry("unspent".into()).or_default() += 1;
+                not_decided.entry("unspent".into()).or_default().push(o);
+                continue;
+            }
+            AtAddress::Followed if o.start_in_spend => {
+                not_decided
+                    .entry(
+                        "the spending transaction also spends from the address the trace starts \
+                         at, where no shape is a service stop (§2)"
+                            .into(),
+                    )
+                    .or_default()
+                    .push(o);
                 continue;
             }
             AtAddress::Service { by, confidence } => {
@@ -542,14 +775,16 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
                 };
                 *stops.entry(format!("{how}, {confidence}")).or_default() += 1;
                 if !positive {
-                    errors.push(o.property.key());
+                    errors.push(o);
+                    *error_kinds.entry(format!("a stop {how}")).or_default() += 1;
                 }
             }
             AtAddress::CoinJoin => {
                 *others.entry("taken for a CoinJoin".into()).or_default() += 1;
-                if positive {
-                    errors.push(o.property.key());
-                }
+                errors.push(o);
+                *error_kinds
+                    .entry("taken for a CoinJoin".into())
+                    .or_default() += 1;
             }
             AtAddress::Followed => {
                 let what = if o.busy_next {
@@ -559,7 +794,8 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
                 };
                 *others.entry(what.into()).or_default() += 1;
                 if positive {
-                    errors.push(o.property.key());
+                    errors.push(o);
+                    *error_kinds.entry(why_followed(o)).or_default() += 1;
                 }
             }
         }
@@ -567,50 +803,127 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
     }
     let n = decided.len();
     let spends: BTreeSet<&String> = decided.iter().flat_map(|o| o.spending.iter()).collect();
+
+    // Entities: the upper bound counts each document's names apart; the lower bound counts
+    // as one what may be one (linked accounts; the same actors in both complaints).
     let mut entities: BTreeMap<String, usize> = BTreeMap::new();
+    let mut independent: BTreeMap<String, usize> = BTreeMap::new();
+    let docs: BTreeSet<&str> = decided.iter().map(|o| o.property.doc.as_str()).collect();
     for o in &decided {
         let p = o.property;
-        let name = if positive {
-            format!(
-                "{} in {}",
-                p.entity.as_deref().unwrap_or("an exchange"),
-                p.doc
-            )
+        if positive {
+            let ex = p.entity.as_deref().unwrap_or("an exchange");
+            *entities.entry(format!("{ex} in {}", p.doc)).or_default() += 1;
+            let group = LINKED
+                .iter()
+                .find(|(d, a, b, _)| *d == p.doc && (ex == *a || ex == *b))
+                .map(|(d, a, b, _)| format!("{a} and {b} in {d} (linked)"))
+                .unwrap_or(format!("{ex} in {}", p.doc));
+            *independent.entry(group).or_default() += 1;
         } else {
-            p.doc.clone()
-        };
-        *entities.entry(name).or_default() += 1;
+            *entities
+                .entry(format!("the defendants in {}", p.doc))
+                .or_default() += 1;
+        }
     }
+    if !positive && !decided.is_empty() {
+        independent.insert("the defendants of the complaints".into(), n);
+    }
+    if positive && docs.len() > 1 {
+        // A pseudonym in another document may be any exchange of the first: its cases count
+        // with the largest group.
+        let main = docs.iter().copied().next().unwrap_or_default().to_string();
+        let mut merged: BTreeMap<String, usize> = BTreeMap::new();
+        let mut rest = 0;
+        for (k, v) in independent {
+            if k.ends_with(&format!(" in {main}")) || k.ends_with(&format!(" in {main} (linked)")) {
+                merged.insert(k, v);
+            } else {
+                rest += v;
+            }
+        }
+        if let Some((_, v)) = merged.iter_mut().max_by_key(|(k, v)| (**v, (*k).clone())) {
+            *v += rest;
+        }
+        independent = merged;
+    }
+
     let by_doc: BTreeMap<String, usize> = members.iter().fold(BTreeMap::new(), |mut m, p| {
         *m.entry(p.doc.clone()).or_default() += 1;
         m
     });
+    let traced: Vec<&&CourtOutcome> = mine.iter().collect();
+    let documented: Vec<&CourtOutcome> = traced
+        .iter()
+        .filter(|o| o.case.documented.is_some() && !o.case.chosen_by.starts_with("the fixed rule"))
+        .map(|o| **o)
+        .collect();
+    let documented_unused: Vec<&CourtOutcome> = traced
+        .iter()
+        .filter(|o| o.case.documented.is_some() && o.case.chosen_by.starts_with("the fixed rule"))
+        .map(|o| **o)
+        .collect();
+    let receipts = if documented.is_empty() && documented_unused.is_empty() {
+        format!(
+            "R is the fixed rule's for all {}{}",
+            plural(traced.len(), "case", "cases"),
+            if positive {
+                ""
+            } else {
+                ": the complaints give the time and amount of bitcoin transfers only into \
+                 exchange accounts (1:20-cv-00606 ¶44)"
+            }
+        )
+    } else {
+        format!(
+            "R is the transfer the complaint documents (its time and amount) for {}{}, and the \
+         fixed rule's for {}{}",
+            plural(documented.len(), "case", "cases"),
+            if documented.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", dp_list(&documented))
+            },
+            traced.len() - documented.len(),
+            if documented_unused.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", {} of them because the documented transfer is not among the address's \
+                 receipts ({}; the corpus says why)",
+                    documented_unused.len(),
+                    dp_list(&documented_unused)
+                )
+            }
+        )
+    };
     let error_list = if errors.is_empty() {
         String::new()
     } else {
-        let mut by_doc: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
-        for o in &decided {
-            if errors.contains(&o.property.key()) {
-                by_doc
-                    .entry(&o.property.doc)
-                    .or_default()
-                    .push(o.property.dp);
-            }
-        }
-        let list: Vec<String> = by_doc
+        let kinds: Vec<String> = error_kinds
             .iter()
-            .map(|(doc, dps)| {
-                let dps: Vec<String> = dps.iter().map(|d| d.to_string()).collect();
-                format!("{doc} DP{}", dps.join(", "))
-            })
+            .map(|(k, v)| format!("{k}: {v}"))
             .collect();
-        format!(" Errors: {}.", list.join("; "))
+        format!(
+            " Errors: {}. The spending transaction of each error: {}.",
+            dp_list(&errors),
+            kinds.join("; ")
+        )
+    };
+    let not_decided_text = if not_decided.is_empty() {
+        "none".to_string()
+    } else {
+        not_decided
+            .iter()
+            .map(|(why, list)| format!("{why}: {} ({})", list.len(), dp_list(list)))
+            .collect::<Vec<_>>()
+            .join("; ")
     };
     let result = format!(
-        "{} errors of {n}. Stopped at a service: {}. {}: {}.{error_list} Not decided, and not \
-         in n: {}. The {n} decided coins were spent in {} distinct transactions (addresses of \
-         one wallet are often swept together, so cases are not independent).",
-        errors.len(),
+        "{} of {n}. Stopped at a service: {}. {}: {}.{error_list} Not decided, and not in n: {}. \
+         The {n} decided coins were spent in {} distinct transactions (addresses of one wallet \
+         are often swept together, so cases are not independent).",
+        plural(errors.len(), "error", "errors"),
         if stops.is_empty() {
             "none".into()
         } else {
@@ -626,44 +939,153 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
         } else {
             count_list(&others)
         },
-        if not_decided.is_empty() {
-            "none".into()
-        } else {
-            count_list(&not_decided)
-        },
+        not_decided_text,
         spends.len()
     );
+
+    // How close the cases came to a stop rule (§3.3, §3.3a).
+    let max_in = decided.iter().map(|o| o.spend_inputs).max().unwrap_or(0);
+    let max_out = decided.iter().map(|o| o.spend_outputs).max().unwrap_or(0);
+    let max_equal = decided.iter().map(|o| o.spend_equal).max().unwrap_or(0);
+    let busiest = decided
+        .iter()
+        .filter_map(|o| o.counts)
+        .max_by_key(|(t, s)| (*t, *s))
+        .unwrap_or((0, 0));
+    let near = 2 * max_in >= CONSOLIDATION_SERVICE_INPUTS
+        || 2 * max_out >= BATCH_SERVICE_OUTPUTS
+        || max_equal >= 2
+        || decided
+            .iter()
+            .filter_map(|o| o.counts)
+            .any(|(t, s)| 2 * t >= SERVICE_MEDIUM_TXS && 2 * s >= SERVICE_MEDIUM_SPENDS);
+    let closeness = format!(
+        "the spending transactions had at most {max_in} distinct input addresses (a sweep is \
+         noted from {CONSOLIDATION_MIN_INPUTS} and stops from {CONSOLIDATION_SERVICE_INPUTS}), \
+         at most {max_out} distinct output addresses (a batch payout is noted from \
+         {BATCH_MIN_OUTPUTS} and stops from {BATCH_SERVICE_OUTPUTS}) and {} of one value (a \
+         CoinJoin needs 3 or more); the busiest address had {} transactions and {} spent \
+         outputs (a busy wallet needs {} and {})",
+        if max_equal < 2 {
+            "no two outputs".to_string()
+        } else {
+            format!("at most {max_equal} outputs")
+        },
+        thousands(busiest.0),
+        thousands(busiest.1),
+        thousands(SERVICE_MEDIUM_TXS),
+        thousands(SERVICE_MEDIUM_SPENDS)
+    );
+
+    // Labels (off here): which of the addresses the built-in sanction packs list.
+    let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut any_listed = 0;
+    for o in &decided {
+        let Ok(a) = ct_core::Address::parse(ct_core::Chain::Bitcoin, &o.case.address) else {
+            continue;
+        };
+        let packs: BTreeSet<&str> = labels
+            .all(&a)
+            .iter()
+            .map(|l| l.pack_id.as_str())
+            .filter(|p| SANCTION_PACKS.contains(p))
+            .collect();
+        if !packs.is_empty() {
+            any_listed += 1;
+        }
+        for p in SANCTION_PACKS {
+            if packs.contains(p) {
+                *listed.entry(p).or_default() += 1;
+            }
+        }
+    }
+    let labels_text = if any_listed == 0 {
+        format!(
+            "none of the {n} decided addresses is in the built-in sanction packs ({}).",
+            SANCTION_PACKS.map(|p| format!("`{p}`")).join(", ")
+        )
+    } else {
+        format!(
+            "{any_listed} of the {n} decided addresses are in the built-in sanction packs ({}), \
+             as a sanctioned person's or the Lazarus Group's. With labels on (the app's \
+             default) the engine does not stop at them by label: such an address is followed \
+             through and its activity is not checked, a transaction where such addresses are \
+             at least half of the input addresses is followed as that wallet's own, and a sweep \
+             of {CONSOLIDATION_MIN_INPUTS} or more addresses where a sanctioned person's are \
+             fewer than half can stop as that person's deposit (§2 \"Labels during a trace\", \
+             §3.3a \"Listed holders of deposits\"). This row, with labels off, does not measure \
+             that.",
+            SANCTION_PACKS
+                .iter()
+                .map(|p| format!("`{p}`: {}", listed.get(p).copied().unwrap_or(0)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+
+    let defaults = TraceConfig::default();
+    let config = court_config();
+    let settings = format!(
+        "the app's default settings (`TraceConfig::default()`: a budget of {} transactions, \
+         branches under 0.1% of the amount not followed, stops at {} or above, address checks \
+         {}, up to {} peel-chain steps outside the budget) except at most {} transactions from \
+         the start instead of {}, so that the transaction S that spent the coin is decided; \
+         labels off",
+        config.max_txs,
+        capitalise(&config.stop_confidence.to_string()),
+        if config.check_addresses { "on" } else { "off" },
+        config
+            .max_chain_steps
+            .unwrap_or(ct_trace::btc::MAX_CHAIN_TXS),
+        config.max_hops,
+        defaults.max_hops
+    );
+    let left_out_text = if left_out.is_empty() {
+        "none left out".to_string()
+    } else {
+        format!("{} left out ({})", left_out.len(), reasons(&left_out))
+    };
     let cases = format!(
         "one case is one Bitcoin address in a complaint's Attachment A that the complaint \
-         describes as {}. Population: {} such addresses ({}); {}. The trace starts \
-         from the oldest of the address's first 40 receipts that pays it without spending from \
-         it and whose coin there was spent, preferring one where that coin is the transaction's \
-         largest output (the engine follows the largest first). Chain read {}.",
+         describes as {}. Population: {} such addresses ({}); {}.{} Each is reached one \
+         transaction in, as a trace of the funds would reach it, never as the trace's start: \
+         the trace starts at the coin a receipt R of the address spends as its largest input, \
+         so R is the trace's first transaction and the coin R paid to the address is followed \
+         into the transaction S that spent it. {receipts}. The fixed rule takes the oldest of \
+         the address's first 40 receipts that pays it without spending from it and whose coin \
+         there was spent, preferring one where that coin is R's largest output (the engine \
+         follows the largest first). Chain read {}.",
         if positive {
             "an account or deposit address at an exchange"
         } else {
-            "the defendants' own (their clusters, addresses in their peel chains) or an \
-             intermediary address"
+            "the defendants' own, in words of ownership or control (1:20-cv-00606 ¶¶ 88–89: \
+             \"illustrate the common ownership\", \"From these 18 clusters, the subjects began \
+             to layer\"; 1:20-cv-02396 ¶ 44: \"further illustrating common ownership\")"
         },
         members.len(),
         count_list(&by_doc),
-        if left_out.is_empty() {
-            "none left out".to_string()
+        left_out_text,
+        if positive {
+            String::new()
         } else {
-            format!("{} left out ({})", left_out.len(), reasons(&left_out))
+            let connected = c
+                .population
+                .iter()
+                .filter(|p| p.address.is_some() && p.class.as_deref() == Some("connected"))
+                .count();
+            format!(
+                " Not in the population: {connected} addresses the complaints only connect to \
+                 the laundering (\"withdrawn to four BTC clusters\", \"connected via cluster \
+                 1LEvp\", \"has transacted with\", \"maintained a balance of BTC traceable to the \
+                 theft\"), without saying whose they are: there is no truth for whether a trace \
+                 should stop there, so they are left out with that reason."
+            )
         },
         c.read
     );
-    let (hops, budget) = c
-        .cases
-        .first()
-        .map(|k| (k.config.max_hops, k.config.max_txs))
-        .unwrap_or_default();
     let question = format!(
-        "traced forward from that receipt ({hops} transaction on, a budget of {budget} \
-         transactions, address checks on, labels off), does the trace stop at a service at \
-         the address: by the address's activity, or by the shape of the transaction that spent \
-         the coin? "
+        "traced forward with {settings}, does the trace stop at a service at the address: by \
+         the address's activity, or by the shape of S? "
     );
     if positive {
         Row {
@@ -689,62 +1111,86 @@ fn court_row(c: &CourtCorpus, outcomes: &[CourtOutcome], class: &str) -> Row {
                     2020) and US v. 280 Virtual Currency Accounts (1:20-cv-02396, D.D.C., filed \
                     27 August 2020), forfeiture complaints that say which Defendant Properties \
                     are accounts at (pseudonymous) exchanges; the corpus quotes the paragraph \
-                    for each address. Limits: allegations, not findings, though they cite the \
-                    accounts' know-your-customer submissions, which only the exchanges hold; \
-                    they say the address was an exchange's when \
-                    the laundered funds arrived, not when the receipt traced here did; the \
-                    exchanges are pseudonyms per document. Independent of the rules: the \
-                    complaints rest on the investigation (account information, the funds' \
-                    path), the rules read only activity and transaction shape."
+                    for each address. Limits: allegations, not findings; for the account at VCE3 \
+                    (¶40), as for those at VCE1 (¶¶38–39, not Bitcoin addresses), they cite \
+                    know-your-customer submissions, which only the exchanges hold; they say the \
+                    address was an exchange's when the laundered funds arrived, not when a \
+                    receipt chosen by the fixed rule did; the exchanges are pseudonyms per \
+                    document. Independent of the rules: the complaints rest on the \
+                    investigation (account information, the funds' path), the rules read only \
+                    activity and transaction shape."
                 .into(),
-            result,
+            result: format!("{result} Labels: {labels_text}"),
             errors: errors.len(),
             n,
             entities,
-            entity_note: "exchanges as each complaint names them (VCE1–VCE12, Exchange 4): the \
-                          names are pseudonyms per document, so one exchange can be counted \
-                          twice and the count is an upper bound."
+            independent,
+            entity_note: "exchanges as each complaint names them (VCE1–VCE12, Exchange 1–11): \
+                          the upper bound counts each document's pseudonyms apart; the lower \
+                          bound, which the printing rule uses, counts linked accounts as one \
+                          (1:20-cv-00606 ¶41: the account at VCE2 \"was linked to the account at \
+                          VCE4\") and another document's pseudonyms with the largest group. \
+                          Within one exchange the cases cluster further: VCE4's addresses are \
+                          one account's (¶36), VCE8's one person's (¶71)."
                 .into(),
             not_covered: "deposit addresses of other exchanges and other users (these are \
                           accounts launderers for one North Korean group used in 2018–2019); \
                           the complaints' accounts that are not Bitcoin addresses (exchange \
-                          account numbers, Ethereum addresses); stops by labels (off); \
-                          whether the stop names the right exchange (it names none: \
+                          account numbers, Ethereum addresses); stops by labels (off; see \
+                          Result); whether the stop names the right exchange (it names none: \
                           \"unknown service\"); traces that reach the address after more than \
                           one transaction."
                 .into(),
         }
     } else {
+        let reach = if near {
+            format!(
+                "Closest to a stop rule: {closeness}. Some cases came within half of a stop \
+                 threshold, so the row can show a wrong stop of those kinds."
+            )
+        } else {
+            format!(
+                "Closest to a stop rule: {closeness}. No case came within half of a stop \
+                 rule's thresholds (for a busy wallet, of both counts) or had two outputs of one \
+                 value, so this row cannot show a wrong \
+                 stop: it shows only that these wallets, traced as here, did not look like \
+                 services, not that the rules would not stop at a launderer's larger or busier \
+                 wallet."
+            )
+        };
         Row {
             id: "service-stop-court-own",
-            title: "No service stop at the defendants' own and intermediary addresses".into(),
+            title: "No service stop at addresses the complaints call the defendants' own".into(),
             decision: "the same decision at addresses that are not a service. An error (a \
-                       stop) ends the forward trace early, at a \"Likely service\" lead, while \
-                       the funds are still in the launderers' hands."
+                       stop, or a CoinJoin reading, which ends the branch too) ends the forward \
+                       trace early, at a \"Likely service\" or mixer lead, while the funds are \
+                       still in the launderers' hands."
                 .into(),
-            level: "Medium or High (the engine's stop level). Stops per rule and level are \
-                    under Result."
+            level: "Medium or High (the engine's stop level); a CoinJoin of any level. Stops \
+                    per rule and level are under Result."
                 .into(),
             question: format!(
-                "{question}A stop is an error; followed on, or taken for a CoinJoin, is not."
+                "{question}A stop is an error, and so is a CoinJoin reading; followed on is not."
             ),
             cases,
-            truth: "the same complaints, which describe these addresses as clusters the \
-                    launderers controlled and as intermediary addresses (1:20-cv-00606 ¶¶ 46, \
-                    88; 1:20-cv-02396 ¶¶ 35, 43–47, 54–57, 61); the corpus quotes the \
-                    paragraph for each address. Limits: allegations, not findings; the \
-                    clusters were partly found by common-input ownership (§3.1), which the \
-                    service rules do not use, but a cluster can hold an address that was not \
-                    the launderers' when the receipt traced here arrived."
+            truth: "the same complaints, which describe these addresses in words of ownership \
+                    or control (quoted per address in the corpus). Limits: allegations, not \
+                    findings; the clusters were partly found by common-input ownership (§3.1), \
+                    which the service rules do not use, but a cluster can hold an address that \
+                    was not the launderers' when the receipt traced here arrived."
                 .into(),
-            result,
+            result: format!("{result} {reach} Labels: {labels_text}"),
             errors: errors.len(),
             n,
             entities,
-            entity_note: "the two complaints; both describe laundering for the same North \
-                          Korean actors, so they may be one entity."
+            independent,
+            entity_note: "the defendants of each complaint (upper bound); both complaints \
+                          describe laundering for North Korean actors and 1:20-cv-02396 ¶62 \
+                          connects its clusters to addresses named in 1:20-cv-00606, so the \
+                          lower bound, which the printing rule uses, counts them as one."
                 .into(),
-            not_covered: "ordinary users' wallets and other launderers' wallets; addresses \
+            not_covered: "ordinary users' wallets and other launderers' wallets; wallets busy \
+                          or sweeping enough to come near a stop rule (see Result); addresses \
                           reached after more than one transaction; stops by labels (off)."
                 .into(),
         }
@@ -818,12 +1264,16 @@ fn bitfinex_rows(c: &BitfinexCorpus, failures: &mut Vec<String>) -> Vec<Row> {
                 "busy-bitfinex-cold"
             },
             title: format!("Busy-wallet detection: Bitfinex's {role} wallets"),
-            decision: "whether an address's activity marks it as a service (§3.3a busy \
-                       address: 1,000 transactions and 100 spent outputs for Medium, 10,000 and \
-                       1,000 for High). Forward, a busy address ends the branch at an \"unknown \
-                       service\" lead; an error lets the trace go on through the exchange's \
-                       wallet as if it were the sender's."
-                .into(),
+            decision: format!(
+                "whether an address's activity marks it as a service (§3.3a busy address: {} \
+                 transactions and {} spent outputs for Medium, {} and {} for High). Forward, a \
+                 busy address ends the branch at an \"unknown service\" lead; an error lets the \
+                 trace go on through the exchange's wallet as if it were the sender's.",
+                thousands(SERVICE_MEDIUM_TXS),
+                thousands(SERVICE_MEDIUM_SPENDS),
+                thousands(SERVICE_HIGH_TXS),
+                thousands(SERVICE_HIGH_SPENDS)
+            ),
             level: format!(
                 "{} or above (the engine's stop level); each case's level is under Result.",
                 capitalise(&stop.to_string())
@@ -856,10 +1306,15 @@ fn bitfinex_rows(c: &BitfinexCorpus, failures: &mut Vec<String>) -> Vec<Row> {
                     counts run to the date read); one exchange's practice. Independent of the \
                     rule: the rule reads only the address's counts."
                 .into(),
-            result: format!("{errors} errors of {n}. {}.", each.join("; ")),
+            result: format!(
+                "{} of {n}. {}.",
+                plural(errors, "error", "errors"),
+                each.join("; ")
+            ),
             errors,
             n,
             entities: BTreeMap::from([("Bitfinex".to_string(), n)]),
+            independent: BTreeMap::from([("Bitfinex".to_string(), n)]),
             entity_note: "one exchange.".into(),
             not_covered: if role == "hot" {
                 "other exchanges' wallets; deposit addresses (the list names none); a wallet's \
@@ -898,10 +1353,11 @@ const NOT_MEASURED: &[(&str, &str)] = &[
     ),
     (
         "Whirlpool and WabiSabi rounds (§3.3)",
-        "no coordinator's own list of rounds or fee addresses in useful numbers: Samourai's \
-         coordinator was shut down in April 2024, and Wasabi's source names a fee address only up \
-         to release v1.1.10.3 (later releases, up to the 2.0 preview read, name only a fallback \
-         extended public key).",
+        "no coordinator's own list of rounds or fee addresses was found in useful numbers: \
+         Samourai's coordinator was shut down in April 2024, and Wasabi's source names a fixed \
+         fee address only up to release v1.1.10.3: v1.1.11 and the last 1.x release, v1.1.13.1 \
+         (both pinned), name an extended public key, from which the round code derives a new \
+         address each round; the source of Wasabi 2.x (WabiSabi) was not read.",
     ),
     (
         "JoinMarket rounds (§3.3)",
@@ -940,7 +1396,7 @@ const NOT_MEASURED: &[(&str, &str)] = &[
 
 // ---- Rendering ----
 
-fn render(rows: &[Row]) -> String {
+fn render(rows: &[Row], baseline: &str) -> String {
     let mut s = String::new();
     s.push_str(HEADING);
     s.push_str("\n\n");
@@ -957,9 +1413,11 @@ fn render(rows: &[Row]) -> String {
          are an order, not probabilities: counts are given per level, and they are not the \
          level's accuracy. A percentage and its 95% Wilson interval are given only when at \
          least 35 cases from at least 5 independent entities were measured and no entity \
-         supplies more than a quarter of them; otherwise the row gives the counts and says why \
-         there is no rate. \"Not measured\" means nothing is known about that error beyond §3–4. \
-         Labels are off in every measurement: the engine decides with its heuristics alone.\n\n",
+         supplies more than a quarter of them, entities counted as a lower bound (what may be \
+         one entity counts as one; the Entities column gives the lower and upper bounds); \
+         otherwise the row gives the counts and says why there is no rate. \"Not measured\" \
+         means nothing is known about that error beyond §3–4. Labels are off in every \
+         measurement: the engine decides with its heuristics alone.\n\n",
     );
     s.push_str(
         "How the rows are made (ADR-0035 Part B): every chain fact a case uses was read from \
@@ -968,9 +1426,12 @@ fn render(rows: &[Row]) -> String {
          cases drawn from it and the reason for each member left out (sources in its \
          `SOURCES.md`; rebuilt with `cargo run -p ct-verify --example error_rates`). An offline \
          test recomputes every row with the heuristics and engine being shipped and fails unless \
-         this section is exactly what it computes, or if an error count rises above the one in \
-         `baseline.json` without an accepted ADR cited for that row.\n\n",
+         this section is exactly what it computes, or if a row's errors rise above, or its \
+         decided cases fall below, those in `baseline.json` without an accepted ADR that names \
+         the row. ",
     );
+    s.push_str(baseline);
+    s.push_str("\n\n");
     s.push_str("| Row | Errors | Rate | Entities |\n|---|---|---|---|\n");
     for r in rows {
         let rate = rate(r);
@@ -985,18 +1446,29 @@ fn render(rows: &[Row]) -> String {
             r.errors,
             r.n,
             rate,
-            r.entities.len()
+            r.entity_count()
         ));
     }
     s.push('\n');
     for r in rows {
         s.push_str(&format!("### {}\n\n", r.title));
-        let entities = r
-            .entities
-            .iter()
-            .map(|(k, v)| format!("{k} ({v})"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let list = |m: &BTreeMap<String, usize>| {
+            m.iter()
+                .map(|(k, v)| format!("{k} ({v})"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let entities = if r.independent == r.entities {
+            format!("{}: {}", r.entities.len(), list(&r.entities))
+        } else {
+            format!(
+                "at least {}, at most {}: {} (counted as one: {})",
+                r.independent.len(),
+                r.entities.len(),
+                list(&r.entities),
+                list(&r.independent)
+            )
+        };
         for (label, text) in [
             ("Decision, and what an error does", r.decision.clone()),
             ("Level", r.level.clone()),
@@ -1005,10 +1477,7 @@ fn render(rows: &[Row]) -> String {
             ("Truth source and its limits", r.truth.clone()),
             ("Result", r.result.clone()),
             ("Rate", rate(r)),
-            (
-                "Entities",
-                format!("{}: {entities}; {}", r.entities.len(), r.entity_note),
-            ),
+            ("Entities", format!("{entities}; {}", r.entity_note)),
             ("Not covered", r.not_covered.clone()),
         ] {
             s.push_str(&format!("- **{label}:** {}\n", capitalise(&text)));
@@ -1052,19 +1521,26 @@ fn section(doc: &str) -> Option<(usize, usize)> {
 
 #[derive(Deserialize)]
 struct Baseline {
+    as_of: String,
     rows: Vec<BaselineRow>,
 }
 
 #[derive(Deserialize)]
 struct BaselineRow {
     id: String,
+    /// Errors, and decided cases (n), as of the last release.
     errors: usize,
     n: usize,
-    /// An accepted ADR (path from the repository root) that allows this row's errors to rise.
+    /// An accepted ADR (path from the repository root) whose text names this row's id: it
+    /// allows the row's errors to rise or its cases to fall.
     accepted_adr: Option<String>,
 }
 
-fn check_baseline(rows: &[Row], failures: &mut Vec<String>) {
+/// Compares every row with `baseline.json` (B.5): a row fails when its errors rise above the
+/// baseline's or its decided cases fall below it, unless the row's `accepted_adr` is an ADR
+/// whose status is Accepted and whose text names the row. Returns what it compared against,
+/// which the section prints, so a raised baseline shows in the diff.
+fn check_baseline(rows: &[Row], failures: &mut Vec<String>) -> String {
     let path = root().join("baseline.json");
     let base: Baseline = match std::fs::read(&path)
         .map_err(|e| e.to_string())
@@ -1073,9 +1549,10 @@ fn check_baseline(rows: &[Row], failures: &mut Vec<String>) {
         Ok(b) => b,
         Err(e) => {
             failures.push(format!("{}: {e}", path.display()));
-            return;
+            return String::new();
         }
     };
+    let mut compared = Vec::new();
     for r in rows {
         let Some(b) = base.rows.iter().find(|b| b.id == r.id) else {
             failures.push(format!(
@@ -1084,19 +1561,31 @@ fn check_baseline(rows: &[Row], failures: &mut Vec<String>) {
             ));
             continue;
         };
-        if r.errors <= b.errors {
+        compared.push(format!(
+            "`{}` {} of {}{}",
+            b.id,
+            b.errors,
+            b.n,
+            b.accepted_adr
+                .as_ref()
+                .map(|a| format!(" (rise allowed by {a})"))
+                .unwrap_or_default()
+        ));
+        if r.errors <= b.errors && r.n >= b.n {
             continue;
         }
         let accepted = b.accepted_adr.as_ref().is_some_and(|adr| {
             std::fs::read_to_string(repo_root().join(adr)).is_ok_and(|t| {
                 t.lines()
                     .any(|l| l.trim_start().starts_with("**Status:** Accepted"))
+                    && t.contains(&b.id)
             })
         });
         if !accepted {
             failures.push(format!(
-                "{}: {} errors of {}, the baseline has {} of {}: an error count may rise only \
-                 with an accepted ADR cited for the row (ADR-0035 B.5)",
+                "{}: {} errors of {}, the baseline has {} of {}: errors may rise, or decided \
+                 cases fall, only with an accepted ADR that names the row, cited in its \
+                 accepted_adr (ADR-0035 B.5)",
                 r.id, r.errors, r.n, b.errors, b.n
             ));
         }
@@ -1106,6 +1595,13 @@ fn check_baseline(rows: &[Row], failures: &mut Vec<String>) {
             failures.push(format!("baseline.json row {} is not computed", b.id));
         }
     }
+    let line = format!(
+        "Compared against `baseline.json` (as of {}): {}.",
+        base.as_of,
+        compared.join("; ")
+    );
+    eprintln!("{line}");
+    line
 }
 
 // ---- The test ----
@@ -1127,14 +1623,15 @@ async fn measured_error_rates_are_current() {
     let court: CourtCorpus = read_gz(COURT).expect("the court corpus");
     let bitfinex: BitfinexCorpus = read_gz(BITFINEX).expect("the Bitfinex corpus");
 
+    let labels = ct_labels::LabelIndex::with_builtin().expect("the built-in label packs");
     let mut rows = vec![wasabi_row(&wasabi, &mut failures)];
     let outcomes = court_outcomes(&court, &mut failures).await;
-    rows.push(court_row(&court, &outcomes, "account"));
-    rows.push(court_row(&court, &outcomes, "own"));
+    rows.push(court_row(&court, &outcomes, "account", &labels));
+    rows.push(court_row(&court, &outcomes, "own", &labels));
     rows.extend(bitfinex_rows(&bitfinex, &mut failures));
-    check_baseline(&rows, &mut failures);
+    let compared = check_baseline(&rows, &mut failures);
 
-    let expected = render(&rows);
+    let expected = render(&rows, &compared);
     let path = repo_root().join("docs/TRACING.md");
     let doc = std::fs::read_to_string(&path).expect("docs/TRACING.md");
     let current = section(&doc).map(|(a, b)| &doc[a..b]);
@@ -1190,6 +1687,7 @@ fn the_printing_rule_withholds_rates() {
         errors: 1,
         n,
         entities: entities.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        independent: entities.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
         entity_note: String::new(),
         not_covered: String::new(),
     };

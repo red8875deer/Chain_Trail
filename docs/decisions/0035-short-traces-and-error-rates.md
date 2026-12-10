@@ -151,12 +151,25 @@ under Consequences.
    measurement. Where no independent truth exists, TRACING.md says "not measured" and why.
 2. **What is measured** (first set), each question asked exactly as the engine decides it, labels off:
    - **CoinJoin detection**, recall: Wasabi 1.x coordinator rounds (transactions paying the
-     coordinator's fee address, August 2018 to February 2020), a hash-ordered sample of 400. One
+     coordinator's fee address, July 2018 to January 2020), a hash-ordered sample of 400. One
      implementation in one period, so the row says it covers nothing else; false positives are "not
-     measured" (no single-owner population meets the rule's preconditions in useful numbers).
+     measured" (no single-owner population meets the rule's preconditions in useful numbers). The
+     rule's Wasabi 1.x clause was tuned on this family (a round read as a batch payout), so the
+     row says it is a regression check on that family, not a held-out rate.
    - **Service stop and deposit-address detection** at addresses court documents describe as
-     accounts at an exchange (should stop) and at addresses they describe as the defendants' own or as
-     intermediaries (should not), forward from the documented transfer.
+     accounts at an exchange (should stop) and at addresses they describe in words of ownership
+     or control as the defendants' own (should not; a CoinJoin reading is an error there too).
+     Addresses a document only connects to the laundering ("withdrawn to", "connected via",
+     "transacted with") are left out with that reason: there is no truth for them either way.
+     Each address is reached one transaction in, as a trace of the funds would reach it, never
+     as the trace's start: the trace starts at the largest input coin of a receipt R of the
+     address, so R is its first transaction and the coin R paid to the address is followed into
+     the transaction S that spent it. R is the transfer the document gives the time and amount
+     of where it gives one, else one chosen by a fixed rule; each case records which. Settings
+     are the app's defaults except the hop limit, just large enough to decide at S; traces that
+     stop without deciding (budget, minimum amount) are listed and left out of n. The
+     own-address row says how close its cases came to each stop rule and, where none came
+     near, that it cannot show an error of that kind.
    - **Busy-wallet detection** (Bitcoin): Bitfinex's own hot and cold wallets, counted per role.
    Not measured, with the reason in TRACING.md: change detection (the only independent truth,
    change back to a listed address, is the address-reuse signal itself), peel steps, Whirlpool and
@@ -164,9 +177,12 @@ under Consequences.
    (whether a label names the real owner: no source independent of the label sources exists).
 3. **How a row is printed.** Each row says what one case is, how the cases were chosen, the truth
    source and its limits, k of n, and the number of independent entities (exchanges, defendants,
-   coordinators). A percentage and its 95% Wilson interval are printed only when n is at least 35,
-   the cases come from at least 5 independent entities and none supplies more than a quarter of
-   them; otherwise the counts and the reason there is no rate. Counts are given per confidence level;
+   coordinators) as a lower and an upper bound: the lower bound counts as one what may be one
+   (pseudonyms in different documents, accounts a document links or says are one person's,
+   documents that may describe one actor). A percentage and its 95% Wilson interval are printed
+   only when n is at least 35, the cases come from at least 5 independent entities by the lower
+   bound and none of those supplies more than a quarter of them; otherwise the counts and the
+   reason there is no rate. Counts are given per confidence level;
    the levels are an order, not probabilities, and the section says so.
 4. **Current by construction.** The cases (each transaction or address count used, as recordings)
    are committed. An offline test recomputes every row with the heuristics being shipped and fails
@@ -174,12 +190,37 @@ under Consequences.
    cannot change without its rates. The facts the rows use were read from two independent operators
    that had to agree when the corpus was built; the gate does not re-read them (it would take tens of
    thousands of requests).
-5. **No silent regressions.** The rates as of the last release are committed beside them; the
-   offline test fails if any row's error count rises unless an accepted ADR is cited for that row.
-   No threshold on the values: a threshold would be a new accuracy promise for the owner to set.
+5. **No silent regressions.** The errors and decided cases of every row as of the last release
+   are committed beside them; the offline test fails if any row's errors rise or its decided
+   cases fall, unless the row cites an ADR that is Accepted and names the row. The section prints
+   the baseline it was compared against, so a raised baseline shows in the same diff. No
+   threshold on the values: a threshold would be a new accuracy promise for the owner to set.
 6. **No weights change in this step.** The rates show where calibration would help; changing a
    weight is a separate decision with its own measurement on cases held out from the ones it is
    judged on.
+
+**Implementation** (2026-12-10, after an independent audit of the first measurement). The set is
+in `crates/ct-verify/tests/error_rates/` (format `corpus.rs`, sources `SOURCES.md`), built by
+`examples/error_rates.rs` and recomputed by `tests/error_rates.rs`, which writes TRACING.md's
+section. The audit found that three of the first five rows did not support what they said: the
+Wasabi row reused the family the rule was tuned on (now stated in the row); the own-address row
+counted addresses the complaints only connect to the laundering, and could not have shown an
+error (now only addresses described in words of ownership or control, with how close they came
+to each rule); and the account row traced each address from a receipt it started at, by a rule
+that decided the result (now reached one transaction in, from the documented transfer where the
+complaint gives one, with the app's default settings). 1:20-cv-02396 DP4 is left out: its
+deposits were Tether. The court rows were read again from the chain; the Wasabi and Bitfinex
+data were kept. Result: Wasabi 1.x rounds 0 of 400 missed (187 with the tuned clause
+reverted); exchange accounts 27 of 37 not stopped (19 of the 27 spent in a transaction with no
+service shape, 5 in a sweep of 20–49 addresses, 2 in a batch payout to 20–49, 1 in a sweep the
+dormancy rule followed; 4 of the 37 from the documented transfer, all 4 errors); the
+defendants' own 0 of 44 stopped, with no case within half of any stop rule, so the row says it
+cannot show a wrong stop (7 more not decided and listed); Bitfinex hot 0 of 3 and cold 2 of 3
+not busy. No row meets the printing rule (the accounts row: 37 cases from at least 6
+exchanges, but VCE4 and the linked VCE2 supply 15). `baseline.json` was set to these counts:
+the court rows' definitions changed, and there has been no release. Still open: a threshold
+change that makes the engine read past what a court case recorded fails the test with
+"rebuild", and the court part takes about an hour to read again, on a new date.
 
 ## Consequences
 - Found while sampling the first set (each fixed with a test before sampling went on): an engine

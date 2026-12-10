@@ -310,8 +310,10 @@ pub struct Property {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     /// What the document says it is: `account` (an account or deposit address at an
-    /// exchange: a trace should stop at a service there) or `own` (the defendants' own or an
-    /// intermediary address: it should not).
+    /// exchange: a trace should stop at a service there), `own` (an address the document
+    /// describes in words of the defendants' ownership or control: it should not) or
+    /// `connected` (an address the document only connects to the laundering, not as anyone's:
+    /// no truth either way, so it is left out).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
     /// For `account`: the exchange, as the document names it.
@@ -333,10 +335,16 @@ pub struct CourtCase {
     pub doc: String,
     pub dp: u32,
     pub address: String,
-    /// The receipt traced forward from.
-    pub deposit: String,
-    /// How it was chosen.
+    /// The receipt R: the transaction that paid the address. The trace starts one coin
+    /// before it ([`seed_of`]), so R is its first transaction and the coin R paid here is
+    /// followed into the transaction that spent it.
+    pub receipt: String,
+    /// How R was chosen: the transfer the complaint documents, or the fixed rule.
     pub chosen_by: String,
+    /// The complaint's words for a transfer into the address it documents (time and
+    /// amount), when it documents one; R is that transfer unless `chosen_by` says why not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documented: Option<String>,
     pub seed: Seed,
     pub config: TraceConfig,
     /// What the trace read: transactions and spends by key (in the pool), address counts here.
@@ -386,13 +394,46 @@ impl CourtCase {
     }
 }
 
-/// The transactions that spent the coins `deposit` paid to `address`, as the recording has
+/// Hops a court case is traced: the seed coin into the receipt R (1), the coin R paid to the
+/// address into the transaction S that spent it (2). Just enough to decide at S; S's outputs
+/// are still checked for busy wallets before the hop limit stops them.
+pub const COURT_MAX_HOPS: u32 = 2;
+
+/// How every court case is traced: the app's defaults (`TraceConfig::default()`: budget,
+/// minimum amount, stop level, address checks, peel-chain steps) except the hop limit.
+/// Labels are off (`NoLabels`).
+pub fn court_config() -> TraceConfig {
+    TraceConfig {
+        max_hops: COURT_MAX_HOPS,
+        ..TraceConfig::default()
+    }
+}
+
+/// Where a court case's trace starts: the coin R spends that is its largest input (the first
+/// of equal ones), as `(txid, vout, address)`. `None` for a transaction without such an input.
+pub fn seed_of(receipt: &UtxoTx) -> Option<(String, u32, Option<Address>)> {
+    let mut best: Option<&ct_core::TxInput> = None;
+    for i in receipt.inputs.iter().filter(|i| i.prev_txid.is_some()) {
+        if best.is_none_or(|b| i.value > b.value) {
+            best = Some(i);
+        }
+    }
+    best.map(|i| {
+        (
+            i.prev_txid.clone().expect("filtered"),
+            i.prev_vout,
+            i.address.clone(),
+        )
+    })
+}
+
+/// The transactions that spent the coins `receipt` paid to `address`, as the recording has
 /// them.
-pub fn spending_of(r: &Recording, deposit: &str, address: &str) -> Vec<String> {
-    let Some(tx) = r.txs.get(deposit) else {
+pub fn spending_of(r: &Recording, receipt: &str, address: &str) -> Vec<String> {
+    let Some(tx) = r.txs.get(receipt) else {
         return Vec::new();
     };
-    let spends = r.outspends.get(deposit);
+    let spends = r.outspends.get(receipt);
     tx.outputs
         .iter()
         .filter(|o| o.address.as_ref().is_some_and(|a| a.as_str() == address))
@@ -435,18 +476,18 @@ impl AtAddress {
     }
 }
 
-/// What the trace decided for the coins `deposit` paid to `address`, which `spending` spent
+/// What the trace decided for the coins `receipt` paid to `address`, which `spending` spent
 /// (forward), in the order the engine decides: a service at the address (by its activity, on
 /// the coin, or by the shape of the spending transaction), a CoinJoin, followed on, unspent,
 /// or stopped without a decision.
 pub fn at_address(
     report: &TraceReport,
     address: &str,
-    deposit: &str,
+    receipt: &str,
     spending: &[String],
 ) -> AtAddress {
     let here = |a: &Option<Address>| a.as_ref().is_some_and(|a| a.as_str() == address);
-    let on_coin = |t: &Option<String>| t.as_deref() == Some(deposit);
+    let on_coin = |t: &Option<String>| t.as_deref() == Some(receipt);
     let spent_in = |t: &Option<String>| t.as_ref().is_some_and(|t| spending.contains(t));
     for l in &report.leads {
         if l.kind == LeadKind::Endpoint
@@ -499,9 +540,16 @@ pub fn at_address(
     if report
         .small_branches
         .iter()
-        .any(|b| here(&b.address) && b.txid == deposit)
+        .any(|b| here(&b.address) && b.txid == receipt)
     {
         return AtAddress::NotDecided("below the trace's minimum amount".into());
+    }
+    if report.leads.iter().any(|l| {
+        l.kind == LeadKind::Endpoint
+            && l.category == Some(ct_core::EntityCategory::Mixer)
+            && l.txid.as_deref() == Some(receipt)
+    }) {
+        return AtAddress::NotDecided("the receipt itself was taken for a CoinJoin".into());
     }
     AtAddress::NotDecided("no lead at the address".into())
 }
