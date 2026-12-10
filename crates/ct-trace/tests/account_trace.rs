@@ -30,7 +30,27 @@ async fn run_with(
             "accounting: {r:#?}"
         );
     }
+    no_allocation_is_a_fact(&r);
     r
+}
+
+/// An amount is an on-chain fact only when it is traced funds whatever the rule (TRACING.md
+/// §5): a flow without a mixing point, and funds at rest or not followed that are a fact,
+/// carry their whole amount as `certain`.
+fn no_allocation_is_a_fact(r: &AccountTraceReport) {
+    for f in &r.flows {
+        assert!(
+            f.mixed_in.is_some() || f.certain == f.amount,
+            "a flow with an uncertain amount and no mixing point: {f:#?}"
+        );
+    }
+    for l in &r.leads {
+        if matches!(l.kind, LeadKind::AtRest | LeadKind::Unexplored { .. })
+            && l.claim == Claim::Fact
+        {
+            assert_eq!(l.certain, l.amount, "an allocation as a fact: {l:#?}");
+        }
+    }
 }
 
 async fn run(
@@ -347,6 +367,49 @@ async fn traced_funds_returning_through_the_seed_transfer_are_not_over_allocated
     .with_chain(ct_core::Chain::Tron);
     let r = run(&p, seed_to(2, 1), fwd()).await;
     assert_eq!(r.stats.over_allocated, 0, "{:#?}", r.leads);
+}
+
+/// Backward, one transfer reached by two routes is one traced outflow (TRACING.md §4 "Same
+/// transfer, two sources"), also when the transaction lookup gives it another position than a
+/// history does (Ethereum token histories do not say where a transaction sits in its block).
+/// Tx 1, at position 5 of block 100: 1 pays 2 100 tokens, 2 passes them to 3, and 3 pays 100
+/// back to 2. Both payments to 2 are the seed. 3's came from 2's payment, which came from 1's,
+/// so 1's transfer is reached at hop 0 (a seed transfer) and again at hop 2: it is traced back
+/// once, by its shorter route, for both (N16, ADR-0035 A.8). It had been two outflows, the
+/// second stopped at the hop limit at 1.
+#[tokio::test]
+async fn backward_one_transfer_reached_twice_is_traced_back_once() {
+    let p = MemoryAccount::new([
+        atx(9, 90, 0, &eth(9), 0, &[(eth(9), eth(1), tok(), 100)]),
+        atx(
+            1,
+            100,
+            5,
+            &eth(1),
+            0,
+            &[
+                (eth(1), eth(2), tok(), 100),
+                (eth(2), eth(3), tok(), 100),
+                (eth(3), eth(2), tok(), 100),
+            ],
+        ),
+    ])
+    .without_history_tx_index();
+    let config = AccountTraceConfig {
+        max_hops: 2,
+        check_addresses: false,
+        ..back()
+    };
+    let r = run(&p, seed_to(2, 1), config).await;
+    assert_eq!(r.seed_amount, 200);
+    assert!(
+        r.leads.iter().all(|l| l.address != Some(eth(1))),
+        "{:#?}",
+        r.leads
+    );
+    let from_9: Vec<_> = r.flows.iter().filter(|f| f.from == eth(9)).collect();
+    assert_eq!(from_9.len(), 1, "{:#?}", r.flows);
+    assert_eq!((from_9[0].hop, from_9[0].seed_equivalent), (1, 200));
 }
 
 /// Address 2 already holds 100 untraced tokens, receives the 100 traced, then pays 50 to 4
@@ -1747,6 +1810,91 @@ async fn real_mixing_keeps_only_what_is_certain() {
         assert_eq!((certain(4), certain(5)), (0, 50_000_000), "{rule:?}");
         assert!(r.leads.iter().all(|l| l.certain <= l.amount));
     }
+}
+
+/// First in, first out: 2 held 1 other token when the 100 traced arrived; its payment of 1 to
+/// 8 takes that token, so FIFO holds only traced funds when 2 pays 100 to 3. Whatever the rule,
+/// only 99 of those 100 must be traced (the other token may still have been held), so the 100
+/// is FIFO's allocation, not an on-chain fact (TRACING.md §5; found in the short-trace set,
+/// ethereum/028, where FIFO's fees took the other funds first).
+#[tokio::test]
+async fn a_payment_the_bound_does_not_cover_is_an_allocation() {
+    let p = MemoryAccount::new([
+        atx(9, 90, 0, &eth(9), 0, &[(eth(9), eth(2), tok(), 1)]),
+        atx(1, 100, 0, &eth(1), 0, &[(eth(1), eth(2), tok(), 100)]),
+        atx(2, 101, 0, &eth(2), 0, &[(eth(2), eth(8), tok(), 1)]),
+        atx(3, 102, 0, &eth(2), 0, &[(eth(2), eth(3), tok(), 100)]),
+    ]);
+    let config = AccountTraceConfig {
+        rule: AllocationRule::Fifo,
+        check_addresses: false,
+        ..fwd()
+    };
+    let r = run(&p, seed_to(2, 1), config).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!((l.amount, l.certain), (100, 99), "{l:#?}");
+    assert_ne!(l.claim, Claim::Fact, "{l:#?}");
+    assert_eq!(l.mixed_in, Some(hash(3)), "{l:#?}");
+}
+
+/// Backward, first in, first out: 2 received 100 from 30, then 100 from 31, and paid 50 (the
+/// seed). FIFO says all 50 came from 30, but 2 held 31's funds too, so whatever the rule none
+/// of it must have: the 50 from 30 is an allocation, not a fact (TRACING.md §5).
+#[tokio::test]
+async fn backward_a_source_the_bound_does_not_cover_is_an_allocation() {
+    let p = MemoryAccount::new([
+        atx(30, 90, 0, &eth(30), 0, &[(eth(30), eth(2), tok(), 100)]),
+        atx(31, 91, 0, &eth(31), 0, &[(eth(31), eth(2), tok(), 100)]),
+        atx(1, 100, 0, &eth(2), 0, &[(eth(2), eth(3), tok(), 50)]),
+    ]);
+    let config = AccountTraceConfig {
+        rule: AllocationRule::Fifo,
+        max_hops: 1,
+        check_addresses: false,
+        ..back()
+    };
+    let r = run(&p, seed_to(3, 1), config).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(30))).unwrap();
+    assert_eq!((l.amount, l.certain), (50, 0), "{l:#?}");
+    assert_ne!(l.claim, Claim::Fact, "{l:#?}");
+    assert_eq!(l.mixed_in, Some(hash(1)), "{l:#?}");
+}
+
+/// Backward, first in, first out: one transfer (30's 100 to 2) is reached first by a route
+/// that is a fact and then by one that is an allocation; it keeps the allocation's mixing
+/// point, as forward (TRACING.md §4.5 "Reaching a key again"). In tx 1, 2 pays 50 to 3 (only
+/// 30's funds held), receives 100 from 31, pays 100 to 4 (30's last 50 and 31's 50), and 4
+/// pays 100 to 3. Both payments to 3 are the seed. The budget stops at 30: its lead holds 50
+/// certain of 100, so it is an allocation.
+#[tokio::test]
+async fn backward_a_transfer_reached_again_through_mixing_is_an_allocation() {
+    let p = MemoryAccount::new([
+        atx(30, 90, 0, &eth(30), 0, &[(eth(30), eth(2), tok(), 100)]),
+        atx(
+            1,
+            100,
+            0,
+            &eth(2),
+            0,
+            &[
+                (eth(2), eth(3), tok(), 50),
+                (eth(31), eth(2), tok(), 100),
+                (eth(2), eth(4), tok(), 100),
+                (eth(4), eth(3), tok(), 100),
+            ],
+        ),
+    ]);
+    let config = AccountTraceConfig {
+        rule: AllocationRule::Fifo,
+        max_addresses: 2,
+        check_addresses: false,
+        ..back()
+    };
+    let r = run(&p, seed_to(3, 1), config).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(30))).unwrap();
+    assert_eq!((l.amount, l.certain), (100, 50), "{l:#?}");
+    assert_ne!(l.claim, Claim::Fact, "{l:#?}");
+    assert_eq!(l.mixed_in, Some(hash(1)), "{l:#?}");
 }
 
 /// The lower bound does not depend on the rule: what one rule's trace calls certain on a

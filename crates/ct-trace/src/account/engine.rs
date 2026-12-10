@@ -206,8 +206,9 @@ struct KeyState {
     rest_lead: Option<usize>,
     parked_lead: Option<(usize, u128, u128)>,
     /// Backward: the outflows of this address whose funding is traced back, with the traced
-    /// amount and equivalent, in chain order (so the first route, and the order they are
-    /// traced back in, never depend on a hash map's order).
+    /// amount and equivalent, ordered by the position each was first reached with, then
+    /// transaction (TRACING.md §4.5, "target order"; so the first route, and the order they
+    /// are traced back in, never depend on a hash map's order). One entry per transfer.
     targets: BTreeMap<(ChainPosition, String), Colour>,
     /// Backward: a contract whose payments are swap outputs, traced back through what the
     /// recipients gave for them.
@@ -462,11 +463,20 @@ impl<'a> AccountTracer<'a> {
         }
     }
 
-    /// An outflow whose funding is traced back (backward).
+    /// An outflow whose funding is traced back (backward). The same transfer reached again is
+    /// the same target, also under another position (a transaction lookup gives the
+    /// transaction's place in its block, token histories do not): it keeps the position it
+    /// was first reached with.
     fn add_target(&mut self, key: Key, asset: &Asset, c: Colour) {
         let st = self.state(&key, asset);
         st.pending += c.equiv.max(1);
-        match st.targets.get_mut(&(c.pos, c.tx_hash.clone())) {
+        let spot = st
+            .targets
+            .keys()
+            .find(|(p, h)| same_transfer(p, h, &c.pos, &c.tx_hash))
+            .cloned()
+            .unwrap_or_else(|| (c.pos, c.tx_hash.clone()));
+        match st.targets.get_mut(&spot) {
             Some(x) => {
                 x.amount += c.amount;
                 x.equiv += c.equiv;
@@ -474,6 +484,9 @@ impl<'a> AccountTracer<'a> {
                 if c.hop < x.hop {
                     x.hop = c.hop;
                     x.path = c.path;
+                }
+                if x.mixed_at.is_none() {
+                    x.mixed_at = c.mixed_at;
                 }
             }
             None => {
@@ -1532,7 +1545,9 @@ impl<'a> AccountTracer<'a> {
                 .enumerate()
                 .filter(|(ci, _)| alloc.parts[i].iter().any(|(k, _)| k == ci))
                 .find_map(|(_, c)| c.mixed_at.clone())
-                .or_else(|| alloc.mixed[i].then(|| event.tx_hash.clone()));
+                // Mixed under the rule, or more of it traced than every rule carries: either
+                // way the amount is the rule's allocation, not a fact (TRACING.md §5).
+                .or_else(|| (alloc.mixed[i] || sure < amount).then(|| event.tx_hash.clone()));
             match &event.kind {
                 HKind::Fee => self.stats.fees += de,
                 HKind::Out(to) => {
@@ -1582,7 +1597,8 @@ impl<'a> AccountTracer<'a> {
         // Still held, but the address also held other funds since they arrived (or an
         // inflow was already an allocation): the amount is an allocation.
         let mixed_in = held.iter().find_map(|c| c.mixed_at.clone()).or_else(|| {
-            (alloc.end_mixed || alloc.mixed.iter().any(|m| *m)).then(|| main.tx_hash.clone())
+            (alloc.end_mixed || alloc.mixed.iter().any(|m| *m) || certain < amount)
+                .then(|| main.tx_hash.clone())
         });
         if let Some(i) = self.keys[key].rest_lead {
             self.leads[i].amount = amount;
@@ -1958,15 +1974,16 @@ impl<'a> AccountTracer<'a> {
                 if amounts[j] == 0 && equivs[j] == 0 {
                     continue;
                 }
-                let mixed_at = target
-                    .mixed_at
-                    .clone()
-                    .or_else(|| mixed.then(|| history[ei].tx_hash.clone()));
                 // Of the sure part of the outflow, at least what the source must have paid
                 // into it beyond the rest of the outflow came from this source.
                 let certain = (dc + least_from(*c, event_of[ei]))
                     .saturating_sub(out_amount)
                     .min(amounts[j]);
+                // Several sources, a credit, or more from this source than every rule puts
+                // there: the part is the rule's allocation, not a fact (TRACING.md §5).
+                let mixed_at = target.mixed_at.clone().or_else(|| {
+                    (mixed || certain < amounts[j]).then(|| history[ei].tx_hash.clone())
+                });
                 if let Some(u) = c.checked_sub(inflows.len()) {
                     // Below the threshold: counted, not listed (it has no transfer to list).
                     if equivs[j] < self.min_amount {
