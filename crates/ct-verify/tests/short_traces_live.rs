@@ -8,6 +8,11 @@
 //! unverified, and every fact that cleared only then is printed by name; stated gaps are
 //! printed but do not fail. The Ethereum test stops at the first sign that Infura's daily
 //! quota is spent.
+//!
+//! `CT_SHORT_PART=<k>/<n>` checks only part k of n: the traces at positions k, k + n, k + 2n …
+//! of the manifest (counted from 1). The gate runs the Bitcoin set in parts, one after
+//! another, each within a job's time limit: blockstream.info answers GitHub's runners slowly.
+//! A part's pass says nothing about the whole set; the gate's statement needs every part.
 
 mod short;
 
@@ -109,14 +114,49 @@ fn quota_spent(v: &Verification) -> bool {
         .any(|f| f.severity == Severity::Unverified && f.detail.contains("402"))
 }
 
+/// `CT_SHORT_PART=<k>/<n>`: part k of n (1 ≤ k ≤ n), or the whole set when unset.
+fn part() -> Option<(usize, usize)> {
+    let v = std::env::var("CT_SHORT_PART").ok()?;
+    let v = v.trim();
+    if v.is_empty() {
+        return None;
+    }
+    let parsed = v
+        .split_once('/')
+        .and_then(|(k, n)| Some((k.trim().parse().ok()?, n.trim().parse().ok()?)));
+    match parsed {
+        Some((k, n)) if k >= 1 && k <= n => Some((k, n)),
+        _ => panic!("CT_SHORT_PART must be <k>/<n> with 1 <= k <= n, not {v:?}"),
+    }
+}
+
 async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
     let m = short::load_manifest(chain).unwrap_or_else(|| panic!("no {chain} short-trace set"));
     assert!(!m.traces.is_empty(), "the {chain} set is empty");
+    let part = part();
+    let entries: Vec<_> = m
+        .traces
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| part.is_none_or(|(k, n)| i % n == k - 1))
+        .map(|(_, e)| e)
+        .collect();
+    let in_part = entries.len();
+    if let Some((k, n)) = part {
+        assert!(
+            in_part > 0,
+            "part {k}/{n} of the {chain} set holds no trace"
+        );
+        println!(
+            "== {chain}: part {k}/{n}: {in_part} of the set's {} traces",
+            m.traces.len()
+        );
+    }
     let start = Instant::now();
     let mut failures = Vec::new();
     let mut again = Vec::new();
     let mut total = Totals::default();
-    for e in &m.traces {
+    for e in entries {
         let t = match short::read_trace(chain, e) {
             Ok(t) => t,
             Err(err) => {
@@ -178,15 +218,24 @@ async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
         }
     }
     let n = m.traces.len();
+    let checked = match part {
+        Some((k, parts)) => format!("part {k}/{parts}, {in_part} of {n} traces"),
+        None => format!("{n} traces"),
+    };
     println!(
-        "== {chain}: {n} traces in {:.0} min; transactions {}; histories {}; addresses {}; spends {}",
+        "== {chain}: {checked} in {:.0} min; transactions {}; histories {}; addresses {}; spends {}",
         start.elapsed().as_secs_f64() / 60.0,
         tally(&total.transactions),
         tally(&total.histories),
         tally(&total.addresses),
         tally(&total.spends),
     );
-    if failures.is_empty() && chain.ends_with("-scenarios") {
+    if let (true, Some((k, parts))) = (failures.is_empty(), part) {
+        // Only every part together is the sample the statement below is about.
+        println!(
+            "== {chain}: no wrong fact in part {k}/{parts}; the statement for all {n} traces needs every part to pass on this commit"
+        );
+    } else if failures.is_empty() && chain.ends_with("-scenarios") {
         // Chosen, not sampled: no share follows from them.
         println!("== {chain}: no wrong fact in {n} chosen scenarios");
     } else if failures.is_empty() {

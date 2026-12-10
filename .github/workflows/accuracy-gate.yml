@@ -2,9 +2,13 @@ name: Accuracy gate
 
 # The live part of the release gate (ADR-0015, ADR-0034, ADR-0035): every golden recording and
 # every trace of the short-trace set checked against the chain and second sources, on the
-# commit this workflow runs on, one job per chain in parallel (each up to three hours). Start it
-# from the Actions tab ("Run workflow") on the branch to be released. release.yml makes a
-# release only for a commit on which this workflow (every job) and CI both passed.
+# commit this workflow runs on. Ethereum and Tron run in parallel jobs (about an hour each).
+# Bitcoin runs in parts, one after another, each within a job's time limit: blockstream.info
+# answers GitHub's runners about three times slower than other hosts (on 2026-12-10 the whole
+# Bitcoin set did not fit in one 200-minute job), and parts run one at a time so that we are
+# never more than one client of it at once. A run takes about seven hours. Start it from the
+# Actions tab ("Run workflow") on the branch to be released. release.yml makes a release only
+# for a commit on which this workflow (every job) and CI both passed.
 #
 # Ethereum needs the owner's free keys, kept as repository secrets CT_ALCHEMY_KEY and
 # CT_INFURA_KEY (Settings → Secrets and variables → Actions). GitHub hides them in the log;
@@ -58,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        chain: [bitcoin, ethereum, tron]
+        chain: [ethereum, tron]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -108,6 +112,64 @@ jobs:
         if: always()
         with:
           name: accuracy-gate-${{ matrix.chain }}-${{ github.sha }}
+          path: gate.log
+          if-no-files-found: ignore
+          retention-days: 90
+
+  bitcoin:
+    name: bitcoin checked live (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      # One part at a time: blockstream.info limits each client, and these are one client.
+      max-parallel: 1
+      matrix:
+        # Every bitcoin_ live check runs in the first part, except the short traces, which
+        # are split by position (CT_SHORT_PART, short_traces_live.rs). Five parts of 30 take
+        # about 75 minutes each at the pace seen on 2026-12-10 (2.2 minutes a trace).
+        include:
+          - { part: "golden recordings and scenarios", id: main, tests: "bitcoin_ --skip bitcoin_short_traces", short: "" }
+          - { part: "short traces 1 of 5", id: short-1, tests: bitcoin_short_traces, short: 1/5 }
+          - { part: "short traces 2 of 5", id: short-2, tests: bitcoin_short_traces, short: 2/5 }
+          - { part: "short traces 3 of 5", id: short-3, tests: bitcoin_short_traces, short: 3/5 }
+          - { part: "short traces 4 of 5", id: short-4, tests: bitcoin_short_traces, short: 4/5 }
+          - { part: "short traces 5 of 5", id: short-5, tests: bitcoin_short_traces, short: 5/5 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the checks
+        run: cargo test -p ct-verify --no-run
+      - name: Check the bitcoin ${{ matrix.part }} live
+        env:
+          TESTS: ${{ matrix.tests }}
+          CT_SHORT_PART: ${{ matrix.short }}
+        shell: bash
+        run: |
+          set -o pipefail
+          # No keys: mempool.space and blockstream.info are asked without one.
+          # One test at a time: they share the hosts' rate limits.
+          # shellcheck disable=SC2086 # TESTS holds a filter and its --skip
+          cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 $TESTS 2>&1 | tee gate.log
+      - name: What was checked
+        if: always()
+        shell: bash
+        run: |
+          [ -f gate.log ] || exit 0
+          {
+            echo "## Accuracy gate on \`${GITHUB_SHA::7}\`: bitcoin, ${{ matrix.part }}"
+            echo
+            echo "Each golden case and short trace: what was confirmed, its findings and its stated gaps (a gap does not fail the gate, but stays visible)."
+            echo
+            echo '```'
+            grep -E '^(==|   |test |test result)' gate.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accuracy-gate-bitcoin-${{ matrix.id }}-${{ github.sha }}
           path: gate.log
           if-no-files-found: ignore
           retention-days: 90

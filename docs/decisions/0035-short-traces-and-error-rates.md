@@ -107,12 +107,14 @@ under Consequences.
    largest part (on Ethereum and Tron, whose documented remainder goes to the largest part, the
    mutation gives it to the smallest), an uncapped share, a hop off by one, `<` for `<=` at the
    minimum, or a spend at the as-of block treated as later.
-9. **Live in the accuracy gate** (`crates/ct-verify/tests/short_traces_live.rs`), one job per chain
-   (Bitcoin; Ethereum; Tron) in parallel, each at most 180 minutes, with a `concurrency` group so two
+9. **Live in the accuracy gate** (`crates/ct-verify/tests/short_traces_live.rs`): Ethereum and Tron
+   in parallel jobs; Bitcoin in parts that run one after another (`CT_SHORT_PART=<k>/<n>`: every
+   n-th trace of the manifest), so that the gate is never more than one client of
+   blockstream.info at once; each job at most 200 minutes, with a `concurrency` group so two
    runs never share the keys' rate limits. Every fact of every recording is checked against the
    second sources, as the golden cases are:
    - a wrong fact in **any** attempt fails the gate;
-   - a recording with unverified facts is checked once more at the end of the job, after a pause,
+   - a recording with unverified facts is checked once more at the end of its job, after a pause,
      and fails if any fact is still unverified; every fact that cleared only on the second attempt
      is printed by name on the summary page;
    - stated gaps do not fail it but are listed per trace;
@@ -165,6 +167,15 @@ under Consequences.
   histories), the scenarios 11 in 9 minutes, Bitcoin 148 of 150 in one run, the other 2 left
   unverified by blockstream.info rate limits (another job was reading the same host) and clean
   when checked again by the same verifier: no wrong fact and nothing unverified in any set.
+- **First gate run on GitHub's runners** (2026-12-10, on the merge of this work): Tron passed in 45
+  minutes and Ethereum in 53, with no wrong fact; Bitcoin's golden recordings (8 minutes) and
+  scenarios (9) passed, but its short traces reached only the 81st of 150 when the job hit its
+  200-minute limit: blockstream.info answered the runner about three times slower than it had
+  answered here (2.2 minutes a trace), and left nine traces' facts unverified on the first
+  attempt. No wrong fact was seen in the 81. Bitcoin now runs in six parts, one after another
+  (golden recordings and scenarios; the short traces in five parts of 30), each well inside the
+  limit; parts in parallel would have been faster, but several clients at once would only get
+  around the host's limit for one.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
@@ -319,8 +330,9 @@ again, on a new date.
   the virtual machine, which carry no contract result, read as failed, so a 2018 address's
   history held its fees but not its TRX transfers; caught by the verifier against Tronscan), and
   four verifier gaps that only left traces unverified (above, and reading the set's own files).
-- A release needs a larger gate: three parallel jobs of up to 180 minutes, and per run about a third
-  of Infura's free daily credits (3M). The Ethereum job can pass at most once per UTC day; a
+- A release needs a larger gate: about seven hours (Bitcoin's parts, one after another; Ethereum
+  and Tron in about an hour each, alongside), and per run about a third of Infura's free daily
+  credits (3M). The Ethereum job can pass at most once per UTC day; a
   documentation commit after a passed gate means running it again (ADR-0034 unchanged).
 - A change to the engine that alters any short trace must be explained against the reference: the
   offline test fails until the reference or TRACING.md says why.

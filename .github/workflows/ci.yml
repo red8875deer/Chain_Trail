@@ -24,8 +24,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      # The accuracy gate runs the ignored tests by name, one job per chain: an ignored test
-      # named for no chain would fail the gate hours in, so catch it here.
+      # The accuracy gate runs the ignored tests by name, in jobs per chain: an ignored test
+      # named for no chain would fail the gate, so catch it here.
       - name: Each ignored test belongs to a chain's job in the accuracy gate
         if: matrix.os == 'ubuntu-latest'
         shell: bash
