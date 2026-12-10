@@ -389,6 +389,61 @@ async fn oversized_share_or_minimum_is_refused() {
     assert_eq!(ct_trace::btc::default_min_amount(200_000), 1_000);
 }
 
+/// TRACING.md §2 "The start": a whole transaction whose outputs outside OP_RETURN hold
+/// nothing (a burn) has no seed outputs. Backward its amount is still the sum of all its
+/// outputs, traced back to the coins that paid it; forward its amount is 0, refused under the
+/// default minimum and traced to nothing under a minimum of 0.
+#[tokio::test]
+async fn a_whole_transaction_burning_everything() {
+    // A coinbase (block 98) pays 1,000,000 sats to addr 1; tx 2 sends 990,000 of them to an
+    // OP_RETURN and pays 10,000 in fees.
+    let mined = coinbase(&txid(10), 98, &addr(1), 1_000_000);
+    let mut burn = tx(&txid(2), 100, &[(&txid(10), 0, &addr(1), 1_000_000)], &[]);
+    burn.outputs.push(ct_core::TxOutput {
+        index: 0,
+        address: None,
+        value: 990_000,
+        script_type: ct_core::ScriptType::OpReturn,
+        script_pubkey: String::new(),
+    });
+    burn.fee = 10_000;
+    let p = MemoryBitcoin::new([mined, burn]);
+    let seed = || Seed::Tx { txid: txid(2) };
+
+    let back = TraceConfig {
+        direction: Direction::Backward,
+        ..Default::default()
+    };
+    let r = run(&p, seed(), back).await;
+    assert_eq!(r.seed_amount, 990_000);
+    assert!(r.seed_outputs.is_empty(), "{:#?}", r.seed_outputs);
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    let l = &r.leads[0];
+    assert_eq!(l.kind, LeadKind::Mined);
+    assert_eq!(l.title, "Newly mined coins (block 98)");
+    assert_eq!(l.amount, 990_000);
+    assert_eq!(l.claim, Claim::Fact);
+
+    let e = trace_bitcoin(&p, &NoLabels, seed(), TraceConfig::default(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("larger than the amount traced (0 sats)"),
+        "{e}"
+    );
+
+    let none = TraceConfig {
+        min_amount: Some(0),
+        ..Default::default()
+    };
+    let r = run(&p, seed(), none).await;
+    assert_eq!(r.seed_amount, 0);
+    assert!(r.seed_outputs.is_empty());
+    assert!(r.leads.is_empty() && r.flows.is_empty() && r.small_branches.is_empty());
+    assert_eq!(r.stats.txs_examined, 1);
+}
+
 #[tokio::test]
 async fn whole_tx_seed_outputs_are_checked_as_endpoints() {
     // Tracing a whole transaction: its output to a labelled exchange is an endpoint at once

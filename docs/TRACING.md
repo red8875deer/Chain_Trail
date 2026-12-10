@@ -233,6 +233,18 @@ a payment, the txid for a whole transaction); `seed_amount`, the amount traced; 
   when the settings name the mixing an earlier trace found (`mixed_in`), or else when it
   follows less than the whole amount (mixed in the seed transaction). `seed_outputs` lists
   each with its value, its block time and its traced part.
+- A whole transaction none of whose outputs outside OP_RETURN holds more than 0 sats (a burn,
+  say: all its value paid to an OP_RETURN) has no seed outputs, so `seed_outputs` is empty and
+  no listed output carries the amount (what is left has no first output to go to). Forward,
+  its amount is 0. Backward, its amount is still the sum of all its outputs (the OP_RETURNs'
+  values), and the transaction is traced back with that amount like any whole transaction (a
+  burn is traced back to the coins that paid for it). An amount of 0 (forward always, backward
+  when every output holds 0 sats) is refused under the default minimum, which is never under
+  1 sat, and under any minimum above 0 (a minimum larger than the traced amount), as is every
+  continuation share (0, or more than the amount); under a minimum of 0 it is traced: forward
+  nothing is queued, so the report has no leads, flows or small branches and `txs_examined` is
+  1 (the seed transaction); backward the transaction is the one branch, of 0 sats, taken by
+  the rules below like any other.
 - Start addresses: from one output or a payment, the seed outputs' addresses; from a whole
   transaction, its input addresses.
 - Forward, every seed output is a coin of its own: hop 0, counted hops 0, path [seed
@@ -438,9 +450,14 @@ BTC without trailing zeros (0.001, 0.01, 0.05, 0.5).
   funds (not one only sampled) that is not confirmed (the first such on the path is named): a
   fact becomes a Medium inference ("unconfirmed"), an inference is at most Medium, a label's
   title says "(reached through an unconfirmed transaction)"; the lead's confidence is at most
-  Medium. Then a mixed lead whose
-  mixing transaction is neither on its path, nor its own transaction, nor the mixing the
-  trace started with, says in its evidence that the mixing happened on another route.
+  Medium. This holds for every lead, funds at rest in an unconfirmed coin included: the coin's
+  own transaction is on its path (last), so when an earlier transaction on the path is not
+  confirmed either, the evidence names that earlier one as well as the coin's own (if the
+  earlier one is dropped or replaced, the coin's transaction goes with it); when the coin's
+  own transaction is the first not confirmed, the evidence already names it, once. Then a
+  mixed lead whose mixing transaction is neither on its path, nor its own transaction, nor
+  the mixing the trace started with, says in its evidence that the mixing happened on another
+  route.
 
 **Flows** (`flows`, the graph's edges). Forward, an ordinary transaction gives one edge per
 output whose part is more than 0 (a High Tx0's premix outputs excepted), in output order:
@@ -572,12 +589,19 @@ or pays at most two outputs is a likely channel close. While a channel is open, 
 off-chain, so the balances its close pays are not the coins that went in: from the close on,
 amounts are allocations (Medium) and the edge says why. Other 2-of-2 wallets exist, so this
 is a likelihood, not a fact; funding outputs are only recognised when they are spent.
-Exactly: the input's witness script, as the data source prints it, is the seven items
-`OP_PUSHNUM_2 OP_PUSHBYTES_33 ‹key› OP_PUSHBYTES_33 ‹key› OP_PUSHNUM_2 OP_CHECKMULTISIG`; it is
-a force close when the transaction's locktime has 0x20 as its top byte and the input's
-sequence 0x80 as its top byte, else a mutual close when it has at most two outputs that are
-not OP_RETURN. A channel close followed as an ordinary transaction mixes, in both
-directions (§6).
+Exactly: the input's witness script, as the data source prints it, is seven items separated
+by runs of whitespace (one or more whitespace characters in a row, as Unicode counts them:
+spaces, tabs, line breaks and the like, make one separator; whitespace at the start or the end
+is ignored, so no item is ever empty),
+`OP_PUSHNUM_2 OP_PUSHBYTES_33 ‹key› OP_PUSHBYTES_33 ‹key› OP_PUSHNUM_2 OP_CHECKMULTISIG`:
+the first, second, fourth, sixth and seventh items are exactly those words, and the two ‹key›
+items (the third and the fifth) are not examined at all, whatever their length or characters.
+The data source prints the 33 bytes an `OP_PUSHBYTES_33` pushes as 66 hex characters, so in
+real data each ‹key› is a 33-byte key; the rule does not check that again, and an item of
+another length in its place does not stop the match. It is a force close when the
+transaction's locktime has 0x20 as its top byte and the input's sequence 0x80 as its top
+byte, else a mutual close when it has at most two outputs that are not OP_RETURN. A channel
+close followed as an ordinary transaction mixes, in both directions (§6).
 
 **Mining pool payouts.** Traced back, a batch payout whose sampled inputs (up to five, the
 largest) are all newly mined coins (coinbase outputs) is a mining pool paying its miners:
