@@ -143,9 +143,10 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
     // 15: and deposits into Wormhole's token bridge (ADR-0033).
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
-    // 16: Tron transactions from before the virtual machine (October 2018) carry no contract
-    // result; they were read as failed, without their TRX transfers. Cached failed Tron
-    // transactions and every cached TRX history and recent page may lack them.
+    // 16: Tron system contracts recorded without a result (before the virtual machine, October
+    // 2018, and from two block producers in June 2019) were read as failed, without their TRX
+    // transfers. Cached failed Tron transactions and every cached TRX history and recent page
+    // may lack them.
     "DELETE FROM acct_tx WHERE chain LIKE 'tron%' AND json LIKE '%\"success\":false%';
     DELETE FROM acct_history WHERE chain LIKE 'tron%' AND asset = '';
     DELETE FROM acct_recent WHERE chain LIKE 'tron%';",

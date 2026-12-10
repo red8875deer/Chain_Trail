@@ -336,6 +336,9 @@ Dates are not committed; quality is.
 - [ ] Report the Blockscout defects upstream (block 23,397,594, missing logs in blocks 10081906 and
       10340642, wrong gas used): only with the owner's OK
 - [ ] Large set of short real traces checked against a reference implementation
+- [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
+      issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
+      the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published
 - [x] Rows Alchemy's Transfers API keeps from blocks the network replaced (ADR-0029, found by a live

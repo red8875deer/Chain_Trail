@@ -239,3 +239,28 @@ async fn transfers_from_before_contract_results_executed() {
         }]
     );
 }
+
+#[tokio::test]
+async fn transfers_in_blocks_without_results_executed() {
+    // June 2019: two block producers wrote no results. Tronscan's list says DEFAULT (its
+    // transaction page SUCCESS); the node gives `ret: [{}]`. The 93 TRX are the account's first
+    // movement, and it sent 92.9 TRX on: both are in its history, as both sources read them.
+    const JUNE: &str = "c8191d350a6a4e2795803042bc9439dce759c84db87f0be1159241ab06e168f8";
+    const TO: &str = "THveZzpunqVpyp6JRzXozV1oHV28yxY28b";
+    let t = Fixtures::open("tron_june2019");
+    let n = node(t.clone());
+    let tx = n.tx(JUNE, None).await.unwrap().unwrap();
+    assert!(tx.success);
+    assert_eq!(tx.moves.len(), 1);
+    assert_eq!(tx.moves[0].amount, 93_000_000);
+    let span = Span {
+        from_block: 10_420_080,
+        to_block: 10_420_106,
+        from_time: None,
+        to_time: None,
+    };
+    let h = scan(t).history(TO, None, span).await.unwrap();
+    let amounts: Vec<u128> = h.moves.iter().map(|m| m.m.amount).collect();
+    assert!(amounts.contains(&93_000_000), "{amounts:?}");
+    assert!(amounts.contains(&92_900_000), "{amounts:?}");
+}

@@ -75,8 +75,9 @@ under Consequences.
    the sampler**: it is investigated and fixed (engine, reader or verifier) or written up, never
    skipped. A candidate left out because of a fault in the verifier (not in the trace) is decided
    again, in its place in the order, once the fault is fixed with a test; in the first set, three
-   Tron candidates (fees Tronscan's older rows do not total) and four Ethereum ones (a history cut
-   at a page summed past its end) were decided again this way.
+   Tron candidates (fees Tronscan's older rows do not total), four Ethereum ones (a history cut
+   at a page summed past its end) and one Bitcoin one (a taproot script-path witness) were
+   decided again this way.
 6. **Size:** as many as fit each chain's gate job (point 9): the sampler stops when the admitted
    traces' checks add up to 150 minutes, or at 150 Bitcoin, 40 Ethereum and 40 Tron traces in the
    first set, whichever comes first; the manifest says which. Zero wrong facts in *n* traces bounds the share of traces
@@ -177,6 +178,12 @@ under Consequences.
    judged on.
 
 ## Consequences
+- Found while sampling the first set (each fixed with a test before sampling went on): an engine
+  bug (account traces: a backward lead's route depended on a hash map's order, so a replay could
+  differ from the live trace), a reader bug that read wrong facts (Tron transactions from before
+  the virtual machine, which carry no contract result, read as failed, so a 2018 address's
+  history held its fees but not its TRX transfers; caught by the verifier against Tronscan), and
+  four verifier gaps that only left traces unverified (above, and reading the set's own files).
 - A release needs a larger gate: three parallel jobs of up to 180 minutes, and per run about a third
   of Infura's free daily credits (3M). The Ethereum job can pass at most once per UTC day; a
   documentation commit after a passed gate means running it again (ADR-0034 unchanged).

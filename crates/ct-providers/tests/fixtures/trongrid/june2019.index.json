@@ -1,0 +1,5 @@
+{
+  "https://api.trongrid.io/wallet/getblock?id_or_num=10420080&detail=false": "june2019-002.json",
+  "https://api.trongrid.io/wallet/gettransactionbyid?value=c8191d350a6a4e2795803042bc9439dce759c84db87f0be1159241ab06e168f8": "june2019-000.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=c8191d350a6a4e2795803042bc9439dce759c84db87f0be1159241ab06e168f8": "june2019-001.json"
+}

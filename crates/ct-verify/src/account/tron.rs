@@ -35,6 +35,31 @@ const TRONSCAN_REACH: usize = 10_000;
 /// so a block time a little off cannot cut a span short.
 const WINDOW_MARGIN_S: u64 = 60;
 
+/// Whether a transaction in a block executed, from its recorded result (`contractRet`) and
+/// whether the virtual machine ran it (a contract call or creation). A system contract (a TRX
+/// or TRC-10 transfer, a vote, a freeze) is in a block only once it executed: one that fails
+/// its checks is refused, never recorded as failed. Its result was not written before the
+/// virtual machine (October 2018), and two block producers wrote `DEFAULT` in June 2019
+/// (Tronscan's lists show that, its transaction pages `SUCCESS`); any other value on a system
+/// contract, or a contract call without a result, is an error, never a guess.
+fn executed(source: &str, hash: &str, result: Option<&str>, vm: bool) -> Result<bool> {
+    match (result, vm) {
+        (Some("SUCCESS"), _) => Ok(true),
+        (None | Some("DEFAULT"), false) => Ok(true),
+        (None | Some("DEFAULT"), true) => Err(bad(
+            source,
+            format!("{hash}: a contract call without its result"),
+        )),
+        (Some(_), true) => Ok(false),
+        (Some(r), false) => Err(bad(
+            source,
+            format!(
+                "{hash}: a system contract recorded as {r}, which a block holds only once it executed"
+            ),
+        )),
+    }
+}
+
 /// The fee a transaction paid (sun, every part), from a node's transaction info, which leaves
 /// a zero fee out.
 async fn node_fee(transport: &dyn Transport, source: &str, node: &str, hash: &str) -> Result<u128> {
@@ -396,21 +421,15 @@ impl FactSource for TronNode {
             ));
         }
         let contract = &t["raw_data"]["contract"][0];
-        // Results from before the virtual machine (October 2018) hold only the fee: those
-        // transactions are system contracts, which a block holds only once they executed (one
-        // that fails its checks is refused). A contract call always carries its result.
-        let success = match t["ret"][0]["contractRet"].as_str() {
-            Some(r) => r == "SUCCESS",
-            None => match contract["type"].as_str() {
-                Some("TriggerSmartContract" | "CreateSmartContract") => {
-                    return Err(bad(
-                        &self.name,
-                        format!("{hash}: a contract call without its result"),
-                    ));
-                }
-                _ => true,
-            },
-        };
+        let success = executed(
+            &self.name,
+            hash,
+            t["ret"][0]["contractRet"].as_str(),
+            matches!(
+                contract["type"].as_str(),
+                Some("TriggerSmartContract" | "CreateSmartContract")
+            ),
+        )?;
         let value = &contract["parameter"]["value"];
         let from = value["owner_address"].as_str().and_then(tron_from_hex41);
         let mut moves = Vec::new();
@@ -794,9 +813,25 @@ impl Tronscan {
             if owner == address {
                 let fee = match u128_of(&r["cost"]["fee"]) {
                     Some(fee) => fee,
-                    // Older rows (2021 and before) carry the parts of the fee but not
-                    // their total, which also holds fees no part names (a new account's).
-                    None => node_fee(self.transport.as_ref(), name, node, hash).await?,
+                    // Older rows (mid-2021 and before) carry the parts of the fee but not
+                    // their total, which also holds fees no part names (a new account's):
+                    // the node's total, which must hold at least the parts Tronscan names.
+                    None => {
+                        let total = node_fee(self.transport.as_ref(), name, node, hash).await?;
+                        let parts: u128 = ["net_fee", "energy_fee", "multi_sign_fee", "memoFee"]
+                            .iter()
+                            .filter_map(|k| u128_of(&r["cost"][*k]))
+                            .sum();
+                        if total < parts {
+                            return Err(bad(
+                                name,
+                                format!(
+                                    "{hash}: a fee of {total} by the node, of {parts} by its parts here"
+                                ),
+                            ));
+                        }
+                        total
+                    }
                 };
                 if fee > 0 {
                     fees.push(ListedFee {
@@ -806,7 +841,8 @@ impl Tronscan {
                     });
                 }
             }
-            if r["contractRet"].as_str() != Some("SUCCESS") {
+            let vm = matches!(r["contractType"].as_u64(), Some(30 | 31));
+            if !executed(name, hash, r["contractRet"].as_str(), vm)? {
                 continue;
             }
             let data = &r["contractData"];
@@ -1054,7 +1090,12 @@ impl FactSource for Tronscan {
         let block_height = t["block"]
             .as_u64()
             .ok_or_else(|| bad(&self.name, format!("{hash}: no block")))?;
-        let success = t["contractRet"].as_str() == Some("SUCCESS");
+        let success = executed(
+            &self.name,
+            hash,
+            t["contractRet"].as_str(),
+            matches!(t["contractType"].as_u64(), Some(30 | 31)),
+        )?;
         let from = t["ownerAddress"].as_str().map(str::to_string);
         let mut moves = Vec::new();
         if success {
@@ -1156,6 +1197,26 @@ impl FactSource for Tronscan {
                     .await
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod results {
+    use super::executed;
+
+    #[test]
+    fn a_result_is_read_by_who_ran_the_contract() {
+        // A system contract in a block executed, recorded or not; a contract call can fail.
+        for r in [Some("SUCCESS"), None, Some("DEFAULT")] {
+            assert!(executed("s", "h", r, false).unwrap());
+        }
+        assert!(executed("s", "h", Some("SUCCESS"), true).unwrap());
+        assert!(!executed("s", "h", Some("REVERT"), true).unwrap());
+        assert!(!executed("s", "h", Some("OUT_OF_ENERGY"), true).unwrap());
+        // Never a guess: a contract call without a result, a system contract "failed".
+        assert!(executed("s", "h", None, true).is_err());
+        assert!(executed("s", "h", Some("DEFAULT"), true).is_err());
+        assert!(executed("s", "h", Some("REVERT"), false).is_err());
     }
 }
 
