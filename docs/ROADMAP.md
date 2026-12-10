@@ -344,7 +344,10 @@ Dates are not committed; quality is.
       the four Exchange 10 transfers Blockscout lacked are now verified
 - [ ] Report the Blockscout defects upstream (block 23,397,594, missing logs in blocks 10081906 and
       10340642, wrong gas used): only with the owner's OK
-- [ ] Large set of short real traces checked against a reference implementation
+- [x] Large set of short real traces checked against a reference implementation (ADR-0035 A): 150 Bitcoin,
+      40 Ethereum, 40 Tron sampled traces and 11 Bitcoin scenarios, checked live by the gate (no wrong fact) and
+      replayed in CI against blind reference implementations written from TRACING.md (`tests/reference_btc*`,
+      `tests/reference_account*`); they found 11 engine bugs, all fixed with tests
 - [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
       issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
       the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)

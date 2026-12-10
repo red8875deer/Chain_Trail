@@ -84,9 +84,10 @@ under Consequences.
    with a wrong fact below about 3/*n* at 95% (2% for 150, 7.5% for 40); the gate's summary says so.
 7. **Offline on every push (CI)**, `crates/ct-verify/tests/short_traces.rs`: each recording is
    replayed through the engine; replay must serve every request from the recording (counted, so a
-   silent fallback cannot hide a miss), the accounting must balance, the result must equal the
-   report stored when it was recorded, and it must equal the reference implementation's (point 8)
-   exactly.
+   silent fallback cannot hide a miss), the accounting must balance, and the result must equal the
+   report stored when it was recorded. Beside it, also in CI, `tests/reference_btc.rs` and
+   `tests/reference_account.rs` require every stored report to equal the reference
+   implementation's (point 8) exactly.
 8. **The reference implementation** is separate code in `ct-verify`'s tests, written from TRACING.md,
    importing nothing from the engine but the recording and report types. From the recording alone it
    recomputes what the trace must find: which coins or transfers the traced funds reach, at which hop;
@@ -139,6 +140,64 @@ under Consequences.
 12. **Storage.** Recordings are stored gzip-compressed (`flate2`, already a dependency), with a
     manifest giving each trace's seed, settings, as-of block, stratum, the recording's SHA-256 and the
     admission result. CI fails if the set grows past 40 MB.
+13. **Reports refreshed, recordings kept.** A recording is what the chain said and never changes;
+    the report stored with it is what the engine made of it. When an engine fix changes a report,
+    `examples/short_traces.rs refresh <set> "<why>"` replays every trace offline and, where the
+    result differs, requires the accounting to balance and no data error, stores the new report
+    and its SHA-256, and lists the trace in the manifest's `refreshed` (commit, date, why); CI
+    checks each entry names a trace of the set. The trace stays in the set: a refresh is not a
+    swap.
+
+**Implementation** (2026-12-10). The first set, in `crates/ct-verify/tests/short_traces/` (3.75 MB):
+- **Bitcoin:** 150 admitted of 159 considered: 8 over the per-trace budget (3 took more than
+  240 s, 5 needed more requests than it allows), 1 left unverified by a blockstream.info rate
+  limit. **Ethereum:** 40 of 79: 28 start addresses with more than 20 movements, 9 over the budget,
+  1 whose route reached transactions from before Byzantium that no source can check, 1 left
+  unverified by an Infura rate limit. **Tron:** 40 of 87: 47 start addresses with more than 20
+  movements. A candidate left unverified only by a rate limit stays out (point 5 admits only
+  candidates checked in full, and deciding it again would be choosing); the two are listed with
+  that reason, and nothing about either is known to set it apart. **Scenarios:** 11 of 12: the
+  first Lightning close followed forward was over the budget, so a second, smaller close was
+  added; the backward one, first left unverified by a rate limit, was decided again (the
+  scenarios are chosen, so no sampling rule applies).
+- **Live check** (the gate's tests, run 2026-12-10): Tron 40 traces in 18 minutes (1,135
+  transactions and 53 histories), Ethereum 40 in 45 minutes (1,081 transactions and 60
+  histories), the scenarios 11 in 9 minutes, Bitcoin 148 of 150 in one run, the other 2 left
+  unverified by blockstream.info rate limits (another job was reading the same host) and clean
+  when checked again by the same verifier: no wrong fact and nothing unverified in any set.
+- **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
+  Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
+  exact; the others changed only the evidence wording of a mixing point).
+- **Reference implementations.** A first pair was rejected as the reference because its authors
+  had read the engine and its code followed the engine's; it still found six engine bugs, fixed
+  first (Bitcoin: a backward split made per output instead of per transaction, a CoinJoin's
+  mixing leaking onto another lead, a failed sample that stopped the start's own sweep, CoinJoin
+  change matched by more than one input; accounts: payments keyed by position alone, which Tron
+  gives a whole block, and capped inflows counted as over-allocated). TRACING.md was then made exact
+  (§2's exact rules for a Bitcoin trace, §4.5, §5.1 and §6 for account chains, every order and
+  tie-break), and both references were rebuilt by authors who could read TRACING.md, `ct-core`
+  and the recordings but not the engine, the heuristics or their tests; their transcripts were
+  audited for any read of those files and for engine-only text in anything a tool returned, and
+  none was found. They share with the engine only `ct-core`'s types and helpers and the testing
+  providers. Each disagreement went to a reviewer who could read both, decided it as an engine
+  bug (fixed with a test written to fail first) or a gap in TRACING.md (closed), and logged it in
+  the reference's `DISAGREEMENTS.md`; a second reviewer looked for what the comparison could not
+  see, and each gap became a decisive case and a mutation.
+  - `tests/reference_btc.rs` (+ `reference_btc/`): the 161 Bitcoin recordings and 3,200 generated
+    graphs in CI (10,000 checked once) equal the engine's reports; 47 mutations, each caught by a
+    difference, include every threshold of the one-owner rules, the CoinJoin kinds, peel steps,
+    change and channel closes at, just under and just over it.
+  - `tests/reference_account.rs` (+ `reference_account/`): the 80 Ethereum and Tron recordings
+    and 5,532 graphs in CI (110,022 checked once), 18-decimal amounts past 2^64 included, equal
+    the engine's; 19 mutations, each caught by a difference.
+  - Engine bugs the blind references found, each fixed with a test: an ended account key's lead
+    kept a later time when funds reached it after it ended; an unconfirmed account seed was traced
+    without an as-of block and its leads reported as facts; an account hop-limit lead named the
+    route of a transfer that was in fact followed; funds at rest that became an allocation later
+    carried the other leads' evidence text; a Bitcoin lead in an unconfirmed coin did not name an
+    earlier unconfirmed transaction on its route. Gaps closed in TRACING.md: which items of a
+    channel close's witness script are compared, and what a whole-transaction start does when
+    every output it could follow holds nothing (a burn). None changed a stored report.
 
 ### Part B: measured error rates
 1. **Only independent ground truth, named per row.** A rate is measured only against data the
