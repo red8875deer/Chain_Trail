@@ -121,7 +121,7 @@
       "section": "4",
       "thresholds": [
         "At least 1,000 transactions or token transfers (whichever is larger): Medium; at least 10,000: High.",
-        "Or more movements of the asset than the trace's history limit (2,000 unless the trace set another): Medium.",
+        "Or more movements of the asset than the trace's history limit (2,000 unless the trace set another): Medium. At the address a trace starts at, or a wallet labelled as a perpetrator's or a person's, that is reported as not followed instead, never as a service.",
         "Some sources count only so far: such a count is a lower bound, and the evidence says \"at least\". A wallet labelled as a perpetrator's or a person's, and the address a trace starts at, are not stopped by the activity count."
       ]
     },

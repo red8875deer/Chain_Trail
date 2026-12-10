@@ -327,7 +327,9 @@ How account traces work is decided in ADR-0012; in short (implemented in
   explorer's contract name `GnosisSafeProxy` or `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
   (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
   history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
-  and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
+  and persons' wallets are followed; one whose history is longer than the limit is "not
+  followed" with that reason, like the start address, never a "likely service" (its label says
+  whose it is). Backward, tokens issued by the zero address (Tron:
   its "black hole" address) end as "Newly issued", and credits the history does not show as
   "Credited without a transfer". Forward, funds sent to the zero address are "Destroyed"
   (burned; a fact). The address a trace starts at is followed whatever its label (it was

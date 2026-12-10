@@ -350,7 +350,9 @@ fn build() -> Vec<Rule> {
                 ),
                 format!(
                     "Or more movements of the asset than the trace's history limit ({} unless the trace set \
-                     another): Medium.",
+                     another): Medium. At the address a trace starts at, or a wallet labelled as a \
+                     perpetrator's or a person's, that is reported as not followed instead, never as a \
+                     service.",
                     n(AccountTraceConfig::default().max_history.into())
                 ),
                 "Some sources count only so far: such a count is a lower bound, and the evidence says \"at \
