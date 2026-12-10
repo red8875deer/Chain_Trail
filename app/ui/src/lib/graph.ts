@@ -682,7 +682,9 @@ export function defaultMinShareBp(view: AnyTrace): number {
 
 // ---- style ------------------------------------------------------------------------------
 
-export function graphStyle(p: Palette): StylesheetJsonBlock[] {
+export function graphStyle(p: Palette, still = false): StylesheetJsonBlock[] {
+  // `still`: the system asks for reduced motion, so nothing fades (ADR-0036 stage 6).
+  const fade = still ? 0 : 150;
   const nodeColor = (k: NodeStyleKey) => ({
     selector: `node.${k}`,
     style: { "background-color": p.nodes[k], shape: NODE_SHAPES[k] as never },
@@ -710,7 +712,7 @@ export function graphStyle(p: Palette): StylesheetJsonBlock[] {
         "border-width": 2,
         "border-color": p.surface,
         "transition-property": "opacity, border-color, border-width",
-        "transition-duration": 150,
+        "transition-duration": fade,
       },
     },
     ...(Object.keys(NODE_SHAPES) as NodeStyleKey[]).map(nodeColor),
@@ -791,7 +793,7 @@ export function graphStyle(p: Palette): StylesheetJsonBlock[] {
         "text-background-padding": "2px",
         "text-background-shape": "roundrectangle",
         "transition-property": "opacity, line-color, width",
-        "transition-duration": 150,
+        "transition-duration": fade,
       },
     },
     // Fans (3+ edges meeting at one node) are drawn as a comb: one trunk and a straight stub

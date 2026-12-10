@@ -415,7 +415,23 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       says the same on such a trace). Last the file: PDF as before, or one HTML file written from the same blocks (`lib/html.ts`),
       with every text escaped, no script, nothing loaded, and a policy in the file that forbids both.
       Browser checks run the panel, open the HTML file and see that it asks the network for nothing.
-- [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide
+- [x] Stage 6: layout. The bar between the graph and the results panel resizes the panel (dragged, or
+      from the keyboard as a window splitter: arrows, Home, End, Enter for the default) and hides or shows
+      it; a second bar under the details of a selection sets their share of the panel. Width, hidden or
+      shown, and share are remembered (`lib/layout.ts`, `components/Splitter.tsx`); the panel gives way
+      before the graph gets too small, is always shown where graph and results are stacked, and stays open
+      while it says an error or a facts check with wrong facts. A trace, and a check of a trace's facts, now
+      goes on when its page is left (`lib/tasks.ts`): every one that runs is listed in a strip at the
+      bottom of every page with its progress, how long it has run and a Stop, and counted in the top bar
+      (`components/TaskStrip.tsx`); one that ends unseen stays listed with how it ended until it is opened
+      (its page shows the result without running again) or dismissed. At most three run at once and
+      nothing is queued; closing or reloading the window stops them all. "Shortcuts" in the top bar and
+      Ctrl+/ open a sheet of the keys the app handles (`lib/shortcuts.ts`, `components/Shortcuts.tsx`); the
+      graph gains F (the selection, or the whole graph, into view) and R (lay out again), only while it has
+      the focus. Reduced motion holds across the app: the running trace's sweeping bar and the graph's
+      fading highlights followed the setting nowhere, and now do. The top bar takes a second line instead
+      of making the page wider than a narrow window. Demo mode takes `&delay=<ms>` to make the recorded
+      answers slow enough to try this; browser checks (`e2e/layout.e2e.mjs`) run all of it
 
 ## Later
 - Watchlists and alerts when traced funds move

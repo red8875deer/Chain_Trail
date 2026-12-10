@@ -183,6 +183,35 @@ traces and a few views.
      proof") is printed once, at the end. DOCX stays not adopted.
    - **Stage 6, layout.** Collapsible, resizable panels with sizes remembered; a strip for
      running traces and verifications; a shortcut sheet; reduced motion checked app-wide.
+
+     *As built:* the board has two bars (`components/Splitter.tsx`, `role="separator"` with its
+     value, moved by a pointer or by the keys a window splitter has). The one between the graph
+     and the results panel sets the panel's width and carries the button that hides or shows
+     the panel; the one under the details of a selection sets the most of the panel they take.
+     The three choices are a preference of the window (`lib/layout.ts`, local storage), not
+     part of a trace or a case. Three rules keep a layout from hiding what must be read: the
+     panel is never so wide that the graph has less than 320 pixels; where graph and results
+     are stacked (narrow windows) the results are always shown; and a hidden panel opens, and
+     cannot be hidden, while it says an error or a facts check that found facts wrong. Hidden,
+     its bar names what waits in it (the leads, a selection's details, a check and its
+     outcome); the "partial results" notice is above the graph as before.
+
+     The spec's left navigation is not adopted: five sections fit the top bar, which now takes
+     a second line in a narrow window instead of making the page wider than the window.
+
+     The shortcut sheet (`lib/shortcuts.ts`, `components/Shortcuts.tsx`) lists only keys some
+     component handles, grouped by where they act. It opens from the top bar and by Ctrl+/
+     (⌘/), not by a bare "?": no key that types a character acts outside the control that owns
+     it. The graph's new F and R follow the same rule (they act only while the graph has the
+     focus, and typing them into a box types). The sheet is drawn by the app, not as a native
+     dialog element, which the oldest system webviews the desktop app runs on do not have.
+
+     Reduced motion was true of the graph's glides only. Two things still moved with the
+     setting on: the sweeping bar of a running trace (drawn by `::after`, which the rule for
+     `*` did not reach) and the graph's fades of highlight and dimming. Both follow it now; the
+     bar is left out rather than held still, since a still part-filled bar reads as a share
+     done. A browser check runs the pages with the setting on and finds no animation and no
+     transition left, and first sees both with the setting off.
 3. **Not adopted**, with the reason:
    - PostgreSQL, Python services, Axum, authentication, deployment: ADR-0001, 0010, 0013.
    - Benchmarks at 100k wallets and 1M records: traces are fetched on demand and stay bounded
@@ -195,10 +224,33 @@ traces and a few views.
    - AI assistant: needs a paid API or a heavy local model (ADR-0001).
    - DOCX export, multiple authors, notifications: single user on one machine.
    - A dark "forensic" theme: optional later; the current theme passed the contrast audits.
-4. **Running traces when leaving the page.** Today leaving a trace page stops its trace, so no
-   work runs unseen. Stage 6's strip changes that only if a trace that keeps running is always
-   visible (strip, top bar count) and stoppable from any page; until then the current
-   behaviour stays.
+4. **Running traces when leaving the page.** Until stage 6, leaving a trace page stopped its
+   trace, so no work ran unseen. Stage 6's strip changes that only if a trace that keeps
+   running is always visible (strip, top bar count) and stoppable from any page.
+
+   *As built (stage 6):* that condition is what `lib/tasks.ts` and `components/TaskStrip.tsx`
+   keep. A trace, or a check of a trace's facts, started on a page goes on when the page is
+   left. Every one that runs is a line at the bottom of every page (what it is, its progress,
+   how long it has run, Stop) and is counted in the top bar; there is no way to run one that
+   is not listed. One that ends while no page shows it stays listed with how it ended
+   (finished, stopped early, failed, and its leads or verdict in a few words) until its page
+   opens it or it is dismissed; opening hands the result over as it arrived, so a stopped
+   trace is as partial, and says so, as if it had been watched. Going back to the page of one
+   that still runs joins it; nothing is started twice.
+   - At most three run at once, and a fourth is refused with the reason: the free data
+     sources answer at a fixed pace that the traces share, so more at once makes each slower,
+     and a queue would be work waiting unseen.
+   - Closing or reloading the window stops them all (the stop reaches the service as before).
+     Nothing survives the window: the strip is not a record, and a trace is kept only when it
+     is saved to a case.
+   - At most six unopened outcomes are kept; a seventh drops the oldest, which then has to be
+     traced again (from the cache, quickly).
+   - A check's outcome is opened on the trace it checked. Where the window no longer holds
+     that trace (a partial one is not held), its page traces again and the strip keeps the
+     check's verdict in words until it is dismissed; a check of a saved trace is also in the
+     case's activity log, as before.
+   - The strip changes no trace: the engine, its budgets and its stop are as they were, and
+     the service already ran each trace under its own id.
 
 ## Consequences
 - No new services, database or paid dependency; case folders gain `workspace.json`,

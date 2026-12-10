@@ -33,8 +33,8 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 
 | Requirement | Status | Evidence / note |
 |---|---|---|
-| Consistent primary navigation | Partial | Top bar nav: Trace, Cases, Labels, Settings (`App.tsx`). No left nav; fine for four sections. |
-| Persistent top bar with current investigation | Partial | Current case named in the top bar (`App.tsx`, `lib/cases.ts`); save status for every case write (stage 1, `lib/saveStatus.ts`); no task indicator, no help. |
+| Consistent primary navigation | Done | Top bar nav: Trace, Cases, Labels, Glossary, Settings (`App.tsx`); it takes a second line in a narrow window (stage 6). No left nav: not adopted, five sections fit the bar (ADR-0036). |
+| Persistent top bar with current investigation | Done (stage 6) | Current case named in the top bar (`App.tsx`, `lib/cases.ts`); save status for every case write (stage 1, `lib/saveStatus.ts`); a count of running traces and checks leading to the strip, and "Shortcuts" (stage 6, `TaskStrip.tsx`, `Shortcuts.tsx`). Help is the glossary and the shortcut sheet; there is no manual in the app. |
 | Breadcrumbs | Done (stage 3) | Cases / case / saved trace on case pages (`Breadcrumbs` in `bits.tsx`). Live trace pages are reached from the top bar, not a hierarchy. |
 | App-level back/forward preserving state | Done | Hash routes (`lib/route.ts`); the trace board keeps its view state in the history entry (`TraceBoard.tsx` `ViewState`); Back reuses the trace (6 most recent kept in memory). |
 | Global search (address, tx) with network | Done (stage 3) | Ctrl+K (⌘K) to the top bar search: an id is looked up on its chain as before (`resolve`); any text searches the cases' titles, notes, saved traces, findings and bookmarks, and an id also the data of saved traces (`cases/search.rs`, `Search.tsx`). Each result names its case, place and chain. Recent items are on the start page (stage 1). |
@@ -44,12 +44,12 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 
 | Requirement | Status | Evidence / note |
 |---|---|---|
-| Five-region layout (top, left, canvas, right context, bottom activity) | Partial | Trace board: form, graph, leads, details panel (`TraceBoard.tsx`, `DetailsPanel.tsx`). No bottom activity strip; panels not resizable. |
+| Five-region layout (top, left, canvas, right context, bottom activity) | Done (stage 6), without the left region | Trace board: form, graph, leads, details panel (`TraceBoard.tsx`, `DetailsPanel.tsx`); the results panel is resized and hidden from the bar beside it, the details from the bar under them (`Splitter.tsx`); running work is a strip at the bottom of every page (`TaskStrip.tsx`). |
 | Right panel by selected object | Done | Details panel for addresses, transactions, leads, groups, with claims and evidence (`DetailsPanel.tsx`). |
-| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded, view (graph or route)} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: zoom/pan, dragged positions, scroll, the last trace opened in a case. |
-| Restore last workspace on reopen | Missing | Only the current case id is remembered (localStorage). |
+| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded, view (graph or route)} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: zoom/pan, dragged positions, scroll. The last trace opened in a case is kept (stage 1, `workspace.json`). |
+| Restore last workspace on reopen | Partial (stage 1) | Offered, not done by itself: the start page lists what was recently opened and names the current case, and the case page's "Pick up where you left off" opens the last trace as it was left (`workspace.json`). The board's layout is remembered (stage 6). A trace that was running does not survive the window (ADR-0036 point 4). |
 | Reset view without deleting data | Done | "Lay out again" button (`TraceBoard.tsx`). |
-| Layout preferences remembered | Partial | Legend open/closed only (`Legend.tsx`, localStorage). |
+| Layout preferences remembered | Done (stage 6) | The results panel's width, hidden or shown, and the details' share (`lib/layout.ts`); the legend open or closed (`Legend.tsx`); Standard or Advanced; the report's parts. All in local storage, per window. |
 
 ## Investigation memory (spec §6)
 
@@ -81,7 +81,7 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 | Scope: depth, limits, thresholds, asset | Done | Hops, address budget, history limit, minimum, token, allocation rule (`lib/accountForm.ts`, `TraceView.tsx`) with explanations. Date range: missing (as-of block exists). |
 | Review step | Missing | Non-default limits are listed on the result; no review before start. |
 | Progress, stop, partial results | Done | Live progress against the budget, Stop, partial flagged on screen and in exports. |
-| Background tasks surviving navigation | Conflicts with current behaviour | Leaving the trace page stops the trace on purpose (`TraceView.tsx` "Leaving the page stops a running trace"). A task strip needs the trace registry to outlive the page; possible, but a change. |
+| Background tasks surviving navigation | Done (stage 6) | A trace or a facts check goes on when its page is left, because each is listed on every page with a Stop (`lib/tasks.ts`, `TaskStrip.tsx`; ADR-0036 point 4). At most three at once; closing or reloading the window stops them. |
 | Expand a node (continue) | Done | Continue a trace from a lead with its traced share (ROADMAP Phase 3). |
 | Limits visible, nothing silently omitted | Done | Hidden small flows noted with amounts; budget leads; "not followed" reasons. |
 
@@ -121,7 +121,7 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 
 | Requirement | Status | Evidence / note |
 |---|---|---|
-| Task manager | Missing | One trace per page with progress and Stop. |
+| Task manager | Done (stage 6) | The strip at the bottom of the window: what runs, its progress, Stop; what ended unseen, how, Open or Dismiss (`TaskStrip.tsx`). Not a history: nothing in it outlives the window. |
 | Crash safety of user work | Done | Atomic writes with sync and `case.json.bak` (`fsutil.rs`, `cases.rs`). |
 | Undo for notes and edits | Partial | Conflict check; earlier versions of notes and findings kept in the activity log and restorable (stage 2); a removed finding can be added again. No general undo. |
 | Confirm destructive actions | Done | Case delete asks and suggests export (`CaseView.tsx`). |
@@ -132,9 +132,9 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 | Requirement | Status | Evidence / note |
 |---|---|---|
 | Keyboard, focus, contrast | Done | Third/fifth UI audits (ROADMAP Phase 3); e2e checks. |
-| Reduced motion | Partial | Graph animations honour `prefers-reduced-motion` (`GraphCanvas.tsx`); not checked app-wide. |
+| Reduced motion | Done (stage 6) | With the system setting on nothing glides, fades or sweeps: the styles' rule reaches `::before` and `::after` too, the running trace's bar is left out, the graph's highlights do not fade (`GraphCanvas.tsx`, `lib/graph.ts`). A browser check finds no animation or transition left. |
 | Standard / advanced mode | Done (stage 4b) | A switch (`role="switch"`) in the top bar, remembered per window; changes only what is shown (browser check: leads, accounting and graph identical in both). |
-| Shortcut help | Missing | |
+| Shortcut help | Done (stage 6) | "Shortcuts" in the top bar and Ctrl+/ (`Shortcuts.tsx`, the list in `lib/shortcuts.ts`): every key the app handles, by where it acts. |
 | Dark navy forensic theme | Not adopted for now | Current light theme is contrast-audited; a dark theme is a later option, not a redesign. |
 
 ## Summary
@@ -146,3 +146,8 @@ findings, bookmarks, activity, search across a case, and a few views (flow, comp
 Those fit the existing case files without any architectural change. The spec's server stack,
 scale targets, 3D view, risk scores and assistant conflict with ADR-0001/0004 or with the
 accuracy rules and are not adopted (ADR-0036).
+
+**Since the audit.** Stages 1 to 6 of ADR-0036 added what the summary lists; each row above names
+the stage that settled it. Still partial or missing after the last stage, by choice or for later:
+named workspace states, side-by-side comparison, a review step before a trace starts, a time axis
+with playback, general undo, and restoring the last workspace without being asked.
