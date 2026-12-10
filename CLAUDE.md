@@ -13,7 +13,11 @@ next session can continue without re-deriving context.
 - `docs/decisions/0015-accuracy-standard.md` – facts verified independently, release gate; no
   release without it (test builds come from `.github/workflows/test-build.yml` on every push to main)
 - `docs/decisions/0034-release-pipeline.md` – how to release: run `accuracy-gate.yml` (Actions tab, keys as
-  repository secrets, ~1 h) on the commit, then `release.yml`, which refuses a commit without CI and the gate
+  repository secrets, one job per chain, up to ~3 h) on the commit, then `release.yml`, which refuses a commit
+  without CI and the gate
+- `docs/decisions/0035-short-traces-and-error-rates.md` – the short-trace set (sampled seeds, admission, the
+  reference implementation) and the measured error rates; their rules are fixed: change them only with a new
+  version of the set
 
 ## Model, effort and agents (tell the owner; they toggle the switches)
 The owner sets the model, the effort level, and whether agents or sub-agents may run; Claude
@@ -51,7 +55,8 @@ Rough guide (name the current models in chat; no model IDs in the repository):
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders); `account/unlisted.rs`
   places ether Arbitrum/OP Mainnet histories do not list by the balance at blocks (ADR-0026 point 9; balances
   recorded in `AccountRecording::balances`, checked by the verifier on Infura)
-- `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
+- `crates/ct-verify` – independent fact checker (ADR-0015); `tests/short_traces/<chain>/` is the short-trace set
+  (manifest + gzip recordings, format in `tests/short/mod.rs`, made by `examples/short_traces.rs`, ADR-0035): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
   (`account/`; Ethereum's second source is Infura with the user's free key, `account/eth.rs` +
   `eth/infura.rs`, ADR-0023; the rollups against Infura's node for each, ADR-0026: transactions from its own node, internal transfers and native histories by
@@ -89,7 +94,9 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's m
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
-CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored   # accuracy gate: golden recordings checked live (~55 min, ~45 of it Infura; Ethereum needs the keys)
+CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 <bitcoin_|ethereum_|tron_>   # accuracy gate for one chain: golden recordings + short-trace set checked live (Ethereum needs the keys; the gate runs the three in parallel jobs)
+cargo test -p ct-verify --test short_traces   # the short-trace set offline: every recording replays to its live report (CI)
+cargo run -p ct-verify --example short_traces -- <bitcoin|ethereum|tron> <count>   # sample/extend the short-trace set live (ADR-0035; resumable; Ethereum: CT_ALCHEMY_KEY + CT_INFURA_KEY; Tron keys optional; a wrong fact stops it)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron|arb|op|base tx <hash> | address <addr> [--cursor C]   # arb/op/base: Alchemy key too
 CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key

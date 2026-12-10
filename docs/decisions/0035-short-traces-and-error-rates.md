@@ -65,12 +65,16 @@ under Consequences.
    lead stopped by a data error; checking it live found no wrong fact, no unverified fact and fits
    the per-trace budget (Bitcoin 240 s: its check reads every input's previous transaction, about
    four a second, so this admits transactions of up to about 900 inputs; Ethereum and Tron 180 s,
-   which bounds Infura's credits at about 30,000 a trace; a candidate whose recording holds more
-   transactions than its budget allows, at the verifier's pace, is not checked at all). Every candidate considered, admitted or not, is listed in the
+   which bounds Infura's credits at about 30,000 a trace). A candidate whose recording needs more
+   requests than its budget allows at the verifier's pace (counted from the recording) is not
+   checked at all, so it spends no quota. Every candidate considered, admitted or not, is listed in the
    manifest with its stratum and the reason, so the selection can be audited and its bias seen
-   (quiet addresses, data the verifier can check today). A **wrong fact found during admission stops
+   (quiet addresses, data the verifier can check today; Ethereum transactions before Byzantium, whose
+   receipts have no status, cannot be checked). A **wrong fact found during admission stops
    the sampler**: it is investigated and fixed (engine, reader or verifier) or written up, never
-   skipped.
+   skipped. A candidate left out because of a fault in the verifier (not in the trace) is decided
+   again, in its place in the order, once the fault is fixed with a test; the first set re-decided
+   five this way (Tron fees Tronscan did not total, a cut history summed past its end).
 6. **Size:** as many as fit each chain's gate job (point 9): the sampler stops when the admitted
    traces' checks add up to 150 minutes, or at 150 Bitcoin, 40 Ethereum and 40 Tron traces in the
    first set, whichever comes first; the manifest says which. Zero wrong facts in *n* traces bounds the share of traces
@@ -173,7 +177,8 @@ under Consequences.
 - A change to a heuristic updates the published rates in the same commit, and cannot raise an
   error count without an ADR.
 - Not covered, stated in TRACING.md and the release notes: label rules (labels off), the account
-  address checks (off), bridge deposits and arrivals, swaps, the rollups, and Bitcoin address counts
+  address checks (off), bridge deposits and arrivals, swaps, the rollups, Ethereum transactions
+  before Byzantium, and Bitcoin address counts
   below what the verifier can bound (the verifier checks only that a recorded count is not above
   both hosts'). The goldens cover some of these.
 - Rates measured on court-documented and exchange wallets are not rates for every transaction;

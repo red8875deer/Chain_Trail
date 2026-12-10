@@ -69,6 +69,8 @@ const ACCOUNT_CHECK_SECS: u64 = 180;
 /// node calls on Infura; two node calls and a Tronscan call on Tron, with keys): a candidate
 /// estimated over the budget is not checked at all, so it spends no quota.
 const ETH_SECS_PER_TX: f64 = 1.56;
+/// Seconds a Bitcoin check takes per request (one host paced at 4 a second).
+const BTC_SECS_PER_REQUEST: f64 = 0.26;
 const TRON_SECS_PER_TX: f64 = 1.1;
 /// Seconds the live checks of a chain's whole set may take, so its gate job (180 minutes)
 /// keeps room for the golden cases and a second attempt (A.9).
@@ -807,6 +809,13 @@ async fn btc_candidate(
     let Trace::Bitcoin { recording, .. } = &trace else {
         unreachable!()
     };
+    let requests = btc_requests(recording);
+    if requests as f64 * BTC_SECS_PER_REQUEST > BTC_CHECK_SECS as f64 {
+        return Ok(Outcome::Excluded(format!(
+            "about {requests} requests to check: about {:.0} s, over the {BTC_CHECK_SECS} s budget",
+            requests as f64 * BTC_SECS_PER_REQUEST
+        )));
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let sources: [&dyn ProofSource; 2] = [a, b];
     let (v, secs) = timed(
@@ -909,6 +918,18 @@ async fn account_candidate(
         Some(reason) => Ok(Outcome::Excluded(reason)),
         None => Ok(Outcome::Admitted(Box::new(trace), secs)),
     }
+}
+
+/// About how many paced requests a Bitcoin check makes: each transaction, its proof and
+/// block, the previous transaction of each of its inputs (for their values), each spend
+/// list and address count on both hosts.
+fn btc_requests(rec: &ct_trace::testing::Recording) -> usize {
+    let prev: std::collections::HashSet<&str> = rec
+        .txs
+        .values()
+        .flat_map(|t| t.inputs.iter().filter_map(|i| i.prev_txid.as_deref()))
+        .collect();
+    rec.txs.len() * 4 + prev.len() + (rec.outspends.len() + rec.summaries.len()) * 2
 }
 
 /// The distinct transactions an account check reads: the trace's own and every row of every
