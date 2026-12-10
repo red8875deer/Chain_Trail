@@ -5,7 +5,8 @@
 // swaps, allocation rules, transfers as on chain) are chosen by `trace.source.kind`.
 
 import { useEffect, useRef } from "react";
-import type { AccountChain, Claim } from "../api/types";
+import type { AccountChain, Claim, LeadKind } from "../api/types";
+import { rawEdge, rawLead, rawNode } from "../lib/advanced";
 import { formatShare, formatUnitsShort, formatUtc, shortId } from "../lib/format";
 import { type Display, edgeById, isGroupId, leadPath, nodeById, nodeForLead } from "../lib/graph";
 import { categoryName, describeClaim, leadKindExplanation, leadKindName, roleText } from "../lib/meaning";
@@ -28,20 +29,41 @@ import {
 import { type Route, continuationTrail, href } from "../lib/route";
 import { claimRule, combinedReasons, edgeMixed, edgeReasons, leadReasons, leadRecords, reasons, ruleById } from "../lib/rules";
 import { AccountFreezeBlock, AccountRequestBlock } from "./AccountBlocks";
+import { RawFields } from "./Advanced";
 import { Amount, Basis, CategoryTag, Id, Meter } from "./bits";
 import { MemoryActions } from "./CaseMemory";
 import { ItemNote } from "./CaseNotes";
 import { FreezeBlock } from "./FreezeBlock";
 import { RequestBlock, useOnChainAmount } from "./RequestBlock";
 import type { Selection } from "./GraphCanvas";
+import { Glossed, Term } from "./Term";
 import { Why } from "./Why";
+
+/** The glossary entry for a kind of lead. */
+function leadKindTerm(kind: LeadKind, bitcoin: boolean): string {
+  switch (kind.kind) {
+    case "endpoint":
+      return "endpoint";
+    case "at_rest":
+      return "at-rest";
+    case "mined":
+      return bitcoin ? "mining" : "origin";
+    case "burned":
+      return "burned";
+    case "unexplored":
+      return "not-followed";
+  }
+}
+
+/** Words a lead's explanation can use that the glossary explains. */
+const EXPLANATION_TERMS = ["coinjoin", "deposit-address", "contract", "token-issuer", "sanctioned", "unexplained-credit", "mining", "utxo", "allocation"];
 
 function ClaimExplained({ claim }: { claim: Claim }) {
   const t = describeClaim(claim);
   return (
     <div>
       <p className="small">
-        <Basis claim={claim} /> {t.headline}
+        <Basis claim={claim} term /> {t.headline}
       </p>
       {t.evidence.length > 0 && (
         <ul className="evidence">
@@ -539,12 +561,20 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
       <p className="small">
         From <span className="mono">{from?.label ?? e.source}</span> to <span className="mono">{to?.label ?? e.target}</span>
       </p>
-      {e.role.role !== "swap" && e.role.role !== "seed" && <p className="small">{roleText(e.role)}</p>}
+      {e.role.role !== "swap" && e.role.role !== "seed" && (
+        <p className="small">
+          <Glossed text={roleText(e.role)} terms={["change"]} />
+        </p>
+      )}
       {e.note && <p className="small muted">{e.note}</p>}
       <p className="small">
         {formatUtc(e.time)}
-        {e.peel &&
-          ". Part of a peel chain: a large amount repeatedly splits off a smaller payment and moves the rest on, to a new address or back to the same one."}
+        {e.peel && (
+          <>
+            . Part of a <Term id="peel-chain">peel chain</Term>: a large amount repeatedly splits off a smaller payment and moves
+            the rest on, to a new address or back to the same one.
+          </>
+        )}
       </p>
       <Why trace={t} reasons={edgeReasons(t, e, mixed)} />
       <p className="small">
@@ -552,6 +582,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
       </p>
       <ItemNote chain={t.chain} target="transaction" item={e.txid} />
       <MemoryActions chain={t.chain} target="transaction" item={e.txid} />
+      <RawFields what="this flow" where="graph.edges" value={rawEdge(t, e.id)} />
     </section>
   );
 }
@@ -625,12 +656,13 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
       )}
       {e.mixed_in && !isCertain(e) && (
         <p className="small muted">
-          Amounts here are allocations ({allocationTag(t)}): the traced funds were mixed with other funds or swapped in
-          transaction <Id value={e.mixed_in} short href={txHref(t, e.mixed_in)} copy={false} />.
+          Amounts here are <Term id="allocation">allocations</Term> ({allocationTag(t)}): the traced funds were mixed with other
+          funds or swapped in transaction <Id value={e.mixed_in} short href={txHref(t, e.mixed_in)} copy={false} />.
           {certainPart(e) !== null && (
             <>
               {" "}
-              Whatever the rule, at least <Amount units={certainPart(e)!} asset={e.asset} /> of it is traced funds.
+              <Term id="lower-bound">Whatever the rule</Term>, at least <Amount units={certainPart(e)!} asset={e.asset} /> of it is
+              traced funds.
             </>
           )}
         </p>
@@ -642,6 +674,7 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
       </p>
       <ItemNote chain={t.chain} target="transaction" item={e.txid} />
       <MemoryActions chain={t.chain} target="transaction" item={e.txid} />
+      <RawFields what="this flow" where="graph.edges" value={rawEdge(t, e.id)} />
     </section>
   );
 }
@@ -700,8 +733,8 @@ function SwapDetails({ trace, node, onClose }: { trace: Trace; node: MNode; onCl
         </dd>
       </dl>
       <p className="small muted">
-        These are the traced parts: the traced share of what was given, applied to what came back. Amounts after a swap are
-        allocations (medium confidence), not on-chain facts; the trace continues {trace.direction === "forward" ? "in the asset received" : "back through the asset given"}.
+        These are the traced parts: the traced share of what was given, applied to what came back. Amounts after a{" "}
+        <Term id="swap">swap</Term> are <Term id="allocation">allocations</Term> (medium confidence), not on-chain facts; the trace continues {trace.direction === "forward" ? "in the asset received" : "back through the asset given"}.
         The DEX is named from a label or the contract's verified name.
       </p>
       <Why trace={trace} reasons={reasons(ruleById("swap"))} />
@@ -855,9 +888,13 @@ function NodeDetails({
       {lead ? (
         <div className="lead-meta">
           {(lead.category ?? node.category) && <CategoryTag category={(lead.category ?? node.category)!} />}
-          <Meter confidence={lead.confidence} />
-          <Basis claim={lead.claim} />
-          {isAllocated(t, lead) && <span className="small muted">{allocationTag(t)}</span>}
+          <Meter confidence={lead.confidence} term />
+          <Basis claim={lead.claim} term />
+          {isAllocated(t, lead) && (
+            <span className="small muted">
+              <Term id="allocation">{allocationTag(t)}</Term>
+            </span>
+          )}
         </div>
       ) : (
         (node.category || node.confidence) && (
@@ -865,7 +902,7 @@ function NodeDetails({
             {node.category && <CategoryTag category={node.category} />}
             {node.confidence && (
               <>
-                <Meter confidence={node.confidence} />
+                <Meter confidence={node.confidence} term />
                 <span className="small muted">identification</span>
               </>
             )}
@@ -920,21 +957,29 @@ function NodeDetails({
       {lead && (
         <div style={{ display: "grid", gap: 6 }}>
           <p>
-            <strong>{leadKindName(lead.kind, t.chain)}:</strong> <Amount units={lead.amount} asset={lead.asset} />{" "}
-            <span className="muted small">{formatShare(lead.equiv, t.seedAmount)}</span>
+            <strong>
+              <Term id={leadKindTerm(lead.kind, t.chain === "bitcoin")}>{leadKindName(lead.kind, t.chain)}</Term>:
+            </strong>{" "}
+            <Amount units={lead.amount} asset={lead.asset} /> <span className="muted small">{formatShare(lead.equiv, t.seedAmount)}</span>
           </p>
           {assetKey(lead.asset) !== assetKey(t.seedAsset) && (
             <p className="small muted">
               Reached after a swap: stands for <Amount units={lead.equiv} asset={t.seedAsset} /> of the traced amount.
             </p>
           )}
-          <p className="small muted">{leadKindExplanation(lead.kind, lead.category, t.direction, t.chain, lead.title)}</p>
-          {lead.category && <p className="small">Category: {categoryName(lead.category)}</p>}
+          <p className="small muted">
+            <Glossed text={leadKindExplanation(lead.kind, lead.category, t.direction, t.chain, lead.title)} terms={EXPLANATION_TERMS} />
+          </p>
+          {lead.category && (
+            <p className="small">
+              <Term id="category">Category</Term>: {categoryName(lead.category)}
+            </p>
+          )}
           <ClaimExplained claim={lead.claim} />
           {account && certainPart(lead) !== null && (
             <p className="small">
-              Whatever the rule, at least <Amount units={certainPart(lead)!} asset={lead.asset} /> of it is traced funds: the
-              other funds the addresses on the way held could not have covered more of it.
+              <Term id="lower-bound">Whatever the rule</Term>, at least <Amount units={certainPart(lead)!} asset={lead.asset} /> of
+              it is traced funds: the other funds the addresses on the way held could not have covered more of it.
             </p>
           )}
           {account && lead.mixed_in && isCertain(lead) && (
@@ -953,12 +998,21 @@ function NodeDetails({
           )}
           <Why trace={t} reasons={leadReasons(t, lead)} records={leadRecords(lead)} route={lead.path.length} />
           <p className="small muted">
-            {lead.hops === 0 ? "At the start of the trace" : `Reached after ${lead.hops} hop${lead.hops === 1 ? "" : "s"}`}
+            {lead.hops === 0 ? (
+              "At the start of the trace"
+            ) : (
+              <>
+                Reached after{" "}
+                <Term id="hop">
+                  {lead.hops} hop{lead.hops === 1 ? "" : "s"}
+                </Term>
+              </>
+            )}
             {lead.first_time !== null ? `, first on ${formatUtc(lead.first_time)}` : ""}.
           </p>
           {partRoute && (
             <p className="small muted">
-              The highlighted route carries {shortAmounts([{ asset: lead.asset, amount: routeAmount }])} of these{" "}
+              The highlighted <Term id="route">route</Term> carries {shortAmounts([{ asset: lead.asset, amount: routeAmount }])} of these{" "}
               {shortAmounts([{ asset: lead.asset, amount: lead.amount }])}; the rest moved by other routes (smaller ones may be
               hidden on the graph).
             </p>
@@ -1024,6 +1078,10 @@ function NodeDetails({
           </div>
         )}
       </dl>
+      {lead && leadIndex !== undefined && (
+        <RawFields what="this lead" where={`report.leads[${leadIndex}]`} value={rawLead(t, leadIndex)} />
+      )}
+      <RawFields what="this point of the graph" where="graph.nodes" value={rawNode(t, node.id)} />
     </section>
   );
 }

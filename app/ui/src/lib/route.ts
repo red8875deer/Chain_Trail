@@ -4,6 +4,7 @@
 // #/ethereum/tx/<hash>  #/tron/address/<addr>  #/trace?chain=ethereum&hash=…&to=…&token=…&rule=fifo
 // Case files: #/cases  #/case/<id>  #/case/<id>/trace/<trace id>
 // Settings: #/settings
+// Glossary: #/glossary  #/glossary/<term>
 
 import { isEvm, NATIVE } from "./assets";
 import { useEffect, useState } from "react";
@@ -77,6 +78,8 @@ export type Route =
   | { page: "atrace"; chain: AccountChain; params: AccountTraceParams | null }
   | { page: "labels"; address?: string }
   | { page: "settings" }
+  /** The glossary; `term`: the entry to show (its id). */
+  | { page: "glossary"; term?: string }
   | { page: "cases" }
   | { page: "case"; id: string }
   /** A trace saved in a case, shown as it was saved. */
@@ -149,6 +152,8 @@ export function parseRoute(hash: string): Route {
       return { page: "labels", address: q.get("address") ?? undefined };
     case "settings":
       return { page: "settings" };
+    case "glossary":
+      return parts[1] ? { page: "glossary", term: parts[1] } : { page: "glossary" };
     case "trace": {
       const txid = q.get("txid");
       if (!txid) return { page: "trace", params: null };
@@ -188,6 +193,8 @@ export function href(route: Route): string {
       return route.address ? `#/labels?address=${encodeURIComponent(route.address)}` : "#/labels";
     case "settings":
       return "#/settings";
+    case "glossary":
+      return route.term ? `#/glossary/${encodeURIComponent(route.term)}` : "#/glossary";
     case "cases":
       return "#/cases";
     case "case":

@@ -35,6 +35,7 @@ import {
 import { href } from "../lib/route";
 import { ErrorBox } from "./bits";
 import { CaseContext, caseChanged } from "./CaseNotes";
+import { Term } from "./Term";
 
 /** The saved trace shown on this page, if any: leads of it can be linked to findings. */
 export const SavedTraceContext = createContext<{ case: string; trace: string } | null>(null);
@@ -446,7 +447,9 @@ export function FindingsSection({ file }: { file: CaseFile }) {
   return (
     <section className="panel" style={{ display: "grid", gap: 12 }} aria-labelledby="findings-head">
       <div className="panel-head" style={{ marginBottom: 0 }}>
-        <h2 id="findings-head">Findings</h2>
+        <h2 id="findings-head">
+          <Term id="finding">Findings</Term>
+        </h2>
         <span className="muted small">{formatInt(file.findings.length)}</span>
       </div>
       <p className="muted small">
@@ -584,7 +587,9 @@ export function BookmarksSection({ file }: { file: CaseFile }) {
   return (
     <section className="panel" style={{ display: "grid", gap: 12 }} aria-labelledby="bookmarks-head">
       <div className="panel-head" style={{ marginBottom: 0 }}>
-        <h2 id="bookmarks-head">Bookmarks</h2>
+        <h2 id="bookmarks-head">
+          <Term id="bookmark">Bookmarks</Term>
+        </h2>
         <span className="muted small">{formatInt(file.bookmarks.length)}</span>
       </div>
       {file.bookmarks.length === 0 ? (
@@ -889,7 +894,9 @@ export function ActivitySection({ file }: { file: CaseFile }) {
   return (
     <section className="panel" style={{ display: "grid", gap: 12 }} aria-labelledby="activity-head">
       <div className="panel-head" style={{ marginBottom: 0 }}>
-        <h2 id="activity-head">Activity</h2>
+        <h2 id="activity-head">
+          <Term id="activity-log">Activity</Term>
+        </h2>
         <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <span className="small">Show</span>
           <select value={group} onChange={(e) => setGroup(e.target.value)}>

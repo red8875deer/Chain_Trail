@@ -16,7 +16,7 @@ import ethBackward from "../../fixtures/synthetic-eth_trace_backward.json";
 import tronHamas from "../../fixtures/tron_trace_hamas.json";
 import tronSdny from "../../fixtures/tron_trace_sdny.json";
 import { type Trace, fromAccount, fromBtc, isAllocated } from "./model";
-import { RULES, claimRule, combinedReasons, edgeReasons, leadReasons, leadRecords, ruleFor, txReasons } from "./rules";
+import { RULES, claimHeuristic, claimRule, combinedReasons, edgeReasons, leadReasons, leadRecords, ruleFor, txReasons } from "./rules";
 
 const traces: [string, Trace][] = [
   ...(
@@ -68,6 +68,15 @@ describe("rules", () => {
     expect(claimRule({ kind: "fact" })!.id).toBe("fact");
     expect(claimRule({ kind: "attribution", source: "ofac", confidence: "high", as_of: null })!.id).toBe("label");
   });
+
+  // Advanced view shows the id the engine wrote where the rule goes by a shorter one.
+  it("keep the id written on a claim when it is narrower than the rule's", () => {
+    const inferred = (heuristic: string) => ({ kind: "inference" as const, heuristic, confidence: "medium" as const, evidence: [] });
+    expect(claimHeuristic(inferred("allocation.fifo"))).toEqual({ heuristic: "allocation.fifo" });
+    expect(claimHeuristic(inferred("service.busy_wallet"))).toEqual({});
+    expect(claimHeuristic({ kind: "fact" })).toEqual({});
+    expect(claimHeuristic({ kind: "attribution", source: "ofac", confidence: "high", as_of: null })).toEqual({});
+  });
 });
 
 describe("why on a transaction page", () => {
@@ -93,6 +102,8 @@ describe.each(traces)("why: %s", (_, t) => {
       const ids = leadReasons(t, lead).map((r) => r.rule.id);
       expect(ids.length, lead.title).toBeGreaterThan(0);
       if (lead.claim.kind === "inference") expect(ids[0], lead.claim.heuristic).toBe(ruleFor(lead.claim.heuristic)!.id);
+      const written = leadReasons(t, lead)[0]!.heuristic;
+      if (written !== undefined) expect(lead.claim.kind === "inference" && lead.claim.heuristic, lead.title).toBe(written);
       if (isAllocated(t, lead)) expect(ids, lead.title).toContain("allocation");
       expect(new Set(ids).size).toBe(ids.length);
       for (const r of leadRecords(lead)) expect(r.id).toMatch(/^(0x)?[0-9a-f]{64}$/i);

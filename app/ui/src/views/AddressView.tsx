@@ -1,5 +1,6 @@
 import { call } from "../api/client";
 import type { LabelView } from "../api/types";
+import { SourceLine } from "../components/Advanced";
 import { Btc, CategoryTag, ErrorBox, Id, Loading, Meter, useLoad } from "../components/bits";
 import { Why } from "../components/Why";
 import { formatInt, formatUtc, shortId } from "../lib/format";
@@ -161,6 +162,7 @@ export function AddressView({ address }: { address: string }) {
             <p className="small muted">
               <Id value={address} copy />
             </p>
+            <SourceLine chain="bitcoin" loaded={data} />
           </>
         )}
       </div>

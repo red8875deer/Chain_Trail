@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { call } from "../api/client";
 import type { LabelView } from "../api/types";
+import { SourceLine } from "../components/Advanced";
 import { Btc, CategoryTag, ErrorBox, Id, Loading, Meter, useLoad } from "../components/bits";
+import { Term } from "../components/Term";
 import { Why } from "../components/Why";
 import { formatInt, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
@@ -105,8 +107,11 @@ export function TxView({ txid }: { txid: string }) {
               {tx.change ? (
                 <div>
                   <p>
-                    Output #{tx.change.output} is likely change returned to the sender{" "}
-                    <Meter confidence={tx.change.confidence} /> <span className="basis inference">Inferred</span>
+                    Output #{tx.change.output} is likely <Term id="change">change</Term> returned to the sender{" "}
+                    <Meter confidence={tx.change.confidence} term />{" "}
+                    <Term id="inference">
+                      <span className="basis inference">Inferred</span>
+                    </Term>
                   </p>
                   <ul className="evidence">
                     {tx.change.evidence.map((e, i) => (
@@ -117,7 +122,11 @@ export function TxView({ txid }: { txid: string }) {
               ) : (
                 <p className="muted small">No output stands out as change.</p>
               )}
-              {tx.peel && <p className="small">Looks like a step in a peel chain: a small payment split off a large balance.</p>}
+              {tx.peel && (
+                <p className="small">
+                  Looks like a step in a <Term id="peel-chain">peel chain</Term>: a small payment split off a large balance.
+                </p>
+              )}
               <Why reasons={txReasons(tx)} />
             </section>
             <div className="io">
@@ -193,6 +202,7 @@ export function TxView({ txid }: { txid: string }) {
                 {!allOut && <ShowAll total={tx.outputs.length} shown={SHOW} onClick={() => setAllOut(true)} />}
               </section>
             </div>
+            <SourceLine chain="bitcoin" loaded={tx} />
           </>
         )}
       </div>

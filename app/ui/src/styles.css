@@ -2065,3 +2065,207 @@ h1.mono {
   align-items: center;
   flex-wrap: wrap;
 }
+
+/* ---- glossary, terms and Advanced view (ADR-0036 stage 4) ------------------------------- */
+
+/* A word the glossary explains: dotted underline; pressing it opens its meaning in place. */
+.term-wrap {
+  display: inline;
+}
+.term {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  text-align: inherit;
+  cursor: help;
+  text-decoration: underline dotted var(--trail);
+  text-underline-offset: 3px;
+}
+.term:hover,
+.term[aria-expanded="true"] {
+  text-decoration-style: solid;
+}
+/* A badge that is a term keeps its own look; the dotted line runs under its word. */
+.term > .basis {
+  text-decoration: inherit;
+}
+.term-pop {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  gap: 6px;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  padding: 10px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--trail);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow);
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  cursor: auto;
+}
+.term-pop a {
+  width: fit-content;
+}
+
+/* Standard or Advanced: a switch in the top bar. On is shown by the knob's place and a tick,
+   not by colour alone. */
+.level-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.level-switch[aria-checked="true"] {
+  color: var(--ink);
+}
+.level-track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border: 1.5px solid var(--muted);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.level-track i {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: left 0.12s;
+}
+.level-switch[aria-checked="true"] .level-track {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.level-switch[aria-checked="true"] .level-track i {
+  left: 13.5px;
+  background: var(--surface);
+}
+
+.glossary-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 0.9rem;
+}
+.glossary-group {
+  display: grid;
+  gap: 4px;
+}
+.glossary-entry {
+  display: grid;
+  gap: 6px;
+  max-width: 76ch;
+  padding: 12px 0 12px 12px;
+  border-top: 1px solid var(--surface-2);
+  border-left: 3px solid transparent;
+  scroll-margin-top: 12px;
+}
+.glossary-group h2 {
+  margin-bottom: 8px;
+  scroll-margin-top: 12px;
+}
+.glossary-entry h3 a {
+  color: var(--ink);
+  text-decoration: none;
+}
+.glossary-entry h3 a:hover {
+  text-decoration: underline;
+}
+/* The entry a link asked for. */
+.glossary-entry.current {
+  border-left-color: var(--amber);
+  background: color-mix(in srgb, var(--amber-wash) 45%, transparent);
+}
+.glossary-entry:focus {
+  outline: none;
+}
+.glossary-entry:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+.glossary-rules {
+  font-size: 0.85rem;
+  border-left: 3px solid var(--rule);
+  padding-left: 10px;
+}
+.glossary-rules > summary {
+  cursor: pointer;
+  color: var(--trail);
+  width: fit-content;
+}
+.glossary-rules[open] > summary {
+  margin-bottom: 6px;
+}
+
+.why-terms {
+  margin: 0;
+  color: var(--muted);
+}
+.rule-id {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--ink);
+}
+
+/* Advanced view: raw fields and the record of what a trace was made with. */
+.technical {
+  font-size: 0.85rem;
+  border-left: 3px solid var(--rule);
+  padding-left: 10px;
+}
+.technical > summary {
+  cursor: pointer;
+  color: var(--trail);
+  width: fit-content;
+}
+.technical pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.data-record {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.data-record .facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.data-record .fact dd {
+  font-weight: 400;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}

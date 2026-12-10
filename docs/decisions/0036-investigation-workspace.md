@@ -73,6 +73,24 @@ traces and a few views.
      carries the signals that picked it (`FlowRole::Change::evidence`; a trace saved before says
      they were not recorded). Rules explain, they never decide: nothing in the UI recomputes a
      verdict from them.
+     *Then (4b):* the glossary is one list in the UI (`lib/glossary.ts`): a short text (the
+     tooltip) and a longer one per word. It carries **no number of its own**: a word the engine
+     decides by a rule names that rule, and the page prints the rule from the generated list
+     above, so a threshold exists in one place (tests: no digit in any entry, every rule under
+     some word, every reference resolves). A word in the app (`components/Term.tsx`) shows its
+     short text on hover and, when pressed, opens it in place with a link to its entry: only
+     that link navigates, because a live trace is lost when its page is left. Words inside
+     buttons, links, form labels and list options are left alone (one action each).
+     Standard or Advanced (`lib/level.ts`) is a display setting of the window, kept in its
+     local storage and nowhere in a trace, a case or an export. Advanced adds what was already
+     in the report and was not shown (`components/Advanced.tsx`): rule ids (and the narrower id
+     on a claim, such as `allocation.fifo`), the raw fields of the selected lead, flow or point
+     (the report's own objects, as the JSON export writes them), the data record value by
+     value on a trace as soon as it has run, and under a looked-up address or transaction the
+     data source and when the window received the answer (the service does not record a fetch
+     time for lookups, so this says "received" and that the cache can hold older parts). A
+     browser check compares the leads, the accounting and the graph before and after the
+     switch: they must be identical.
    - **Stage 5, evidence and reports.** A completeness check before a case report: findings
      without supporting records, partial traces, traces whose facts were not verified or were
      wrong, links to traces no longer in the case. It warns and lists; it never drops anything

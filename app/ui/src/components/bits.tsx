@@ -13,6 +13,7 @@ import {
   categoryStyle,
   describeClaim,
 } from "../lib/meaning";
+import { Term } from "./Term";
 
 /** A BTC amount from sats; trailing zeros to 8 decimals shown faint. */
 export function Btc({ sats, unit = true, signed = false }: { sats: number; unit?: boolean; signed?: boolean }) {
@@ -61,7 +62,8 @@ export function Amount({
   );
 }
 
-export function Meter({ confidence }: { confidence: Confidence }) {
+/** `term`: the level's name opens what confidence means (not inside a button, link or option). */
+export function Meter({ confidence, term = false }: { confidence: Confidence; term?: boolean }) {
   const rank = CONFIDENCE_RANK[confidence];
   return (
     <span className="meter" title={CONFIDENCE_MEANING[confidence]}>
@@ -70,19 +72,23 @@ export function Meter({ confidence }: { confidence: Confidence }) {
           <b key={i} className={i <= rank ? "on" : ""} />
         ))}
       </i>
-      {CONFIDENCE_NAMES[confidence]}
+      {term ? <Term id="confidence">{CONFIDENCE_NAMES[confidence]}</Term> : CONFIDENCE_NAMES[confidence]}
     </span>
   );
 }
 
-/** Fact (solid), inferred (dashed) or label (tag-shaped): how we know something. */
-export function Basis({ claim }: { claim: Claim }) {
+const BASIS_TERM: Record<Claim["kind"], string> = { fact: "fact", inference: "inference", attribution: "label" };
+
+/** Fact (solid), inferred (dashed) or label (tag-shaped): how we know something.
+ * `term`: the badge opens what its word means (not inside a button, link or option). */
+export function Basis({ claim, term = false }: { claim: Claim; term?: boolean }) {
   const t = describeClaim(claim);
-  return (
-    <span className={`basis ${claim.kind}`} title={t.headline}>
+  const badge = (
+    <span className={`basis ${claim.kind}`} title={term ? undefined : t.headline}>
       {t.kind}
     </span>
   );
+  return term ? <Term id={BASIS_TERM[claim.kind]}>{badge}</Term> : badge;
 }
 
 export function categoryColor(c: EntityCategory | null | undefined): string {
