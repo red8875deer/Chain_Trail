@@ -190,10 +190,21 @@ const RULES: [AllocationRule; 5] = [
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("refresh") {
+        let (Some(set), Some(why)) = (args.get(1), args.get(2)) else {
+            eprintln!("usage: short_traces refresh <set> <the engine change that explains it>");
+            std::process::exit(2);
+        };
+        if let Err(e) = refresh(set, why).await {
+            eprintln!("stopped: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let (Some(chain), Some(count)) = (args.first(), args.get(1).and_then(|c| c.parse().ok()))
     else {
         eprintln!(
-            "usage: short_traces <bitcoin|ethereum|tron> <count> [max candidates] | short_traces bitcoin-scenarios 0"
+            "usage: short_traces <bitcoin|ethereum|tron> <count> [max candidates] | short_traces bitcoin-scenarios 0 | short_traces refresh <set> <why>"
         );
         std::process::exit(2);
     };
@@ -224,6 +235,73 @@ async fn main() {
         eprintln!("stopped: {}", redact(&e));
         std::process::exit(1);
     }
+}
+
+/// Replace the stored report of every trace in `set` that no longer replays to it, after an
+/// engine fix (A.7): the recording is kept as it is, so every fact the gate checks stays the
+/// one checked when it was admitted. The new report must be served from the recording alone,
+/// balance and hold no data error, as at admission; each replacement is listed in the
+/// manifest with the commit and `why`. Never run it while the set's sampler runs (it rewrites
+/// the manifest).
+async fn refresh(set: &str, why: &str) -> Result<(), String> {
+    let Some(mut m) = short::load_manifest(set) else {
+        return Err(format!("{set}: no manifest"));
+    };
+    let commit = std::process::Command::new("git")
+        .args(["rev-parse", "--short=12", "HEAD"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .ok_or("no commit to name")?;
+    let mut changed = Vec::new();
+    for i in 0..m.traces.len() {
+        let e = m.traces[i].clone();
+        let t = short::read_trace(set, &e)?;
+        if short::replay(&t).await.is_ok() {
+            continue;
+        }
+        let fresh = short::replayed(&t)
+            .await
+            .map_err(|err| format!("{}: {err}", e.id))?;
+        if !short::balances(&fresh) {
+            return Err(format!("{}: the new report does not balance", e.id));
+        }
+        if let Some(err) = short::data_errors(&fresh).first() {
+            return Err(format!(
+                "{}: the new report stops on a data error: {err}",
+                e.id
+            ));
+        }
+        m.traces[i].sha256 = short::write_trace(&short::trace_path(set, &e.id), &fresh);
+        m.refreshed.push(short::Refreshed {
+            id: e.id.clone(),
+            commit: commit.clone(),
+            date: today(),
+            why: why.to_string(),
+        });
+        println!("{}: report replaced", e.id);
+        changed.push(e.id);
+    }
+    short::save_manifest(&m);
+    println!("{set}: {} reports replaced", changed.len());
+    Ok(())
+}
+
+/// Today's date (UTC), as YYYY-MM-DD.
+fn today() -> String {
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = (now_secs() / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(mo <= 2);
+    format!("{y:04}-{mo:02}-{d:02}")
 }
 
 /// Keys never reach the manifest, the files or the terminal.

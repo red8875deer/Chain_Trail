@@ -104,6 +104,18 @@ fn the_manifests_account_for_every_candidate() {
                 c.tx
             );
         }
+        for r in &m.refreshed {
+            assert!(
+                ids.contains(r.id.as_str()),
+                "{chain} {}: a replaced report of no trace in the set",
+                r.id
+            );
+            assert!(
+                !r.why.trim().is_empty() && !r.commit.is_empty(),
+                "{chain} {}: a replaced report must name its commit and the engine change",
+                r.id
+            );
+        }
     }
 }
 

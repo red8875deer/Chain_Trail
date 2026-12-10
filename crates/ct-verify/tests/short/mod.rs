@@ -44,6 +44,21 @@ pub struct Manifest {
     /// The commits of the sampler runs that made the set (one per run).
     #[serde(default)]
     pub made_with: Vec<String>,
+    /// Reports replaced after an engine fix changed what a recording replays to (A.7): the
+    /// recording, and so every fact the gate checks, is unchanged; only the stored report is
+    /// the fixed engine's. Each says which fix and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refreshed: Vec<Refreshed>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Refreshed {
+    pub id: String,
+    /// The commit whose engine made the stored report.
+    pub commit: String,
+    pub date: String,
+    /// The engine change that explains the difference.
+    pub why: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -231,12 +246,23 @@ pub fn read_trace(chain: &str, e: &Entry) -> Result<Trace, String> {
 /// Replay a trace from its recording alone and compare with the report it produced live:
 /// every request must be served from the recording, and the report must be the same.
 pub async fn replay(t: &Trace) -> Result<(), String> {
+    let r = replayed(t).await?;
+    match (t, &r) {
+        (Trace::Bitcoin { report: a, .. }, Trace::Bitcoin { report: b, .. }) => same(a, b),
+        (Trace::Account { report: a, .. }, Trace::Account { report: b, .. }) => same(a, b),
+        _ => unreachable!("a replay keeps its kind"),
+    }
+}
+
+/// The trace with the report today's engine gives from its recording alone (every request
+/// must be served from the recording).
+pub async fn replayed(t: &Trace) -> Result<Trace, String> {
     match t {
         Trace::Bitcoin {
             seed,
             config,
             recording,
-            report,
+            ..
         } => {
             let p = Replay::new(recording.clone());
             let r = trace_bitcoin(&p, &NoLabels, seed.clone(), config.clone(), &mut |_| {})
@@ -245,13 +271,18 @@ pub async fn replay(t: &Trace) -> Result<(), String> {
             if !p.misses().is_empty() {
                 return Err(format!("the recording lacks {:?}", p.misses()));
             }
-            same(report, &r)
+            Ok(Trace::Bitcoin {
+                seed: seed.clone(),
+                config: config.clone(),
+                recording: recording.clone(),
+                report: r,
+            })
         }
         Trace::Account {
             seed,
             config,
             recording,
-            report,
+            ..
         } => {
             let p = AccountReplay::new(recording.clone());
             let r = trace_account(&p, &NoLabels, seed.clone(), config.clone(), &mut |_| {})
@@ -260,7 +291,12 @@ pub async fn replay(t: &Trace) -> Result<(), String> {
             if !p.misses().is_empty() {
                 return Err(format!("the recording lacks {:?}", p.misses()));
             }
-            same(report, &r)
+            Ok(Trace::Account {
+                seed: seed.clone(),
+                config: config.clone(),
+                recording: recording.clone(),
+                report: r,
+            })
         }
     }
 }
