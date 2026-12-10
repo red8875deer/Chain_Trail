@@ -322,28 +322,33 @@ pub async fn trace_account(
 ) -> Result<AccountTraceReport, ProviderError> {
     let chain = provider.chain();
     let tx = provider.tx(&seed.tx_hash).await?;
+    // §4.5 rule 1: a transaction in no block has moved nothing yet (sources report it as not
+    // succeeded) and can still be replaced or dropped; its transfers have no position or time.
+    let Some(block) = &tx.block else {
+        return Err(ProviderError::InvalidInput(match config.as_of_height {
+            Some(h) => format!(
+                "transaction {} is not confirmed: it is not in the chain as of block {h}",
+                seed.tx_hash
+            ),
+            None => format!(
+                "transaction {} is not confirmed: it is in no block yet, so it has moved nothing and can still be replaced or dropped",
+                seed.tx_hash
+            ),
+        }));
+    };
     if !tx.success {
         return Err(ProviderError::InvalidInput(format!(
             "transaction {} failed: it moved no value",
             seed.tx_hash
         )));
     }
-    if let Some(h) = config.as_of_height {
-        match &tx.block {
-            Some(b) if b.height <= h => {}
-            Some(b) => {
-                return Err(ProviderError::InvalidInput(format!(
-                    "transaction {} is in block {}, after block {h}: it did not exist yet",
-                    seed.tx_hash, b.height
-                )));
-            }
-            None => {
-                return Err(ProviderError::InvalidInput(format!(
-                    "transaction {} is not confirmed: it is not in the chain as of block {h}",
-                    seed.tx_hash
-                )));
-            }
-        }
+    if let Some(h) = config.as_of_height
+        && block.height > h
+    {
+        return Err(ProviderError::InvalidInput(format!(
+            "transaction {} is in block {}, after block {h}: it did not exist yet",
+            seed.tx_hash, block.height
+        )));
     }
     let seed_transfers: Vec<_> = tx
         .transfers

@@ -34,7 +34,8 @@ It produces:
 **As of a block.** A trace can be run as the chain stood at a block (`as_of_height`; a saved
 trace re-run at its recorded tip): Bitcoin spends in later blocks, or not yet confirmed, are
 treated as not made (the coin is "at rest as of block N", a fact as of that block); account
-histories leave out every later movement. The seed must be confirmed at or below the block.
+histories leave out every later movement. The seed must be confirmed at or below the block
+(an account seed must be confirmed also without an as-of block, §4.5 rule 1).
 What is not historical is said wherever the block is shown: address activity counts (the
 busy-wallet check), contract checks and labels are those current when the trace runs.
 
@@ -1099,10 +1100,13 @@ user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
   order, this never moves anything. On Tron, where a block's incoming transfers come first, it
   stops traced funds from paying for a transaction they already went through.
 
-**1. The seed.** The seed transaction must have succeeded; as of a block, it must be confirmed
-at or below that block. The **seed transfers** are the transaction lookup's transfers of the
-asset to the seed address whose sender is another address, in the order the lookup lists
-them; with none the trace is refused. The **traced amount** is their sum, or, continuing an
+**1. The seed.** The seed transaction must be confirmed (in a block; as of a block, at or below
+that block) and must have succeeded. A transaction in no block is refused also without an as-of
+block: it has moved nothing yet and can still be replaced or dropped, and its transfers have no
+position and no block time to trace from (the data sources report such a transaction as not
+succeeded, with nothing moved). The **seed transfers** are the transaction lookup's transfers
+of the asset to the seed address whose sender is another address, in the order the lookup
+lists them; with none the trace is refused. The **traced amount** is their sum, or, continuing an
 earlier trace, the share to follow (more than 0 and at most the sum). The **minimum branch** is
 the one given (at most the traced amount, raised to 1 if 0), else the traced amount ÷ 1,000
 rounded down, at least 1 base unit. Each seed transfer's share is the traced amount apportioned
