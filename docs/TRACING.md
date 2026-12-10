@@ -1616,3 +1616,94 @@ Each case file quotes the document and states exactly what is and is not verifie
 - **On-demand analysis:** clusters are built from what the trace touched, not from the
   whole chain, so they can be smaller than the true wallet. This under-merges (safe)
   rather than over-merges (dangerous).
+
+## Measured error rates
+
+<!-- Written by `cargo test -p ct-verify --test error_rates` (CT_WRITE_ERROR_RATES=1) from crates/ct-verify/tests/error_rates/; do not edit by hand. -->
+
+Each row shows how one decision of the engine came out on the cases listed, judged against the source named, on the date given. It is not the chance that a lead in your trace is right. The cases were chosen because a source says who controls the addresses, and such wallets (an exchange's own wallets, wallets that courts listed, a CoinJoin coordinator's rounds) do not behave like most wallets. Confidence levels (§6) are an order, not probabilities: counts are given per level, and they are not the level's accuracy. A percentage and its 95% Wilson interval are given only when at least 35 cases from at least 5 independent entities were measured and no entity supplies more than a quarter of them; otherwise the row gives the counts and says why there is no rate. "Not measured" means nothing is known about that error beyond §3–4. Labels are off in every measurement: the engine decides with its heuristics alone.
+
+How the rows are made (ADR-0035 Part B): every chain fact a case uses was read from mempool.space and blockstream.info, which had to agree, and is committed in `crates/ct-verify/tests/error_rates/` with each truth source's whole population, the cases drawn from it and the reason for each member left out (sources in its `SOURCES.md`; rebuilt with `cargo run -p ct-verify --example error_rates`). An offline test recomputes every row with the heuristics and engine being shipped and fails unless this section is exactly what it computes, or if an error count rises above the one in `baseline.json` without an accepted ADR cited for that row.
+
+| Row | Errors | Rate | Entities |
+|---|---|---|---|
+| CoinJoin detection: Wasabi 1.x coordinator rounds | 0 of 400 | none (see the row) | 1 |
+| Service stop at exchange accounts named in forfeiture complaints | 25 of 35 | none (see the row) | 8 |
+| No service stop at the defendants' own and intermediary addresses | 0 of 192 | none (see the row) | 2 |
+| Busy-wallet detection: Bitfinex's hot wallets | 0 of 3 | none (see the row) | 1 |
+| Busy-wallet detection: Bitfinex's cold wallets | 2 of 3 | none (see the row) | 1 |
+
+### CoinJoin detection: Wasabi 1.x coordinator rounds
+
+- **Decision, and what an error does:** Whether a transaction is a CoinJoin (§3.3; `classify`, which the engine applies to every transaction it reaches). Forward, a CoinJoin of any level ends the branch at a mixer lead ("Likely mixed in …"). An error leaves a round to its other readings (§3.3a): a batch payout or a sweep becomes a "Likely service" lead, anything else is followed as one owner's payment, into other participants' coins.
+- **Level:** Any: a CoinJoin of any level ends a forward branch (§3.3 gives Generic Medium, High with 5 or more equal outputs); the counts per kind and level are under Result.
+- **Question:** Is a transaction that pays the Wasabi 1.x coordinator's fee address classified as a CoinJoin? Anything else is an error (a Whirlpool Tx0 too).
+- **Cases:** One case is one transaction. Population: every confirmed transaction with an output to one of the coordinator's two fee addresses, 8,563 in all: 5,354 to `bc1qs604c7jv6amk4cxqlnvuxv26hv3e48cds4m0ew` (blocks 532,660–593,826; named in releases v1.0 (2018-10-31) to v1.1.6 (2019-07-07)); 3,209 to `bc1qa24tsgchvuxsaccp8vrnkfd85hrcpafg20kmjw` (blocks 591,419–615,415; named in releases v1.1.7 (2019-09-11) to v1.1.10.3 (2020-03-03)); read 2026-12-10. Drawn in the order of SHA-256("chaintrail/error-rates/v1/wasabi/" + txid) until 400 were admitted; none was left out. The admitted transactions were confirmed from 2018-11-05 to 2020-01-31. The addresses' histories hold 49 more transactions, which spend from a fee address without paying one: not rounds by this source, and not in the population.
+- **Truth source and its limits:** Wasabi's own source code (zkSNACKs/WalletWasabi, MIT): `Constants.cs` names the coordinator's address (`GetCoordinatorAddress`), and `CcjRound.cs` pays the coordinator's fee to it in every round whose fee is above 0.0003 BTC, together with any denomination output a participant failed to claim. Limits: the source says rounds pay that address, not that only rounds do (anyone can pay it; a miss below may be such a payment and is listed so it can be checked); rounds with a smaller fee and nothing unclaimed pay nothing there and are not in the population. Independent of the rule: the CoinJoin rule reads output values and counts and input addresses, never this address, and labels are off.
+- **Result:** 0 of 400 not classified as a CoinJoin. Classified: CoinJoin (equal-output pattern), high: 400. Missed: none.
+- **Rate:** None printed: 1 independent entity, fewer than 5.
+- **Entities:** 1: the Wasabi 1.x coordinator (400); one coordinator and one implementation, so the cases are not independent of each other.
+- **Not covered:** Wasabi 2.x (WabiSabi), Whirlpool, JoinMarket and any other implementation; Wasabi 1.x rounds paid to the coordinator's later keys (from release v1.1.11, April 2020); rounds that paid no fee to the address; and false positives, ordinary transactions taken for CoinJoins (see Not measured).
+
+### Service stop at exchange accounts named in forfeiture complaints
+
+- **Decision, and what an error does:** Whether a forward trace stops at a service where coins reach an exchange account: by the address's activity (busy wallet) or by the shape of the transaction that spent the coin (sweep, service spend, batch payout, with the dormancy, post-mix and regathering rules), §3.3a. An error means the trace follows the exchange's own sweep as if it were the depositor's next move: the lead is the exchange's next wallet, a "Likely service" one transaction later when that wallet is busy (counted under Result), otherwise a wallet that looks like the depositor's.
+- **Level:** Medium or High (the engine's stop level; Low is noted and followed). Stops per rule and level are under Result.
+- **Question:** Traced forward from that receipt (1 transaction on, a budget of 16 transactions, address checks on, labels off), does the trace stop at a service at the address: by the address's activity, or by the shape of the transaction that spent the coin? Anything else is an error (followed on, or taken for a CoinJoin).
+- **Cases:** One case is one Bitcoin address in a complaint's Attachment A that the complaint describes as an account or deposit address at an exchange. Population: 38 such addresses (1:20-cv-00606: 37; 1:20-cv-02396: 1); none left out. The trace starts from the oldest of the address's first 40 receipts that pays it without spending from it and whose coin there was spent, preferring one where that coin is the transaction's largest output (the engine follows the largest first). Chain read 2026-12-10.
+- **Truth source and its limits:** US v. 113 Virtual Currency Accounts (1:20-cv-00606, D.D.C., filed 2 March 2020) and US v. 280 Virtual Currency Accounts (1:20-cv-02396, D.D.C., filed 27 August 2020), forfeiture complaints that say which Defendant Properties are accounts at (pseudonymous) exchanges; the corpus quotes the paragraph for each address. Limits: allegations, not findings, though they cite the accounts' know-your-customer submissions, which only the exchanges hold; they say the address was an exchange's when the laundered funds arrived, not when the receipt traced here did; the exchanges are pseudonyms per document. Independent of the rules: the complaints rest on the investigation (account information, the funds' path), the rules read only activity and transaction shape.
+- **Result:** 25 errors of 35. Stopped at a service: by the spending transaction's shape, medium: 10. Not stopped: followed on, no stop in the next transaction: 20; followed on, then stopped at a busy wallet the next transaction paid: 5. Errors: 1:20-cv-00606 DP50, 55, 58, 59, 60, 61, 65, 66, 69, 72, 73, 84, 98, 99, 100, 101, 102, 103, 105, 108, 109, 110, 111, 112; 1:20-cv-02396 DP4. Not decided, and not in n: transaction budget used up: 3. The 35 decided coins were spent in 35 distinct transactions (addresses of one wallet are often swept together, so cases are not independent).
+- **Rate:** None printed: VCE4 in 1:20-cv-00606 supplies 11 of the 35 cases, more than a quarter.
+- **Entities:** 8: Exchange 4 in 1:20-cv-02396 (1), VCE2 in 1:20-cv-00606 (1), VCE3 in 1:20-cv-00606 (1), VCE4 in 1:20-cv-00606 (11), VCE5 in 1:20-cv-00606 (4), VCE6 in 1:20-cv-00606 (6), VCE7 in 1:20-cv-00606 (1), VCE8 in 1:20-cv-00606 (10); exchanges as each complaint names them (VCE1–VCE12, Exchange 4): the names are pseudonyms per document, so one exchange can be counted twice and the count is an upper bound.
+- **Not covered:** Deposit addresses of other exchanges and other users (these are accounts launderers for one North Korean group used in 2018–2019); the complaints' accounts that are not Bitcoin addresses (exchange account numbers, Ethereum addresses); stops by labels (off); whether the stop names the right exchange (it names none: "unknown service"); traces that reach the address after more than one transaction.
+
+### No service stop at the defendants' own and intermediary addresses
+
+- **Decision, and what an error does:** The same decision at addresses that are not a service. An error (a stop) ends the forward trace early, at a "Likely service" lead, while the funds are still in the launderers' hands.
+- **Level:** Medium or High (the engine's stop level). Stops per rule and level are under Result.
+- **Question:** Traced forward from that receipt (1 transaction on, a budget of 16 transactions, address checks on, labels off), does the trace stop at a service at the address: by the address's activity, or by the shape of the transaction that spent the coin? A stop is an error; followed on, or taken for a CoinJoin, is not.
+- **Cases:** One case is one Bitcoin address in a complaint's Attachment A that the complaint describes as the defendants' own (their clusters, addresses in their peel chains) or an intermediary address. Population: 206 such addresses (1:20-cv-00606: 44; 1:20-cv-02396: 162); 4 left out (4 never spent: nothing it received was spent, so no trace can pass it). The trace starts from the oldest of the address's first 40 receipts that pays it without spending from it and whose coin there was spent, preferring one where that coin is the transaction's largest output (the engine follows the largest first). Chain read 2026-12-10.
+- **Truth source and its limits:** The same complaints, which describe these addresses as clusters the launderers controlled and as intermediary addresses (1:20-cv-00606 ¶¶ 46, 88; 1:20-cv-02396 ¶¶ 35, 43–47, 54–57, 61); the corpus quotes the paragraph for each address. Limits: allegations, not findings; the clusters were partly found by common-input ownership (§3.1), which the service rules do not use, but a cluster can hold an address that was not the launderers' when the receipt traced here arrived.
+- **Result:** 0 errors of 192. Stopped at a service: none. Not stopped (correct): followed on, no stop in the next transaction: 127; followed on, then stopped at a busy wallet the next transaction paid: 65. Not decided, and not in n: below the trace's minimum amount: 8; transaction budget used up: 2. The 192 decided coins were spent in 71 distinct transactions (addresses of one wallet are often swept together, so cases are not independent).
+- **Rate:** None printed: 2 independent entities, fewer than 5; 1:20-cv-02396 supplies 154 of the 192 cases, more than a quarter.
+- **Entities:** 2: 1:20-cv-00606 (38), 1:20-cv-02396 (154); the two complaints; both describe laundering for the same North Korean actors, so they may be one entity.
+- **Not covered:** Ordinary users' wallets and other launderers' wallets; addresses reached after more than one transaction; stops by labels (off).
+
+### Busy-wallet detection: Bitfinex's hot wallets
+
+- **Decision, and what an error does:** Whether an address's activity marks it as a service (§3.3a busy address: 1,000 transactions and 100 spent outputs for Medium, 10,000 and 1,000 for High). Forward, a busy address ends the branch at an "unknown service" lead; an error lets the trace go on through the exchange's wallet as if it were the sender's.
+- **Level:** Medium or above (the engine's stop level); each case's level is under Result.
+- **Question:** Do the address's counts over its whole history, as both hosts gave them, make it busy at the stop level (`service_from_summary`, as the engine calls it)? Not busy is an error.
+- **Cases:** One case is one address that Bitfinex's list marks as a hot wallet on the Bitcoin chain (bitcoin or Omni Layer tokens). The list has 135 lines: 129 are other chains (Bitcoin Cash, Bitcoin SV, Liquid and others, some with addresses that look like Bitcoin's); the rest are the 3 hot and 3 cold cases. Counts read 2026-12-10.
+- **Truth source and its limits:** Bitfinex's own list of its wallets (`wallets.txt` in its public `pub` repository, commit of 12 December 2022), each line an address and a label with "hot" or "cold". Limits: the exchange's own statement, not audited; as of its date (an address can have been retired since, and the counts run to the date read); one exchange's practice. Independent of the rule: the rule reads only the address's counts.
+- **Result:** 0 errors of 3. `1Kr6QSydW9bFQG1mXiPNNu6WpJGmUa9i1g` (bitcoin): 494,735 transactions, 480,829 spent outputs: busy, high; `1BzjoD8rMvCjTDHhc7mUzG3ZB7idTjfW6U` (Omni Layer tokens): 1,159 transactions, 1,272 spent outputs: busy, medium; `1KYiKJEfdJtap9QX2v9BXJMpz2SfU4pgZw` (Omni Layer tokens): 145,850 transactions, 137,353 spent outputs: busy, high.
+- **Rate:** None printed: 3 cases, fewer than 35; 1 independent entity, fewer than 5.
+- **Entities:** 1: Bitfinex (3); one exchange.
+- **Not covered:** Other exchanges' wallets; deposit addresses (the list names none); a wallet's counts at the time of a traced transfer (the rule uses the whole history to date, §3.3a).
+
+### Busy-wallet detection: Bitfinex's cold wallets
+
+- **Decision, and what an error does:** Whether an address's activity marks it as a service (§3.3a busy address: 1,000 transactions and 100 spent outputs for Medium, 10,000 and 1,000 for High). Forward, a busy address ends the branch at an "unknown service" lead; an error lets the trace go on through the exchange's wallet as if it were the sender's.
+- **Level:** Medium or above (the engine's stop level); each case's level is under Result.
+- **Question:** Do the address's counts over its whole history, as both hosts gave them, make it busy at the stop level (`service_from_summary`, as the engine calls it)? Not busy is an error.
+- **Cases:** One case is one address that Bitfinex's list marks as a cold wallet on the Bitcoin chain (bitcoin or Omni Layer tokens). The list has 135 lines: 129 are other chains (Bitcoin Cash, Bitcoin SV, Liquid and others, some with addresses that look like Bitcoin's); the rest are the 3 hot and 3 cold cases. Counts read 2026-12-10.
+- **Truth source and its limits:** Bitfinex's own list of its wallets (`wallets.txt` in its public `pub` repository, commit of 12 December 2022), each line an address and a label with "hot" or "cold". Limits: the exchange's own statement, not audited; as of its date (an address can have been retired since, and the counts run to the date read); one exchange's practice. Independent of the rule: the rule reads only the address's counts.
+- **Result:** 2 errors of 3. `3JZq4atUahhuA9rLhXLMhhTo133J9rF97j` (bitcoin): 6,145 transactions, 5,992 spent outputs: busy, medium; `bc1qgdjqv0av3q56jvd82tkdjpy7gdp9ut8tlqmgrpmv24sq90ecnvqqjwvw97` (bitcoin): 357 transactions, 296 spent outputs: not busy; `191GkfPrxGuwdt5xsx3YXrVYVB8BT2FUx2` (Omni Layer tokens): 16 transactions, 0 spent outputs: not busy.
+- **Rate:** None printed: 3 cases, fewer than 35; 1 independent entity, fewer than 5.
+- **Entities:** 1: Bitfinex (3); one exchange.
+- **Not covered:** Other exchanges' wallets. A cold wallet moves rarely by design, so the rule is not expected to catch a little-used one: the row shows how often it does.
+
+### Not measured
+
+| Decision | Why it is not measured |
+|---|---|
+| Change detection (§3.2) | The only independent truth, change paid back to an address the sender is known to control, is the address-reuse signal the rule itself uses: measuring against it would be circular. |
+| CoinJoin false positives (§3.3) | It needs single-owner transactions that meet the rule's preconditions (3 or more equal outputs to distinct addresses, inputs from 2 or more addresses) with an independent statement of the owner; no allowed source found lists them in useful numbers. |
+| Peel steps (§3.4) | No allowed source says which transfers in a chain are one owner's, except court narratives of a few chains, which the golden cases (§7) replay. |
+| Whirlpool and WabiSabi rounds (§3.3) | No coordinator's own list of rounds or fee addresses in useful numbers: Samourai's coordinator was shut down in April 2024, and Wasabi's source names a fee address only up to release v1.1.10.3 (later releases, up to the 2.0 preview read, name only a fallback extended public key). |
+| JoinMarket rounds (§3.3) | It has no coordinator and no fee address, and no allowed source found lists its rounds. |
+| Lightning channel closes (§3.3) | Not in the first set (ADR-0035 B.2). The independent truth would be the channels announced in Lightning gossip, which leaves out private channels; the corpus builder reads no gossip source yet. |
+| Mining pool payouts (§3.3) | It needs a pool's own statement of its payout transactions or addresses, and none was found in an allowed source; the coinbase transactions are facts, but which batch payout is a pool's is the question. |
+| Busy wallets on Ethereum and Tron (§4) | The first set is Bitcoin only (ADR-0035 B.2): account counts come from keyed sources, in bands, and the corpus is read without keys from two operators that must agree. |
+| Deposit addresses on Ethereum and Tron (§4.1) | The complaints above name Ethereum accounts at exchanges, but recording account traces needs keyed sources the corpus builder does not read; a later version of the set can add them. |
+| Label accuracy (§2) | Whether a label names the real owner: no source independent of the label sources exists. Labels are off in every row above. |

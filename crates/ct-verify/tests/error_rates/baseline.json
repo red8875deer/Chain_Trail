@@ -1,0 +1,11 @@
+{
+  "note": "Error counts as of the last release (ADR-0035 B.5). The test fails when a row's count rises above its errors here unless accepted_adr names an accepted ADR (path from the repository root) that allows it. Update at a release, in its commit.",
+  "as_of": "first measurement, 2026-12-10 (no release yet)",
+  "rows": [
+    { "id": "coinjoin-wasabi-1x", "errors": 0, "n": 400, "accepted_adr": null },
+    { "id": "service-stop-court-accounts", "errors": 25, "n": 35, "accepted_adr": null },
+    { "id": "service-stop-court-own", "errors": 0, "n": 192, "accepted_adr": null },
+    { "id": "busy-bitfinex-hot", "errors": 0, "n": 3, "accepted_adr": null },
+    { "id": "busy-bitfinex-cold", "errors": 2, "n": 3, "accepted_adr": null }
+  ]
+}
