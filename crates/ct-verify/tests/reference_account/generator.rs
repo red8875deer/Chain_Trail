@@ -388,10 +388,12 @@ pub fn fixed_cases() -> Vec<Case> {
         seed_other_assets_case(),
         refused_case(Refused::Failed),
         refused_case(Refused::UnconfirmedAsOf),
+        refused_case(Refused::AfterAsOf),
         refused_case(Refused::NoTransfer),
         refused_case(Refused::ShareZero),
         refused_case(Refused::ShareAbove),
         refused_case(Refused::Unconfirmed),
+        refused_case(Refused::NotMined),
     ]
 }
 
@@ -870,9 +872,15 @@ pub enum Refused {
     Failed,
     /// The seed transaction is not in a block, traced as of a block.
     UnconfirmedAsOf,
-    /// The seed transaction is not in a block, and no as-of block: not covered by rule 1
-    /// (DISAGREEMENTS.md, D2).
+    /// The seed transaction is in a block after the as-of block.
+    AfterAsOf,
+    /// The seed transaction is not in a block, and no as-of block (D2: refused since rule 1
+    /// asks for a confirmed seed also without one; its transfers still listed, so that
+    /// tracing it would give a report).
     Unconfirmed,
+    /// D2 as the data sources report a transaction not mined yet: in no block, not succeeded,
+    /// nothing moved (no as-of block).
+    NotMined,
     /// No transfer of the asset to the seed address.
     NoTransfer,
     /// A share of 0.
@@ -893,9 +901,16 @@ fn refused_case(kind: Refused) -> Case {
     };
     let seed = b.tx(&mut rng, &f, &[(f.clone(), to, 100)], true);
     payments(&mut b, &mut rng, &[(&s, &z, 60)]);
+    let seed_block = b.txs[0].block.as_ref().map(|x| x.height).unwrap_or(0);
     match kind {
         Refused::Failed => b.txs[0].success = false,
         Refused::Unconfirmed | Refused::UnconfirmedAsOf => b.txs[0].block = None,
+        Refused::NotMined => {
+            let t = &mut b.txs[0];
+            t.block = None;
+            t.success = false;
+            t.transfers.clear();
+        }
         _ => {}
     }
     let cfg = AccountTraceConfig {
@@ -904,11 +919,20 @@ fn refused_case(kind: Refused) -> Case {
             Refused::ShareAbove => Some(101),
             _ => None,
         },
-        as_of_height: matches!(kind, Refused::UnconfirmedAsOf).then_some(b.block),
+        as_of_height: match kind {
+            Refused::UnconfirmedAsOf => Some(b.block),
+            Refused::AfterAsOf => Some(seed_block - 1),
+            _ => None,
+        },
         ..config(Direction::Forward, AllocationRule::ProRata, 3)
     };
     let name = match kind {
-        Refused::Unconfirmed => "D2: an unconfirmed seed without an as-of block".to_string(),
+        Refused::Unconfirmed => {
+            "D2: an unconfirmed seed without an as-of block (rule 1 refuses)".to_string()
+        }
+        Refused::NotMined => {
+            "D2 as sources report it: not mined, not succeeded, nothing moved".to_string()
+        }
         _ => format!("rule 1 refuses: {kind:?}"),
     };
     fixed(&name, b, seed, s, cfg)

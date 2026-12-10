@@ -163,11 +163,13 @@ impl RReport {
 /// interpretation 1). TRACING.md gives the conditions, not the texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SeedRefusal {
-    /// "The seed transaction must have succeeded."
-    Failed,
-    /// "As of a block, it must be confirmed at or below that block" (a seed not confirmed at
-    /// all is refused the same way).
+    /// "The seed transaction must be confirmed (in a block …)": "a transaction in no block is
+    /// refused also without an as-of block" (D2).
+    Unconfirmed,
+    /// "As of a block, at or below that block": in a block after the as-of block.
     NotConfirmedAsOf,
+    /// "… and must have succeeded."
+    Failed,
     /// "With none [no seed transfers] the trace is refused."
     NoTransfer,
     /// "The share to follow (more than 0 and at most the sum)."
@@ -232,6 +234,9 @@ pub struct Mutations {
     /// Rule 6 (interpretation 6, the other reading): the forward hop-limit lead's route
     /// recomputed at every update from the traced inflows it then holds.
     pub hop_route_recomputed: bool,
+    /// Rule 1 before D2: a seed in no block asked to be confirmed only as of a block, and
+    /// traced from a stand-in block (height 0, time 0) without one.
+    pub unconfirmed_traced: bool,
 }
 
 impl Mutations {
@@ -354,6 +359,13 @@ impl Mutations {
                 "the hop-limit lead's route recomputed at each update",
                 Mutations {
                     hop_route_recomputed: true,
+                    ..base
+                },
+            ),
+            (
+                "an unconfirmed seed traced without an as-of block (D2)",
+                Mutations {
+                    unconfirmed_traced: true,
                     ..base
                 },
             ),
@@ -977,28 +989,34 @@ pub fn run(
         return Err(Refusal::OutOfScope("ether the source does not list".into()));
     }
     ARITH.with(|c| c.set(ArithSeen::default()));
-    // Rule 1: the seed.
-    if !tx.success {
-        hit(cov, "seed.refused");
-        return Err(Refusal::Seed(SeedRefusal::Failed));
-    }
-    let Some(block) = tx.block.clone() else {
-        if cfg.as_of_height.is_some() {
+    // Rule 1: the seed, its conditions in rule 1's order: confirmed (in a block; as of a
+    // block, at or below it), then succeeded.
+    let block = match tx.block.clone() {
+        Some(b) => b,
+        // The mutation (rule 1 before D2): confirmation asked only as of a block.
+        None if m.unconfirmed_traced && cfg.as_of_height.is_none() => ct_core::BlockRef {
+            height: 0,
+            hash: String::new(),
+            time: 0,
+        },
+        None => {
             hit(cov, "seed.refused");
-            return Err(Refusal::Seed(SeedRefusal::NotConfirmedAsOf));
+            if cfg.as_of_height.is_none() {
+                // "A transaction in no block is refused also without an as-of block" (D2).
+                hit(cov, "seed.unconfirmed_without_as_of");
+            }
+            return Err(Refusal::Seed(SeedRefusal::Unconfirmed));
         }
-        // Rule 1 asks for a confirmed seed only as of a block, and needs the seed block (its
-        // time, the transfers' positions) in any case: not covered (DISAGREEMENTS.md, D2).
-        return Err(Refusal::OutOfScope(
-            "an unconfirmed seed without an as-of block (D2): rule 1 gives it no block or time"
-                .into(),
-        ));
     };
     if let Some(h) = cfg.as_of_height
         && block.height > h
     {
         hit(cov, "seed.refused");
         return Err(Refusal::Seed(SeedRefusal::NotConfirmedAsOf));
+    }
+    if !tx.success {
+        hit(cov, "seed.refused");
+        return Err(Refusal::Seed(SeedRefusal::Failed));
     }
     if tx
         .transfers

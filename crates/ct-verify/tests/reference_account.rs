@@ -105,12 +105,19 @@ const RULES: &[&str] = &[
     "over_allocated",
     "hop.lead_emptied",
     "budget.steps_ended_key",
-    // Rule 1 seeds and refusals.
+    // Rule 1 seeds and refusals (`refused.*`: both refuse, the engine the caller's input).
     "seed.self_transfer",
     "seed.other_assets",
     "seed.no_transfer",
     "seed.share_zero",
     "seed.share_above",
+    "seed.unconfirmed_without_as_of",
+    "refused.unconfirmed",
+    "refused.not_confirmed_as_of",
+    "refused.failed",
+    "refused.no_transfer",
+    "refused.share",
+    "refused.minimum",
     // Each a case where the rule's choice changes the report.
     "hop.lead_dropped",
     "hop.lead_route_kept",
@@ -303,8 +310,9 @@ fn judge(item: &Item, m: Mutations, cov: &mut Coverage) -> Verdict {
 
 fn cov_refusal(cov: &mut Coverage, k: SeedRefusal) {
     let rule = match k {
-        SeedRefusal::Failed => "refused.failed",
+        SeedRefusal::Unconfirmed => "refused.unconfirmed",
         SeedRefusal::NotConfirmedAsOf => "refused.not_confirmed_as_of",
+        SeedRefusal::Failed => "refused.failed",
         SeedRefusal::NoTransfer => "refused.no_transfer",
         SeedRefusal::Share => "refused.share",
         SeedRefusal::Minimum => "refused.minimum",

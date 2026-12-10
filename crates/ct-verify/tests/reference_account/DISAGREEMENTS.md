@@ -52,6 +52,20 @@ reached, those in `GENERATED_RULES` also by a generated graph. Every mutation, t
 Interpretation 6 turned out to be observable (a fixed case and a mutation now pin it; the engine
 agrees with the reading taken).
 
+Round 3 (after the D2 adjudication: engine fix 0449c9e, TRACING.md §4.5 rule 1 and §1's as-of
+paragraph as they now read): the reference refuses a seed in no block as not confirmed also
+without an as-of block, and checks rule 1's conditions in its new order (confirmed, then
+succeeded); see D2's re-run. Two fixed cases were added (D2 as the data sources report it, and
+a seed in a block after the as-of block), one rule (`seed.unconfirmed_without_as_of`) and the
+refusal kinds (`refused.*`) went into `RULES`, and one mutation (D2's old reading). Result: the
+80 listed recordings (40 Ethereum, 40 Tron) all agree; the default synthetic run (5,531 graphs:
+21 fixed cases, graphs 0..5000, wide graphs 0..500 and 10 extra graphs) has 5,134 the same, 397
+refused by both (the same kind), none differ and none the reference cannot run; a run of
+110,022 graphs (`CT_REF_CASES=100000`) has 102,644 the same, 7,378 refused by both, none differ,
+none the reference cannot run. Every rule in `RULES` is reached, those in `GENERATED_RULES`
+also by a generated graph. Every mutation (18) is caught by a difference. No disagreement is
+open.
+
 ## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
 **Smallest case** (fixed case "fixed D1", `generator.rs` `d1_case`; Ethereum token, 6
@@ -112,7 +126,7 @@ traced amounts that reached the key, the later ones included; Terms ("route") no
 ended key's lead sets its time apart. No short-trace recording's report changed; the default
 synthetic run (5,007 graphs) and a run of 30,000 now show no difference.
 
-## D2: an unconfirmed seed without an as-of block (OPEN)
+## D2: an unconfirmed seed without an as-of block (RESOLVED)
 
 **Smallest case** (fixed case "D2: an unconfirmed seed without an as-of block", `generator.rs`
 `refused_case(Refused::Unconfirmed)`; Ethereum token, 6 decimals, forward, pro rata, `max-hops`
@@ -135,7 +149,8 @@ time of block 101. (The testing provider still lists the seed's transfer in S's 
 builder's block height; a real source would not list an unconfirmed transfer in a history, so
 this shows that the engine accepts the seed, not what it would report on real data.)
 
-**Status:** OPEN. TRACING.md should say either that a seed must be confirmed also without an
+**Status:** RESOLVED (engine bug, fixed in 0449c9e; see the adjudication below). Was OPEN:
+TRACING.md should say either that a seed must be confirmed also without an
 as-of block (rule 1 refuses it), or how an unconfirmed seed's transfers are positioned and
 timed and what a lead reached through them shows as its time.
 
@@ -160,6 +175,21 @@ the synthetic comparison keeps listing it as a graph the reference could not run
 reference follows the new rule 1 (refusing the seed as not confirmed; interpretation 23's list
 of conditions then reads "not confirmed, or as of a block not confirmed at or below it");
 the engine already refuses it as the caller's input.
+
+Re-run (round 3, after the adjudication): the reference now follows rule 1 as it reads: a seed
+transaction in no block is refused as not confirmed, with or without an as-of block
+(`SeedRefusal::Unconfirmed`; no longer `OutOfScope`), and the conditions are checked in rule
+1's new order, confirmed (in a block; as of a block, at or below it) before succeeded. D2's
+fixed case is now one both refuse, the engine as the caller's input. A second fixed case gives
+D2 in the form the data sources report a transaction not mined yet (in no block, not succeeded,
+nothing moved; both refuse), and a third a seed in a block after the as-of block (both refuse;
+generated graphs reached it before, no fixed case did). The decisive choice, an unconfirmed
+seed without an as-of block, is `seed.unconfirmed_without_as_of` in `RULES`, and each refusal
+kind where both refuse (`refused.*`, interpretation 23) is now in `RULES` too, so the tally
+asserts them. The mutation "an unconfirmed seed traced without an as-of block (D2)" (rule 1
+as it read before: confirmation asked only as of a block, the seed traced from a stand-in
+block) is caught by a difference on D2's fixed case: the engine refuses, the mutated
+reference traces it.
 
 ## Interpretations
 
@@ -256,14 +286,17 @@ one the engine took. Marked *never reached*: no recording or synthetic graph has
     *Never reached:* no recording or synthetic graph has one (the testing provider never repeats
     a cursor), so the comparison says nothing about it.
 23. **The kind of a refusal** (rule 1): TRACING.md gives the conditions under which a seed is
-    refused (a failed transaction; not confirmed at or below the as-of block; no seed transfer; a
-    share of 0 or above the sum; and, interpretation 1, a minimum above the traced amount), not
-    the refusals' texts. Where both refuse, the comparison requires the engine to refuse the
-    caller's input (`ProviderError::InvalidInput`, the error `ct-providers` documents for "the
-    caller passed something malformed"), not to fail for another reason (a source's error, a
-    lookup that found nothing); which condition its text names is not compared. The reference
-    checks the conditions in rule 1's order. Each condition is reached (`refused.*` in the
-    tally).
+    refused (not confirmed: in no block, with or without an as-of block (D2), or as of a block
+    in a later one; a failed transaction; no seed transfer; a share of 0 or above the sum; and,
+    interpretation 1, a minimum above the traced amount), not the refusals' texts. Where both
+    refuse, the comparison requires the engine to refuse the caller's input
+    (`ProviderError::InvalidInput`, the error `ct-providers` documents for "the caller passed
+    something malformed"), not to fail for another reason (a source's error, a lookup that
+    found nothing); which condition its text names is not compared. The reference checks the
+    conditions in rule 1's order (confirmed, then succeeded, then the rest). *Unobservable:*
+    that order (a seed both unconfirmed and failed is refused as the caller's input either
+    way). Each condition is reached, by the fixed cases or generated graphs (`refused.*` in
+    `RULES`).
 24. **Evidence compared exactly**: where §6 or rule 10 gives an inference's evidence, the
     evidence is that one text and nothing else, *m* the mixing point's transaction hash as the
     report writes it and *rule* the rule's name as in `allocation.<rule>` (`pro-rata`, `fifo`,
