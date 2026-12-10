@@ -1,0 +1,981 @@
+{
+  "chain": "ethereum",
+  "heights": [
+    4370000,
+    26380947
+  ],
+  "window": 216000,
+  "traces": [
+    {
+      "id": "001-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 7961973,
+      "as_of": 8177973,
+      "sha256": "8a8087db37e8de75d1492766354111db9b1112fb456bc1c0a2ff24f3b5066d63",
+      "check_secs": 18.8
+    },
+    {
+      "id": "002-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 7961973,
+      "as_of": 8177973,
+      "sha256": "3c60ae44062cfe247670192e6d89b158bec3fd6af0898078b9a0c3caeda58946",
+      "check_secs": 134.7
+    },
+    {
+      "id": "003-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 15355313,
+      "as_of": 15571313,
+      "sha256": "d946da0d9f8e08303af2e6dab9b8e03ca1c6b02e175fffd67a000e3f4d852433",
+      "check_secs": 60.4
+    },
+    {
+      "id": "004-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 5499730,
+      "as_of": 5715730,
+      "sha256": "9b9a1fd299535e32eb166470263cdcf6bcbd80d4671cba2eae7efeb94e495630",
+      "check_secs": 2.1
+    },
+    {
+      "id": "005-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 15355313,
+      "as_of": 15571313,
+      "sha256": "ea42036bc5c475fa58489e545b63a6952f78817b6c420dfe7188b7cf705b83f6",
+      "check_secs": 37.5
+    },
+    {
+      "id": "006-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 25547980,
+      "as_of": 25763980,
+      "sha256": "f184844553737a6c67df289b219efca0c3c6e20600555d9e37dcb59b5c4b1e69",
+      "check_secs": 76.0
+    },
+    {
+      "id": "007-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 25547980,
+      "as_of": 25763980,
+      "sha256": "95ff7b96f7912272cbbd73c104828a5d45df9d124c2f3e948ac993547446f7d1",
+      "check_secs": 166.4
+    },
+    {
+      "id": "008-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 25547980,
+      "as_of": 25763980,
+      "sha256": "e0cc0aa2c96aae6e48245fad19000c8e1b6bec4eb792101d2f2d53b45b5daaf5",
+      "check_secs": 51.0
+    },
+    {
+      "id": "009-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 5499730,
+      "as_of": 5715730,
+      "sha256": "ddca298c7bf49395cb43402ee0d2052a3365c52832de7562c04f67eca03cb4eb",
+      "check_secs": 130.1
+    },
+    {
+      "id": "010-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 24553688,
+      "as_of": 24769688,
+      "sha256": "35ce6a4c5eaef014e7d06cf032823217d6b93ccea4128195b56bb091b8cf3e52",
+      "check_secs": 36.4
+    },
+    {
+      "id": "011-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 24553688,
+      "as_of": 24769688,
+      "sha256": "7bcf6271fc9bd6d70245fe8ba184ed75c193c45b7d0bb5afa4fc761e5b2728ce",
+      "check_secs": 99.1
+    },
+    {
+      "id": "012-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 24553688,
+      "as_of": 24769688,
+      "sha256": "90dab7e127e54d780fea1e44b621f98d2acd49bfac0fdca34f467c524395ebdd",
+      "check_secs": 48.9
+    },
+    {
+      "id": "013-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 9147649,
+      "as_of": 9363649,
+      "sha256": "403ca2692e6d4f5762953ae47af6788fe7dbc6ded3cf35df3f71403b908f9226",
+      "check_secs": 41.1
+    },
+    {
+      "id": "014-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 9147649,
+      "as_of": 9363649,
+      "sha256": "5563be5b3362984a61e92d6c54474ea448adbef2cbcf094ed0fa11640b0f45c8",
+      "check_secs": 150.9
+    },
+    {
+      "id": "015-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 9147649,
+      "as_of": 9363649,
+      "sha256": "ec9794f9e4874e2dc94f939e0041244bc77a0345f25a07c8c48688758ba82697",
+      "check_secs": 161.8
+    },
+    {
+      "id": "016-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 8824690,
+      "as_of": 9040690,
+      "sha256": "3f386d0638f5b69b654d296753dc238e77b9653e68836a3c75ad8d31e319fc2a",
+      "check_secs": 90.5
+    },
+    {
+      "id": "017-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 12987025,
+      "as_of": 13203025,
+      "sha256": "7afd8d5c7db79208c222b7afb2467bb90b9ca9095d2082227f74d8f20eb2c2e1",
+      "check_secs": 47.4
+    },
+    {
+      "id": "018-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 12987025,
+      "as_of": 13203025,
+      "sha256": "a698472d03eedf36e8d86fb2e2fffbc540ef2fa3fec57c8480b0273651155e2e",
+      "check_secs": 143.6
+    },
+    {
+      "id": "019-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 13069218,
+      "as_of": 13285218,
+      "sha256": "6eda7defca8cac39bd68c268147b607dff3fe493ab5c8150f1795cecd89dc818",
+      "check_secs": 39.1
+    },
+    {
+      "id": "020-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 13069218,
+      "as_of": 13285218,
+      "sha256": "1593fb1730a30576ba24f61a10614803da479748a51ac5b18e016d35c79e8324",
+      "check_secs": 52.1
+    },
+    {
+      "id": "021-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 11289052,
+      "as_of": 11505052,
+      "sha256": "737352205888668cb6f2076c741a5dc69073acc5d72c888cea33a4f6ba6aedef",
+      "check_secs": 28.1
+    },
+    {
+      "id": "022-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 11289052,
+      "as_of": 11505052,
+      "sha256": "9420b826714db6007eb7f4a1c6a0644682b1851eb411f595b6c516dd7e0e8d05",
+      "check_secs": 50.0
+    },
+    {
+      "id": "023-token-backward",
+      "stratum": "token",
+      "direction": "backward",
+      "block": 11289052,
+      "as_of": 11505052,
+      "sha256": "d28b3da4e61e67f0e55ff58734e6e53faf16214a6d98afa24581bb30e6a74b2e",
+      "check_secs": 48.9
+    },
+    {
+      "id": "024-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 20930643,
+      "as_of": 21146643,
+      "sha256": "ec3b14db3e4393c1ab04df0bf735f076f576a1b9713738be130dd0ca79dbd3ed",
+      "check_secs": 61.2
+    },
+    {
+      "id": "025-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 20930643,
+      "as_of": 21146643,
+      "sha256": "991fce605d3a36f225851d61f615d168aad3076022308ae239d6975a8188fafe",
+      "check_secs": 66.1
+    },
+    {
+      "id": "026-ether-backward",
+      "stratum": "ether",
+      "direction": "backward",
+      "block": 21419333,
+      "as_of": 21635333,
+      "sha256": "371a605237c0bdeb9c61540f689f507700e5e8fec243252f2e06f67cdd00808e",
+      "check_secs": 61.4
+    },
+    {
+      "id": "027-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 17575842,
+      "as_of": 17791842,
+      "sha256": "df847a5f0421636adb95ac3a1af52d1c6ac804667e7d93f9e696098430e43474",
+      "check_secs": 12.5
+    },
+    {
+      "id": "028-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 6828723,
+      "as_of": 7044723,
+      "sha256": "b820aeed5f1f9df3c4a599d7f1b7843b25ff901fa33132dbdb3980a3c273bba6",
+      "check_secs": 74.0
+    },
+    {
+      "id": "029-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 22910319,
+      "as_of": 23126319,
+      "sha256": "524e135b42420e06a314865030dde70f3e7b8b65db2a6b380bb3492af6fed929",
+      "check_secs": 83.8
+    },
+    {
+      "id": "030-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 20070535,
+      "as_of": 20286535,
+      "sha256": "a9fe04401799986afdf5646b877fd153f18bfbe3fd19f509905ab6d0a0601f41",
+      "check_secs": 96.4
+    },
+    {
+      "id": "031-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 15486438,
+      "as_of": 15702438,
+      "sha256": "e56e0bd021c83bb2ca647c0e16a64816c776561a6d714507de876b1884143d47",
+      "check_secs": 14.6
+    },
+    {
+      "id": "032-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 15486438,
+      "as_of": 15702438,
+      "sha256": "fca74256f2f3f23f54d5c5b796378ef216de1b3181ba64724778bbbd602e5c4b",
+      "check_secs": 115.5
+    },
+    {
+      "id": "033-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 12522703,
+      "as_of": 12738703,
+      "sha256": "2b1a7f459d2360c285536dad0b8f2a8959651af191f7342b6b4168a29c305ea3",
+      "check_secs": 17.7
+    },
+    {
+      "id": "034-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 25457413,
+      "as_of": 25673413,
+      "sha256": "07bd73c7d2d56b5ab88edf6a0751dcd0a8efea80d8b9585230f54859643737d8",
+      "check_secs": 71.8
+    },
+    {
+      "id": "035-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 20885401,
+      "as_of": 21101401,
+      "sha256": "4c42282f07d05afab8bc0f74353e77f3d25af6687439c06c59ee5aedf481802f",
+      "check_secs": 13.0
+    },
+    {
+      "id": "036-ether-forward",
+      "stratum": "ether",
+      "direction": "forward",
+      "block": 12114131,
+      "as_of": 12330131,
+      "sha256": "46ab3df5c136601a75c0d2a60002f9aa8c9bcf7c768547b1fd46ef3d394a2918",
+      "check_secs": 3.7
+    },
+    {
+      "id": "037-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 18793777,
+      "as_of": 19009777,
+      "sha256": "628a42bd9906eb857ca3e4f454b4f16fc584d1afecbf10df7c1981cbf0f80184",
+      "check_secs": 89.0
+    },
+    {
+      "id": "038-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 20462600,
+      "as_of": 20678600,
+      "sha256": "18bd67dc61d721482ddcb6eb34c3e64934b9f59a1f3595425a2e886707f211b6",
+      "check_secs": 80.0
+    },
+    {
+      "id": "039-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 15168908,
+      "as_of": 15384908,
+      "sha256": "3a754fc25052678df3c764ca80873d6d10c0ba453fa8cec38c0f807f04c1b23d",
+      "check_secs": 62.5
+    },
+    {
+      "id": "040-token-forward",
+      "stratum": "token",
+      "direction": "forward",
+      "block": 6204594,
+      "as_of": 6420594,
+      "sha256": "05fa2a29c6ee23d661407c456a6f56dd3dc560a9d02fb241ebc7dc8253cf0d89",
+      "check_secs": 65.6
+    }
+  ],
+  "candidates": [
+    {
+      "block": 7961973,
+      "tx": "0xd85ce9d3853e3897be61fd7b7bdb3247ed4da97edb380b3ee372c3300720effc",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 7961973,
+      "tx": "0x7e031dc0f379aa03c022b677e9508c591449a880f806e15799d6bdd84b59d1f7",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "001-ether-backward"
+    },
+    {
+      "block": 7961973,
+      "tx": "0x917a4ee950327c223e26d0c0a1c1b613d0a6ac31321ab1d3978be012ad38e543",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 7961973,
+      "tx": "0xaf6a06e236853fb0a4365b949ceffc8aac6b5deb792b23e548f9aaa16cdac55f",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "002-token-backward"
+    },
+    {
+      "block": 15355313,
+      "tx": "0xd1d2392658d84cb08c3d334a439818fbba4bf827f957617c8ace5f5a13694a49",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 15355313,
+      "tx": "0x639a8b10d39d2a80d7dcaedfb1cdcbbf4e8a5bf23286876dfb39fee56bb218ee",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 15355313,
+      "tx": "0x639a8b10d39d2a80d7dcaedfb1cdcbbf4e8a5bf23286876dfb39fee56bb218ee",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "003-token-backward"
+    },
+    {
+      "block": 25547980,
+      "tx": "0x2aa2825194f55e370e14c0b37e097560b9ed465aff6b261c1532ee0024124bc2",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 5499730,
+      "tx": "0x45eb30943725d2e65661f4d09e4eeba6b486663e0dd248dd14f8c783f1405ce6",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "004-ether-forward"
+    },
+    {
+      "block": 5499730,
+      "tx": "0x281bf6399e0fffe14508fdbc21eb9a48a64bb7555b195641ffe1394d53001b8f",
+      "stratum": "ether",
+      "direction": "backward",
+      "reason": "unverified (55 facts): 0x017e661ae197605be9cf697be67d9675f559601607dd4915125870656dac7bff: no source could check it: mainnet.infura.io unavailable: 0x017e661ae197605be9cf697be67d9675f559601607dd4915125870656dac7bff: its receipt has no status (before Byzantium); ethereum-rpc.publicnode.com unavailable: eth_getBlockByNumber: pruned history unavailable: requested 110571, earliest available 15500000"
+    },
+    {
+      "block": 15355313,
+      "tx": "0xb8a6749e3ddc5817b0db6156b8244090310472c4dea4f0ef4263f0e2cb7d9da3",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "005-ether-backward"
+    },
+    {
+      "block": 25547980,
+      "tx": "0x299e7d7e488c1237b8e9695a87fcb2f59799fa406c41f397e2b6097d394b121e",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "006-ether-backward"
+    },
+    {
+      "block": 25547980,
+      "tx": "0x173a2c5e5a57ba48e28494d11ab68032642b3e9055d7093a1f31ed3cbf479428",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "007-token-forward"
+    },
+    {
+      "block": 25547980,
+      "tx": "0x1be564ecbf610c6b4cfd476ed2b7e6b067ebf372b97325535b07cdf79f8e59cf",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "008-token-backward"
+    },
+    {
+      "block": 5499730,
+      "tx": "0x04e41b407a1c62a0fd4207252fe0d4753f570299cfb1084818fa2e8fd015a897",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 5499730,
+      "tx": "0xa2c2ae0ab7b9695d640c2dc3579913da393c92e8bc6b762fa5bbf0a6d6566dcf",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "009-token-backward"
+    },
+    {
+      "block": 24553688,
+      "tx": "0x50ae70facac370b9ec44463eb09afbb2066d626abd3ffb59571c758d102ec18f",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 24553688,
+      "tx": "0xb589e0cee99f9e2eccc0528a7171a9844005a1e709a0fd100f2249ce40e0ac00",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "010-ether-backward"
+    },
+    {
+      "block": 24553688,
+      "tx": "0xda09ec0e47065976374cabce4e3648697e529df31dbfa18bfbaa8eba7ca14b40",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "011-token-forward"
+    },
+    {
+      "block": 24553688,
+      "tx": "0x928e8514ce4fc16aa4ef17970782ce2cdc6b353370cf227cd1ef9a234700a5a6",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "012-token-backward"
+    },
+    {
+      "block": 9147649,
+      "tx": "0xcfdd9b9c287f86c9f049c30cf953bee87c4c1d16a0700713880d690c304974b1",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 9147649,
+      "tx": "0xd6a56961c95360bbf418a8572db102eb250ad11eb70221bce75e3f756d87f629",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "013-ether-backward"
+    },
+    {
+      "block": 9147649,
+      "tx": "0x74d450e099b2ab75bb57cc2d0e5f717369394a5114677b8214a401fbc2b23b95",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "014-token-forward"
+    },
+    {
+      "block": 9147649,
+      "tx": "0x0a35b61aab93bc5cd1ba048e517cd85d3d10c45f8b88f404a4f1018f4279f064",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "015-token-backward"
+    },
+    {
+      "block": 8824690,
+      "tx": "0x52ec2fcf131f8cad2505f91de5c2c9297f448e29391dda19ca3d7379cd753eb7",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 8824690,
+      "tx": "0xa8d0451a0996a1f60a77382cfb6d9ae413203895b78e7ae1dcf5d6d0f8524251",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "016-token-backward"
+    },
+    {
+      "block": 12987025,
+      "tx": "0x80fe0a2be889a2802dbb39558383661db517db41ebc7a4c21b5b10a7ca80e635",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 12987025,
+      "tx": "0x9f57d58fbc0d6bd54a01b36ed3f1db4a253acacc238c5a7db8a8e18b00fe880a",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "017-ether-backward"
+    },
+    {
+      "block": 12987025,
+      "tx": "0x48f92d9be1ceed1633d8aaffcc92ab06c8995e7e5f53f01d48458aec13d56620",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 12987025,
+      "tx": "0xe07d6c1e963df43110c4c1a17c286461e5361e691d20d4baa81ec73841b36a94",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "018-token-backward"
+    },
+    {
+      "block": 13069218,
+      "tx": "0x29533fe1595013c0a419fd635234bf8e60e3188753ba4a398784a91e891e9761",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 13069218,
+      "tx": "0xea8d7a8ad5eae286be1db7a5984d7c5a9a19d6fab52f3f497452f125a3814f6d",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "019-ether-backward"
+    },
+    {
+      "block": 13069218,
+      "tx": "0x4d80bac67ba18301818530b0aa0c8bc29c455e4dd0809dc7c1cccda2fc114c22",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 13069218,
+      "tx": "0xcd548d22815433206faa65f423a0a18661b245cd7314a24a098ee5bdff7eddfd",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "020-token-backward"
+    },
+    {
+      "block": 11289052,
+      "tx": "0x99a3c4877c490c4c5b6c78288fb43e4949271ef559defb8d8d82e90346d66b5c",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "021-ether-forward"
+    },
+    {
+      "block": 11289052,
+      "tx": "0xb2aa995d781c22a786ef52f38063052fd21417acf93a214228e8ae43b69c762b",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "022-ether-backward"
+    },
+    {
+      "block": 11289052,
+      "tx": "0xf587a79d4dbc3bc55d3a3f6697d784e5297a7d8698b3e77793fdadea7e37d1b1",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 11289052,
+      "tx": "0xfc3554d9970dd43f87186e3e1fb5716b87ed2ddf5b47c208eb8691652a4c13fa",
+      "stratum": "token",
+      "direction": "backward",
+      "admitted": "023-token-backward"
+    },
+    {
+      "block": 20930643,
+      "tx": "0x7eeec0250c08c5694e1df3a5cbbe98f92eb692b15cf308a9f7596f449cf4cf68",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "024-ether-forward"
+    },
+    {
+      "block": 20930643,
+      "tx": "0x106e2931e388888756a3559e79642eae2a91b8f6e99e67b12e322c3a643b2cf4",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "025-ether-backward"
+    },
+    {
+      "block": 20930643,
+      "tx": "0xd82f94cdfbee74506004655b18900230083a330026e4e997eca4bc188ed20b96",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 21419333,
+      "tx": "0x87ce03562a1c853a37f62f457fab98e618f1d64de3b20a3becd082867b72ce0a",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 21419333,
+      "tx": "0x058e03d3780af6337c1fc465642627b424e30caa9e5416a116a6b9185ac4b771",
+      "stratum": "ether",
+      "direction": "backward",
+      "admitted": "026-ether-backward"
+    },
+    {
+      "block": 21419333,
+      "tx": "0x541290b7f773807ec1a7a7e5da3d1a44aaeb7b869867b1f3b9affa096f4ffff4",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 17575842,
+      "tx": "0xb63063284a790846ed69816d421b2f16fe16fd1ab2d86ef902e15650eb2e60c7",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "027-ether-forward"
+    },
+    {
+      "block": 17575842,
+      "tx": "0xb4ca2d85ab1f2ccbafddd4d7918c4b45d98488155c15840d187cd510aa043524",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0xe40ebe71e094061e3a027af387c24ad051398f76: its history of 0x955d5c14c8d4944da1ea7836bd44d54a8ec35ba1 could not be listed: rate limited by mainnet.infura.io; try again later or use your own node"
+    },
+    {
+      "block": 6828723,
+      "tx": "0xfbbd04caefe873e8b1de58685823012d6c705d751b3e94d4823abafd1c319bd9",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "028-ether-forward"
+    },
+    {
+      "block": 6828723,
+      "tx": "0xe76b303d0824969bfd9a89246a7e5765549626fac95a82ba868bbd37324cced5",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 26050533,
+      "tx": "0x33bc1d6f091a1067c4387279fcc07e6e6cb9c45dfbf2027d67ddff380dc65ed3",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 26050533,
+      "tx": "0x80abc082967345483dce60bbe3601da75940393c43f77ef892e4e87e5cda4a7e",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 17542696,
+      "tx": "0xc96f18327a177501db2efc95fa826f4b7b5746cfb3d741fb28846125c16aa1f7",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 17542696,
+      "tx": "0x2b6479dec412178e786c43482d8e7d02bb9783f815c97ea13b80529bd438940d",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 22910319,
+      "tx": "0xbb26df9acb4a320274998c4619c01a59efac671acd0f18f43cbb06479f61febf",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "029-ether-forward"
+    },
+    {
+      "block": 22910319,
+      "tx": "0x2b3b6fe3eda4c9f9ddc0cafd93000469ec46d8256bb20b771d817d8a6b38ce1c",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 20070535,
+      "tx": "0x64d587b43da8c4aab841a42e91208ade90a4901be34d0f0b030be99e8490e152",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 20070535,
+      "tx": "0xce876e910d55b53a914e30cb95844288cc0d59487d77b8b61f2f6fc246fdef34",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "030-token-forward"
+    },
+    {
+      "block": 15486438,
+      "tx": "0xf1b2e8a916ee3cf83e52c7604d4fbe293c4dffd5be480784ee05d83b3ef80341",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "031-ether-forward"
+    },
+    {
+      "block": 15486438,
+      "tx": "0xcf669dd53829b641c6bb2f784c8b523d7071dc8f181c4f822fb744b2d501cddc",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "032-token-forward"
+    },
+    {
+      "block": 12522703,
+      "tx": "0xfe9aee5814654fbbacd18a3ca9e40ba4575dec6ddea1da022eeb4632612e1080",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "387 transactions to check: about 604 s, over the 180 s budget"
+    },
+    {
+      "block": 12522703,
+      "tx": "0x742a677b2b55f547d55285107da954b6da77abd111a8b66c6cff2e352acd5c0a",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "033-token-forward"
+    },
+    {
+      "block": 13822882,
+      "tx": "0xadcf562c8d2f4b2e6b25432189729660fda3d293169ba85bbeff987afa3a2dc8",
+      "stratum": "ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 13822882,
+      "tx": "0x9d6dc1f7597953045940f0c7800719ac58a696da2eb1c5a5dfbc456dc2b30084",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 25457413,
+      "tx": "0x08b1dfee057baac429c17921be288cceeefb764775a06a2427c8eea8cf92580e",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "034-ether-forward"
+    },
+    {
+      "block": 25457413,
+      "tx": "0x2e222122b5dfc37170d133d5ecb18addd5b9741f6ec39a4c227d3c7975b8b72f",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 20885401,
+      "tx": "0x55d31306bda43f9fbe2bb6011d3724e19273a5c2dec861fcc1ff9892b4ad5642",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "035-ether-forward"
+    },
+    {
+      "block": 20885401,
+      "tx": "0x88caab7caa4b53b3f0e43adee4cf352c1933b4225fb709a7be1561093155b5d7",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 12114131,
+      "tx": "0x53725d9643d945eeb7c81bec9412e6d0093e5b7b2fd8b26abe72cd11082b2cde",
+      "stratum": "ether",
+      "direction": "forward",
+      "admitted": "036-ether-forward"
+    },
+    {
+      "block": 12114131,
+      "tx": "0x953016841e5d14b2d3d15c05ddd4bf930aca970bf8111be0c6153b7e530a8ca4",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 18793777,
+      "tx": "0x544382f374e9b3a504d9ee7345bfdc8bfb7f7ccb364b616078e374df13943cee",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "037-token-forward"
+    },
+    {
+      "block": 20462600,
+      "tx": "0x711186b1042fc730409e9d2e636a66c54c09bbe677389fcbce5c958032a4e3c0",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "038-token-forward"
+    },
+    {
+      "block": 16039233,
+      "tx": "0x977289bfc912d5d2fee01daa5ccf04a56c7e8f08562672c1416c4469f1f2b2f2",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 24885630,
+      "tx": "0xb9c53c3a0a4f5947342e863a7b4ad453cf0d3483938969bf981f63d1a3a8e5fc",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 10295224,
+      "tx": "0x0eb9883796f114bb92fb98762de0c7aca522a52c7a8e4d684488cf52738c949d",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 15168908,
+      "tx": "0x3e2724a7e20c2fcb550f86667692ca79c2f3d93b0fe1cbec59c59d20b431e641",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "039-token-forward"
+    },
+    {
+      "block": 15989470,
+      "tx": "0xd2b128ebd72d55913d7ac665d152a8ee1c1c52dd83b523f1fe2b04252f925479",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 18571010,
+      "tx": "0x614873b88c5a4fd6836579b0acec7d5b27ca3ac2bc38bbe7720243cfbc6a0258",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 11229648,
+      "tx": "0xc9c3cc69930bdab8ce2e43d483c868518db6463e8aadf73ccba341fd23d61596",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 22561615,
+      "tx": "0xddb68988cf289f562f4b784357948bbe909d60bed1dd0e65787ca9e09998c055",
+      "stratum": "token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 6204594,
+      "tx": "0x8bb7e3839b3014aadf0a7ba4a0e8e1d3b0e8b7131b1f0bd319b13663306aa5e5",
+      "stratum": "token",
+      "direction": "forward",
+      "admitted": "040-token-forward"
+    }
+  ],
+  "retired": [],
+  "made_with": [
+    "a5b1bf3076bd",
+    "4a97d161ee00",
+    "6340f393e8a1"
+  ],
+  "refreshed": [
+    {
+      "id": "028-ether-forward",
+      "commit": "f774ccca25f8",
+      "date": "2026-12-10",
+      "why": "3ce65bf: an amount not all certain is an allocation, never a fact: the hop-limit lead's 0.001 ether that FIFO allocated to fees was a fact; it and the flows now carry the payment's own transaction as the mixing point (TRACING.md §6)"
+    },
+    {
+      "id": "001-ether-backward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "014-token-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "021-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "024-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "028-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "033-token-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "035-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    }
+  ]
+}

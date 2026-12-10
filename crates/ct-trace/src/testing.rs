@@ -354,14 +354,30 @@ impl BitcoinProvider for Recorder<'_> {
     }
 }
 
-/// Serves exactly what a [`Recording`] holds; anything else is "not found".
+/// Serves exactly what a [`Recording`] holds; anything else is "not found", and counted
+/// ([`Replay::misses`]): the engine turns some failed reads into a quieter result (a sample
+/// it could not take), so a replay test must check that nothing was missing.
 pub struct Replay {
     recording: Recording,
+    misses: Mutex<Vec<String>>,
 }
 
 impl Replay {
     pub fn new(recording: Recording) -> Self {
-        Replay { recording }
+        Replay {
+            recording,
+            misses: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Every request the recording could not answer, in order.
+    pub fn misses(&self) -> Vec<String> {
+        self.misses.lock().unwrap().clone()
+    }
+
+    fn missing(&self, what: String) -> ProviderError {
+        self.misses.lock().unwrap().push(what.clone());
+        ProviderError::NotFound(what)
     }
 }
 
@@ -386,14 +402,18 @@ impl BitcoinProvider for Replay {
             .summaries
             .get(address.as_str())
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(address.to_string()))
+            .ok_or_else(|| self.missing(format!("address {address}")))
     }
 
     async fn address_txs(
         &self,
-        _address: &Address,
+        address: &Address,
         _after_txid: Option<&str>,
     ) -> Result<Vec<UtxoTx>, ProviderError> {
+        self.misses
+            .lock()
+            .unwrap()
+            .push(format!("address transactions {address}"));
         Err(ProviderError::Unsupported("replay".into()))
     }
 
@@ -402,7 +422,7 @@ impl BitcoinProvider for Replay {
             .txs
             .get(txid)
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(txid.to_string()))
+            .ok_or_else(|| self.missing(format!("transaction {txid}")))
     }
 
     async fn outspends(&self, txid: &str) -> Result<Vec<OutputSpend>, ProviderError> {
@@ -410,6 +430,6 @@ impl BitcoinProvider for Replay {
             .outspends
             .get(txid)
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(txid.to_string()))
+            .ok_or_else(|| self.missing(format!("spends of {txid}")))
     }
 }

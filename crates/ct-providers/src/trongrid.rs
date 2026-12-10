@@ -485,6 +485,28 @@ impl TronGrid {
         })
     }
 
+    /// Whether a transaction in a block executed, from its recorded result. A system contract
+    /// (a TRX or TRC-10 transfer, a vote, a freeze) is in a block only once it executed: one
+    /// that fails its checks is refused, never recorded as failed. Its result was not written
+    /// before the virtual machine (October 2018: the node gives no `ret`, the account lists
+    /// only the fee), and two block producers wrote none in June 2019; any other value than
+    /// success on a system contract, or a contract call without a result, is an error, never
+    /// a guess.
+    fn executed(&self, hash: &str, kind: &str, ret: Option<&Ret>) -> Result<bool> {
+        let vm = VM_CONTRACTS.contains(&kind);
+        match (ret.and_then(|r| r.contract_ret.as_deref()), vm) {
+            (Some("SUCCESS"), _) => Ok(true),
+            (None | Some("DEFAULT"), false) => Ok(true),
+            (None | Some("DEFAULT"), true) => {
+                Err(self.bad(format!("{hash}: a contract call without its result")))
+            }
+            (Some(_), true) => Ok(false),
+            (Some(r), false) => Err(self.bad(format!(
+                "{hash}: a system contract recorded as {r}, which a block holds only once it executed"
+            ))),
+        }
+    }
+
     /// TRX movements (and fees) of the address in transaction rows.
     async fn build_native(
         &self,
@@ -507,7 +529,7 @@ impl TronGrid {
             };
             let v = &c.parameter.value;
             let owner = self.tron(&v.owner_address)?;
-            let success = r.ret.first().map(|x| x.contract_ret.as_deref()) == Some(Some("SUCCESS"));
+            let success = self.executed(&hash, &c.kind, r.ret.first())?;
             if with_fees && &owner == address {
                 let fee = r
                     .ret
@@ -851,6 +873,9 @@ struct V1Meta {
     #[serde(default)]
     fingerprint: Option<String>,
 }
+
+/// Contract types the virtual machine runs: the only ones a block can hold failed.
+const VM_CONTRACTS: [&str; 2] = ["TriggerSmartContract", "CreateSmartContract"];
 
 #[derive(Debug, Clone, Deserialize)]
 struct Ret {
@@ -1225,8 +1250,7 @@ impl AccountProvider for TronGrid {
                 })
             }
         };
-        let success = block.is_some()
-            && tx.ret.first().and_then(|r| r.contract_ret.as_deref()) == Some("SUCCESS");
+        let success = block.is_some() && self.executed(&hash, &c.kind, tx.ret.first())?;
         let (height, time) = block.as_ref().map_or((0, 0), |b| (b.height, b.time));
         let trx = Asset::native(Chain::Tron);
         let mut transfers = Vec::new();

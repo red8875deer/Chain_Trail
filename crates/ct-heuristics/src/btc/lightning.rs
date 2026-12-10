@@ -1,4 +1,4 @@
-//! Lightning channel closes (`docs/TRACING.md` §3.3b).
+//! Lightning channel closes (`docs/TRACING.md` §3.3, "Lightning channels").
 //!
 //! A channel is a 2-of-2 multisig output. While it is open, payments move off-chain, so the
 //! balances its close pays out are not the coins that went in: tracing through a close is an
