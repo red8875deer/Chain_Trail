@@ -167,6 +167,29 @@ async fn a_native_history_agrees_by_balance_and_nonce() {
 }
 
 #[tokio::test]
+async fn a_history_not_read_to_its_end_is_checked_to_the_block_before_its_last() {
+    // The history cut after a block in which the address sent a transaction, as a reader
+    // that stops at a page holds it: that block may continue on the next page, so the sum and
+    // the count stop at the block before, without its transaction.
+    let mut rec = read_by_alchemy("al_read_history", &[], &[(EOA, None)]).await;
+    let mut sent: Vec<u64> = rec
+        .history
+        .values()
+        .flat_map(|p| p.fees.iter().map(|f| f.block_height))
+        .collect();
+    sent.sort();
+    let cut = sent[2];
+    for p in rec.history.values_mut() {
+        p.fees.retain(|f| f.block_height <= cut);
+        p.transfers.retain(|t| t.block_height <= cut);
+        p.next = Some("more".into());
+    }
+    let v = verify(&rec, &infura("inf_history_cut")).await;
+    assert_eq!(v.histories.agreed, 1, "{:#?} {:?}", v.findings, v.gaps);
+    assert_eq!(v.histories.unverified + v.histories.mismatched, 0);
+}
+
+#[tokio::test]
 async fn a_wide_token_history_is_checked_by_its_balance_and_says_so() {
     let rec = read_by_alchemy("al_read_token", &[], &[(EOA, Some(CCV2))]).await;
     let v = verify(&rec, &infura("inf_token")).await;

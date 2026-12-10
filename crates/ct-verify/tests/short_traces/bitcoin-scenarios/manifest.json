@@ -1,0 +1,200 @@
+{
+  "chain": "bitcoin-scenarios",
+  "heights": [
+    500392,
+    970686
+  ],
+  "window": 4320,
+  "traces": [
+    {
+      "id": "001-whirlpool-tx0-forward",
+      "stratum": "whirlpool-tx0",
+      "direction": "forward",
+      "block": 574045,
+      "as_of": 578365,
+      "sha256": "4aefdbc24b6fb040545fb486ad8c592715445226090321ab81579b4372ef6496",
+      "check_secs": 14.3
+    },
+    {
+      "id": "002-joinmarket-forward",
+      "stratum": "joinmarket",
+      "direction": "forward",
+      "block": 891378,
+      "as_of": 895698,
+      "sha256": "b5eaa58154ec4a010cb3848fb713559230ab1a327392d8fd643a02472cc140bc",
+      "check_secs": 13.8
+    },
+    {
+      "id": "003-wasabi1-forward",
+      "stratum": "wasabi1",
+      "direction": "forward",
+      "block": 593826,
+      "as_of": 598146,
+      "sha256": "a9ebf5ad3ed02dce4d1c248ac4b1000f0d507aadf800a9a54735150d5e866ef8",
+      "check_secs": 26.4
+    },
+    {
+      "id": "004-chip-split-forward",
+      "stratum": "chip-split",
+      "direction": "forward",
+      "block": 641401,
+      "as_of": 645721,
+      "sha256": "cbf93632e1cde5b0103d1a4eabe761ef9bfe3a12ee68f413a2e31e808fcd3b6f",
+      "check_secs": 13.6
+    },
+    {
+      "id": "005-postmix-merge-forward",
+      "stratum": "postmix-merge",
+      "direction": "forward",
+      "block": 597336,
+      "as_of": 601656,
+      "sha256": "b89b866667fcfe6ce001855113d95330f9fe943915a88ba7ef0031e092e5b22d",
+      "check_secs": 91.2
+    },
+    {
+      "id": "006-regather-forward",
+      "stratum": "regather",
+      "direction": "forward",
+      "block": 531417,
+      "as_of": 535737,
+      "sha256": "87c117f56a59782e5ba44a070dd1eac1a2b662721dea77dd2f8b7a3f51cc21cf",
+      "check_secs": 34.6
+    },
+    {
+      "id": "007-service-spend-forward",
+      "stratum": "service-spend",
+      "direction": "forward",
+      "block": 534241,
+      "as_of": 538561,
+      "sha256": "595e1bdf26a091131f1a1c68cfc91e5f2fc97a62c71834eacf038cfbff7e1603",
+      "check_secs": 95.2
+    },
+    {
+      "id": "008-consolidation-equal-forward",
+      "stratum": "consolidation-equal",
+      "direction": "forward",
+      "block": 500392,
+      "as_of": 504712,
+      "sha256": "653d4512ac18d71f763b0d31a282bdd4c9adc2c0739432ba92135cd51b4fdaa2",
+      "check_secs": 228.4
+    },
+    {
+      "id": "009-coinbase-backward",
+      "stratum": "coinbase",
+      "direction": "backward",
+      "block": 600662,
+      "as_of": 604982,
+      "sha256": "22db72f3d30b5ff486152c911df748a33094ffb62781496cf6b1792523025146",
+      "check_secs": 4.3
+    },
+    {
+      "id": "010-lightning-close-backward",
+      "stratum": "lightning-close",
+      "direction": "backward",
+      "block": 970686,
+      "as_of": 975006,
+      "sha256": "64bd380c07d358f2a13dabef4a6dd28b2dcc7f36d266c935e8438a993fb2c33b",
+      "check_secs": 3.8
+    },
+    {
+      "id": "011-lightning-close-forward",
+      "stratum": "lightning-close",
+      "direction": "forward",
+      "block": 900007,
+      "as_of": 904327,
+      "sha256": "a486abb5953e0b1183e17c2768862d0d84357bad2746ae5a9e3f3028b115ad74",
+      "check_secs": 3.5
+    }
+  ],
+  "candidates": [
+    {
+      "block": 970686,
+      "tx": "a3d79b5f9d35ad4edc4db2d51077167fe8e616755344c90c1dfe8dad73069220",
+      "stratum": "lightning-close",
+      "direction": "forward",
+      "reason": "checking took more than 240 s"
+    },
+    {
+      "block": 574045,
+      "tx": "d043acffbb029f5ea845288d9df58924d3caad40ef7efe87ceb86bc46c4ffd29",
+      "stratum": "whirlpool-tx0",
+      "direction": "forward",
+      "admitted": "001-whirlpool-tx0-forward"
+    },
+    {
+      "block": 891378,
+      "tx": "8ee9afc2a1129242e0b01c75106bed28e3d6ed57d4019c29cf1922de8e7d59e2",
+      "stratum": "joinmarket",
+      "direction": "forward",
+      "admitted": "002-joinmarket-forward"
+    },
+    {
+      "block": 593826,
+      "tx": "0967ef9be6b42c7efa28a2de26004a0765053958067d33a49910f2eca919284a",
+      "stratum": "wasabi1",
+      "direction": "forward",
+      "admitted": "003-wasabi1-forward"
+    },
+    {
+      "block": 641401,
+      "tx": "f0818884ce77bbce437ccfbe6083608e6f2fe8e3be9e71a9915bbf29905124a5",
+      "stratum": "chip-split",
+      "direction": "forward",
+      "admitted": "004-chip-split-forward"
+    },
+    {
+      "block": 597336,
+      "tx": "0103e3c83df45a56e60f0c66e6e5d406b922022bcc58f9c292964d30cdcfe18f",
+      "stratum": "postmix-merge",
+      "direction": "forward",
+      "admitted": "005-postmix-merge-forward"
+    },
+    {
+      "block": 531417,
+      "tx": "bbceb9ae1b11e677f93e77166da3e3806d57d3d98fdf4bddc72733f0796ec703",
+      "stratum": "regather",
+      "direction": "forward",
+      "admitted": "006-regather-forward"
+    },
+    {
+      "block": 534241,
+      "tx": "10228d2d4b4ad7b0da550e24305a7e2f6727ca881db600a3a08b9c47253b216e",
+      "stratum": "service-spend",
+      "direction": "forward",
+      "admitted": "007-service-spend-forward"
+    },
+    {
+      "block": 500392,
+      "tx": "f00b0f9bfa5a29033658d0a0a06feb4dc521371b52ee2ca6c1bed847c2577a44",
+      "stratum": "consolidation-equal",
+      "direction": "forward",
+      "admitted": "008-consolidation-equal-forward"
+    },
+    {
+      "block": 600662,
+      "tx": "9807ac863d386928d705a21423e0d4801c7eaae5f6284977ca187957fe9b305c",
+      "stratum": "coinbase",
+      "direction": "backward",
+      "admitted": "009-coinbase-backward"
+    },
+    {
+      "block": 970686,
+      "tx": "4f5e53ecd90bf9ee30a6b97f0b4a52ab6df71e1e28db348914c4bf26ec6e1a9d",
+      "stratum": "lightning-close",
+      "direction": "backward",
+      "admitted": "010-lightning-close-backward"
+    },
+    {
+      "block": 900007,
+      "tx": "aeb1b534c7744e02c08fa3bc050cda29b979502d45c916df7442bc3bd7aaaeee",
+      "stratum": "lightning-close",
+      "direction": "forward",
+      "admitted": "011-lightning-close-forward"
+    }
+  ],
+  "retired": [],
+  "made_with": [
+    "573f89d8486a",
+    "bd62385b477d"
+  ]
+}

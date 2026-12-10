@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ct_core::{Address, Amount, HistoryPage, Transfer, TransferKind};
 use serde_json::json;
 
-use super::{Alchemy, Cat, PAGE_ROWS, Row, next_of_blocks, sort};
+use super::{Alchemy, Cat, Row, next_of_blocks, sort};
 use crate::error::Result;
 use crate::evm::{self, hex_u64};
 use crate::window::{self, Dir, Reach};
@@ -53,7 +53,9 @@ impl Alchemy {
         ]
         .into_iter();
         let first = lists.next().expect("four lists");
-        let (mut rows, r1) = self.list(&first, dir, from, None, tip, PAGE_ROWS).await?;
+        let (mut rows, r1) = self
+            .list(&first, dir, from, None, tip, self.page_rows)
+            .await?;
         let hi = match r1 {
             Reach::End => None,
             Reach::Through(Some(x)) => Some(x),
@@ -63,7 +65,7 @@ impl Alchemy {
         };
         let mut reaches = vec![r1];
         for f in lists {
-            let (r, reach) = self.list(&f, dir, from, hi, tip, PAGE_ROWS).await?;
+            let (r, reach) = self.list(&f, dir, from, hi, tip, self.page_rows).await?;
             rows.extend(r);
             reaches.push(reach);
         }

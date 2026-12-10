@@ -8,7 +8,7 @@ use ct_verify::btc::{EsploraProofs, ProofSource, verify_recording};
 
 #[tokio::test]
 #[ignore = "live: checks the golden recordings against the chain"]
-async fn golden_recordings_match_the_chain() {
+async fn bitcoin_golden_recordings_match_the_chain() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ct-trace/tests/golden");
     let http = ct_providers::default_http_client().unwrap();
     let a = EsploraProofs::mempool_space(http.clone());

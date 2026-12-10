@@ -23,7 +23,16 @@ Dates are not committed; quality is.
 ### Follow-ups found during Phase 1
 - [x] Reorg safety: Bitcoin data is cached forever only once 6 blocks deep when fetched (nearer the tip it expires
       like other volatile data; rows from older versions are trusted only if fetched a day after their block)
-- [ ] Calibrate heuristic weights against labelled data and publish error rates
+- [x] Measured error rates published (ADR-0035 Part B): TRACING.md "Measured error rates", recomputed offline
+      from `crates/ct-verify/tests/error_rates/` by `cargo test -p ct-verify --test error_rates`; Wasabi 1.x
+      CoinJoin rounds, service stops at exchange accounts and at the defendants' own addresses in two forfeiture
+      complaints (reached one transaction in, default settings), Bitfinex's busy wallets; no row meets the
+      printing rule yet (reworked after two independent audits, 2026-12-10; the court rows are not held out: rules
+      were added from 1:20-cv-00606)
+- [ ] Calibrate heuristic weights against labelled data (ADR-0035 B.6: a separate decision, judged on held-out
+      cases). First lead: exchange accounts 27 of 37 not stopped (19 spent with no service shape, 5 in sweeps
+      of 20–49 addresses, 2 in batch payouts to 20–49, 1 sweep followed by the dormancy rule); the stops among
+      the other documented transfers rest on the service-spend clause alone
 - [ ] Change detection: fresh-address and fiat-round-amount signals
 - [ ] Let the user "continue through" a detected service or CoinJoin from a lead
 
@@ -335,9 +344,16 @@ Dates are not committed; quality is.
       the four Exchange 10 transfers Blockscout lacked are now verified
 - [ ] Report the Blockscout defects upstream (block 23,397,594, missing logs in blocks 10081906 and
       10340642, wrong gas used): only with the owner's OK
-- [ ] Large set of short real traces checked against a reference implementation
+- [x] Large set of short real traces checked against a reference implementation (ADR-0035 A): 150 Bitcoin,
+      40 Ethereum, 40 Tron sampled traces and 11 Bitcoin scenarios, checked live by the gate (no wrong fact) and
+      replayed in CI against blind reference implementations written from TRACING.md (`tests/reference_btc*`,
+      `tests/reference_account*`); they found 11 engine bugs, all fixed with tests
+- [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
+      issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
+      the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published
+      (Bitcoin rows done, ADR-0035 B; Ethereum and Tron not measured yet)
 - [x] Rows Alchemy's Transfers API keeps from blocks the network replaced (ADR-0029, found by a live
       verified trace): where rows contradict each other or a receipt, the block is read and copies
       settled (a duplicated token transfer dropped, the block's time used) or the page is an error;

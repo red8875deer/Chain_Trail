@@ -258,13 +258,28 @@ Observed:
   same block time; checked 2026-11-29 against transaction info for the Hamas case's deposit
   address), and for the rest from transaction info, one lookup each.
 - **Fees:** `ret[0].fee` (list) and `fee` (transaction info) are the TRX burned by the
-  sender; Tronscan's `cost.fee` is only the "other" part (total = `net_fee` + `energy_fee`
-  + `multi_sign_fee` + `memoFee` + `fee`). Energy paid from staked or rented resources costs
-  no TRX.
+  sender. Tronscan's `/api/transaction-info` `cost.fee` is only the "other" part (total =
+  `net_fee` + `energy_fee` + `multi_sign_fee` + `memoFee` + `fee`), while its list rows'
+  (`/api/transaction`) `cost.fee` is the total; list rows of about mid-2021 and before have none
+  (the verifier then takes the fee from the node's transaction info). Energy paid from staked
+  or rented resources costs no TRX.
+- **Results (found by the short-trace set, 2026-12-10; checked against java-tron's source and
+  about 20,000 blocks):** a system contract (TRX and TRC-10 transfers, votes, freezes: anything
+  the virtual machine does not run) is in a block only once it executed; one that fails its
+  checks is refused, never recorded as failed. Its `contractRet` is often missing: never written
+  before the virtual machine (up to block 3,111,652, 11 October 2018; the node gives no `ret`,
+  the account lists `ret: [{"fee": N}]`), and left out by two block producers in June 2019
+  (about blocks 10,403,100 to 10,465,000: `ret: [{}]`; Tronscan's lists say `DEFAULT`, its
+  transaction pages `SUCCESS`). Such a transaction is read as executed; a system contract with
+  any other result, or a contract call without one, is an error. Before this they were read as
+  failed, without their TRX transfers (cache migration 16 drops what was kept).
 - **Counts:** TronGrid has no counters (its account summary counts one page of 200: a lower
   bound); Tronscan counts transactions and TRC-20 transfers.
 - **Not in the history:** TRC-10 assets (ignored), staking (freeze/unfreeze), voting
-  rewards and other balance changes that are not transfers between addresses.
+  rewards and other balance changes that are not transfers between addresses; also TRX paid
+  to buy TRC-10 tokens (`ParticipateAssetIssueContract`, common in 2018) and TRX legs of the
+  Bancor exchanges (`ExchangeTransactionContract`), which neither the reader nor the verifier
+  reads yet (ROADMAP).
 
 **TronGrid's terms** (supplied by the owner, 2026-12-07):
 
