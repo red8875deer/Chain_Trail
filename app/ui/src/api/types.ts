@@ -592,6 +592,7 @@ export interface Commands {
   case_remove_bookmark: [{ id: string; bookmark: string }, CaseFile];
   case_activity: [{ id: string; subject?: string | null; limit?: number | null; skip?: number | null }, CaseActivityView];
   case_log: [{ id: string; kind: "report_made"; text: string }, null];
+  case_search: [{ query: string; case?: string | null; limit?: number | null }, CaseSearchView];
   case_set_workspace: [CaseWorkspaceRequest, CaseWorkspace];
   case_annotate: [CaseAnnotateRequest, CaseFile];
   case_export: [{ id: string }, CaseExport];
@@ -713,6 +714,50 @@ export interface ActivityView {
   /** Whether it keeps what was there before. */
   restorable: boolean;
   data: unknown;
+}
+
+/** Which text of a case a search matched (mirrors `cases::SearchField`). */
+export type SearchField =
+  | "case_title"
+  | "case_notes"
+  | "trace_title"
+  | "trace_note"
+  | "trace_seed"
+  | "trace_data"
+  | "note_item"
+  | "note"
+  | "finding_title"
+  | "finding_observation"
+  | "finding_assessment"
+  | "finding_limitations"
+  | "finding_questions"
+  | "finding_record"
+  | "bookmark_name"
+  | "bookmark_note"
+  | "bookmark_target";
+
+/** One match of a search across cases: where it is, never a claim about the chain. */
+export interface SearchHit {
+  case_id: string;
+  case_title: string;
+  field: SearchField;
+  /** What holds the match, in words. */
+  place: string;
+  /** What it is about in the case, if one thing. */
+  target: RecordRef | null;
+  chain: Chain | null;
+  before: string;
+  matched: string;
+  after: string;
+}
+
+export interface CaseSearchView {
+  hits: SearchHit[];
+  cases: number;
+  truncated: boolean;
+  /** The query looked like an id, so saved traces' data was searched too. */
+  searched_trace_data: boolean;
+  problems: string[];
 }
 
 export interface CaseActivityView {

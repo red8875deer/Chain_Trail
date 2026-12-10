@@ -79,8 +79,9 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   (DEX, bridge, mixer contracts, the rollups' own bridge contracts; USDT issuer from the ledger); `tools/label_addresses.py` is
   their shared address checks (EIP-55, Base58Check)
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract; `cases.rs` keeps
-  case files (ADR-0013) in `<app data>/cases`, with findings and bookmarks in `cases/memory.rs` and the
-  activity log in `cases/activity.rs` (ADR-0036; UI `components/CaseMemory.tsx`, `lib/memory.ts`); `evidence.rs` keeps what each trace read and `verify.rs`
+  case files (ADR-0013) in `<app data>/cases`, with findings and bookmarks in `cases/memory.rs`, the
+  activity log in `cases/activity.rs` and search across cases in `cases/search.rs` (ADR-0036; UI
+  `components/CaseMemory.tsx`, `lib/memory.ts`, `components/Search.tsx`, `lib/search.ts`); `evidence.rs` keeps what each trace read and `verify.rs`
   runs "Verify facts" (ADR-0016); `settings.rs` keeps the Alchemy and Infura keys and the optional TronGrid
   and Tronscan keys (ADR-0020; sent in a header by the shared HTTP client, `ct_providers::HostKeys`)
   (`<app data>/settings.json`, never sent to the UI, logs or exports)

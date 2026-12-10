@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { asServiceError, call, isDesktop } from "../api/client";
 import type { ActivityKind, Annotation, CaseFile, CaseFinding, CaseTraceEntry, CaseWorkspace, Chain } from "../api/types";
-import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
+import { Amount, Breadcrumbs, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CaseContext, NoteEditor, caseChanged, useCaseFile } from "../components/CaseNotes";
 import { ActivitySection, BookmarkButton, BookmarksSection, EarlierVersions, FindingsSection } from "../components/CaseMemory";
 import { CHAIN_NAMES } from "../lib/assets";
@@ -185,9 +185,7 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
     <div className="page">
       <div className="page-inner">
         <header style={{ display: "grid", gap: 8 }}>
-          <p className="small">
-            <a href={href({ page: "cases" })}>All cases</a>
-          </p>
+          <Breadcrumbs items={[{ label: "Cases", href: href({ page: "cases" }) }, { label: file.title }]} />
           {renaming ? (
             <form
               className="actions"

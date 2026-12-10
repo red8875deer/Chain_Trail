@@ -394,8 +394,8 @@ use ct_service::cases::{
     CaseActivityRequest, CaseActivityView, CaseAddTraceRequest, CaseAnnotateRequest,
     CaseBookmarkIdRequest, CaseBookmarkRequest, CaseCreateRequest, CaseExport, CaseFile,
     CaseFindingIdRequest, CaseFindingRequest, CaseIdRequest, CaseImportRequest, CaseListView,
-    CaseLogRequest, CaseTraceRequest, CaseTraceView, CaseUpdateRequest, CaseUpdateTraceRequest,
-    CaseWorkspace, CaseWorkspaceRequest,
+    CaseLogRequest, CaseSearchRequest, CaseSearchView, CaseTraceRequest, CaseTraceView,
+    CaseUpdateRequest, CaseUpdateTraceRequest, CaseWorkspace, CaseWorkspaceRequest,
 };
 
 #[tauri::command]
@@ -475,6 +475,11 @@ async fn case_remove_bookmark(app: tauri::AppHandle, req: CaseBookmarkIdRequest)
 #[tauri::command]
 async fn case_activity(app: tauri::AppHandle, req: CaseActivityRequest) -> Res<CaseActivityView> {
     blocking(app, move |s| s.case_activity(req)).await
+}
+
+#[tauri::command]
+async fn case_search(app: tauri::AppHandle, req: CaseSearchRequest) -> Res<CaseSearchView> {
+    blocking(app, move |s| s.case_search(req)).await
 }
 
 #[tauri::command]
@@ -658,6 +663,7 @@ fn main() {
             case_add_bookmark,
             case_remove_bookmark,
             case_activity,
+            case_search,
             case_log,
             case_workspace,
             case_set_workspace,

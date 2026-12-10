@@ -14,7 +14,8 @@ import { chromium } from "playwright";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 4180;
 const BASE = `http://127.0.0.1:${PORT}`;
-const TRACE = "txid=fc78327d4e46dac01dc313067b1ac7f274cdb3a07ea9f28f6f71473145f1b264&vout=1&dir=forward&hops=6";
+const TXID = "fc78327d4e46dac01dc313067b1ac7f274cdb3a07ea9f28f6f71473145f1b264";
+const TRACE = `txid=${TXID}&vout=1&dir=forward&hops=6`;
 
 async function waitForServer() {
   for (let i = 0; i < 100; i++) {
@@ -202,6 +203,32 @@ try {
   check(((await page.locator(".finding h3").first().textContent()) ?? "").startsWith("f2"), "it is added again as a new finding, under a new id");
   const casePdf2 = await pdfOf("Report (PDF)");
   check(casePdf2.doc.getPageCount() >= casePdf.doc.getPageCount(), "the case report is made with the findings in it");
+
+  // Search (ADR-0036 stage 3): Ctrl+K from anywhere; words find the case notes, an id is
+  // looked up on its chain or found in the saved trace it started.
+  await page.keyboard.press("Control+k");
+  const searchBox = page.getByRole("combobox", { name: "Search" });
+  check(await searchBox.evaluate((e) => e === document.activeElement), "Ctrl+K goes to the search box");
+  await searchBox.fill("records asked");
+  const results = page.locator(".search-results");
+  await results.getByText(/ match/).waitFor({ timeout: 5000 });
+  const resultsText = (await results.textContent()) ?? "";
+  check(resultsText.includes("Case: Colonial Pipeline ransom") && resultsText.includes("Case notes"), "words find the case notes, naming the case");
+  check((await results.locator("mark").first().textContent()) === "Records asked", "the match is marked in its context");
+  await searchBox.press("Escape");
+  check((await results.count()) === 0, "Escape closes the results");
+  await searchBox.fill(TXID);
+  await results.getByText(/ match/).waitFor({ timeout: 5000 });
+  const options = results.getByRole("option");
+  check(((await options.first().textContent()) ?? "").startsWith("Look up"), "an id is offered for look-up on its chain first");
+  check(((await options.nth(1).textContent()) ?? "").includes("where it started · Bitcoin"), "and found as where a saved trace started, on its chain");
+  await searchBox.press("ArrowDown");
+  await searchBox.press("Enter");
+  await page.waitForSelector(".saved-record", { timeout: 10000 });
+  const crumbs = (await page.locator('nav[aria-label="Breadcrumb"]').textContent()) ?? "";
+  check(crumbs === "CasesColonial Pipeline ransomSaved trace t1", "a saved trace shows where it sits: cases, case, trace");
+  await page.locator('nav[aria-label="Breadcrumb"]').getByRole("link", { name: "Colonial Pipeline ransom" }).click();
+  await page.waitForSelector(".case-trace", { timeout: 5000 });
 
   // Run again: the live trace page with the saved settings (6 hops), started at once.
   await page.getByRole("link", { name: "Run again with current data" }).click();

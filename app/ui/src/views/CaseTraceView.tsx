@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api/client";
 import type { AccountTraceView, CaseTraceView as Saved, CaseWorkspace, TraceData, TraceView } from "../api/types";
-import { ErrorBox, Loading, useLoad } from "../components/bits";
+import { Breadcrumbs, ErrorBox, Loading, useLoad } from "../components/bits";
 import { SavedTraceContext } from "../components/CaseMemory";
 import { CaseProvider, NoteEditor, caseChanged } from "../components/CaseNotes";
 import { TraceBoard, type ViewState, savedViewState } from "../components/TraceBoard";
@@ -145,9 +145,13 @@ function SavedTrace({ saved, workspace, lead }: { saved: Saved; workspace: CaseW
       <div className="workspace">
         <div className="trace-form saved-trace-bar" role="region" aria-label="Saved trace">
           <div style={{ display: "grid", gap: 4, flex: "1 1 420px" }}>
-            <span className="small">
-              <a href={href({ page: "case", id: saved.case_id })}>Case: {saved.case_title}</a>
-            </span>
+            <Breadcrumbs
+              items={[
+                { label: "Cases", href: href({ page: "cases" }) },
+                { label: saved.case_title, href: href({ page: "case", id: saved.case_id }) },
+                { label: `Saved trace ${entry.id}` },
+              ]}
+            />
             <strong>{entry.title}</strong>
           </div>
           {rerun && (

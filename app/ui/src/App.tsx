@@ -1,8 +1,9 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { call, isMock } from "./api/client";
 import type { StatusView } from "./api/types";
 import { ErrorBox } from "./components/bits";
 import { CaseProvider } from "./components/CaseNotes";
+import { Search } from "./components/Search";
 import { useCurrentCase } from "./lib/cases";
 import { extractId, formatInt } from "./lib/format";
 import { addRecent, recentEntry } from "./lib/recent";
@@ -55,7 +56,6 @@ function SaveIndicator() {
 
 export function App() {
   const route = useRoute();
-  const [query, setQuery] = useState("");
   const [searchError, setSearchError] = useState<unknown>(null);
   const [status, setStatus] = useState<StatusView | null>(null);
   const current = useCurrentCase();
@@ -71,10 +71,9 @@ export function App() {
     if (e) addRecent(e);
   }, [route]);
 
-  const search = async (e: FormEvent) => {
-    e.preventDefault();
+  const lookup = async (text: string) => {
     // Explorer links are accepted: the transaction id or address is taken from them.
-    const q = extractId(query);
+    const q = extractId(text);
     if (!q) return;
     setSearchError(null);
     try {
@@ -154,19 +153,7 @@ export function App() {
           <Logo />
           ChainTrail
         </a>
-        <form className="search" onSubmit={search} role="search">
-          <input
-            aria-label="Search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Paste an address or transaction id (Bitcoin, Ethereum and its rollups, Tron)"
-            spellCheck={false}
-            autoComplete="off"
-          />
-          <button className="btn primary" type="submit">
-            Look up
-          </button>
-        </form>
+        <Search onLookup={(q) => void lookup(q)} />
         <nav className="nav" aria-label="Main">
           <a
             href={href({ page: "trace", params: null })}
