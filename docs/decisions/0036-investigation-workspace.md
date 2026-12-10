@@ -1,0 +1,83 @@
+# 0036: Investigation workspace: what we take from the UX specification
+
+**Status:** Proposed (2026-12-10)
+
+## Context
+The owner wrote a UX specification ("Master UX/UI and product implementation guide", v1,
+December 2026) for an investigation workspace: persistent context, an investigation memory
+(notebook, findings, bookmarks, history, resume), global search, several views of one
+investigation, explanations of every result, evidence links and a completeness check before
+reports. It was written without the repository in view and assumes a server product:
+PostgreSQL, Python/FastAPI and Axum services, authentication, deployment, Server-Sent Events,
+benchmarks up to a million records, a 3D graph, risk scores and an AI assistant.
+
+`docs/UX_AUDIT.md` checks each requirement against the app. The accuracy requirements are
+largely met already (ADR-0005, 0013, 0015, 0016). What is missing is the memory around the
+traces and a few views.
+
+## Decision
+1. **The spec is a source of UX requirements, not of architecture.** ADR-0001 (standalone, zero
+   cost), ADR-0004 (fetch on demand), ADR-0010 (one service, two front doors) and ADR-0013
+   (cases as JSON folders) stand. Every new record lives in the case folder, written by
+   `ct-service` with the same rules as `case.json`: atomic writes, a `format` and `version`
+   per file, refusal of newer versions, the case lock for changes, text limits.
+2. **Adopted, in this order** (ROADMAP Phase 6). Each stage ships with its tests and leaves
+   the app releasable:
+   - **Stage 1, keep my place.** The case remembers where the investigator was: last trace
+     opened, its screen state including zoom and pan, and when (`workspace.json`, UI state
+     only, never read by the engine). A Resume card on the case page (last trace, partial or
+     stopped traces, open questions from findings). Recent addresses, transactions and traces
+     on Home (local storage; never sent anywhere). A save-status indicator in the top bar.
+   - **Stage 2, findings and memory.** Structured findings in the case: title, **observation**
+     (only facts: linked transactions, addresses, leads of saved traces), **assessment** (the
+     investigator's words), confidence (the investigator's: low/moderate/high), limitations and
+     open questions. Observation and assessment are separate fields, shown apart, and an
+     assessment is labelled as the investigator's in the app and in reports (ADR-0005: never a
+     fact). Bookmarks (a named pin on an address, transaction, lead or finding). An activity
+     log of meaningful actions only (trace saved, note or finding changed, report made, facts
+     verified), append-only (`activity.jsonl`). Edit history for notes and findings (the
+     previous text kept, restorable); chain records are never editable.
+   - **Stage 3, finding things.** Ctrl+K search: an id is resolved per chain as today, and any
+     other text searches the cases' titles, notes, findings and bookmarks. Every result names
+     its chain and case. Breadcrumbs on case pages.
+   - **Stage 4, understanding results.** "Why am I seeing this?" on each lead and heuristic
+     verdict answering: what was detected, which rule and threshold (from `TRACING.md`), which
+     records, and what it does not establish. A glossary page with short tooltips linked to
+     it. A Standard/Advanced toggle that changes only what is shown, never the trace. A flow
+     view of a lead's path that says later amounts are allocations where they are
+     (`isAllocated`). A distinct edge style and marker for cross-chain links by their status
+     (recorded, arrived, not found), never colour alone.
+   - **Stage 5, evidence and reports.** A completeness check before a case report: findings
+     without supporting records, partial traces, traces whose facts were not verified or were
+     wrong, links to traces no longer in the case. It warns and lists; it never drops anything
+     from the report. A section picker for case reports. HTML export of the same content as
+     the PDF.
+   - **Stage 6, layout.** Collapsible, resizable panels with sizes remembered; a strip for
+     running traces and verifications; a shortcut sheet; reduced motion checked app-wide.
+3. **Not adopted**, with the reason:
+   - PostgreSQL, Python services, Axum, authentication, deployment: ADR-0001, 0010, 0013.
+   - Benchmarks at 100k wallets and 1M records: traces are fetched on demand and stay bounded
+     by their budgets; the existing 1,663-address performance check grows with real traces.
+   - Risk scores and categories: no calibrated data; revisit after the measured error rates
+     (the short-trace set) exist, with their own ADR. Labelled and sanctions exposure stay as
+     they are: facts about labels with their source.
+   - 3D graph: a new rendering dependency for little investigative value; the 2D board is
+     audited for readability (ADR-0011).
+   - AI assistant: needs a paid API or a heavy local model (ADR-0001).
+   - DOCX export, multiple authors, notifications: single user on one machine.
+   - A dark "forensic" theme: optional later; the current theme passed the contrast audits.
+4. **Running traces when leaving the page.** Today leaving a trace page stops its trace, so no
+   work runs unseen. Stage 6's strip changes that only if a trace that keeps running is always
+   visible (strip, top bar count) and stoppable from any page; until then the current
+   behaviour stays.
+
+## Consequences
+- No new services, database or paid dependency; case folders gain `workspace.json`,
+  `activity.jsonl` and findings and bookmarks in `case.json` (its version goes up; older
+  versions still open, ADR-0013).
+- Case export and import carry the new records; reports gain findings, marked as the
+  investigator's assessments with their supporting records.
+- Every stage adds unit tests (service and UI) and extends the browser checks
+  (`npm run e2e`), including the spec's acceptance tests that apply: state restored after
+  closing and reopening, references from notes and findings opening their records, the
+  completeness check reporting a removed trace.

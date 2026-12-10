@@ -343,6 +343,16 @@ Dates are not committed; quality is.
       settled (a duplicated token transfer dropped, the block's time used) or the page is an error;
       cache migration 10. A lone copy is left to "Verify facts"
 
+## Phase 6: Investigation workspace (ADR-0036, after the release gate)
+Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
+- [x] Stage 0: audit of the specification against the app; ADR-0036
+- [ ] Stage 1: keep my place (case workspace state with zoom and pan, Resume card, recent items, save status)
+- [ ] Stage 2: findings (observation apart from assessment), bookmarks, activity log, note and finding history
+- [ ] Stage 3: Ctrl+K search across cases, notes, findings and bookmarks; breadcrumbs
+- [ ] Stage 4: "Why am I seeing this?", glossary, Standard/Advanced, flow view, cross-chain link styles
+- [ ] Stage 5: completeness check before case reports, section picker, HTML export
+- [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide
+
 ## Later
 - Watchlists and alerts when traced funds move
 - Self-hosted node presets for privacy
