@@ -547,6 +547,7 @@ dependencies = [
  "bs58",
  "ct-core",
  "ct-heuristics",
+ "ct-labels",
  "ct-providers",
  "ct-trace",
  "flate2",
