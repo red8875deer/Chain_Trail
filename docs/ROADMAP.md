@@ -362,7 +362,11 @@ Dates are not committed; quality is.
 ## Phase 6: Investigation workspace (ADR-0036, after the release gate)
 Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
 - [x] Stage 0: audit of the specification against the app; ADR-0036
-- [ ] Stage 1: keep my place (case workspace state with zoom and pan, Resume card, recent items, save status)
+- [x] Stage 1: keep my place: each case remembers the saved trace left open and what was on screen
+      (`workspace.json`, never read by the engine, not exported); "Pick up where you left off" on the case page
+      with incomplete traces listed; recently opened addresses, transactions and traces on the start page
+      (this window only); save status in the top bar for every case write
+- [ ] Stage 1 follow-up: keep the graph's zoom and pan in the screen state (today it re-fits on opening)
 - [ ] Stage 2: findings (observation apart from assessment), bookmarks, activity log, note and finding history
 - [ ] Stage 3: Ctrl+K search across cases, notes, findings and bookmarks; breadcrumbs
 - [ ] Stage 4: "Why am I seeing this?", glossary, Standard/Advanced, flow view, cross-chain link styles

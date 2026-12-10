@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { isMock } from "../api/client";
 import type { AccountTxView } from "../api/types";
+import { CHAIN_NAMES } from "../lib/assets";
+import { shortId } from "../lib/format";
+import { type RecentKind, clearRecent, formatAgo, useRecent } from "../lib/recent";
 import { type AccountTraceParams, type Route, href } from "../lib/route";
 
 /** Demo mode only: Ethereum and Tron pages on made-up data (fixtures/synthetic-*.json). */
@@ -154,6 +157,44 @@ const EXAMPLES: { title: string; text: string; route: Route }[] = [
   })),
 ];
 
+const RECENT_KIND: Record<RecentKind, string> = {
+  address: "Address",
+  transaction: "Transaction",
+  trace: "Trace",
+  "saved trace": "Saved trace",
+};
+
+/** What was opened lately, to pick instead of pasting again (this computer only). */
+function RecentSection() {
+  const recent = useRecent();
+  if (recent.length === 0) return null;
+  return (
+    <section style={{ display: "grid", gap: 10 }} aria-labelledby="recent-head">
+      <div className="panel-head" style={{ marginBottom: 0 }}>
+        <h2 id="recent-head">Recently opened</h2>
+        <button type="button" className="btn subtle" onClick={clearRecent}>
+          Clear list
+        </button>
+      </div>
+      <ul className="recent-list">
+        {recent.map((r) => (
+          <li key={r.href}>
+            <span className="muted small">
+              {RECENT_KIND[r.kind]}
+              {r.chain ? `, ${CHAIN_NAMES[r.chain]}` : ""}
+            </span>
+            <a href={r.href} className={r.kind === "address" || r.kind === "transaction" ? "mono" : undefined}>
+              {r.kind === "address" || r.kind === "transaction" ? shortId(r.label, 12, 10) : r.label}
+            </a>
+            <span className="muted small">{formatAgo(r.at)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">Kept in this window on this computer only. Traces reopen with their settings filled in.</p>
+    </section>
+  );
+}
+
 export function Home() {
   const demos = useAccountDemos();
   return (
@@ -196,6 +237,8 @@ export function Home() {
             </a>
           </div>
         </div>
+
+        <RecentSection />
 
         <section style={{ display: "grid", gap: 10 }}>
           <h2>Try a documented case</h2>

@@ -3,6 +3,7 @@
 // - browser (`chaintrail serve`): POST /api/<command> with the per-run token;
 // - mock (`?mock=1`): answers from recorded fixtures, for demos and UI tests.
 
+import { CASE_WRITES, trackSave } from "../lib/saveStatus";
 import type { Commands, ServiceError, TraceProgress } from "./types";
 
 type Req<K extends keyof Commands> = Commands[K][0];
@@ -62,7 +63,12 @@ export function asServiceError(e: unknown): ApiError {
   return new ApiError({ kind: "internal", message });
 }
 
-export async function call<K extends keyof Commands>(name: K, req: Req<K>): Promise<Res<K>> {
+/** Call a service command. Commands that change a case are reported to the save indicator. */
+export function call<K extends keyof Commands>(name: K, req: Req<K>): Promise<Res<K>> {
+  return CASE_WRITES.has(name) ? trackSave(() => send(name, req)) : send(name, req);
+}
+
+async function send<K extends keyof Commands>(name: K, req: Req<K>): Promise<Res<K>> {
   try {
     if (isMock) {
       const { mockCall } = await import("./mock");

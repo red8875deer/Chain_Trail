@@ -466,6 +466,8 @@ async fn api(
         "case_add_trace" => blocking(&state, &body, |s, r| s.case_add_trace(r)).await,
         "case_trace" => blocking(&state, &body, |s, r| s.case_trace(r)).await,
         "case_update_trace" => blocking(&state, &body, |s, r| s.case_update_trace(r)).await,
+        "case_workspace" => blocking(&state, &body, |s, r| s.case_workspace(r)).await,
+        "case_set_workspace" => blocking(&state, &body, |s, r| s.case_set_workspace(r)).await,
         "case_remove_trace" => blocking(&state, &body, |s, r| s.case_remove_trace(r)).await,
         "case_annotate" => blocking(&state, &body, |s, r| s.case_annotate(r)).await,
         "case_export" => blocking(&state, &body, |s, r| s.case_export(r)).await,

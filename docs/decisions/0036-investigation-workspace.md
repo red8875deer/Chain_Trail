@@ -24,8 +24,8 @@ traces and a few views.
 2. **Adopted, in this order** (ROADMAP Phase 6). Each stage ships with its tests and leaves
    the app releasable:
    - **Stage 1, keep my place.** The case remembers where the investigator was: last trace
-     opened, its screen state including zoom and pan, and when (`workspace.json`, UI state
-     only, never read by the engine). A Resume card on the case page (last trace, partial or
+     opened, its screen state and when (`workspace.json`, UI state only, never read by the
+     engine, not exported, safe to lose; zoom and pan to follow). A Resume card on the case page (last trace, partial or
      stopped traces, open questions from findings). Recent addresses, transactions and traces
      on Home (local storage; never sent anywhere). A save-status indicator in the top bar.
    - **Stage 2, findings and memory.** Structured findings in the case: title, **observation**

@@ -495,3 +495,71 @@ fn ui_fixture_traces_can_be_saved() {
         c.traces.iter().map(|t| &t.title).collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+async fn workspace_remembers_the_trace_left_open() {
+    let (_d, s) = store();
+    let c = create(&s, "Case");
+    // Never opened: empty, not an error.
+    let w = s.workspace(&c.id).unwrap();
+    assert_eq!(w.format, WORKSPACE_FORMAT);
+    assert!(w.last_trace.is_none() && w.view_state.is_none() && w.updated_at == 0);
+
+    let set = |trace: &str, view: Option<Value>| {
+        s.set_workspace(CaseWorkspaceRequest {
+            id: c.id.clone(),
+            last_trace: trace.into(),
+            view_state: view,
+        })
+    };
+    // Only a trace the case holds, and only a plain trace id.
+    assert_eq!(set("t1", None).unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(set("../x", None).unwrap_err().kind, ErrorKind::InvalidInput);
+
+    let (request, view) = btc_trace().await;
+    add(&s, &c.id, &request, &view).unwrap();
+    add(&s, &c.id, &request, &view).unwrap();
+    let screen = json!({ "lead": 1, "hideBp": 0, "simplify": false, "expanded": ["g1"] });
+    let w = set("t2", Some(screen.clone())).unwrap();
+    assert!(w.updated_at > 0);
+    let w = s.workspace(&c.id).unwrap();
+    assert_eq!(w.last_trace.as_deref(), Some("t2"));
+    assert_eq!(w.view_state, Some(screen));
+    // The case itself is not changed by it.
+    let before = std::fs::read(s.dir().join(&c.id).join("case.json")).unwrap();
+    set("t1", None).unwrap();
+    assert_eq!(
+        before,
+        std::fs::read(s.dir().join(&c.id).join("case.json")).unwrap()
+    );
+
+    // Too large a screen state is refused.
+    let big = json!({ "x": "a".repeat(MAX_VIEW_STATE + 1) });
+    assert_eq!(
+        set("t1", Some(big)).unwrap_err().kind,
+        ErrorKind::InvalidInput
+    );
+
+    // A trace removed since is forgotten.
+    s.remove_trace(&c.id, "t1").unwrap();
+    let w = s.workspace(&c.id).unwrap();
+    assert!(w.last_trace.is_none() && w.view_state.is_none());
+
+    // A damaged or newer workspace file reads as empty; the case still opens.
+    let path = s.dir().join(&c.id).join("workspace.json");
+    std::fs::write(&path, b"{ not json").unwrap();
+    assert!(s.workspace(&c.id).unwrap().last_trace.is_none());
+    std::fs::write(
+        &path,
+        json!({ "format": WORKSPACE_FORMAT, "version": 99, "last_trace": "t2" }).to_string(),
+    )
+    .unwrap();
+    assert!(s.workspace(&c.id).unwrap().last_trace.is_none());
+    assert!(s.get(&c.id).is_ok());
+
+    // No such case.
+    assert_eq!(
+        s.workspace("2026-01-01-ffffff").unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+}

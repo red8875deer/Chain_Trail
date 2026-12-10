@@ -2,6 +2,7 @@
 // address in one asset, the allocation rule and the limits; the results are the same board
 // as for Bitcoin (components/TraceBoard), fed through the trace model.
 
+import { addRecent, recentEntry } from "../lib/recent";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, startTrace } from "../api/client";
 import type {
@@ -139,6 +140,9 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
       } else {
         history.pushState(null, "", url);
       }
+      // Listed on the start page (the address bar changed without a page change).
+      const listed = recentEntry({ page: "atrace", chain, params: target });
+      if (listed) addRecent(listed);
       const id = ++runId.current;
       setRunning(true);
       setError(null);

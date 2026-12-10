@@ -2,9 +2,9 @@
 // as a live trace, with what it was made with (time, chain height, label data) and a way to
 // run it again with current data. The saved result never changes.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api/client";
-import type { AccountTraceView, CaseTraceView as Saved, TraceData, TraceView } from "../api/types";
+import type { AccountTraceView, CaseTraceView as Saved, CaseWorkspace, TraceData, TraceView } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
 import { CaseProvider, NoteEditor, caseChanged } from "../components/CaseNotes";
 import { TraceBoard, type ViewState, savedViewState } from "../components/TraceBoard";
@@ -12,6 +12,7 @@ import { CHAIN_NAMES } from "../lib/assets";
 import { rerunRoute, shortDigest } from "../lib/cases";
 import { formatInt, formatUtc } from "../lib/format";
 import { toTrace } from "../lib/model";
+import { addRecent } from "../lib/recent";
 import { href } from "../lib/route";
 
 /** A saved screen state, if it has the shape the board keeps. */
@@ -46,14 +47,37 @@ export function recordText(view: TraceView | AccountTraceView): string {
   ].join("; ");
 }
 
+/** What to show on opening a saved trace: the screen of this history entry (Back, Forward),
+ * else where the investigator left it in this case, else the view kept with the trace. */
+export function openingView(
+  history: ViewState | null,
+  workspace: Pick<CaseWorkspace, "last_trace" | "view_state"> | null,
+  trace: string,
+  kept: unknown,
+): ViewState | null {
+  if (history) return history;
+  const left = workspace?.last_trace === trace ? asViewState(workspace.view_state) : null;
+  return left ?? asViewState(kept);
+}
+
 export function CaseTraceView({ id, trace: traceId }: { id: string; trace: string }) {
-  const saved = useLoad(() => call("case_trace", { id, trace: traceId }), [id, traceId]);
+  const saved = useLoad(
+    async () => {
+      const [trace, workspace] = await Promise.all([
+        call("case_trace", { id, trace: traceId }),
+        // UI state only: a case whose workspace cannot be read still opens.
+        call("case_workspace", { id }).catch(() => null),
+      ]);
+      return { trace, workspace };
+    },
+    [id, traceId],
+  );
   return (
     <CaseProvider id={id}>
       {saved.loading ? (
         <Loading what="Opening the saved trace…" />
       ) : saved.data ? (
-        <SavedTrace saved={saved.data} />
+        <SavedTrace saved={saved.data.trace} workspace={saved.data.workspace} />
       ) : (
         <div className="page">
           <div className="page-inner">
@@ -68,9 +92,35 @@ export function CaseTraceView({ id, trace: traceId }: { id: string; trace: strin
   );
 }
 
-function SavedTrace({ saved }: { saved: Saved }) {
+function SavedTrace({ saved, workspace }: { saved: Saved; workspace: CaseWorkspace | null }) {
   const trace = useMemo(() => toTrace(saved.view), [saved.view]);
-  const restore = useMemo(() => asViewState(saved.view_state), [saved.view_state]);
+  const restore = useMemo(
+    () => openingView(asViewState(savedViewState()), workspace, saved.entry.id, saved.view_state),
+    // Decided once, when the trace opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  // The case remembers this trace as the one open, and what is on screen in it (ADR-0036).
+  const lastKept = useRef<string | null>(null);
+  const remember = (view: ViewState | null) => {
+    const json = JSON.stringify(view);
+    if (json === lastKept.current) return;
+    lastKept.current = json;
+    call("case_set_workspace", { id: saved.case_id, last_trace: saved.entry.id, view_state: view }).catch(() => {
+      // Shown by the save indicator; the trace itself is unaffected.
+      lastKept.current = null;
+    });
+  };
+  useEffect(() => {
+    remember(restore);
+    addRecent({
+      href: href({ page: "ctrace", id: saved.case_id, trace: saved.entry.id }),
+      kind: "saved trace",
+      chain: null,
+      label: `${saved.entry.title} (case: ${saved.case_title})`,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [entry, setEntry] = useState(saved.entry);
   const [kept, setKept] = useState("");
   const rerun = rerunRoute(entry, saved.request);
@@ -132,6 +182,7 @@ function SavedTrace({ saved }: { saved: Saved }) {
         canvasEmpty={null}
         canvasRunning={null}
         verifyTarget={{ case: saved.case_id, trace: entry.id }}
+        onViewState={remember}
         report={{
           heading: `Saved trace ${entry.id}: ${entry.title}`,
           caseTitle: saved.case_title,

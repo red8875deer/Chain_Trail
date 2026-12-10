@@ -1641,6 +1641,39 @@ h1.mono {
 
 /* ---- case files (ADR-0013) ---------------------------------------------------------------- */
 
+.save-status {
+  font-size: 0.82rem;
+  white-space: nowrap;
+  color: var(--muted);
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.save-failed {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.recent-list li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.resume {
+  border-left: 3px solid var(--amber);
+}
+
 .current-case {
   max-width: 28ch;
   overflow: hidden;

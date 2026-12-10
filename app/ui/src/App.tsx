@@ -5,7 +5,9 @@ import { ErrorBox } from "./components/bits";
 import { CaseProvider } from "./components/CaseNotes";
 import { useCurrentCase } from "./lib/cases";
 import { extractId, formatInt } from "./lib/format";
+import { addRecent, recentEntry } from "./lib/recent";
 import { go, href, useRoute } from "./lib/route";
+import { useSaveStatus } from "./lib/saveStatus";
 import { AccountAddressView } from "./views/AccountAddressView";
 import { AccountTraceView } from "./views/AccountTraceView";
 import { AccountTxView } from "./views/AccountTxView";
@@ -33,6 +35,24 @@ function Logo() {
   );
 }
 
+/** Whether changes to cases reached the case files: shown once something was written. */
+function SaveIndicator() {
+  const s = useSaveStatus();
+  if (s.state === "idle") return null;
+  const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return (
+    <span
+      className={`save-status save-${s.state}`}
+      role="status"
+      title={s.state === "failed" ? s.message : "Changes to cases are written to the case files on this computer"}
+    >
+      {s.state === "saving" && "Saving…"}
+      {s.state === "saved" && `Saved ${time(s.at)}`}
+      {s.state === "failed" && `Not saved (${time(s.at)}): ${s.message}`}
+    </span>
+  );
+}
+
 export function App() {
   const route = useRoute();
   const [query, setQuery] = useState("");
@@ -45,6 +65,11 @@ export function App() {
   }, []);
 
   useEffect(() => setSearchError(null), [route]);
+  // Addresses, transactions and traces opened, for the list on the start page.
+  useEffect(() => {
+    const e = recentEntry(route);
+    if (e) addRecent(e);
+  }, [route]);
 
   const search = async (e: FormEvent) => {
     e.preventDefault();
@@ -168,6 +193,7 @@ export function App() {
             Case: <strong>{current.title}</strong>
           </a>
         )}
+        <SaveIndicator />
         {status && (
           <span className="status" title={`Data from ${status.provider}`}>
             {formatInt(status.labelled_addresses)} labelled addresses

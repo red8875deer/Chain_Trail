@@ -585,6 +585,8 @@ export interface Commands {
   case_trace: [{ id: string; trace: string }, CaseTraceView];
   case_update_trace: [CaseUpdateTraceRequest, CaseFile];
   case_remove_trace: [{ id: string; trace: string }, CaseFile];
+  case_workspace: [{ id: string }, CaseWorkspace];
+  case_set_workspace: [CaseWorkspaceRequest, CaseWorkspace];
   case_annotate: [CaseAnnotateRequest, CaseFile];
   case_export: [{ id: string }, CaseExport];
   case_import: [{ bundle: unknown }, CaseFile];
@@ -708,6 +710,24 @@ export interface CaseAnnotateRequest {
   note: string;
   /** The note the editor started from ("" for a new one). */
   previous?: string | null;
+}
+
+/** Where the investigator was in a case (`workspace.json`, ADR-0036): UI state only. */
+export interface CaseWorkspace {
+  format: string;
+  version: number;
+  /** When it was last written (0: never). */
+  updated_at: number;
+  /** The saved trace last opened, if it is still in the case. */
+  last_trace: string | null;
+  /** What was on screen in that trace. */
+  view_state: unknown;
+}
+
+export interface CaseWorkspaceRequest {
+  id: string;
+  last_trace: string;
+  view_state?: unknown;
 }
 
 /** A saved trace with the case's entry for it. */

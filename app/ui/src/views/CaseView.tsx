@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { asServiceError, call, isDesktop } from "../api/client";
-import type { Annotation, CaseFile, CaseTraceEntry, Chain } from "../api/types";
-import { Amount, ErrorBox, Id, Loading } from "../components/bits";
+import type { Annotation, CaseFile, CaseTraceEntry, CaseWorkspace, Chain } from "../api/types";
+import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CaseContext, NoteEditor, caseChanged, useCaseFile } from "../components/CaseNotes";
 import { CHAIN_NAMES } from "../lib/assets";
 import { currentCase, rerunRoute, setCurrentCase, shortDigest } from "../lib/cases";
@@ -25,6 +25,55 @@ function exportName(c: CaseFile): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
   return `chaintrail-case-${slug || c.id}.json`;
+}
+
+/** "Pick up where you left off": the saved trace last open in the case, and the traces that
+ * are incomplete (stopped, or with branches lost to data errors). Nothing when neither. */
+export function resumeItems(
+  file: Pick<CaseFile, "traces">,
+  workspace: Pick<CaseWorkspace, "last_trace" | "updated_at"> | null,
+): { last: { entry: CaseTraceEntry; at: number } | null; partial: CaseTraceEntry[] } {
+  const entry = workspace?.last_trace ? file.traces.find((t) => t.id === workspace.last_trace) : undefined;
+  return {
+    last: entry ? { entry, at: workspace!.updated_at } : null,
+    partial: file.traces.filter((t) => t.partial),
+  };
+}
+
+function ResumeCard({ file }: { file: CaseFile }) {
+  const ws = useLoad(() => call("case_workspace", { id: file.id }).catch(() => null), [file.id]);
+  if (ws.loading) return null;
+  const { last, partial } = resumeItems(file, ws.data);
+  if (!last && partial.length === 0) return null;
+  return (
+    <section className="panel resume" style={{ display: "grid", gap: 8 }} aria-labelledby="resume-head">
+      <h2 id="resume-head">Pick up where you left off</h2>
+      {last && (
+        <p style={{ margin: 0 }}>
+          Last open: <strong>{last.entry.title}</strong>
+          {last.at > 0 && <span className="muted small"> ({formatUtc(last.at)})</span>}{" "}
+          <a className="btn primary" href={href({ page: "ctrace", id: file.id, trace: last.entry.id })}>
+            Open it as you left it
+          </a>
+        </p>
+      )}
+      {partial.length > 0 && (
+        <div className="small">
+          <p style={{ margin: 0 }}>
+            {partial.length === 1 ? "One saved trace is" : `${formatInt(partial.length)} saved traces are`} incomplete (stopped
+            early, or branches lost to data errors). Open one to see which branches, or run it again:
+          </p>
+          <ul style={{ margin: "4px 0 0" }}>
+            {partial.map((t) => (
+              <li key={t.id}>
+                <a href={href({ page: "ctrace", id: file.id, trace: t.id })}>{t.title}</a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function CaseView({ id }: { id: string }) {
@@ -193,6 +242,8 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
           )}
           <ErrorBox error={error} />
         </header>
+
+        <ResumeCard file={file} />
 
         <section className="panel" style={{ display: "grid", gap: 12 }}>
           <h2>Case notes</h2>

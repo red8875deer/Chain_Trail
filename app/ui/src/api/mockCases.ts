@@ -7,6 +7,7 @@ import type {
   Annotation,
   CaseFile,
   CaseTraceEntry,
+  CaseWorkspace,
   Chain,
   Commands,
   TraceKind,
@@ -27,6 +28,8 @@ interface Saved {
 interface Store {
   cases: Record<string, CaseFile>;
   traces: Record<string, Saved>;
+  /** By case id; absent in sessions stored before it existed. */
+  workspaces?: Record<string, CaseWorkspace>;
 }
 
 const KEY = "chaintrail-mock-cases";
@@ -166,6 +169,7 @@ export function mockCaseCall(name: keyof Commands, req: unknown): unknown {
       get(s, id);
       delete s.cases[id];
       for (const k of Object.keys(s.traces)) if (k.startsWith(`${id}/`)) delete s.traces[k];
+      if (s.workspaces) delete s.workspaces[id];
       save(s);
       return null;
     case "case_add_trace":
@@ -198,6 +202,32 @@ export function mockCaseCall(name: keyof Commands, req: unknown): unknown {
           if (saved) saved.view_state = q.view_state;
         }
       });
+    case "case_workspace": {
+      const c = get(s, id);
+      const w = s.workspaces?.[id];
+      const known = w?.last_trace && c.traces.some((t) => t.id === w.last_trace);
+      return {
+        format: "chaintrail-case-workspace",
+        version: 1,
+        updated_at: w?.updated_at ?? 0,
+        last_trace: known ? w!.last_trace : null,
+        view_state: known ? w!.view_state : null,
+      };
+    }
+    case "case_set_workspace": {
+      const c = get(s, id);
+      if (!c.traces.some((t) => t.id === q.last_trace)) fail("not_found", `Case ${id} has no saved trace ${String(q.last_trace)}.`);
+      const w: CaseWorkspace = {
+        format: "chaintrail-case-workspace",
+        version: 1,
+        updated_at: now(),
+        last_trace: String(q.last_trace),
+        view_state: q.view_state ?? null,
+      };
+      s.workspaces = { ...(s.workspaces ?? {}), [id]: w };
+      save(s);
+      return w;
+    }
     case "case_remove_trace":
       return change((c) => {
         c.traces = c.traces.filter((t) => t.id !== q.trace);
