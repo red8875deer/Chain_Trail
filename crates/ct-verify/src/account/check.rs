@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ct_core::{AccountTx, FeePayment, Transfer, TransferKind};
-use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM};
+use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM, contract_wallet};
 use ct_trace::account::testing::AccountRecording;
 
-use super::facts::{Activity, FactSource, HistoryFacts, Move, Span, TxFacts};
+use super::facts::{Activity, DepositFact, FactSource, HistoryFacts, Move, Span, TxFacts};
 use crate::report::{Finding, Progress, Severity, Tally, Verification};
 
 /// What the trace's data says about one transaction.
@@ -61,6 +61,9 @@ struct History {
     fees: HashSet<String>,
     /// The fees it holds, by transaction (native histories).
     fee_amounts: HashMap<String, u128>,
+    /// Ether the reader found by the balance but no list showed (rollups, ADR-0026), net:
+    /// in, less out.
+    unlisted: i128,
 }
 
 impl History {
@@ -85,6 +88,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
     let mut items: HashMap<(String, String), HashMap<MoveKey, usize>> = HashMap::new();
     let mut fees: HashMap<(String, String), HashSet<String>> = HashMap::new();
     let mut fee_amounts: HashMap<(String, String), HashMap<String, u128>> = HashMap::new();
+    let mut unlisted: HashMap<(String, String), i128> = HashMap::new();
     for (key, page) in &rec.history {
         let mut parts = key.splitn(3, '|');
         let (Some(a), Some(t), Some(cursor)) = (parts.next(), parts.next(), parts.next()) else {
@@ -102,6 +106,10 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
             .entry(id.clone())
             .or_default()
             .extend(page.fees.iter().map(|f| (f.tx_hash.clone(), f.amount)));
+        for u in &page.unlisted {
+            let x = u.amount as i128;
+            *unlisted.entry(id.clone()).or_default() += if u.inflow { x } else { -x };
+        }
         let e = by.entry(id).or_insert((None, None, false, false));
         if cursor.is_empty() {
             e.2 = true;
@@ -110,7 +118,12 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
             .transfers
             .iter()
             .map(|t| t.block_height)
-            .chain(page.fees.iter().map(|f| f.block_height));
+            .chain(page.fees.iter().map(|f| f.block_height))
+            .chain(
+                page.unlisted
+                    .iter()
+                    .flat_map(|u| [u.from_block, u.to_block]),
+            );
         for h in heights {
             e.0 = Some(e.0.map_or(h, |x: u64| x.min(h)));
             e.1 = Some(e.1.map_or(h, |x: u64| x.max(h)));
@@ -126,6 +139,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
                 items: items.remove(&id).unwrap_or_default(),
                 fees: fees.remove(&id).unwrap_or_default(),
                 fee_amounts: fee_amounts.remove(&id).unwrap_or_default(),
+                unlisted: unlisted.remove(&id).unwrap_or_default(),
                 address: a,
                 token: (!t.is_empty()).then_some(t),
                 // Read from the address's first movement: it covers everything before.
@@ -152,6 +166,132 @@ fn describe(
     format!(
         "{k} {from} → {to} {amount}{}",
         token.map(|t| format!(" of {t}")).unwrap_or_default()
+    )
+}
+
+/// A deposit the trace read, in the form a source gives it.
+fn deposit_fact(d: &ct_core::BridgeDeposit) -> DepositFact {
+    let lower = |a: &ct_core::Address| a.as_str().to_ascii_lowercase();
+    DepositFact {
+        index: d.index,
+        contract: lower(&d.contract),
+        relay: d.relay.as_ref().map(lower),
+        depositor: d.depositor.as_ref().map(lower),
+        recipient: d.recipient.to_ascii_lowercase(),
+        token: d.token.as_ref().map(lower),
+        remote_token: d.remote_token.as_ref().map(|t| t.to_ascii_lowercase()),
+        amount: d.amount,
+        fee: d.fee.stated,
+        fee_unstated: d.fee.unstated,
+        refund_to: d.fee.refund_to.as_ref().map(|r| r.to_ascii_lowercase()),
+        withdrawal: d.withdrawal.as_ref().map(withdrawal_fact),
+        chain_id: d.to_chain.as_ref().map(|c| c.id),
+        chain_contract: d
+            .to_chain
+            .as_ref()
+            .and_then(|c| c.contract.as_ref())
+            .map(lower),
+        asks_swap: d.protocol == ct_core::BridgeProtocol::SynapseAndSwap,
+        swap: d.swap.as_ref().map(|s| super::facts::SwapFact {
+            indexes: s.indexes,
+            min_out: s.min_out.clone(),
+            deadline: s.deadline.clone(),
+        }),
+        wormhole_numbering: d
+            .to_chain
+            .as_ref()
+            .is_some_and(|c| c.numbering == ct_core::ChainNumbering::Wormhole),
+        wormhole: d.wormhole.as_ref().map(|w| super::facts::WormholeFact {
+            sequence: w.sequence,
+            with_payload: d.protocol == ct_core::BridgeProtocol::WormholeWithPayload,
+            amount: w.amount,
+            fee: w.fee,
+            decimals: w.decimals,
+            origin: w
+                .origin
+                .as_ref()
+                .map(|o| (o.chain, o.address.to_ascii_lowercase())),
+            payload: w
+                .payload
+                .as_ref()
+                .map(|p| (p.len, p.keccak.to_ascii_lowercase())),
+            message_fee: w.message_fee,
+        }),
+    }
+}
+
+pub(crate) fn withdrawal_fact(w: &ct_core::WithdrawalRef) -> super::facts::WithdrawalFact {
+    super::facts::WithdrawalFact {
+        contract: w.contract.to_ascii_lowercase(),
+        id: w.id.to_ascii_lowercase(),
+        message: w.message.as_ref().map(|m| m.to_ascii_lowercase()),
+    }
+}
+
+fn describe_deposit(d: &DepositFact) -> String {
+    let what = match &d.withdrawal {
+        Some(w) => format!(
+            "a withdrawal (known on Ethereum to {} as {})",
+            w.contract, w.id
+        ),
+        None => "a bridge deposit".into(),
+    };
+    let fee = match (d.fee, d.fee_unstated) {
+        (Some(f), _) => format!(
+            " (and a fee of {f}{})",
+            d.refund_to
+                .as_ref()
+                .map(|r| format!(", unused refunded to {r}"))
+                .unwrap_or_default()
+        ),
+        (None, true) => " (and a fee it does not state)".into(),
+        (None, false) => String::new(),
+    };
+    let chain = match (d.chain_id, &d.chain_contract) {
+        (Some(id), Some(c)) => format!(" into chain {id} (whose contract {c} names the recipient)"),
+        (Some(id), None) => format!(" into chain {id}"),
+        _ => String::new(),
+    };
+    let by = d
+        .depositor
+        .as_ref()
+        .map(|a| format!(" by {a}"))
+        .unwrap_or_else(|| " (no depositor named)".into());
+    let chain = match &d.wormhole {
+        Some(w) => format!(
+            "{} in Wormhole's numbering; Wormhole message {}{}: {} and {} in its units at {} \
+             decimals{}{}, the core's message fee {}",
+            chain,
+            w.sequence,
+            if w.with_payload { " with payload" } else { "" },
+            w.amount,
+            w.fee,
+            w.decimals,
+            w.origin
+                .as_ref()
+                .map(|(c, a)| format!(", wrapped from chain {c} token {a}"))
+                .unwrap_or_default(),
+            w.payload
+                .as_ref()
+                .map(|(n, k)| format!(", payload of {n} bytes keccak {k}"))
+                .unwrap_or_default(),
+            w.message_fee
+                .map(|f| f.to_string())
+                .unwrap_or_else(|| "not read the same before and after the block".into())
+        ),
+        None if d.wormhole_numbering => format!("{chain} in Wormhole's numbering"),
+        None => chain,
+    };
+    format!(
+        "{what} (log {}, contract {}) of {}{}{fee}{by} for {}{chain}",
+        d.index,
+        d.contract,
+        d.amount,
+        d.token
+            .as_ref()
+            .map(|t| format!(" of {t}"))
+            .unwrap_or_default(),
+        d.recipient
     )
 }
 
@@ -222,7 +362,59 @@ fn compare(
             ));
         }
     }
-    if !claim.transfers.is_empty() && !f.success {
+    // The bridge deposits the trace read for the transaction (ADR-0025): exactly those the
+    // source reads from the receipt, none missing (a deposit not seen would make another
+    // look like the only one) and none extra.
+    if let (Some(t), Some(source)) = (claim.tx, &f.deposits)
+        && let Some(read) = &t.bridge_deposits
+    {
+        let ours: Vec<DepositFact> = read.iter().map(deposit_fact).collect();
+        for d in &ours {
+            if !source.contains(d) {
+                wrong.push(format!(
+                    "records {} (source: no such deposit)",
+                    describe_deposit(d)
+                ));
+            }
+        }
+        for d in source {
+            if !ours.contains(d) {
+                wrong.push(format!(
+                    "the trace's reading lacks {} that the receipt records",
+                    describe_deposit(d)
+                ));
+            }
+        }
+        // As many times each: pairing counts records (ADR-0031, ADR-0033), so one read twice
+        // is wrong too.
+        let mut times: BTreeMap<&DepositFact, (usize, usize)> = BTreeMap::new();
+        for d in &ours {
+            times.entry(d).or_default().0 += 1;
+        }
+        for d in source {
+            times.entry(d).or_default().1 += 1;
+        }
+        for (d, (n, m)) in times {
+            if n > 0 && m > 0 && n != m {
+                wrong.push(format!(
+                    "records {} {n} times (source: {m})",
+                    describe_deposit(d)
+                ));
+            }
+        }
+    }
+    // A failed transaction moves nothing, but an OP Stack deposit's mint (which the source
+    // lists as a move of the transaction).
+    let minted = |t: &Transfer| {
+        t.kind == TransferKind::Internal
+            && f.moves.iter().any(|m| {
+                m.kind == TransferKind::Internal
+                    && m.from == t.from.as_str()
+                    && m.to == t.to.as_str()
+                    && m.amount == t.amount.raw
+            })
+    };
+    if !f.success && claim.transfers.iter().any(|t| !minted(t)) {
         wrong.push("moved value, but the transaction failed".into());
     }
     for x in &claim.fees {
@@ -244,8 +436,22 @@ fn compare(
     // Every claimed transfer of a kind the source sees must be one of its moves.
     let mut used = vec![false; f.moves.len()];
     let mut confirmed = vec![false; claim.transfers.len()];
+    let mut delivered = vec![false; f.delivered.len()];
     for (k, t) in claim.transfers.iter().enumerate() {
         if !f.sees.kind(&t.kind) {
+            // Confirmed by the paying contract's own record, when the source has one.
+            if let Some(j) = f.delivered.iter().enumerate().position(|(j, m)| {
+                !delivered[j]
+                    && m.kind == t.kind
+                    && m.from == t.from.as_str()
+                    && m.to == t.to.as_str()
+                    && m.token.is_none()
+                    && t.asset.contract.is_none()
+                    && m.amount == t.amount.raw
+            }) {
+                delivered[j] = true;
+                confirmed[k] = true;
+            }
             continue;
         }
         let token = t.asset.contract.as_ref().map(|c| c.as_str());
@@ -429,7 +635,7 @@ pub async fn verify_account_recording_stoppable(
         }
     }
     let histories = histories(rec);
-    let total = claims.len() + rec.accounts.len() + histories.len();
+    let total = claims.len() + rec.accounts.len() + histories.len() + rec.balances.len();
     let mut done = 0;
     let mut out = Verification {
         chain,
@@ -574,7 +780,11 @@ pub async fn verify_account_recording_stoppable(
                 hash,
                 format!("no source could check it: {}", unavailable.join("; ")),
             );
-        } else if let Some(k) = confirmed.iter().position(|c| !c) {
+        } else if let Some(k) = confirmed
+            .iter()
+            .enumerate()
+            .position(|(k, c)| !c && !to_itself(claim.transfers[k]))
+        {
             let t = claim.transfers[k];
             out.transactions.unverified += 1;
             note(
@@ -605,11 +815,30 @@ pub async fn verify_account_recording_stoppable(
         } else {
             out.transactions.agreed += 1;
         }
+        // An internal transfer from a contract to itself: no source lists it (no traces) and
+        // no balance shows it, and nothing rests on it (the trace and the bridge pairing skip
+        // such transfers: they move nothing).
+        if contra.is_empty() && !agree.is_empty() {
+            for (k, t) in claim.transfers.iter().enumerate() {
+                if !confirmed[k] && to_itself(t) {
+                    note(
+                        &mut out,
+                        Severity::Note,
+                        hash,
+                        format!(
+                            "{}: from an address to itself, it moves nothing; no source sees it, and nothing the trace reports rests on it",
+                            describe(&t.kind, t.from.as_str(), t.to.as_str(), None, t.amount.raw)
+                        ),
+                    );
+                }
+            }
+        }
         done += 1;
         progress(Progress { done, total });
     }
 
     let mut counted_any = false;
+    let mut counts_needed = false;
     for (address, a) in &rec.accounts {
         if stopped || stop.load(Ordering::Relaxed) {
             stopped = true;
@@ -637,6 +866,9 @@ pub async fn verify_account_recording_stoppable(
         let bands = activity_bands(address, a, sources, tip).await;
         if bands.counted {
             counted_any = true;
+        }
+        if !bands.moot {
+            counts_needed = true;
         }
         // Its code hash and the name in its verified source (ADR-0024).
         let code = code_checks(address, a, sources).await;
@@ -670,10 +902,94 @@ pub async fn verify_account_recording_stoppable(
         done += 1;
         progress(Progress { done, total });
     }
-    if !rec.accounts.is_empty() && !counted_any && !stopped {
+    if counts_needed && !counted_any && !stopped {
         out.gaps.push(no_source_gap(
             rec,
             "activity counts (the busy-wallet check)",
+        ));
+    }
+
+    // Balances the trace read at blocks to place ether its source does not list (ADR-0026):
+    // each read again from a source other than the one the trace used. Address facts.
+    let mut balance_checked = false;
+    for (key, read) in &rec.balances {
+        if stopped || stop.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
+        done += 1;
+        progress(Progress { done, total });
+        let Some((address, block)) = key
+            .rsplit_once('|')
+            .and_then(|(a, b)| Some((a, b.parse::<u64>().ok()?)))
+        else {
+            out.addresses.checked += 1;
+            out.addresses.mismatched += 1;
+            note(
+                &mut out,
+                Severity::Mismatch,
+                key,
+                "not a balance key (address|block)".into(),
+            );
+            continue;
+        };
+        let Ok(read) = read.parse::<u128>() else {
+            out.addresses.checked += 1;
+            out.addresses.mismatched += 1;
+            note(
+                &mut out,
+                Severity::Mismatch,
+                address,
+                format!("balance {read:?} is not a number"),
+            );
+            continue;
+        };
+        let mut seen = None;
+        let mut why = Vec::new();
+        for s in sources {
+            match s.balance_at(address, block).await {
+                Ok(b) => {
+                    seen = Some((s.name(), b));
+                    break;
+                }
+                Err(ct_providers::ProviderError::Unsupported(_)) => {}
+                Err(e) => why.push(format!("{}: {e}", s.name())),
+            }
+        }
+        if seen.is_none() && why.is_empty() {
+            continue;
+        }
+        balance_checked = true;
+        out.addresses.checked += 1;
+        match seen {
+            Some((_, b)) if b == read => out.addresses.agreed += 1,
+            Some((name, b)) => {
+                out.addresses.mismatched += 1;
+                note(
+                    &mut out,
+                    Severity::Mismatch,
+                    address,
+                    format!("balance after block {block}: the trace read {read}, {name} says {b}"),
+                );
+            }
+            None => {
+                out.addresses.unverified += 1;
+                note(
+                    &mut out,
+                    Severity::Unverified,
+                    address,
+                    format!(
+                        "balance after block {block} not checked: {}",
+                        why.join("; ")
+                    ),
+                );
+            }
+        }
+    }
+    if !rec.balances.is_empty() && !balance_checked && !stopped {
+        out.gaps.push(no_source_gap(
+            rec,
+            "balances at blocks (where unlisted ether was placed)",
         ));
     }
 
@@ -839,6 +1155,8 @@ fn band_name(b: u8) -> &'static str {
 struct Bands {
     /// At least one source could count.
     counted: bool,
+    /// No inference rests on the counts (a contract that is not a wallet).
+    moot: bool,
     /// Why the band is not confirmed (empty: confirmed by every counting source).
     problems: Vec<String>,
     /// What a lower bound confirmed only in part (no inference rests on the rest).
@@ -881,6 +1199,7 @@ async fn activity_bands(
     };
     let mut out = Bands {
         counted: false,
+        moot: false,
         problems: Vec::new(),
         notes: Vec::new(),
     };
@@ -910,7 +1229,22 @@ async fn activity_bands(
     // No source counts: the transactions it had sent (its nonce) are a lower bound of its
     // activity (ADR-0024). A contract's nonce counts the contracts it created instead.
     if a.is_contract {
+        // A contract that is not a contract wallet ends the trace whatever its activity
+        // (TRACING.md §4, "Endpoints"): no inference rests on its counts. Whether it is one
+        // rests on its code hash, read again below (`code_checks`): a contract recorded
+        // without one (before ADR-0024, or on Tron) is a wallet or not by a name nothing
+        // checks, so its counts stay needed.
+        out.moot = a.code_hash.is_some() && !contract_wallet(a);
         if recorded == 0 {
+            return out;
+        }
+        if out.moot {
+            out.notes.push(format!(
+                "activity: {}; not checked (no source counts a contract's activity), and \
+                 nothing rests on it: a contract that is not a wallet ends the trace whatever \
+                 its activity",
+                recorded_text()
+            ));
             return out;
         }
         // Only where a nonce could have been the lower bound (else the trace's gap on
@@ -1360,19 +1694,38 @@ async fn balance_check_history(
         )));
     }
     let fees: i128 = h.fee_amounts.values().map(|f| *f as i128).sum();
-    let sent = h.fee_amounts.len() as u64;
+    // Transactions it sent: those that paid a fee, its own transfers, and OP Stack deposits
+    // it sent (they raise its nonce but pay no fee here; each mints to its sender, ADR-0026).
+    const ZERO: &str = "0x0000000000000000000000000000000000000000";
+    let mut sent_txs: HashSet<&str> = h.fee_amounts.keys().map(String::as_str).collect();
+    sent_txs.extend(
+        h.items
+            .keys()
+            .filter(|k| {
+                (k.1 == "native" && k.2 == a) || (k.1 == "internal" && k.2 == ZERO && k.3 == a)
+            })
+            .map(|k| k.0.as_str()),
+    );
+    let sent = sent_txs.len() as u64;
     let nonce_before = match h.first.checked_sub(1) {
         Some(b) => s.nonce_at(a, b).await?,
         None => 0,
     };
     let nonce_after = s.nonce_at(a, to_block).await?;
-    let listed = moved_in - moved_out - fees;
+    // Ether the reader reported unlisted (found by the balance, ADR-0026) counts as moved: it
+    // was recorded as such, never as a listed transfer.
+    let listed = moved_in - moved_out - fees + h.unlisted;
     let rose = nonce_after.saturating_sub(nonce_before);
     if changed == listed && rose == sent {
         return Ok(None);
     }
+    let unlisted = if h.unlisted == 0 {
+        String::new()
+    } else {
+        format!(", unlisted {}", h.unlisted)
+    };
     Ok(Some(format!(
-        "its native history (blocks {} to {to_block}) is not confirmed by {}: the balance changed by {changed} and the nonce rose by {rose}; the history moved {listed} (in {moved_in}, out {moved_out}, fees {fees}) in {sent} sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)",
+        "its native history (blocks {} to {to_block}) is not confirmed by {}: the balance changed by {changed} and the nonce rose by {rose}; the history moved {listed} (in {moved_in}, out {moved_out}, fees {fees}{unlisted}) in {sent} sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)",
         h.first,
         s.name()
     )))
@@ -1457,11 +1810,18 @@ fn known_net_in_block(
     }
 }
 
+/// An internal transfer from an address to itself: it changes no balance, so no balance can
+/// confirm it, and the trace skips it (it moves nothing).
+fn to_itself(t: &Transfer) -> bool {
+    t.kind == TransferKind::Internal && t.from == t.to
+}
+
 /// Internal transfers no source lists, checked by balance (ADR-0023). An address's balance
 /// at the end of the block, less at the end of the one before, must equal what the trace
 /// knows it moved in the block: one equation, so it confirms a transfer only when that is the
 /// only unconfirmed internal transfer touching the address (else two wrong amounts could
-/// cancel out, as through a contract that passes ether on). Each confirmation can free the
+/// cancel out, as through a contract that passes ether on); a transfer to itself, which
+/// changes no balance, is not an unknown of it. Each confirmation can free the
 /// next (the receiver confirms the last hop, the hop before is then the only unknown of the
 /// contract it passed through), so it repeats until nothing more is confirmed. Returns why
 /// the rest are not.
@@ -1477,7 +1837,7 @@ async fn balance_confirm(
             .transfers
             .iter()
             .enumerate()
-            .filter(|(k, t)| !confirmed[*k] && t.kind == TransferKind::Internal)
+            .filter(|(k, t)| !confirmed[*k] && t.kind == TransferKind::Internal && !to_itself(t))
             .map(|(k, _)| k)
             .collect()
     };

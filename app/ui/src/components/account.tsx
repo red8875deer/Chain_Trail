@@ -2,7 +2,7 @@
 // is known about their contract, transfer kinds.
 
 import type { AccountChain, AssetView, Chain, LabelView, TransferKind } from "../api/types";
-import { knownToken, NATIVE, tokenStatus } from "../lib/assets";
+import { CHAIN_NAMES, isEvm, knownToken, NATIVE, tokenStatus } from "../lib/assets";
 import { shortId } from "../lib/format";
 import { href } from "../lib/route";
 import { LabelInline } from "./bits";
@@ -105,6 +105,9 @@ export function ChainSwitch({ chain }: { chain: Chain }) {
     ["bitcoin", "Bitcoin", href({ page: "trace", params: null })],
     ["ethereum", "Ethereum", href({ page: "atrace", chain: "ethereum", params: null })],
     ["tron", "Tron", href({ page: "atrace", chain: "tron", params: null })],
+    ["arbitrum", "Arbitrum", href({ page: "atrace", chain: "arbitrum", params: null })],
+    ["optimism", "OP Mainnet", href({ page: "atrace", chain: "optimism", params: null })],
+    ["base", "Base", href({ page: "atrace", chain: "base", params: null })],
   ];
   return (
     <div className="field">
@@ -117,5 +120,24 @@ export function ChainSwitch({ chain }: { chain: Chain }) {
         ))}
       </nav>
     </div>
+  );
+}
+
+/** Ethereum and its rollups share address and hash forms (ADR-0026): links to the same address
+ * or transaction hash on the others. Nothing says it exists or is the same owner there. */
+export function OtherEvmChains({ chain, address, hash }: { chain: AccountChain; address?: string; hash?: string }) {
+  if (!isEvm(chain)) return null;
+  const others = (["ethereum", "arbitrum", "optimism", "base"] as const).filter((c) => c !== chain);
+  return (
+    <p className="muted small">
+      {address ? "The same address on " : "Look for this hash on "}
+      {others.map((c, i) => (
+        <span key={c}>
+          {i > 0 && (i === others.length - 1 ? " or " : ", ")}
+          <a href={href(address ? { page: "aaddress", chain: c, address } : { page: "atx", chain: c, hash: hash ?? "" })}>{CHAIN_NAMES[c]}</a>
+        </span>
+      ))}
+      {address ? " (the same key may control it there; nothing here says it does)." : "."}
+    </p>
   );
 }

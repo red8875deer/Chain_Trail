@@ -62,6 +62,25 @@ impl Asset {
                 6,
             ),
             t(Chain::Tron, "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "USDT", 6),
+            // Circle's native USDC on the rollups (ADR-0026; not the bridged "USDC.e").
+            t(
+                Chain::Arbitrum,
+                "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+                "USDC",
+                6,
+            ),
+            t(
+                Chain::Optimism,
+                "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+                "USDC",
+                6,
+            ),
+            t(
+                Chain::Base,
+                "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+                "USDC",
+                6,
+            ),
         ]
     }
 

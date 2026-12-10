@@ -19,6 +19,13 @@ pub const ETHEREUM_SAFE_DEPTH: u64 = 64;
 /// Blocks behind the tip after which Tron data is treated as final (solidified after about
 /// 19 blocks).
 pub const TRON_SAFE_DEPTH: u64 = 20;
+/// Blocks behind the tip after which Arbitrum One data is treated as final: about 30
+/// minutes of its quarter-second blocks, by when the batch holding them is on Ethereum and
+/// final there.
+pub const ARBITRUM_SAFE_DEPTH: u64 = 7_200;
+/// Blocks behind the tip after which OP Mainnet and Base data is treated as final: about 30
+/// minutes of their 2-second blocks (batches posted to Ethereum and final there).
+pub const OP_STACK_SAFE_DEPTH: u64 = 900;
 /// How long a fetched tip height is reused for finality decisions.
 const TIP_REUSE: Duration = Duration::from_secs(30);
 
@@ -27,6 +34,8 @@ pub fn safe_depth(chain: Chain) -> u64 {
     match chain {
         Chain::Tron => TRON_SAFE_DEPTH,
         Chain::Ethereum => ETHEREUM_SAFE_DEPTH,
+        Chain::Arbitrum => ARBITRUM_SAFE_DEPTH,
+        Chain::Optimism | Chain::Base => OP_STACK_SAFE_DEPTH,
         Chain::Bitcoin => crate::cached::BITCOIN_SAFE_DEPTH,
     }
 }
@@ -43,6 +52,7 @@ pub fn safe_depth(chain: Chain) -> u64 {
 ///   newest movement is at least the safe depth deep (a page ends at its newest movement, so
 ///   no later block can add to it). The last page and pages near the tip are cached for
 ///   `volatile_ttl`. A page with no movement is never final.
+/// - **`balance_at`**: cached (forever) only once its block is at least the safe depth deep.
 /// - **`recent`** and **`account`**: cached for `volatile_ttl` (recent activity and balances
 ///   change).
 /// - **`tip_height`**: never cached; the latest answer is reused for 30 s to decide
@@ -316,6 +326,28 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
     /// Current balances change all the time: never cached.
     async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
         self.inner.token_balances(address).await
+    }
+
+    /// Kept forever once the block is at least the safe depth deep; never cached otherwise.
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128> {
+        let (chain, key) = (self.source_key(), address.as_str().to_owned());
+        let (c, k) = (chain.clone(), key.clone());
+        if let Some(b) = self
+            .lookup("balance", move |store| {
+                store.get_acct_balance(&c, &k, block)
+            })
+            .await
+        {
+            return Ok(b);
+        }
+        let balance = self.inner.balance_at(address, block).await?;
+        if self.is_deep(block).await {
+            self.save("balance", move |store| {
+                store.put_acct_balance(&chain, &key, block, balance)
+            })
+            .await;
+        }
+        Ok(balance)
     }
 }
 

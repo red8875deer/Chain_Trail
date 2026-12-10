@@ -52,6 +52,7 @@ async fn trx_history_first_pages() {
             .collect(),
         fees: pages[..2].iter().flat_map(|p| p.fees.clone()).collect(),
         next: pages[1].next.clone(),
+        unlisted: Vec::new(),
     };
     // Pages end at block boundaries and continue after the last block.
     let last = page.transfers.iter().map(|t| t.time).max().unwrap();

@@ -1,0 +1,69 @@
+name: Accuracy gate
+
+# The live part of the release gate (ADR-0015, ADR-0034): every golden recording checked
+# against the chain and second sources, on the commit this workflow runs on. Start it from
+# the Actions tab ("Run workflow") on the branch to be released; it takes about an hour.
+# release.yml makes a release only for a commit on which this workflow and CI both passed.
+#
+# Ethereum needs the owner's free keys, kept as repository secrets CT_ALCHEMY_KEY and
+# CT_INFURA_KEY (Settings → Secrets and variables → Actions). GitHub hides them in the log;
+# the tests never print them. Without them the Ethereum cases fail: nothing else checks them.
+# The optional Tron keys (ADR-0020) make the Tron cases faster if they are set.
+#
+# Only from the Actions tab: a fork's pull request never sees the secrets, and the gate is
+# not something to run on every push (it is an hour of the providers' free quota).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  gate:
+    name: golden recordings checked live
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the checks
+        run: cargo test -p ct-verify --no-run
+      - name: Check every golden recording live
+        env:
+          CT_ALCHEMY_KEY: ${{ secrets.CT_ALCHEMY_KEY }}
+          CT_INFURA_KEY: ${{ secrets.CT_INFURA_KEY }}
+          CT_TRONGRID_KEY: ${{ secrets.CT_TRONGRID_KEY }}
+          CT_TRONSCAN_KEY: ${{ secrets.CT_TRONSCAN_KEY }}
+        shell: bash
+        run: |
+          set -o pipefail
+          for k in CT_ALCHEMY_KEY CT_INFURA_KEY; do
+            [ -n "${!k}" ] || echo "::warning::$k is not set: the Ethereum cases will fail."
+          done
+          # One test at a time: both share the providers' rate limits.
+          cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 2>&1 | tee gate.log
+      - name: What was checked
+        if: always()
+        shell: bash
+        run: |
+          [ -f gate.log ] || exit 0
+          {
+            echo "## Accuracy gate on \`${GITHUB_SHA::7}\`"
+            echo
+            echo "Each case: what was confirmed, its notes and its stated gaps (a gap does not fail the gate, but stays visible)."
+            echo
+            echo '```'
+            grep -E '^(==|   |test |test result)' gate.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accuracy-gate-${{ github.sha }}
+          path: gate.log
+          if-no-files-found: ignore
+          retention-days: 90

@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { call } from "../api/client";
 import type { AccountChain, AddressTransferView, TokenBalanceView } from "../api/types";
-import { AccountWho, AssetTag, transferKindHelp, transferKindName } from "../components/account";
+import { AccountWho, AssetTag, OtherEvmChains, transferKindHelp, transferKindName } from "../components/account";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CHAIN_NAMES, tokenStatus } from "../lib/assets";
 import { formatCount, formatUtc, shortId } from "../lib/format";
@@ -123,6 +123,7 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
           <h1 className="mono" style={{ fontSize: "1.3rem", overflowWrap: "anywhere" }}>
             {shown}
           </h1>
+          <OtherEvmChains chain={chain} address={shown} />
         </header>
         {loading && <Loading what="Loading address…" />}
         <ErrorBox error={error} />

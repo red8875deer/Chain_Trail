@@ -478,6 +478,7 @@ dependencies = [
  "async-trait",
  "ct-core",
  "futures-util",
+ "hex",
  "reqwest",
  "serde",
  "serde_json",

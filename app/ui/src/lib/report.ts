@@ -7,6 +7,7 @@
 // fact, inferred, label) and of its amount (on-chain or an allocation), never more. The
 // investigator's own notes are set apart and marked as theirs.
 
+import { bridgeExitText, cap } from "./bridge";
 import type { Annotation, CaseFile, CaseTraceView, Verification } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
 import { amountBasis, exactAmount, partialNotes, settingsText } from "./export";
@@ -289,6 +290,10 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
           { label: "Hops", value: String(l.hops) },
           ...(l.txid ? [{ label: "Transaction", value: l.vout !== null && l.vout !== undefined ? `${l.txid}:${l.vout}` : l.txid, mono: true }] : []),
           ...(l.mixed_in ? [{ label: "Mixed in", value: l.mixed_in, mono: true }] : []),
+          ...(l.bridgeExits ?? []).map((e) => {
+            const x = bridgeExitText(e);
+            return { label: x.kind, value: [cap(x.headline), ...x.details.map((d) => `- ${d}`)].join("\n") };
+          }),
           {
             label: "Path",
             value: l.path.length > 0 ? l.path.map((x, k) => `${k + 1}. ${x}`).join("\n") : "(the start itself)",

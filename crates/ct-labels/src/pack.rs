@@ -20,6 +20,7 @@
 //! bitcoin = ["1…", "bc1…"]
 //! ethereum = ["0x…"]
 //! tron = ["T…"]
+//! arbitrum = ["0x…"]                     # also optimism = […], base = […] (ADR-0026)
 //! ```
 
 use ct_core::{Address, Chain, Confidence, EntityCategory};
@@ -74,6 +75,12 @@ pub struct Group {
     pub ethereum: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tron: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arbitrum: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optimism: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub base: Vec<String>,
 }
 
 impl Group {
@@ -83,6 +90,9 @@ impl Group {
             .map(|a| (Chain::Bitcoin, a.as_str()))
             .chain(self.ethereum.iter().map(|a| (Chain::Ethereum, a.as_str())))
             .chain(self.tron.iter().map(|a| (Chain::Tron, a.as_str())))
+            .chain(self.arbitrum.iter().map(|a| (Chain::Arbitrum, a.as_str())))
+            .chain(self.optimism.iter().map(|a| (Chain::Optimism, a.as_str())))
+            .chain(self.base.iter().map(|a| (Chain::Base, a.as_str())))
     }
 
     /// Add an address to the list for its chain.
@@ -91,6 +101,9 @@ impl Group {
             Chain::Bitcoin => &mut self.bitcoin,
             Chain::Ethereum => &mut self.ethereum,
             Chain::Tron => &mut self.tron,
+            Chain::Arbitrum => &mut self.arbitrum,
+            Chain::Optimism => &mut self.optimism,
+            Chain::Base => &mut self.base,
         };
         if !list.iter().any(|a| a == address.as_str()) {
             list.push(address.as_str().to_string());

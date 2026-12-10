@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::{Alchemy, Cat, PAGE_ROWS, Row, next_of_blocks, sort};
 use crate::error::Result;
-use crate::evm::{self, WETH, hex_u64};
+use crate::evm::{self, hex_u64};
 use crate::window::{self, Dir, Reach};
 
 impl Alchemy {
@@ -26,12 +26,14 @@ impl Alchemy {
     pub(super) async fn weth_page(
         &self,
         address: &Address,
+        weth: &Address,
         from: Option<u64>,
     ) -> Result<HistoryPage> {
         let dir = Dir::Asc;
         let tip = self.tip().await?;
         let a = address.as_str();
-        let token = json!({"category": ["erc20"], "contractAddresses": [WETH],
+        let w = weth.as_str();
+        let token = json!({"category": ["erc20"], "contractAddresses": [w],
                            "excludeZeroValue": true});
         let mut lists = vec![
             {
@@ -45,9 +47,9 @@ impl Alchemy {
                 f
             },
             json!({"category": ["external", "internal"], "excludeZeroValue": true,
-                   "fromAddress": a, "toAddress": WETH}),
+                   "fromAddress": a, "toAddress": w}),
             json!({"category": ["internal"], "excludeZeroValue": true,
-                   "fromAddress": WETH, "toAddress": a}),
+                   "fromAddress": w, "toAddress": a}),
         ]
         .into_iter();
         let first = lists.next().expect("four lists");
@@ -71,26 +73,35 @@ impl Alchemy {
             .into_iter()
             .filter(|r| seen.insert(r.uid.clone()))
             .collect();
-        let on: Vec<&Row> = rows
+        let on: Vec<Row> = rows
             .iter()
             .filter(|r| window::on_page(dir, r.block, h))
+            .cloned()
             .collect();
+        let on = self.settle(on, address, &mut HashMap::new()).await?;
+        let on: Vec<&Row> = on.iter().collect();
         let tokens: Vec<&Row> = on.iter().copied().filter(|r| r.cat == Cat::Erc20).collect();
         let mut transfers = self.token_transfers(&tokens, &HashMap::new()).await?;
-        transfers.extend(self.wraps(address, &on).await?);
+        transfers.extend(self.wraps(address, weth, &on).await?);
         sort(&mut transfers);
         let blocks: Vec<u64> = rows.iter().map(|r| r.block).collect();
         Ok(HistoryPage {
             transfers,
             fees: Vec::new(),
             next: next_of_blocks(dir, from, &blocks, h),
+            unlisted: Vec::new(),
         })
     }
 
     /// The wraps and unwraps behind the address's ether moves to and from the WETH contract
     /// in `rows`, each confirmed by its receipt's `Deposit` or `Withdrawal` log.
-    async fn wraps(&self, address: &Address, rows: &[&Row]) -> Result<Vec<Transfer>> {
-        let weth = evm::weth_address();
+    async fn wraps(
+        &self,
+        address: &Address,
+        weth: &Address,
+        rows: &[&Row],
+    ) -> Result<Vec<Transfer>> {
+        let weth = weth.clone();
         // Per transaction: ether amounts sent to the contract, and paid back by it.
         let mut by_tx: BTreeMap<&str, EtherMoves> = BTreeMap::new();
         for r in rows.iter().filter(|r| r.cat != Cat::Erc20) {
@@ -126,7 +137,7 @@ impl Alchemy {
             let mut deposits = Vec::new();
             let mut withdrawals = Vec::new();
             for l in logs {
-                let Some((f, t, raw)) = evm::wrap_move(l) else {
+                let Some((f, t, raw)) = evm::wrap_move(self.chain_id(), l) else {
                     continue;
                 };
                 if raw == 0 || (&f != address && &t != address) {
@@ -144,7 +155,7 @@ impl Alchemy {
                     from: f.clone(),
                     to: t,
                     amount: Amount::new(raw, 18),
-                    asset: evm::weth_asset(),
+                    asset: evm::weth_asset(&weth),
                     kind: TransferKind::Token,
                 };
                 if f == weth {

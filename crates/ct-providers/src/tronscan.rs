@@ -228,6 +228,8 @@ impl Tronscan {
             fee,
             method,
             transfers,
+            bridge_deposits: None,
+            internal_unlisted: false,
         })
     }
 }

@@ -1296,6 +1296,7 @@ impl<'a> Tracer<'a> {
             StopReason::Budget => "Not followed: transaction budget used up".to_string(),
             StopReason::Error(e) => format!("Not followed: data error ({e})"),
             StopReason::Stopped => "Not followed: trace stopped by you".to_string(),
+            StopReason::Unlisted(e) => format!("Not followed: {e}"),
         };
         // Past many branches cut by the budget, they are reported per transaction (thousands
         // of one-coin leads help no one); the coins are still in the flows.

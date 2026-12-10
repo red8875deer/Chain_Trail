@@ -3,7 +3,7 @@
 // Ethereum and Tron amounts are base units as decimal strings (`Units`). Times are Unix
 // seconds. Change this file only together with the Rust side.
 
-export type Chain = "bitcoin" | "ethereum" | "tron";
+export type Chain = "bitcoin" | "ethereum" | "tron" | "arbitrum" | "optimism" | "base";
 export type Confidence = "low" | "medium" | "high" | "certain";
 export type Direction = "forward" | "backward";
 export type EntityCategory =
@@ -245,7 +245,9 @@ export type StopReason =
   | { reason: "hop_limit" }
   | { reason: "budget" }
   | { reason: "error"; detail: string }
-  | { reason: "stopped" };
+  | { reason: "stopped" }
+  /** Ether moved that the data source does not list (Arbitrum One, OP Mainnet; ADR-0026). */
+  | { reason: "unlisted"; detail: string };
 
 export type LeadKind =
   | { kind: "endpoint" }
@@ -508,7 +510,7 @@ export interface SettingsView {
   alchemy_key_end: string | null;
   /** After a change: what Alchemy said when the key was tried. */
   alchemy_check?: string;
-  /** Infura key: Ethereum's second source in "Verify facts" (ADR-0023). */
+  /** Infura key: the second source of Ethereum and the rollups in "Verify facts" (ADR-0023, ADR-0026). */
   infura_key_set: boolean;
   /** Its last four characters. */
   infura_key_end: string | null;
@@ -793,6 +795,8 @@ export interface AccountTxView {
   /** The method decoded (Ethereum, ADR-0024): a fact only when `basis.kind` is `verified_abi`. */
   method_name?: MethodNameView | null;
   transfers: TransferView[];
+  /** The source lists no ether moved by contracts on this chain (Arbitrum One, OP Mainnet; ADR-0026). */
+  internal_unlisted?: boolean;
 }
 
 export type MethodBasis =
@@ -878,6 +882,202 @@ export interface AccountLead {
   /** Transaction where the traced funds were first mixed with other funds (or swapped):
    * from there on amounts are allocations under the trace's rule. */
   mixed_in: string | null;
+  /** Forward, at a labelled bridge: each transfer into it on the way and the deposit the
+   * bridge recorded for it (ADR-0025). Absent elsewhere and in older reports. */
+  bridge_exits?: BridgeExit[];
+}
+
+export type BridgeProtocol =
+  | "op_stack"
+  | "arbitrum"
+  | "polygon_pos"
+  | "scroll"
+  | "linea"
+  | "starknet"
+  | "ronin"
+  | "zksync"
+  | "hop"
+  | "hop_cctp"
+  | "synapse"
+  | "synapse_and_swap"
+  | "wormhole"
+  | "wormhole_with_payload";
+
+/** A deposit as the bridge contract's event records it on the chain the funds leave: an
+ * on-chain fact about what the contract recorded (mirrors `ct_core::BridgeDeposit`). */
+export interface BridgeDeposit {
+  /** Log index of the event. */
+  index: number;
+  protocol: BridgeProtocol;
+  /** The contract that recorded it. */
+  contract: Address;
+  /** A second contract whose event the record rests on (Arbitrum ether deposits). */
+  relay?: Address | null;
+  /** As the event names it (Arbitrum names a contract by its alias); absent where the record
+   * names none (Hop, ADR-0031): it is then the transfer's by the rule for such records. */
+  depositor?: Address | null;
+  /** Who receives on the other chain (an address there). */
+  recipient: string;
+  token?: Address | null;
+  /** The token on the other chain, when the event names it. */
+  remote_token?: string | null;
+  amount: Units;
+  /** The fee the deposit paid with it, as its record says (ADR-0028); absent when none. */
+  fee?: DepositFee;
+  /** The transaction the deposit creates on the chain it goes to, derived from this
+   * receipt's records (ADR-0026); absent where the app cannot derive it. */
+  arrival?: ArrivalRef | null;
+  /** A withdrawal from a rollup: what Ethereum's portal or outbox knows it by (ADR-0027). */
+  withdrawal?: WithdrawalRef | null;
+  /** The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030;
+   * Hop, ADR-0031). */
+  to_chain?: ToChain | null;
+  /** The swap the record asks for on the chain it goes to (Synapse's `TokenDepositAndSwap`,
+   * Hop's minimum and deadline; ADR-0032): what the record states, not what happens there. */
+  swap?: SwapAsk | null;
+  /** What a Wormhole record states in Wormhole's own terms (ADR-0033). */
+  wormhole?: WormholeMessage | null;
+}
+
+/** Mirrors `ct_core::WormholeMessage` (ADR-0033). */
+export interface WormholeMessage {
+  /** The core contract's count of the token bridge's messages. */
+  sequence: number;
+  /** The record's amount and fee in Wormhole's units (the token's base units cut to at most 8
+   * decimals). */
+  amount: Units;
+  fee: Units;
+  /** The token's `decimals()` at the block, which scaled them to base units. */
+  decimals: number;
+  /** A Wormhole-wrapped token's home: Wormhole's chain id and the token's 32-byte word there. */
+  origin?: { chain: number; address: string } | null;
+  /** The bytes a transfer-with-payload carries for its recipient contract. */
+  payload?: { len: number; keccak: string } | null;
+  /** The core contract's message fee at the block, in wei (read before and after it). */
+  message_fee?: Units | null;
+}
+
+/** Mirrors `ct_core::SwapAsk`: decimal strings of the record's 256-bit words. */
+export interface SwapAsk {
+  /** Synapse: the indexes, in its pool there, of the token swapped from and to. */
+  indexes?: [number, number] | null;
+  /** The least the swap is to give, in base units of the token there. */
+  min_out: string;
+  /** Until when the swap may be made, as recorded (a unix time). */
+  deadline: string;
+}
+
+/** Mirrors `ct_core::ToChain`. */
+export interface ToChain {
+  /** The chain id the record names (on-chain fact). */
+  id: number;
+  /** Whose numbering `id` is in: EIP-155's (absent) or Wormhole's own (ADR-0033). */
+  numbering?: "eip155" | "wormhole";
+  /** The chain's contract whose request names the recipient: the one Ethereum's Bridgehub
+   * names for `id` at the deposit's block. */
+  contract?: Address | null;
+}
+
+/** Mirrors `ct_core::DepositFee`: what a deposit paid besides its amount, in the deposited
+ * asset (ADR-0028; Hop's relayer fee, ADR-0031). */
+export interface DepositFee {
+  /** Stated by the record: the transfer into the bridge is the amount plus this. */
+  stated?: Units;
+  /** The bridge kept a fee its record does not state: the transfer is at least the amount. */
+  unstated?: boolean;
+  /** Where the bridge refunds the part of the fee it does not use. */
+  refund_to?: string;
+}
+
+/** Mirrors `ct_core::WithdrawalRef`: computed from the rollup's records, never searched for. */
+export interface WithdrawalRef {
+  /** Where it is finalized (Ethereum). */
+  chain: Chain;
+  /** The rollup's portal (OP Stack) or outbox (Arbitrum) there. */
+  contract: string;
+  /** The OP Stack withdrawal hash, or Arbitrum's outbox position (32-byte hex). */
+  id: string;
+  /** OP Stack withdrawals through the messenger: the hash Ethereum's messenger relays it under. */
+  message?: string | null;
+}
+
+/** Mirrors `ct_core::ArrivalRef`: computed from the deposit's records, never searched for. */
+export interface ArrivalRef {
+  chain: Chain;
+  tx_hash: string;
+}
+
+/** Funds a deposit brought to its recipient on the other chain (mirrors `ct_core::BridgeArrival`):
+ * a fact of that chain. */
+export interface BridgeArrival {
+  chain: Chain;
+  tx_hash: string;
+  block_height: number;
+  time: number;
+  recipient: Address;
+  asset: Asset;
+  amount: Units;
+  /** The event that records the delivery (log index), when a contract passed the funds on (the OP
+   * Stack standard bridges, the portal, Arbitrum's bridge); absent when the transaction itself
+   * carried them. */
+  event_index?: number | null;
+  /** For a withdrawal: the one this Ethereum transaction finalizes (ADR-0027). */
+  withdrawal?: WithdrawalRef | null;
+}
+
+/** What the chain a deposit went to shows for it (mirrors `ct_core::ArrivalOutcome`). */
+export type ArrivalOutcome =
+  | ({ status: "arrived" } & BridgeArrival)
+  | { status: "not_delivered"; chain: Chain; tx_hash: string; reason: string }
+  | { status: "unknown"; reason: string };
+
+/** Ether a bridge's contract wrapped as WETH before its record of WETH (mirrors
+ * `ct_trace::account::Wrap`): WETH9's `Deposit` log, an on-chain fact. */
+export interface Wrap {
+  /** The WETH contract. */
+  weth: Address;
+  /** The `Deposit` log's index in the receipt. */
+  index: number;
+  /** The bridge's contract it credited. */
+  credited: Address;
+  /** Other wraps of the same amount crediting the bridge: which is this ether's is not known. */
+  others: number;
+  /** Wormhole: the part below its units (10^10 wei) its token bridge sent back to the sender. */
+  returned?: Units | null;
+  /** Wormhole: the core's message fee at the block, passed on to the core out of the ether. */
+  message_fee?: Units | null;
+}
+
+export type BridgeOutcome =
+  | {
+      status: "recorded";
+      /** The recording contract's label: which chain the bridge leads to is an attribution. */
+      destination: string;
+      destination_claim: Claim;
+      deposit: BridgeDeposit;
+      /** Other matching records that say the same (recipient, chain, token, amount, fee). */
+      identical: number;
+      /** The transfer was ether and the record is of WETH: the bridge's contract wrapped it
+       * first (ADR-0032). Absent otherwise. */
+      wrap?: Wrap | null;
+    }
+  /** Several matching records that differ: which is this transfer's is not known. */
+  | { status: "ambiguous"; recipients: string[] }
+  | { status: "not_recorded"; reason: string };
+
+/** A transfer into a bridge that carried traced funds, and what the bridge recorded for it. */
+export interface BridgeExit {
+  tx_hash: string;
+  from: Address;
+  bridge: Address;
+  asset: Asset;
+  /** Traced part of the transfer. */
+  amount: Units;
+  /** The whole transfer. */
+  transfer_amount: Units;
+  outcome: BridgeOutcome;
+  /** What the chain the recorded deposit went to shows for it (ADR-0026), when it was looked up. */
+  arrival?: ArrivalOutcome | null;
 }
 
 export type AccountFlowRole = { role: "payment" } | { role: "swap" } | { role: "source" };
@@ -925,6 +1125,9 @@ export interface AccountTraceStats {
   over_allocated: Units;
   budget_exhausted: boolean;
   swaps: number;
+  /** Addresses whose ether the source does not list (paid by contracts) was placed by their
+   * balance at blocks (ADR-0026); absent in traces made before. */
+  unlisted_placed?: number;
 }
 
 export interface AccountSmallBranch {

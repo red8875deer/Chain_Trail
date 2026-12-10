@@ -1737,3 +1737,459 @@ async fn certain_amounts_hold_under_every_rule() {
         }
     }
 }
+
+/// The scammer (2) sends 60 of the 100 tokens into a labelled bridge contract (3) in tx 2
+/// and keeps 40; the bridge records the deposit in tx 2's receipt (ADR-0025).
+fn into_bridge(deposits: Vec<ct_core::BridgeDeposit>) -> MemoryAccount {
+    let mut t = atx(
+        2,
+        101,
+        0,
+        &eth(2),
+        0,
+        &[(eth(2), eth(3), tok(), 60_000_000)],
+    );
+    t.bridge_deposits = Some(deposits);
+    MemoryAccount::new([victim_pays(), t]).with_contract(&eth(3), Some("L1ERC20Gateway"))
+}
+
+fn bridge_deposit(depositor: u16, amount: u128) -> ct_core::BridgeDeposit {
+    ct_core::BridgeDeposit {
+        index: 7,
+        protocol: ct_core::BridgeProtocol::Arbitrum,
+        contract: eth(3),
+        relay: None,
+        depositor: Some(eth(depositor)),
+        recipient: "0x00000000000000000000000000000000000000aa".into(),
+        token: Some(eth(500)),
+        remote_token: None,
+        amount,
+        fee: Default::default(),
+        arrival: None,
+        to_chain: None,
+        withdrawal: None,
+        swap: None,
+        wormhole: None,
+    }
+}
+
+#[tokio::test]
+async fn a_bridge_lead_says_where_the_bridge_recorded_the_funds_going() {
+    use ct_trace::account::BridgeOutcome;
+    let labels = MemoryLabels::new([label(
+        3,
+        "Arbitrum One (canonical bridge)",
+        EntityCategory::Bridge,
+    )]);
+    let p = into_bridge(vec![bridge_deposit(2, 60_000_000)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let lead = r
+        .leads
+        .iter()
+        .find(|l| l.address == Some(eth(3)))
+        .expect("bridge lead");
+    assert_eq!(lead.kind, LeadKind::Endpoint);
+    assert_eq!(lead.category, Some(EntityCategory::Bridge));
+    assert_eq!(lead.bridge_exits.len(), 1);
+    let x = &lead.bridge_exits[0];
+    assert_eq!(
+        (x.tx_hash.as_str(), x.amount, x.transfer_amount),
+        (hash(2).as_str(), 60_000_000, 60_000_000)
+    );
+    match &x.outcome {
+        BridgeOutcome::Recorded {
+            destination,
+            deposit,
+            identical,
+            ..
+        } => {
+            assert_eq!(destination, "Arbitrum One (canonical bridge)");
+            assert_eq!(
+                deposit.recipient,
+                "0x00000000000000000000000000000000000000aa"
+            );
+            assert_eq!(*identical, 0);
+        }
+        o => panic!("{o:?}"),
+    }
+    // Other leads carry none.
+    assert!(
+        r.leads
+            .iter()
+            .filter(|l| l.address != Some(eth(3)))
+            .all(|l| l.bridge_exits.is_empty())
+    );
+
+    // A record by someone else is not this transfer's: said, not guessed.
+    let p = into_bridge(vec![bridge_deposit(9, 60_000_000)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(matches!(
+        lead.bridge_exits[0].outcome,
+        BridgeOutcome::NotRecorded { .. }
+    ));
+
+    // Backward traces do not read deposits.
+    let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
+    assert!(r.leads.iter().all(|l| l.bridge_exits.is_empty()));
+}
+
+/// A trace that starts with the transfer into the bridge: the start address is followed
+/// whatever its label, but a contract is not followed, so its label is the endpoint and the
+/// bridge's record is read.
+#[tokio::test]
+async fn a_trace_that_starts_at_a_bridge_reads_its_record() {
+    use ct_trace::account::BridgeOutcome;
+    let labels = MemoryLabels::new([label(
+        3,
+        "Arbitrum One (canonical bridge)",
+        EntityCategory::Bridge,
+    )]);
+    let p = into_bridge(vec![bridge_deposit(2, 60_000_000)]);
+    let r = run_with(&p, &labels, seed_to(3, 2), fwd()).await;
+    let lead = r
+        .leads
+        .iter()
+        .find(|l| l.address == Some(eth(3)))
+        .expect("bridge lead");
+    assert_eq!(
+        (lead.kind.clone(), lead.category),
+        (LeadKind::Endpoint, Some(EntityCategory::Bridge))
+    );
+    assert!(lead.title.contains("Arbitrum One"), "{}", lead.title);
+    assert!(
+        matches!(
+            lead.bridge_exits[..],
+            [ct_trace::account::BridgeExit {
+                outcome: BridgeOutcome::Recorded { .. },
+                ..
+            }]
+        ),
+        "{:?}",
+        lead.bridge_exits
+    );
+    // Without the label it is a contract, not followed.
+    let r = run_with(&p, &MemoryLabels::new([]), seed_to(3, 2), fwd()).await;
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(
+        lead.title.starts_with("Sent to a contract"),
+        "{}",
+        lead.title
+    );
+    assert!(lead.bridge_exits.is_empty());
+}
+
+/// Answers every derived deposit with an arrival on Base, the rest as not known.
+struct OnBase;
+
+#[async_trait::async_trait]
+impl ct_trace::account::ArrivalReader for OnBase {
+    async fn arrival(&self, d: &ct_core::BridgeDeposit) -> ct_core::ArrivalOutcome {
+        match &d.arrival {
+            Some(r) => ct_core::ArrivalOutcome::Arrived(ct_core::BridgeArrival {
+                chain: r.chain,
+                tx_hash: r.tx_hash.clone(),
+                block_height: 7,
+                time: 1,
+                recipient: ct_core::Address::parse(r.chain, &d.recipient).unwrap(),
+                asset: ct_core::Asset::native(r.chain),
+                amount: d.amount,
+                event_index: None,
+                withdrawal: None,
+            }),
+            None => ct_core::ArrivalOutcome::Unknown {
+                reason: "not derived".into(),
+            },
+        }
+    }
+}
+
+#[tokio::test]
+async fn recorded_deposits_are_looked_up_where_they_went() {
+    let labels = MemoryLabels::new([label(
+        3,
+        "Base (canonical bridge, OP Stack)",
+        EntityCategory::Bridge,
+    )]);
+    let mut d = bridge_deposit(2, 60_000_000);
+    d.arrival = Some(ct_core::ArrivalRef {
+        chain: ct_core::Chain::Base,
+        tx_hash: hash(77),
+    });
+    let p = into_bridge(vec![d]);
+    let mut r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let found = ct_trace::account::read_arrivals(&mut r, &OnBase).await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].chain, found[0].tx_hash.as_str()),
+        (ct_core::Chain::Base, hash(77).as_str())
+    );
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(matches!(
+        lead.bridge_exits[0].arrival,
+        Some(ct_core::ArrivalOutcome::Arrived(_))
+    ));
+    // The lead stays where it was: an endpoint of this trace, its amount unchanged.
+    assert_eq!(lead.kind, LeadKind::Endpoint);
+
+    // A deposit without a derived transaction: not known, nothing found.
+    let p = into_bridge(vec![bridge_deposit(2, 60_000_000)]);
+    let mut r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    assert!(
+        ct_trace::account::read_arrivals(&mut r, &OnBase)
+            .await
+            .is_empty()
+    );
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert!(matches!(
+        lead.bridge_exits[0].arrival,
+        Some(ct_core::ArrivalOutcome::Unknown { .. })
+    ));
+
+    // Two identical deposits (a batch), each with its own transaction there: which one is
+    // this transfer's is not known, so neither is read as its arrival.
+    let mut a = bridge_deposit(2, 60_000_000);
+    a.arrival = Some(ct_core::ArrivalRef {
+        chain: ct_core::Chain::Base,
+        tx_hash: hash(77),
+    });
+    let mut b = a.clone();
+    b.index = 8;
+    b.arrival = Some(ct_core::ArrivalRef {
+        chain: ct_core::Chain::Base,
+        tx_hash: hash(78),
+    });
+    let p = into_bridge(vec![a, b]);
+    let mut r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    assert!(
+        ct_trace::account::read_arrivals(&mut r, &OnBase)
+            .await
+            .is_empty()
+    );
+    let lead = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    let Some(ct_core::ArrivalOutcome::Unknown { reason }) = &lead.bridge_exits[0].arrival else {
+        panic!("{:?}", lead.bridge_exits[0].arrival)
+    };
+    assert!(
+        reason.contains("2 identical deposits") && reason.contains("on Base"),
+        "{reason}"
+    );
+}
+
+/// A contract (9) pays the seed's 1 ETH to 2 inside someone's transaction (an internal
+/// transfer), 2 pays it on to 3 in block 110; on a source without internal transfers
+/// (ADR-0026). `extra`: the block where the contract pays 2 another 0.5 ETH, unlisted too.
+fn paid_by_a_contract(extra: Option<u64>) -> MemoryAccount {
+    let mut txs = vec![
+        atx(
+            1,
+            100,
+            0,
+            &eth(8),
+            0,
+            &[(eth(8), eth(9), ether(), 1), (eth(9), eth(2), ether(), ETH)],
+        ),
+        atx(2, 110, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH)]),
+    ];
+    if let Some(block) = extra {
+        txs.push(atx(
+            3,
+            block,
+            1,
+            &eth(8),
+            0,
+            &[
+                (eth(8), eth(9), ether(), 1),
+                (eth(9), eth(2), ether(), ETH / 2),
+            ],
+        ));
+    }
+    MemoryAccount::new(txs)
+        .with_contract(&eth(9), None)
+        .without_internal()
+}
+
+fn seed_ether(n: u16, tx: u32) -> AccountSeed {
+    AccountSeed {
+        tx_hash: hash(tx),
+        to: eth(n),
+        token: None,
+    }
+}
+
+#[tokio::test]
+async fn an_unlisted_arrival_that_is_the_traced_inflow_is_followed() {
+    let p = paid_by_a_contract(None);
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{r:#?}");
+    assert_eq!(r.leads[0].address.as_ref(), Some(&eth(3)));
+    assert_eq!(r.leads[0].amount, ETH);
+}
+
+#[tokio::test]
+async fn other_unlisted_ether_is_placed_by_balance_between_the_transfers() {
+    // The contract's other 0.5 ETH arrives in block 105, between the traced arrival (100)
+    // and the payment on (110): the balance places it there, as untraced funds.
+    let p = paid_by_a_contract(Some(105));
+    let fifo = AccountTraceConfig {
+        rule: AllocationRule::Fifo,
+        ..fwd()
+    };
+    let r = run(&p, seed_ether(2, 1), fifo).await;
+    assert_eq!(r.stats.unlisted_placed, 1, "{r:#?}");
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH, "first in, first out: {r:#?}");
+    assert!(p.call_count("balance_at") > 0);
+    // Pro rata: the payment on carries two thirds of the traced ether; the rest stays.
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH * 2 / 3 + 1, "rounded up: {r:#?}");
+    let at2 = r.leads.iter().find(|l| l.address == Some(eth(2))).unwrap();
+    assert_eq!(at2.amount, ETH / 3, "{r:#?}");
+    // After the payment on (block 120): it changes nothing that left.
+    let p = paid_by_a_contract(Some(120));
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH, "{r:#?}");
+}
+
+#[tokio::test]
+async fn a_recorded_trace_replays_the_balances_it_read() {
+    let p = paid_by_a_contract(Some(105));
+    let rec = ct_trace::account::testing::AccountRecorder::new(&p);
+    let a = trace_account(&rec, &NoLabels, seed_ether(2, 1), fwd(), &mut |_| {})
+        .await
+        .unwrap();
+    let recording = rec.into_recording();
+    assert!(!recording.balances.is_empty());
+    let json = serde_json::to_string(&recording).unwrap();
+    let replay =
+        ct_trace::account::testing::AccountReplay::new(serde_json::from_str(&json).unwrap());
+    let b = trace_account(&replay, &NoLabels, seed_ether(2, 1), fwd(), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&a.leads).unwrap(),
+        serde_json::to_string(&b.leads).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn unlisted_ether_the_trace_cannot_place_stops_it_with_the_reason() {
+    // The other 0.5 ETH arrives in block 110, where 2 also pays 3: whether before or after
+    // the payment, balances (one per block) cannot say.
+    let p = paid_by_a_contract(Some(110));
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{r:#?}");
+    let l = &r.leads[0];
+    assert_eq!(l.address.as_ref(), Some(&eth(2)));
+    let LeadKind::Unexplored {
+        stop: StopReason::Unlisted(why),
+    } = &l.kind
+    else {
+        panic!("{l:#?}");
+    };
+    assert!(
+        why.contains("0.5 ETH more reached this address in block 110 than"),
+        "{why}"
+    );
+    assert!(why.contains("order within the block is unknown"), "{why}");
+    // Backward, every inflow counts: the unlisted ether in the payment's block stops it too.
+    let b = run(&p, seed_ether(3, 2), back()).await;
+    assert_eq!(b.leads.len(), 1, "{b:#?}");
+    let LeadKind::Unexplored {
+        stop: StopReason::Unlisted(why),
+    } = &b.leads[0].kind
+    else {
+        panic!("{b:#?}");
+    };
+    assert!(why.contains("order within the block is unknown"), "{why}");
+}
+
+/// Backward from 2's payment to 3: the ether 2 paid came from unlisted ether (a contract
+/// paid it), placed by the balance; that part ends at 2, its payer not listed.
+#[tokio::test]
+async fn backward_unlisted_ether_placed_by_balance_is_a_source_not_followed() {
+    let p = paid_by_a_contract(None);
+    let r = run(&p, seed_ether(3, 2), back()).await;
+    assert_eq!(r.leads.len(), 1, "{r:#?}");
+    let l = &r.leads[0];
+    assert_eq!(l.address.as_ref(), Some(&eth(2)));
+    assert_eq!(l.amount, ETH);
+    assert_eq!(l.certain, ETH, "nothing else was there: {l:#?}");
+    assert_eq!(l.claim, Claim::Fact);
+    let LeadKind::Unexplored {
+        stop: StopReason::Unlisted(why),
+    } = &l.kind
+    else {
+        panic!("{l:#?}");
+    };
+    assert!(
+        why.contains("1 ETH more reached this address in blocks 0 to 109"),
+        "{why}"
+    );
+    assert!(why.ends_with("so who paid it is unknown"), "{why}");
+    assert_eq!(r.stats.unlisted_placed, 1);
+    assert!(p.call_count("balance_at") > 0);
+}
+
+/// 2 holds 1 ETH paid by a contract (unlisted, block 100) and 1 ETH from 4 (listed, block
+/// 105) when it pays 3 1 ETH (block 110): the rule says which part came from which, and
+/// the listed part is followed back to 4.
+#[tokio::test]
+async fn backward_splits_a_payment_between_unlisted_and_listed_sources() {
+    let mut txs = vec![
+        atx(
+            1,
+            100,
+            0,
+            &eth(8),
+            0,
+            &[(eth(8), eth(9), ether(), 1), (eth(9), eth(2), ether(), ETH)],
+        ),
+        atx(5, 105, 0, &eth(4), 0, &[(eth(4), eth(2), ether(), ETH)]),
+        atx(2, 110, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH)]),
+    ];
+    txs.push(atx(6, 90, 0, &eth(7), 0, &[(eth(7), eth(4), ether(), ETH)]));
+    let p = MemoryAccount::new(txs)
+        .with_contract(&eth(9), None)
+        .without_internal();
+    let unlisted_part = |r: &AccountTraceReport| -> u128 {
+        r.leads
+            .iter()
+            .filter(|l| {
+                l.address == Some(eth(2))
+                    && matches!(
+                        &l.kind,
+                        LeadKind::Unexplored {
+                            stop: StopReason::Unlisted(_)
+                        }
+                    )
+            })
+            .map(|l| l.amount)
+            .sum()
+    };
+    let to = |r: &AccountTraceReport, n: u16| -> u128 {
+        r.flows
+            .iter()
+            .filter(|f| f.from == eth(n) && f.to == eth(2))
+            .map(|f| f.amount)
+            .sum()
+    };
+    // Pro rata: half and half; the unlisted half is an allocation under the rule.
+    let r = run(&p, seed_ether(3, 2), back()).await;
+    assert_eq!(unlisted_part(&r), ETH / 2, "{r:#?}");
+    assert_eq!(to(&r, 4), ETH / 2, "{r:#?}");
+    let l = r.leads.iter().find(|l| l.address == Some(eth(2))).unwrap();
+    assert!(l.mixed_in.is_some() && l.claim != Claim::Fact, "{l:#?}");
+    // First in, first out: all of it from the contract's ether (block 100).
+    let rule = |rule| AccountTraceConfig { rule, ..back() };
+    let r = run(&p, seed_ether(3, 2), rule(AllocationRule::Fifo)).await;
+    assert_eq!(unlisted_part(&r), ETH, "{r:#?}");
+    assert_eq!(to(&r, 4), 0, "{r:#?}");
+    // Last in, first out: all of it from 4 (block 105), followed back to 7.
+    let r = run(&p, seed_ether(3, 2), rule(AllocationRule::Lifo)).await;
+    assert_eq!(unlisted_part(&r), 0, "{r:#?}");
+    assert_eq!(to(&r, 4), ETH, "{r:#?}");
+    assert!(r.flows.iter().any(|f| f.from == eth(7)), "{r:#?}");
+}

@@ -486,6 +486,8 @@ impl FactSource for TronNode {
                 internal: true,
                 token: true,
             },
+            deposits: None,
+            delivered: Vec::new(),
         }))
     }
 
@@ -1076,6 +1078,8 @@ impl FactSource for Tronscan {
                 internal: false,
                 token: true,
             },
+            deposits: None,
+            delivered: Vec::new(),
         }))
     }
 

@@ -7,7 +7,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { call } from "../api/client";
 import type { LabelView } from "../api/types";
-import { knownToken } from "../lib/assets";
+import { isEvm, knownToken } from "../lib/assets";
 import { formatShare, formatUnits, formatUtc } from "../lib/format";
 import { categoryName, describeClaim } from "../lib/meaning";
 import { type MAsset, type MLead, type MNode, type Trace, RULE_NAMES, assetKey, isAllocated, txHref } from "../lib/model";
@@ -272,7 +272,7 @@ export function AccountFreezeBlock({ trace: t, node, leads }: { trace: Trace; no
           else if (v.tokens) {
             // Not listed: the address holds none of it now.
             // Ethereum addresses ignore letter case; Tron's (Base58) do not.
-            const norm = (c: string | null) => (t.chain === "ethereum" ? (c ?? "").toLowerCase() : (c ?? ""));
+            const norm = (c: string | null) => (isEvm(t.chain) ? (c ?? "").toLowerCase() : (c ?? ""));
             const same = (c: string | null) => norm(c) === norm(a.contract);
             setBalance(v.tokens.filter((x) => same(x.asset.contract)).reduce((s, x) => s + BigInt(x.amount), 0n));
           } else {

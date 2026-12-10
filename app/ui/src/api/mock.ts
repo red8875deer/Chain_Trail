@@ -45,6 +45,10 @@ const REAL_TRACES: Record<string, () => Promise<{ default: unknown }>> = {
     import("../../fixtures/eth_trace_weth.json"),
   "0xd767154f10f230c65ed4e4d1816322867a182215ac2d24bc19be1a5a3ff052e3|forward|poison": () =>
     import("../../fixtures/eth_trace_weth_poison.json"),
+  "0xf0de01649de748d61a853d5a7b3da06da6430e29759764b62341bd5f3f7c237b|forward|pro_rata": () =>
+    import("../../fixtures/eth_trace_bridge.json"),
+  "0xd5c58445dc6fbf48d3c767622a0e2c2cf3d9024665eabe7346376b693345ab4e|forward|pro_rata": () =>
+    import("../../fixtures/op_trace_withdrawal.json"),
 };
 
 /** Real Tron transactions (ids look like Bitcoin ones: these are answered as Tron). */

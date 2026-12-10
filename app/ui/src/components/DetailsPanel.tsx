@@ -249,6 +249,8 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
     if (k === "at_rest" || k === "mined" || k === "burned" || lead.category === "mixer") return null;
     // Funds sent to a contract are pooled by it: there is nothing to follow.
     if (/^Sent to a contract/.test(lead.title)) return null;
+    // Ether the data source does not list: tracing again would stop at the same place.
+    if (lead.kind.kind === "unexplored" && lead.kind.stop.reason === "unlisted") return null;
     if (k === "unexplored" && lead.txid) {
       if (forward) {
         const flows = t.flows.filter((f) => f.txid === lead.txid && f.to === node.address && same(f));

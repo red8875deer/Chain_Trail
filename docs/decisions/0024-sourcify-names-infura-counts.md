@@ -65,13 +65,22 @@ counting token transfers with Infura's `eth_getLogs` is impractical.
      longer has, or code that differs, is not verified.
    - Traces recorded before this decision keep their names unchecked, as before.
 
+**Amendment (2026-12-09).** A contract that is not a contract wallet ends the trace whatever
+its activity, so no inference rests on its counts. Where that rests on its recorded code hash
+(read again in the same run; a hash that differs is itself not verified), its counts are a
+note ("nothing rests on it"), not a gap, and a trace whose only uncounted addresses are such
+contracts has no activity gap. A contract recorded without its code hash (before this
+decision, or on Tron) is a wallet or not by a name nothing checks, so its counts stay a gap,
+as do a contract wallet's, which decide the busy-wallet check. Found when a trace that starts
+at Hop's bridge failed verification on the bridge's count alone.
+
 ## Consequences
 - Leads, swaps and address views name verified contracts again, with a stronger basis than
   Etherscan's (a reproducible recompile). Unverified contracts stay "not identified".
 - Each address read makes one more request (to Sourcify); a transaction view makes one or two
   (the called contract's ABI, else the signature database).
 - The contract addresses a trace touches are sent to Sourcify (DATA_SOURCES.md, "Privacy").
-- Most Ethereum verifications can now pass in full; busy contracts and wallets that mostly
-  receive remain stated gaps.
+- Most Ethereum verifications can now pass in full; busy contract wallets and wallets that
+  mostly receive remain stated gaps (other busy contracts: a note, amendment above).
 - Sourcify's data has no stated licence: if one appears that the app cannot follow, names go
   back to "not identified" with no other change.

@@ -70,6 +70,9 @@ pub enum StopReason {
     Error(String),
     /// The user stopped the trace before this branch was followed.
     Stopped,
+    /// Ether moved at the address that the data source does not list (an account chain
+    /// without internal transfers, ADR-0026): its history cannot be replayed.
+    Unlisted(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

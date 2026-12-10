@@ -48,6 +48,83 @@ pub struct TxFacts {
     pub fee: Option<u128>,
     pub moves: Vec<Move>,
     pub sees: Sees,
+    /// Internal transfers a source that does not see them confirms by an event the paying
+    /// contract emits in the call that pays (OP Stack's L2 standard bridge,
+    /// `ETHBridgeFinalized`; ADR-0026). They confirm a claimed transfer only: a history that
+    /// does not list internal transfers is not expected to hold them.
+    pub delivered: Vec<Move>,
+    /// Bridge deposits the receipt records (ADR-0025), when this source reads them.
+    pub deposits: Option<Vec<DepositFact>>,
+}
+
+/// A bridge deposit as a source reads it from the receipt's events (ADR-0025). Addresses are
+/// lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DepositFact {
+    pub index: u32,
+    pub contract: String,
+    pub relay: Option<String>,
+    /// `None` where the record names no depositor (Hop, ADR-0031).
+    pub depositor: Option<String>,
+    pub recipient: String,
+    pub token: Option<String>,
+    pub remote_token: Option<String>,
+    pub amount: u128,
+    /// The fee the record states, beyond `amount` (ADR-0028).
+    pub fee: Option<u128>,
+    /// The bridge took a fee its record does not state (ADR-0028).
+    pub fee_unstated: bool,
+    /// Where the record says the unused fee is refunded on the other chain.
+    pub refund_to: Option<String>,
+    /// A withdrawal from a rollup: what Ethereum knows it by (ADR-0027).
+    pub withdrawal: Option<WithdrawalFact>,
+    /// The chain the record names by id, where one bridge serves several (ZKsync, ADR-0030).
+    pub chain_id: Option<u64>,
+    /// The chain's contract whose request names the recipient, as Ethereum's Bridgehub names it
+    /// for `chain_id` at the deposit's block (ADR-0030).
+    pub chain_contract: Option<String>,
+    /// The record is Synapse's `TokenDepositAndSwap` (ADR-0032).
+    pub asks_swap: bool,
+    /// The swap the record asks for on the other chain (Synapse's `TokenDepositAndSwap`, Hop's
+    /// minimum and deadline; ADR-0032).
+    pub swap: Option<SwapFact>,
+    /// `chain_id` is in Wormhole's own numbering, not EIP-155's (ADR-0033).
+    pub wormhole_numbering: bool,
+    /// What a Wormhole record states in Wormhole's own terms (ADR-0033).
+    pub wormhole: Option<WormholeFact>,
+}
+
+/// A Wormhole message as a source reads it (ADR-0033): its sequence, whether it is a
+/// `TransferWithPayload`, its amounts in Wormhole's units, the token's decimals that scaled
+/// them, a wrapped token's home (chain, lowercase `0x` 32-byte word), the payload's length and
+/// keccak256, and the core's message fee at the block.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WormholeFact {
+    pub sequence: u64,
+    pub with_payload: bool,
+    pub amount: u128,
+    pub fee: u128,
+    pub decimals: u8,
+    pub origin: Option<(u16, String)>,
+    pub payload: Option<(u64, String)>,
+    pub message_fee: Option<u128>,
+}
+
+/// A swap a deposit's record asks for: the pool's token indexes (Synapse), the least it is to
+/// give and its deadline as recorded (decimal strings of 256-bit words).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SwapFact {
+    pub indexes: Option<[u8; 2]>,
+    pub min_out: String,
+    pub deadline: String,
+}
+
+/// What Ethereum's portal or outbox knows a withdrawal by (ADR-0027): lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WithdrawalFact {
+    pub contract: String,
+    pub id: String,
+    pub message: Option<String>,
 }
 
 /// A range of blocks, both ends included. The times (Unix seconds) are those of the two end
@@ -177,6 +254,25 @@ pub trait FactSource: Send + Sync {
             self.name()
         )))
     }
+    /// What the event at log `index` of transaction `hash` records as delivered when it is an
+    /// OP Stack L2 standard bridge's `ETHBridgeFinalized` or `ERC20BridgeFinalized` (ADR-0026);
+    /// `None` when that log is not one.
+    /// The logs of transaction `hash`'s receipt (ADR-0027: a withdrawal's finalization on
+    /// Ethereum, read by the verifier's own decoder). `Unavailable` when there is no receipt.
+    async fn receipt_logs(&self, hash: &str) -> Result<Vec<serde_json::Value>> {
+        let _ = hash;
+        Err(ProviderError::Unsupported(format!(
+            "{}: receipt logs",
+            self.name()
+        )))
+    }
+    async fn bridge_delivery(&self, hash: &str, index: u32) -> Result<Option<Delivery>> {
+        let _ = (hash, index);
+        Err(ProviderError::Unsupported(format!(
+            "{}: bridge deliveries",
+            self.name()
+        )))
+    }
     /// Whether `address` had at least `n` movements of this kind up to block `to_block`
     /// (included). `Unsupported` from a source that cannot count.
     async fn activity_at_least(
@@ -192,6 +288,15 @@ pub trait FactSource: Send + Sync {
             self.name()
         )))
     }
+}
+
+/// A delivery an OP Stack L2 standard bridge's event records. Addresses lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    pub to: String,
+    pub amount: u128,
+    /// The token there; `None` for ether.
+    pub token: Option<String>,
 }
 
 /// The last 20 bytes of a 32-byte hex word (an indexed address topic).

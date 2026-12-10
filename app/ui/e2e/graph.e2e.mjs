@@ -39,7 +39,10 @@ function accountCase(name, file, extra = "") {
   const [hash, rest] = r.seed.split(" → ");
   const q = new URLSearchParams({ chain: r.chain, hash, to: rest.split(" ")[0], dir: r.direction });
   if (r.seed_asset.contract) q.set("token", r.seed_asset.contract.value);
-  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps };
+  const exits = r.leads.flatMap((l) => l.bridge_exits ?? []);
+  const bridges = exits.map((x) => x.outcome);
+  const arrivals = exits.map((x) => x.arrival).filter((a) => a?.status === "arrived");
+  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps, bridges, arrivals };
 }
 const ACCOUNT = [
   accountCase("Ethereum USDT, Exchange 10 hack (real)", "eth_trace_exchange10.json"),
@@ -47,6 +50,8 @@ const ACCOUNT = [
   accountCase("Tron USDT, SDNY Tether seizure traced backward (real)", "tron_trace_sdny.json"),
   accountCase("Ethereum WETH unwrapped into ether: swaps (real)", "eth_trace_weth.json"),
   accountCase("Ethereum WETH unwrapped, Poison rule (real)", "eth_trace_weth_poison.json", "&rule=poison"),
+  accountCase("Ethereum ether into the Polygon PoS and OP Mainnet bridges (real)", "eth_trace_bridge.json"),
+  accountCase("OP Mainnet ether withdrawn to Ethereum and finalized there (real)", "op_trace_withdrawal.json"),
   accountCase("Ethereum forward through a swap and a deposit address", "synthetic-eth_trace_forward.json"),
   accountCase("Ethereum forward, Poison rule (upper bound)", "synthetic-eth_trace_forward_poison.json", "&rule=poison"),
   accountCase("Ethereum backward through a swap", "synthetic-eth_trace_backward.json"),
@@ -147,6 +152,27 @@ try {
       const swaps = await page.evaluate(() => window.__chaintrailCy.nodes(".swap").length);
       if (swaps !== account.swaps) fail(`${swaps} swap nodes drawn, the report decoded ${account.swaps}`);
       if (/rule=poison/.test(query) && !(await page.$(".upper-bound"))) fail("the Poison trace is not marked as an upper bound");
+      // Every transfer into a bridge says what the bridge recorded for it (ADR-0025): the
+      // recipient of each recorded deposit is on the page.
+      const bridges = await page.$$eval(".lead-bridge", (els) => els.map((e) => e.textContent ?? ""));
+      if (bridges.length !== account.bridges.length) fail(`${bridges.length} bridge deposits listed, the report has ${account.bridges.length}`);
+      for (const o of account.bridges)
+        if (o.status === "recorded" && !bridges.some((t) => t.includes(o.deposit.recipient)))
+          fail(`the deposit for ${o.deposit.recipient} is not shown`);
+      // A withdrawal from a rollup (ADR-0027) is said to be one, to Ethereum.
+      for (const o of account.bridges)
+        if (o.status === "recorded" && o.deposit.withdrawal && !bridges.some((t) => t.includes("Bridge withdrawal: to Ethereum")))
+          fail(`the withdrawal for ${o.deposit.recipient} is not called one`);
+      // Each arrival read on the other chain (ADR-0026) is shown with a link that continues
+      // the trace there, at the recipient, from the transaction the deposit created.
+      for (const a of account.arrivals) {
+        const titles = await page.$$eval(".lead-bridge [title]", (els) => els.map((e) => e.getAttribute("title") ?? ""));
+        if (!bridges.some((t) => t.includes(`Arrived on`)) || !titles.some((t) => t.includes(a.tx_hash)))
+          fail(`the arrival ${a.tx_hash} is not shown`);
+        const link = await page.$$eval(".lead-bridge a", (els) => els.map((e) => e.getAttribute("href") ?? ""));
+        if (!link.some((h) => h.includes(`chain=${a.chain}`) && h.includes(`hash=${a.tx_hash}`) && h.includes(`to=${a.recipient.value}`)))
+          fail(`no link continues the trace on ${a.chain} at ${a.recipient.value}`);
+      }
     }
 
     // Selecting leads must not rearrange what is drawn: a revealed route may push the part

@@ -6,7 +6,7 @@
 //! lead also says how much of the seed amount it stands for (`seed_equivalent`): those add
 //! up to the seed amount with fees and small branches.
 
-use ct_core::{Address, Asset, Chain, Claim, Confidence, EntityCategory};
+use ct_core::{Address, Asset, BridgeDeposit, Chain, Claim, Confidence, EntityCategory};
 use serde::{Deserialize, Serialize};
 
 use super::allocate::AllocationRule;
@@ -151,6 +151,95 @@ pub struct AccountLead {
     /// swapped): from there on amounts are allocations under the trace's rule.
     #[serde(default)]
     pub mixed_in: Option<String>,
+    /// Forward, at a labelled bridge: each transfer into it on the way here and the deposit
+    /// the bridge recorded for it (ADR-0025). Empty elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridge_exits: Vec<BridgeExit>,
+}
+
+/// A transfer into a bridge that carried traced funds, and what the bridge recorded for it
+/// on this chain (ADR-0025).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BridgeExit {
+    pub tx_hash: String,
+    /// Who sent the transfer into the bridge.
+    pub from: Address,
+    /// The bridge address the transfer reached (the lead's address).
+    pub bridge: Address,
+    pub asset: Asset,
+    /// Traced part of the transfer (base units of `asset`).
+    #[serde(with = "units")]
+    pub amount: u128,
+    /// The whole transfer as on chain.
+    #[serde(with = "units")]
+    pub transfer_amount: u128,
+    pub outcome: BridgeOutcome,
+    /// What the chain the recorded deposit went to shows for it (ADR-0026), when it was
+    /// looked up there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<ct_core::ArrivalOutcome>,
+}
+
+/// What the deposit transaction's receipt says about a transfer into a bridge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BridgeOutcome {
+    /// Exactly one recipient: the deposit record of this transfer (a fact about what the
+    /// contract recorded). `destination` and `destination_claim` are the label of the
+    /// contract that recorded it: which chain the bridge leads to is an attribution. The
+    /// arrival on that chain is read there (`BridgeExit::arrival`, ADR-0026).
+    Recorded {
+        destination: String,
+        destination_claim: Claim,
+        deposit: Box<BridgeDeposit>,
+        /// Other deposit records in the transaction that match this transfer equally and say
+        /// the same (recipient, chain, token, amount, fee): identical deposits.
+        #[serde(default)]
+        identical: u32,
+        /// The transfer was ether and the record is of WETH: the bridge's contract wrapped it
+        /// first (ADR-0032).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wrap: Option<Box<Wrap>>,
+    },
+    /// Several deposit records match the transfer and differ (in recipient, chain, amount or
+    /// fee): which one is this transfer's is not known. `recipients`: theirs, each once.
+    Ambiguous { recipients: Vec<String> },
+    /// No deposit record matches the transfer.
+    NotRecorded { reason: String },
+}
+
+/// Ether a bridge's contract wrapped as WETH in the deposit transaction before its record of
+/// WETH (ADR-0032): WETH9's `Deposit` log crediting the contract, an on-chain fact. That this
+/// transfer's ether is what was wrapped is the pairing's inference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrap {
+    /// The WETH contract (the chain's WETH9).
+    pub weth: Address,
+    /// The `Deposit` log's index in the receipt.
+    pub index: u32,
+    /// The bridge's contract it credited.
+    pub credited: Address,
+    /// Other wraps of the same amount crediting the bridge's contracts in the transaction:
+    /// which of them is this ether's is not known.
+    #[serde(default)]
+    pub others: u32,
+    /// Wormhole (ADR-0033): the part of the ether below Wormhole's units (10^10 wei) that its
+    /// token bridge sent back to the sender in the same call, as its code does; listed in the
+    /// transaction.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "units::option"
+    )]
+    pub returned: Option<u128>,
+    /// Wormhole: the core contract's message fee at the block (read from it), which the token
+    /// bridge passed on to the core out of the ether in the same call.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "units::option"
+    )]
+    pub message_fee: Option<u128>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +315,12 @@ pub struct AccountTraceStats {
     /// Swaps decoded: distinct (transaction, address, contract), however many traced parts
     /// passed through each.
     pub swaps: u32,
+    /// Addresses whose ether their source does not list (paid by contracts on Arbitrum and
+    /// OP Mainnet) was placed by their balance at blocks (ADR-0026): forward, what is none of
+    /// the traced funds counts as untraced inflows there; backward, each placed piece is a
+    /// source that is not followed.
+    #[serde(default)]
+    pub unlisted_placed: u32,
 }
 
 /// A branch smaller than the minimum, not followed.

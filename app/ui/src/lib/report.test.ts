@@ -258,3 +258,23 @@ describe("the PDF", () => {
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
   }, 30_000);
 });
+
+describe("bridge deposits (ADR-0025, ADR-0026)", () => {
+  it("are in the report and the CSV, with how each part is known", async () => {
+    const view = (await import("../../fixtures/eth_trace_bridge.json")).default as unknown as AccountTraceView;
+    const s = text(traceBlocks(view));
+    for (const r of ["0x85b893365f37ce0f4e11119b316b76430d813222"]) {
+      expect(s).toContain(`Recorded for ${r} through Polygon PoS bridge`);
+      expect(s).toContain(`Recorded for ${r} through OP Mainnet (canonical bridge, OP Stack)`);
+    }
+    expect(s).toContain("an attribution, not an on-chain fact");
+    // The OP Mainnet deposit's arrival, read there (ADR-0026); Polygon PoS is not read.
+    expect(s).toContain("Arrived on OP Mainnet: 0.00006 ETH to 0x85b893365f37ce0f4e11119b316b76430d813222");
+    expect(s).toContain("Arrival not known: this app does not read Polygon PoS");
+    const { leadsCsv } = await import("./export");
+    const csv = leadsCsv(view);
+    expect(csv.split("\r\n")[0]).toContain("bridge_deposits");
+    expect(csv).toContain("Bridge deposit recorded for 0x85b893365f37ce0f4e11119b316b76430d813222 through Polygon PoS bridge");
+    expect(csv).toContain("Arrived on OP Mainnet");
+  });
+});

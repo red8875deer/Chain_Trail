@@ -481,6 +481,7 @@ impl TronGrid {
             fees: Vec::new(),
             next: window::next_key(dir, from, most, h)
                 .map(|k| window::encode_cursor(CURSOR_TAG, dir, k)),
+            unlisted: Vec::new(),
         })
     }
 
@@ -1352,6 +1353,8 @@ impl AccountProvider for TronGrid {
             fee: u128::from(info.fee.unwrap_or(0)),
             method,
             transfers,
+            bridge_deposits: None,
+            internal_unlisted: false,
         })
     }
 

@@ -15,6 +15,7 @@ error and never cached.
 |---|---|---|---|---|
 | Bitcoin | mempool.space (Esplora API) | blockstream.info (Esplora API) | No | Address stats, address txs (25/page), tx detail with prevouts, **outspends** (needed for forward tracing), historical BTC price in USD/CAD |
 | Ethereum | **eth-mainnet.g.alchemy.com** (the user's free key; ADR-0023) | — (no fallback: without a key Ethereum stops and says so) | **Yes**: a free Alchemy key, saved in Settings | Native, internal and ERC-20 transfers, transactions (node receipts), address details, token balances. "Verify facts" checks it against Infura, with a second free key (below) |
+| Arbitrum One, OP Mainnet, Base | **arb-, opt-, base-mainnet.g.alchemy.com** (the same key; ADR-0026) | — | **Yes**: the Alchemy key, with these networks enabled in the user's Alchemy app | As Ethereum, but **no internal transfers on Arbitrum One and OP Mainnet** (Transfers API: "not supported for this network"; traces are a paid feature): native histories are checked against `eth_getBalance` and unlisted ether is reported. Base lists them |
 | Tron | api.trongrid.io | apilist.tronscanapi.com (account, tx, tip only) | No (optional free TronGrid and Tronscan keys in Settings; ADR-0020) | TRX transfers with internal transfers and fees, TRC-20 transfers, transaction info with event logs |
 
 ### Ethereum: api.etherscan.io (removed, ADR-0023)
@@ -71,6 +72,47 @@ Observed:
   the test account is compared with what the reader reads (`tests/alchemy_verify.rs`).
 - **Before Byzantium** (block 4,370,000) receipts have no `status`: success is unavailable
   there, never guessed.
+- **Rows from replaced blocks** (found 2026-12-09, ADR-0029): the Transfers API can keep rows
+  it indexed from a block that a reorganization replaced. Block 26,022,196 was first a block of
+  the 00:05:23 slot, then of the 00:05:35 slot; for transaction `0xb508ead…`, held by both, it
+  lists a WETH transfer twice (log 831, in the receipt, at 00:05:35; log 1526, not in the
+  receipt, at 00:05:23) and the transaction's own row at 00:05:23. The reader settles such
+  copies from the chain where rows contradict each other or a receipt (receipt logs carry
+  `blockTimestamp`, hex); a lone copy is found by "Verify facts" on Infura (the block's time).
+- **ZKsync chains by id** (ADR-0030): for a ZKsync ether deposit the reader asks Ethereum's
+  Bridgehub (`0x303a465b…`) which contract is the chain's at the deposit's block, with
+  `eth_call` (`getZKChain(uint256)`; `getHyperchain(uint256)` where that reverts, as it does at
+  blocks before 2025; both answer `0x` before the shared bridge). The verifier asks the same of
+  Infura. The chains' names are ZKsync's own list (`data/chains.json` of
+  matter-labs/zksync-docs, MIT/Apache-2.0, commit f806431), shown as an attribution.
+- **Hop's bridges** (ADR-0031): Hop's records do not name the token, which is the bridge's own;
+  the reader takes it from Hop's SDK list (`packages/sdk/src/addresses/mainnet.ts` of
+  hop-protocol/hop, MIT, commit 3ae90ba), checked once against each bridge's
+  `l1CanonicalToken()`; the verifier asks Infura for it at each deposit's block (`eth_call`,
+  selector `0xb7a0bda6`; the ether bridge reverts). Chain names are Hop's SDK's
+  (`chains/networks/mainnet.ts`, `shared.ts`), shown as an attribution. Hop's CCTP bridge for
+  USDC (`cctpL1Bridge` in the same list; source verified on Sourcify) is read with Circle's
+  burn in the same receipt: Circle's TokenMessenger address (CCTP v1, as Hop's node
+  configuration names it) and the chain-to-domain map of Hop's SDK
+  (`packages/sdk/src/utils/getCctpDomain.ts`, same commit) are constants of the reader; the
+  verifier asks the bridge's `nativeToken()` (selector `0xe1758bd8`).
+- **Synapse's bridge** (ADR-0032): its records are read only where its proxy ran an
+  implementation whose source was checked: the reader asks Alchemy, and the verifier Infura, for
+  the proxy's EIP-1967 implementation slot (`eth_getStorageAt`) at the block before the
+  transaction's and at its own. The seven checked implementations are exact matches on
+  Sourcify (sourcify.dev, read once, 2026-12-09; the app does not call it for this). Chain names
+  are the names of Synapse's deployment directories (synapsecns/synapse-contracts, MIT, commit
+  60f1c25), shown as an attribution.
+- **Wormhole's token bridge** (ADR-0033): records are read only where both of Wormhole's
+  proxies (the token bridge and the core contract) ran an implementation whose source was
+  checked (Sourcify, read once, 2026-12-09), by their EIP-1967 slots at the block before the
+  transaction's and at its own; at the same blocks each record's token `decimals()` and the
+  core's `messageFee()` (selectors `0x313ce567`, `0x1a90a219`), and at the block a wrapped
+  token's address (`wrappedAsset(uint16,bytes32)`, `0x1ff1e286`) are asked of Alchemy by the
+  reader and of Infura by the verifier, which also asks the token bridge's `chainId()`
+  (`0x9a8a0592`). Chain names are Wormhole's TypeScript SDK's
+  (`core/base/src/constants/chains.ts` of wormhole-foundation/wormhole-sdk-ts, Apache-2.0,
+  commit 9008e5c), shown as an attribution.
 - **Terms** (legal.alchemy.com, last updated 2025-06-27): use for one's own purposes, no
   resale, no sharing one account's access among others (multiplexing), no scraping; no
   attribution requirement found. Each user uses their own key. Re-read 2026-12-07 (version 3.0)

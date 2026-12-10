@@ -149,6 +149,8 @@ impl Chainer {
             fee,
             method: method.map(str::to_string),
             transfers,
+            bridge_deposits: None,
+            internal_unlisted: false,
         }
     }
 

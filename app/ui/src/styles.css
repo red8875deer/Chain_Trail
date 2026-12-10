@@ -1035,6 +1035,12 @@ table.ledger a:hover,
   overflow-wrap: anywhere;
 }
 
+/* What a bridge recorded for a transfer into it (ADR-0025). */
+.lead-bridge {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
 /* What the graph is showing, when it is not everything. */
 .view-note {
   flex: none;

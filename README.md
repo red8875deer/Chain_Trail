@@ -36,7 +36,7 @@ has a free data source. See [docs/decisions](docs/decisions) for the reasoning.
 
 **Desktop app.** Download the installer for your system from the
 [releases page](../../releases) (built by the [release workflow](.github/workflows/release.yml)):
-`.msi` or `-setup.exe` for Windows, `.dmg` for macOS on Apple Silicon (no Intel build yet),
+`.msi` or `-setup.exe` for Windows, `.dmg` for macOS (`aarch64` for Apple Silicon, `x64` for Intel),
 `.deb`, `.rpm` or `.AppImage` for Linux. Early builds are not code-signed, so your system
 warns before opening them:
 
@@ -45,11 +45,19 @@ warns before opening them:
   macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/ChainTrail.app`.
 - Linux AppImage: `chmod +x ChainTrail_*.AppImage` first.
 
+To check a download is the file this repository built: `sha256sum -c SHA256SUMS --ignore-missing`
+(macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) with the release's `SHA256SUMS`, or, with
+the GitHub CLI, `gh attestation verify <installer> --repo <owner>/<repo>` (the release notes give
+the command in full). Each release's notes say what was checked on its commit.
+
 Test builds of the latest `main` (not releases: their version reads `0.3.0+test.<commit>`)
 are on the [Test build](../../actions/workflows/test-build.yml) runs: open the newest run and
 download the installer for your system under *Artifacts* (signed-in GitHub users only).
 Releases are made only when the accuracy checks pass
-([ADR-0015](docs/decisions/0015-accuracy-standard.md)).
+([ADR-0015](docs/decisions/0015-accuracy-standard.md)); the release workflow refuses a commit on
+which CI and the live [Accuracy gate](../../actions/workflows/accuracy-gate.yml) have not both
+passed ([ADR-0034](docs/decisions/0034-release-pipeline.md)). Until the rest of the gate is built
+(a large set of short traces checked, measured error rates), there are only test builds.
 
 **In your browser, on your own computer.** Needs Rust 1.88 or later and Node.js 22.
 Build once, then run from the repository folder:

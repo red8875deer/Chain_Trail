@@ -84,6 +84,8 @@ pub fn atx(
         fee,
         method: None,
         transfers,
+        bridge_deposits: None,
+        internal_unlisted: false,
     }
 }
 
@@ -105,6 +107,9 @@ pub struct MemoryAccount {
     pub chain: Option<Chain>,
     /// History page size.
     pub page: usize,
+    /// Native histories leave out internal transfers and report them, summed, as unlisted
+    /// ether on their last page (a rollup source without internal transfers, ADR-0026).
+    pub unlisted_internal: bool,
     pub calls: Mutex<HashMap<&'static str, u32>>,
 }
 
@@ -156,6 +161,12 @@ impl MemoryAccount {
     /// index, like TronGrid's TRC-20 lists.
     pub fn with_history_ordinals(mut self) -> Self {
         self.histories_with_ordinals = true;
+        self
+    }
+
+    /// Native histories leave out internal transfers, reporting them as unlisted ether.
+    pub fn without_internal(mut self) -> Self {
+        self.unlisted_internal = true;
         self
     }
 
@@ -259,7 +270,12 @@ impl AccountProvider for MemoryAccount {
             F(FeePayment),
         }
         let mut items: Vec<Item> = Vec::new();
+        // Net ether of left-out internal transfers, and the last block.
+        let (mut hidden, mut last_block) = (0i128, 0u64);
         for t in &self.txs {
+            if let Some(b) = &t.block {
+                last_block = last_block.max(b.height);
+            }
             if token.is_none() && &t.from == address && t.fee > 0 {
                 let b = t.block.as_ref().expect("confirmed");
                 items.push(Item::F(FeePayment {
@@ -277,6 +293,12 @@ impl AccountProvider for MemoryAccount {
             let mut ordinal = 0;
             for x in &t.transfers {
                 if (&x.from == address || &x.to == address) && x.asset.contract.as_ref() == token {
+                    if self.unlisted_internal && x.kind == TransferKind::Internal {
+                        let a = x.amount.raw as i128;
+                        hidden += if &x.to == address { a } else { 0 };
+                        hidden -= if &x.from == address { a } else { 0 };
+                        continue;
+                    }
                     let mut x = x.clone();
                     if self.histories_with_ordinals && x.kind == TransferKind::Token {
                         x.index = ordinal;
@@ -292,6 +314,14 @@ impl AccountProvider for MemoryAccount {
             next: (end < items.len()).then(|| end.to_string()),
             ..Default::default()
         };
+        if page.next.is_none() && hidden != 0 {
+            page.unlisted.push(ct_core::UnlistedNative {
+                from_block: 0,
+                to_block: last_block,
+                inflow: hidden > 0,
+                amount: hidden.unsigned_abs(),
+            });
+        }
         for item in items.drain(start..end) {
             match item {
                 Item::T(mut t) => {
@@ -309,6 +339,37 @@ impl AccountProvider for MemoryAccount {
             }
         }
         Ok(page)
+    }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        self.count("balance_at");
+        self.fail(address)?;
+        // Every ether movement up to the block, internal ones included, less the fees paid.
+        let mut balance: i128 = 0;
+        for t in &self.txs {
+            let Some(b) = &t.block else { continue };
+            if b.height > block {
+                continue;
+            }
+            if &t.from == address {
+                balance -= t.fee as i128;
+            }
+            if !t.success {
+                continue;
+            }
+            for x in t.transfers.iter().filter(|x| x.asset.contract.is_none()) {
+                if &x.to == address {
+                    balance += x.amount.raw as i128;
+                }
+                if &x.from == address {
+                    balance -= x.amount.raw as i128;
+                }
+            }
+        }
+        u128::try_from(balance).map_err(|_| ProviderError::BadResponse {
+            source_name: "memory".into(),
+            detail: format!("{address} would hold {balance} wei after block {block}"),
+        })
     }
 
     async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
@@ -342,6 +403,7 @@ impl AccountProvider for MemoryAccount {
             next: (end < items.len()).then(|| end.to_string()),
             transfers: items.drain(start.min(end)..end).collect(),
             fees: Vec::new(),
+            unlisted: Vec::new(),
         })
     }
 }
@@ -372,6 +434,20 @@ pub struct AccountRecording {
     /// or api.trongrid.io.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_source: Option<String>,
+    /// Bridge deposits' arrivals read on the chains they went to (ADR-0026), checked there by
+    /// "Verify facts".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrivals: Vec<ct_core::BridgeArrival>,
+    /// Native balances after a block (base units, decimal), keyed by `address|block`: where
+    /// the trace placed ether its source does not list (ADR-0026). "Verify facts" reads each
+    /// again from a second source.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub balances: std::collections::BTreeMap<String, String>,
+}
+
+/// The key of a balance in [`AccountRecording::balances`].
+pub fn balance_key(address: &Address, block: u64) -> String {
+    format!("{address}|{block}")
 }
 
 fn history_key(address: &Address, token: Option<&Address>, cursor: Option<&str>) -> String {
@@ -454,6 +530,16 @@ impl AccountProvider for AccountRecorder<'_> {
         Ok(t)
     }
 
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        let b = self.inner.balance_at(address, block).await?;
+        self.recording
+            .lock()
+            .unwrap()
+            .balances
+            .insert(balance_key(address, block), b.to_string());
+        Ok(b)
+    }
+
     async fn recent(
         &self,
         address: &Address,
@@ -522,6 +608,14 @@ impl AccountProvider for AccountReplay {
             .get(hash)
             .cloned()
             .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
+    }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        self.recording
+            .balances
+            .get(&balance_key(address, block))
+            .and_then(|b| b.parse().ok())
+            .ok_or_else(|| ProviderError::NotFound(format!("balance of {address} at {block}")))
     }
 
     async fn recent(

@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use ct_core::{Address, Chain, MethodBasis, MethodName};
+use ct_core::{Address, MethodBasis, MethodName};
 use serde_json::Value;
 use sha3::{Digest, Keccak256};
 
@@ -17,7 +17,7 @@ use crate::http::{HttpClient, Transport, get_json};
 
 pub const SOURCIFY_HOST: &str = "sourcify.dev";
 pub const SIGNATURES_HOST: &str = "api.4byte.sourcify.dev";
-const SOURCIFY_API: &str = "https://sourcify.dev/server/v2/contract/1";
+const SOURCIFY_API: &str = "https://sourcify.dev/server/v2/contract";
 const SIGNATURES_API: &str = "https://api.4byte.sourcify.dev/signature-database/v1/lookup";
 /// Proxy implementations whose ABI is looked at, at most.
 const MAX_IMPLEMENTATIONS: usize = 3;
@@ -35,13 +35,16 @@ impl Sourcify {
         Sourcify { transport }
     }
 
-    /// The verified contract at `address` on Ethereum mainnet (`fields`: Sourcify's field
+    /// The verified contract at `address` on its chain (Ethereum or a rollup) (`fields`: Sourcify's field
     /// selectors); `None` when Sourcify has no match for it.
     async fn contract(&self, address: &Address, fields: &str) -> Result<Option<Value>> {
-        if address.chain() != Chain::Ethereum {
+        let Some(chain_id) = address.chain().evm_chain_id() else {
             return Ok(None);
-        }
-        let url = format!("{SOURCIFY_API}/{}?fields={fields}", address.as_str());
+        };
+        let url = format!(
+            "{SOURCIFY_API}/{chain_id}/{}?fields={fields}",
+            address.as_str()
+        );
         match get_json::<Value>(self.transport.as_ref(), SOURCIFY_HOST, &url).await {
             Ok(v) if v["match"].is_string() => Ok(Some(v)),
             Ok(_) | Err(ProviderError::NotFound(_)) => Ok(None),
@@ -88,7 +91,7 @@ impl Sourcify {
             for i in implementations.iter().take(MAX_IMPLEMENTATIONS) {
                 let Some(a) = i["address"]
                     .as_str()
-                    .and_then(|a| Address::parse(Chain::Ethereum, a).ok())
+                    .and_then(|a| Address::parse(to.chain(), a).ok())
                 else {
                     continue;
                 };
@@ -198,7 +201,7 @@ mod tests {
     }
 
     fn eth(a: &str) -> Address {
-        Address::parse(Chain::Ethereum, a).unwrap()
+        Address::parse(ct_core::Chain::Ethereum, a).unwrap()
     }
 
     #[test]

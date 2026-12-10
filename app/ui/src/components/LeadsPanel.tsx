@@ -5,6 +5,9 @@
 // same sats). Where Bitcoin and account traces differ (coins and outputs; assets, swaps and
 // allocation rules), the difference is spelled out below.
 
+import type { AccountChain } from "../api/types";
+import { CHAIN_NAMES } from "../lib/assets";
+import { arrivalShort, bridgeExitText } from "../lib/bridge";
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { formatShare, formatUnits, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
 import { categoryName, leadKindName } from "../lib/meaning";
@@ -137,6 +140,46 @@ function LeadRow({
         </span>
         {lead.first_time !== null && <span>{formatUtcDate(lead.first_time)}</span>}
       </div>
+      {(lead.bridgeExits ?? []).map((e, k) => {
+        const x = bridgeExitText(e);
+        const a = e.arrival?.status === "arrived" ? e.arrival : null;
+        return (
+          <div key={k} className="lead-bridge small" title={x.details.join("\n")}>
+            <span className="muted">{x.kind}: </span>
+            <span>{x.headline}</span>
+            {x.arrival && (
+              <div className={a ? undefined : "muted"} title={x.arrival}>
+                {arrivalShort(e.arrival)}
+              </div>
+            )}
+            {a && trace.source.kind === "account" && (
+              <div>
+                <a
+                  href={href({
+                    page: "atrace",
+                    chain: a.chain as AccountChain,
+                    params: {
+                      chain: a.chain as AccountChain,
+                      hash: a.tx_hash,
+                      to: a.recipient.value,
+                      token: a.asset.contract?.value,
+                      direction: "forward",
+                      share: e.amount < BigInt(a.amount) ? e.amount.toString() : undefined,
+                      // Not `from`: the trail names seeds on the trace's own chain.
+                      mixed: lead.mixed_in ?? undefined,
+                      run: true,
+                    },
+                  })}
+                  onClick={(ev) => ev.stopPropagation()}
+                  title="Start a forward trace on that chain at the recipient, with the traced part of the deposit"
+                >
+                  Continue on {CHAIN_NAMES[a.chain]}
+                </a>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </li>
   );
 }
@@ -510,7 +553,7 @@ function SmallBranches({ trace }: { trace: Trace }) {
                 Trace
               </a>
             ) : (
-              <a className="small mono" href={href({ page: "atx", chain: trace.chain as "ethereum" | "tron", hash: b.txid })}>
+              <a className="small mono" href={href({ page: "atx", chain: trace.chain as AccountChain, hash: b.txid })}>
                 {shortId(b.txid)}
               </a>
             )}
@@ -785,6 +828,8 @@ export function LeadsPanel({
           {acct.stats.budget_exhausted && " The address budget ran out; raise “Max addresses” to go further."}
           {acct.stats.shortfalls > 0 &&
             ` ${acct.stats.shortfalls} time${acct.stats.shortfalls === 1 ? "" : "s"} an address paid out more than its history shows it received (rewards, withdrawals or other credits that are not transfers): those amounts count as other funds, and amounts from there are allocations.`}
+          {(acct.stats.unlisted_placed ?? 0) > 0 &&
+            ` At ${acct.stats.unlisted_placed} address${acct.stats.unlisted_placed === 1 ? "" : "es"}, ether the data source does not list (paid by contracts) was placed by the address's balance at blocks: ${forward ? "what is not traced funds counts as other funds there." : "what the traced funds took from it ends there, since who paid it is not listed."}`}
         </p>
       )}
     </>

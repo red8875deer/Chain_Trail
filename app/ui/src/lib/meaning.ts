@@ -96,6 +96,8 @@ export function stopReasonText(stop: StopReason): string {
       return `data error: ${stop.detail}`;
     case "stopped":
       return "trace stopped by you";
+    case "unlisted":
+      return stop.detail;
   }
 }
 

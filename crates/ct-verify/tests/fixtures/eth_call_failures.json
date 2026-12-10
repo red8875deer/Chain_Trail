@@ -1,0 +1,285 @@
+{
+ "infura": {
+  "answered": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0x1406f40"
+   ],
+   "response": {
+    "jsonrpc": "2.0",
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+   }
+  },
+  "invalid_jump": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x600056"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32000,
+     "message": "invalid jump destination"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "invalid_opcode": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0xfe"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32000,
+     "message": "invalid opcode: INVALID"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "out_of_gas": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "gas": "0x5300",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0x1406f40"
+   ],
+   "response": {
+    "error": {
+     "code": -32000,
+     "message": "out of gas"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "reverted": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x60006000fd"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": 3,
+     "data": "0x",
+     "message": "execution reverted"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "stack_underflow": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "0x1406f40",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x01"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32000,
+     "message": "stack underflow (0 <=> 2)"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "unknown_block": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0xfffffff"
+   ],
+   "response": {
+    "error": {
+     "code": -32000,
+     "message": "header not found"
+    },
+    "jsonrpc": "2.0"
+   }
+  }
+ },
+ "publicnode": {
+  "answered": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "latest"
+   ],
+   "response": {
+    "jsonrpc": "2.0",
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+   }
+  },
+  "archive_refused": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0x1406f40"
+   ],
+   "response": {
+    "error": {
+     "code": -32602,
+     "message": "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "invalid_jump": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "latest",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x600056"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "EVM error: InvalidJump"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "invalid_opcode": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "latest",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0xfe"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "EVM error: InvalidFEOpcode"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "out_of_gas": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "gas": "0x5300",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "latest"
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "out of gas: gas required exceeds: 21248"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "reverted": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "latest",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x60006000fd"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": 3,
+     "data": "0x",
+     "message": "execution reverted"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "stack_underflow": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0x00000000000000000000000000000000000c0de0"
+    },
+    "latest",
+    {
+     "0x00000000000000000000000000000000000c0de0": {
+      "code": "0x01"
+     }
+    }
+   ],
+   "response": {
+    "error": {
+     "code": -32003,
+     "message": "EVM error: StackUnderflow"
+    },
+    "jsonrpc": "2.0"
+   }
+  },
+  "unknown_block": {
+   "params": [
+    {
+     "data": "0x313ce567",
+     "to": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "0xfffffff"
+   ],
+   "response": {
+    "error": {
+     "code": -32001,
+     "message": "block not found: 0xfffffff"
+    },
+    "jsonrpc": "2.0"
+   }
+  }
+ },
+ "what": "Infura's and ethereum-rpc.publicnode.com's answers to eth_call where the called code fails in the EVM (a code set by a state override: 0xfe, a bad jump, a stack underflow, a revert; USDT's decimals() with too little gas), where it answers, where the block is unknown, and (the public node) where it refuses an old block: the node's errors; recorded 2026-12-09"
+}

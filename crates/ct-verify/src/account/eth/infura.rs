@@ -13,9 +13,7 @@ use ct_providers::{ProviderError, Result};
 use serde_json::{Value, json};
 
 use super::super::facts::{HistoryFacts, Listed, Sees, Span};
-use super::{
-    DEPOSIT_TOPIC, EthRpc, TRANSFER_TOPIC, WETH, WITHDRAWAL_TOPIC, check_address, log_move,
-};
+use super::{DEPOSIT_TOPIC, EthRpc, TRANSFER_TOPIC, WITHDRAWAL_TOPIC, check_address, log_move};
 
 /// Infura's Ethereum mainnet endpoint; the user's key follows the last slash.
 pub const INFURA_API: &str = "https://mainnet.infura.io/v3/";
@@ -48,7 +46,7 @@ impl EthRpc {
                 json!([TRANSFER_TOPIC, topic(&address)]),
                 json!([TRANSFER_TOPIC, null, topic(&address)]),
             ];
-            if token == WETH {
+            if self.weth() == Some(token.as_str()) {
                 filters.push(json!([DEPOSIT_TOPIC, topic(&address)]));
                 filters.push(json!([WITHDRAWAL_TOPIC, topic(&address)]));
             }
@@ -77,7 +75,7 @@ impl EthRpc {
                         if l["removed"] == true || !seen.insert(id.clone()) {
                             continue;
                         }
-                        let Some(m) = log_move(&l) else {
+                        let Some(m) = log_move(self.weth(), &l) else {
                             continue;
                         };
                         let block = l["blockNumber"]

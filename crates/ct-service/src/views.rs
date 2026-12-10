@@ -424,6 +424,10 @@ pub struct AccountTxView {
     /// The method decoded (Ethereum, ADR-0024): a fact only when `basis` is `verified_abi`.
     pub method_name: Option<MethodNameView>,
     pub transfers: Vec<TransferView>,
+    /// The source lists no ether moved by contracts on this chain (ADR-0026): `transfers`
+    /// lacks internal ones.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub internal_unlisted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

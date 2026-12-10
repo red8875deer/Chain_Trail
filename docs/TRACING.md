@@ -44,7 +44,7 @@ busy-wallet check), contract checks and labels are those current when the trace 
 | Exchange / custodial service | Label match; or behaviour (deposit sweeps, huge consolidation txs, very high counterparty count) |
 | Token issuer | Label match (e.g. the owner of the USDT contract, read from the ledger): redeemed tokens end there, so the issuer can be asked for records |
 | Mixer / tumbler | Label match (e.g. Tornado Cash pools); CoinJoin transaction patterns |
-| Bridge | Known bridge contracts / deposit addresses; trace continues on the other chain when the bridge event can be matched |
+| Bridge | Known bridge contracts / deposit addresses; the deposit the bridge recorded is read, and its arrival on Arbitrum One, OP Mainnet or Base, from where a new trace continues; withdrawals from those rollups are followed to their finalization on Ethereum (§4.4) |
 | DeFi protocol / DEX | Known contracts; for swaps, value continues in the output asset |
 | Sanctioned | OFAC SDN list match |
 | Darknet market, gambling, payment processor, wallet service | Label match |
@@ -294,6 +294,11 @@ a hop like any other: the payment's receiver is not the chain.
 
 ## 4. Ethereum and Tron (account) heuristics
 
+Arbitrum One, OP Mainnet and Base (ADR-0026) are traced like Ethereum, with the limit in §8
+on Arbitrum and OP Mainnet ether. On OP Stack chains a deposit from Ethereum credits its
+sender with the ether it brings (shown as a transfer from the zero address, numbered before
+the transaction's own); traced back, it ends as "Brought from Ethereum", a fact.
+
 How account traces work is decided in ADR-0012; in short (implemented in
 `crates/ct-trace/src/account`):
 
@@ -322,8 +327,11 @@ How account traces work is decided in ADR-0012; in short (implemented in
   and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
   its "black hole" address) end as "Newly issued", and credits the history does not show as
   "Credited without a transfer". Forward, funds sent to the zero address are "Destroyed"
-  (burned; a fact). The zero address is recognised before labels (a label on it would hide
-  every mint and burn).
+  (burned; a fact). The address a trace starts at is followed whatever its label (it was
+  chosen), unless it is a contract other than a contract wallet: then it ends there like any
+  contract, as its label's endpoint when that label stops (a bridge: its record of the
+  starting transfer is read, §4.4). The zero address is recognised before labels (a label on
+  it would hide every mint and burn).
 - **Same transfer, two sources.** A transfer is recognised by its transaction, block and
   index within it, not by its position in the block: token transfer lists (TronGrid's,
   for one) do not say where a transaction sits in its block, while the transaction
@@ -381,6 +389,129 @@ recipient gave in the same transaction. Swaps that pay a different address (swap
 end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH
 contract: its `Deposit` and `Withdrawal` events are read as WETH from and to the contract
 (ADR-0021), never as a mint or a burn.
+
+### 4.4 Bridge deposits and withdrawals
+A canonical bridge records each deposit in an event of its own contract on the chain the funds
+leave (ADR-0025). Forward, each transfer into a labelled bridge that carried traced funds is
+matched to such a record in its transaction: OP Stack (standard bridge `ETHDepositInitiated`,
+`ERC20DepositInitiated`, a direct portal deposit), Arbitrum (gateway `DepositInitiated`, an ether
+deposit at the delayed inbox, a retryable ticket carrying ether without a call), Polygon PoS
+(`LockedEther`, `LockedERC20`), and (ADR-0028) Scroll (`DepositETH`, `DepositERC20`), Linea
+(`MessageSent` carrying ether without a call, `BridgingInitiated`/`BridgingInitiatedV2`), StarkGate
+(`Deposit`) and Ronin (`DepositRequested`), and (ADR-0030) ZKsync (the asset router's or shared
+bridge's base-token record of ether paired one to one with the chain's `NewPriorityRequest`, the
+token vault's `BridgeBurn`, the shared bridge's `BridgehubDepositInitiated`, the legacy bridge's
+`DepositInitiated`, and Era's request alone before the shared bridge), and (ADR-0031) Hop's
+L1 bridges (`TransferSentToL2`) and its CCTP bridge for USDC (`CCTPTransferSent`, read only with
+Circle's `DepositForBurn` of the same nonce burning the rest for the recipient, in the same
+receipt), and (ADR-0032) Synapse's bridge (`TokenDeposit`, `TokenDepositAndSwap`, read only where
+its proxy ran an implementation whose source was checked, both before the block and after it),
+and (ADR-0033) Wormhole's token bridge (its `Transfer` and `TransferWithPayload` messages, the
+core contract's `LogMessagePublished` naming the token bridge, read only where both proxies ran
+checked implementations before and after the block; amounts in Wormhole's units, times
+10^(decimals − 8) where the token's decimals, read the same before and after the block, exceed 8;
+a wrapped token named by the bridge's `wrappedAsset` and burned).
+
+- A record counts only when a contract of the **same bridge** (labelled `bridge`, same entity)
+  made it, in the **same asset and amount** as the transfer, for the **same depositor** (or its
+  Arbitrum/OP alias, the address plus `0x1111…1111`). An unlabelled contract emitting the same
+  event is not the bridge.
+- **No depositor named** (ADR-0031): Hop's record does not say who paid it; the bridge takes the
+  record's amount (with its stated fee) from its caller in one transfer, in the call that
+  records it. Such records are paired with transfers **by amount, within the transaction**: a
+  transfer of amount k is paid for one of the bridge's records of k only when the
+  transaction's transfers of k of the asset into the bridge's contracts from outside them
+  (from anyone; between the bridge's own contracts not counted) are as many as the bridge's
+  records covering k (none naming a depositor, each stating its fee), and this transfer is one
+  of them; for ether, only where the source lists ether moved by contracts. Otherwise no record
+  is chosen and both counts are said. The lead says the record was matched this way.
+- **Through the bridge's other contracts** (ADR-0032): a zap or router of the bridge often takes
+  the user's funds and passes them on. Pairing by amount also needs, for the asset (transfers
+  from an address to itself left out): each contract that made records of it received exactly
+  their amounts with their fees; each other contract of the bridge passed on, in the order of
+  the transaction, what it received (every transfer out matches an earlier transfer in of the
+  same amount, nothing left at the end), so none paid from a balance it held; and no recording
+  contract sent any of it to the bridge's contracts. Otherwise no record is chosen and the
+  reason is said.
+- **Ether paid for a record of WETH** (ADR-0032): where the bridge's contracts wrapped the
+  ether first (WETH9's `Deposit` crediting them), ether into the bridge is paired with its
+  records of WETH only when the ether transfers of k into the bridge from outside are as many as
+  the wraps of k crediting its contracts, each credited contract paid WETH9 for its wraps and
+  made no record of ether, and the checks above hold for ether and for WETH. The lead says the
+  record is of WETH and which wrap (one of several, when several are of k). Records all of
+  another asset (funds swapped first) are not paired with the transfer, and the reason says so.
+- **Wormhole** (ADR-0033): a `TransferWithPayload` names the token bridge's caller; such records
+  are a transfer's only when every record of the amount names its caller, the sender's
+  transfers of the amount into Wormhole from outside it are as many as the records naming it,
+  all such transfers are as many as the records, and exact intake holds (never by alias). A
+  `Transfer` names none and is paired by amount as above. Ether: the token bridge takes the
+  core's message fee f (read from the core at the block), sends the part of the rest below
+  10^10 wei back to its caller and wraps the rest w; ether is paired with its records of w of
+  WETH only when this transfer is one of the transaction's transfers of ether into the token
+  bridge, every move of ether into and out of the token bridge in the transaction is such a
+  split (or f alone, passed on to the core), WETH9 credited it exactly those wraps, and the
+  records of w are paired as above. The order the source lists internal transfers in is not
+  used. Ether of f alone is the message fee, passed on to the core as with any message the
+  token bridge publishes (what that message was is not said), not a deposit. Records that differ
+  only in their sequence are identical.
+- **Fees** (ADR-0028): where the bridge takes a fee out of the same transfer, the record's
+  stated fee must explain the difference exactly (transfer = amount + fee: Linea's message fee,
+  StarkGate's ether fee, a retryable ticket's submission cost and gas, Hop's relayer fee, paid
+  in the deposited asset to the relayer on the other chain; Hop's CCTP fee, paid on Ethereum
+  to Hop's fee collector). Scroll's ether gateways
+  keep a fee their event does not state: such a record matches a transfer of at least its
+  amount only when the depositor made exactly one transfer of the asset into the bridge in the
+  transaction and exactly one such record matches; otherwise no record is chosen and the reason
+  is said.
+- One recipient: "recorded for 0x… through <bridge>". The recipient and amount are an on-chain
+  fact; the destination is the recording contract's label (an attribution).
+- **Chain by id** (ADR-0030): ZKsync's contracts serve every chain Ethereum's Bridgehub registers,
+  so the label says only "ZKsync"; the record's chain id is the fact ("into chain 2741"), and the
+  chain's name is ZKsync's own list (an attribution). Where the recipient is named by the chain's
+  own contract (ether), that contract counts only if the Bridgehub names it for that chain id at
+  the deposit's block; otherwise the record is not read. Hop's records name the chain the same
+  way (names from Hop's SDK); Hop gives the recipient its own token there, swapped in its pool
+  for the chain's token when the deposit asks, so what arrives can differ. Synapse's records
+  name the chain by id too (names from Synapse's deployment directories); by Synapse's design
+  (its contracts' notes) its nodes, run off-chain, are to pay the recipient there in Synapse's
+  token for the asset, less a fee they choose, and to try the swap the record asks for: what
+  arrives can differ, and nothing on Ethereum makes them pay. The swap a record asks for (its
+  minimum and deadline; Synapse's pool indexes) is shown as what the record states. Wormhole's
+  records name the chain by Wormhole's own ids, not EIP-155's (names from Wormhole's SDK, an
+  attribution), and the recipient as a 32-byte word; by Wormhole's design (its whitepaper) its
+  guardians, run off-chain, are to sign the message and someone must redeem it there: nothing
+  on Ethereum makes them.
+- Several matching records that differ (recipient, chain, token, amount, fee or the swap they
+  ask for there, ADR-0032): ambiguous,
+  their recipients listed, none chosen. Several that say the same are identical deposits:
+  recorded, with how many; the record shown is one of them, and no arrival is read (each has
+  its own transaction there, and which is this transfer's is not known). No record: said,
+  with the reason. Nothing is matched across transactions by amount and time.
+- **Arrival** (ADR-0026): for OP Mainnet, Base and Arbitrum One ether, the transaction the
+  deposit creates on the rollup is derived from the deposit's own records (its hash computed,
+  never searched for by amount or time) and read there: "arrived" when that transaction pays
+  the recipient the amount, itself or through the OP Stack L2 bridge's delivery event (an
+  on-chain fact of the rollup); "not delivered" when it is there but did not pay (a failed
+  relay or call, where the funds are instead said); "not known" otherwise, with the reason
+  (not there yet, Arbitrum token deposits and ether by retryable ticket, Polygon PoS, and the
+  chains the app does not read: Scroll, Linea, Starknet, Ronin, the ZKsync chains; Hop, whose
+  message is not followed; Synapse, whose nodes' transaction there is known by an id the app
+  does not derive; Wormhole, whose redemption there is not searched for).
+- The lead stays an endpoint of this trace. Following the funds there is a new forward trace
+  on the rollup from the arrival transaction to the recipient ("Continue on …"), following the
+  traced part of the deposit.
+- **Withdrawals** (ADR-0027): on Arbitrum One, OP Mainnet and Base, a transfer into the
+  rollup's labelled bridge (the L2 standard bridge, the message passer, ArbSys) is matched the
+  same way to the rollup's withdrawal record (ether only): "withdrawal to Ethereum recorded for
+  0x… through <bridge>". The record names what Ethereum's portal or outbox knows it by (the OP
+  Stack withdrawal hash, recomputed from the event; Arbitrum's outbox position). Its arrival is
+  the Ethereum transaction in which that contract finalizes it, found by the contract's own
+  flag (the first block where it is set) and that block's event naming it, never by amount or
+  time: "arrived" when that transaction pays the recipient the amount (Ethereum's standard
+  bridge after its messenger relays the withdrawal's message, the portal's successful call, or
+  Arbitrum's bridge call); "not delivered" when the relay or call failed (where the ether is
+  instead said); "not known" when it is not finalized yet (many never are). "Continue on
+  Ethereum" starts a forward trace there.
 
 ## 5. Allocation in mixed wallets
 
@@ -489,6 +620,18 @@ Each case file quotes the document and states exactly what is and is not verifie
   list (50 a request, about 1 a second) and, where Tronscan does not list them, one lookup
   each (about 2 a second). A first trace through busy Tron addresses can still take a
   minute or more; the local cache makes repeats instant.
+- **Ether moved by contracts on Arbitrum One and OP Mainnet** (ADR-0026): the free source
+  does not list internal transfers there. Each native history page is checked against the
+  address's balance. Forward, an ordinary wallet's unlisted ether is placed by its balance at
+  blocks (ADR-0026 point 9): split at the blocks of its own outflows and fees and of traced
+  arrivals until each piece is a traced arrival or lies between them, where it counts as
+  other funds. The branch stops ("Not followed", with how much and in which block or
+  blocks) where unlisted ether shares a block with the wallet's own movement or a traced
+  arrival, at contracts holding unlisted ether, and past 200 balance reads for one
+  address (`MAX_BALANCE_READS`). Backward (ADR-0026 point 10), each placed piece is a source
+  of its own (split also at the wallet's listed inflows, except under pro rata and poison):
+  what a traced payment took from it is "Not followed" at the wallet, since who paid it is not
+  listed; the listed sources are followed as usual. Tokens and Base are unaffected.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

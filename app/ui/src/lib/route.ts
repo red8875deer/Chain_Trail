@@ -5,6 +5,7 @@
 // Case files: #/cases  #/case/<id>  #/case/<id>/trace/<trace id>
 // Settings: #/settings
 
+import { isEvm, NATIVE } from "./assets";
 import { useEffect, useState } from "react";
 import type { AccountChain, AllocationRule, Direction } from "../api/types";
 
@@ -58,10 +59,10 @@ export interface AccountTraceParams {
   run?: boolean;
 }
 
-export const ACCOUNT_CHAINS: readonly AccountChain[] = ["ethereum", "tron"];
+export const ACCOUNT_CHAINS: readonly AccountChain[] = ["ethereum", "tron", "arbitrum", "optimism", "base"];
 
 export function isAccountChain(c: string | null | undefined): c is AccountChain {
-  return c === "ethereum" || c === "tron";
+  return (ACCOUNT_CHAINS as readonly string[]).includes(c ?? "");
 }
 
 const RULES: readonly AllocationRule[] = ["pro_rata", "fifo", "lifo", "libr", "poison"];
@@ -238,8 +239,8 @@ export function sameAccountTrace(a: AccountTraceParams, b: AccountTraceParams): 
     [
       p.chain,
       p.hash.toLowerCase().replace(/^0x/, ""),
-      p.chain === "ethereum" ? p.to.toLowerCase() : p.to,
-      p.chain === "ethereum" ? (p.token ?? "").toLowerCase() : (p.token ?? ""),
+      isEvm(p.chain) ? p.to.toLowerCase() : p.to,
+      isEvm(p.chain) ? (p.token ?? "").toLowerCase() : (p.token ?? ""),
       p.direction,
       p.rule ?? "pro_rata",
       p.maxHops ?? DEFAULT_MAX_HOPS,
@@ -269,7 +270,7 @@ export function paramsForAccountSeed(
   if (!m) return null;
   const [, hash = "", to = "", symbol] = m;
   if (!/^(0x)?[0-9a-fA-F]{64}$/.test(hash)) return null;
-  const native = chain === "ethereum" ? "ETH" : "TRX";
+  const native = NATIVE[chain].symbol;
   let token: string | undefined;
   if (symbol && symbol !== native) {
     const found = tokens.find((t) => t.symbol === symbol && t.contract);
