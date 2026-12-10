@@ -625,6 +625,16 @@ fn block_time(tx: &UtxoTx) -> Option<u64> {
     tx.block.as_ref().map(|b| b.time)
 }
 
+/// Backward, a lead at a transaction is drawn next to the traced output with the largest
+/// amount among those it stands for (the last of equal ones), by that output's address
+/// (`docs/TRACING.md` §2, "Exact rules for a Bitcoin trace").
+fn largest_receiver_address(receivers: &[Receiver]) -> Option<Address> {
+    receivers
+        .iter()
+        .max_by_key(|r| r.amount)
+        .and_then(|r| r.address.clone())
+}
+
 /// Work queue: the entry with the largest amount first (ties: lowest key, for
 /// determinism). An entry whose amount grew is queued again; outdated heap entries are
 /// skipped. (A scan of every entry per pop made large traces quadratic.)
@@ -1134,12 +1144,13 @@ impl<'a> Tracer<'a> {
         };
         self.sample_failed = None;
         let mut v = at_start(start, self.service_shape(tx, shape).await, shape);
-        // Nothing is a service stop at the start: a sample that could not be read only
-        // leaves out its note.
-        if let Some(stop) = self.sample_failed.take()
-            && !start
-        {
-            return Err(stop);
+        if let Some(stop) = self.sample_failed.take() {
+            if !start {
+                return Err(stop);
+            }
+            // Nothing is a service stop at the start, so a sample that could not be read
+            // does not stop it either; the report still says what could not be checked.
+            v.1 = self.unchecked_at_start(v.1.take(), &stop, shape);
         }
         if v.0.is_some()
             && let Some((l, n, d)) = labelled
@@ -1158,6 +1169,28 @@ impl<'a> Tracer<'a> {
         }
         self.verdicts.insert(tx.txid.clone(), v.clone());
         Ok(v)
+    }
+
+    /// At the start, a sample that could not be read does not stop the branch (nothing there
+    /// is a service stop), but it is never silent: the transaction is counted and its edges'
+    /// note says what could not be checked. A stop by the user is not a data error.
+    fn unchecked_at_start(
+        &mut self,
+        note: Option<String>,
+        stop: &StopReason,
+        shape: &TxShape,
+    ) -> Option<String> {
+        let why = match stop {
+            StopReason::Stopped => return note,
+            StopReason::Budget => "past the allowance for transactions read only to look at, as many as the transaction budget".to_string(),
+            StopReason::Error(e) => e.clone(),
+            other => format!("{other:?}"),
+        };
+        self.stats.start_input_checks_failed += 1;
+        Some(format!(
+            "{}; its inputs could not all be checked (their age, whether they came out of CoinJoins, who funded them): {why}",
+            note.unwrap_or_else(|| shape.describe())
+        ))
     }
 
     /// Address lookups allowed in one trace: a few per transaction fetched.
@@ -2212,11 +2245,7 @@ impl<'a> Tracer<'a> {
         loop {
             while let Some(src) = pending.pop() {
                 self.mixed_in = src.mixed_at.clone();
-                self.via = src
-                    .receivers
-                    .iter()
-                    .max_by_key(|r| r.amount)
-                    .and_then(|r| r.address.clone());
+                self.via = largest_receiver_address(&src.receivers);
                 progress(Progress {
                     txs_examined: self.stats.txs_examined,
                     pending: pending.len(),
@@ -2414,8 +2443,11 @@ impl<'a> Tracer<'a> {
                             );
                         }
                         // What came out of the mix keeps the branch's own mixing: only the
-                        // changes' routes are inferences from here on.
+                        // changes' routes are inferences from here on. It is drawn next to the
+                        // largest traced output that came out of the mix (as any lead at a
+                        // transaction is), not at a participant's input checked above.
                         self.mixed_in = src.mixed_at.clone();
+                        self.via = largest_receiver_address(&rest.receivers);
                         let mixed: u64 = rest.receivers.iter().map(|r| r.amount).sum();
                         if mixed > 0 {
                             self.flows_from_tx(&tx, &rest, time, Some(shape.describe()));
@@ -2450,11 +2482,13 @@ impl<'a> Tracer<'a> {
                 self.sample_failed = None;
                 let verdict = self.service_shape(&tx, &shape).await;
                 // A consolidation at the start is followed back whatever its inputs' age or
-                // origin: a sample that could not be read only leaves out its note.
-                if let Some(stop) = self.sample_failed.take()
+                // origin: a sample that could not be read does not stop it (the report says
+                // what could not be checked, below).
+                let unchecked = self.sample_failed.take();
+                if let Some(stop) = &unchecked
                     && !at_start_consolidation
                 {
-                    self.unexplored_receivers(stop, &src);
+                    self.unexplored_receivers(stop.clone(), &src);
                     continue;
                 }
                 // Perpetrators' labelled addresses as at least half the inputs: their own
@@ -2485,6 +2519,10 @@ impl<'a> Tracer<'a> {
                         (None, Some(note))
                     }
                     (v, _) => v,
+                };
+                let dormant_note = match &unchecked {
+                    Some(stop) => self.unchecked_at_start(dormant_note, stop, &shape),
+                    None => dormant_note,
                 };
                 if let Some(conf) = service {
                     // Funds left a service wallet (withdrawal batch or swept hot wallet). The

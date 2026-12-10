@@ -322,6 +322,8 @@ export interface TraceStats {
   address_checks_failed?: number;
   /** Address checks skipped because their budget was used up. */
   address_checks_skipped?: number;
+  /** Start transactions whose inputs could not all be read to check them (followed anyway; the edge's note says what). */
+  start_input_checks_failed?: number;
 }
 
 export interface TraceConfig {

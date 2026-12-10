@@ -144,6 +144,23 @@ async fn coins_out_of_a_coinjoin_keep_their_basis_beside_a_traced_change() {
     assert_eq!(change.mixed_in, Some(txid(2)));
 }
 
+/// E2, extended (§2 "Exact rules", `via`): the lead for what came out of a CoinJoin is drawn
+/// next to the traced output that came out of the mix (the largest such), never next to a
+/// participant's input that a traced change was traced back through.
+#[tokio::test]
+async fn the_lead_out_of_a_coinjoin_is_drawn_at_the_mixed_output_beside_a_traced_change() {
+    let p = MemoryBitcoin::new(coinjoin_round());
+    let r = run(&p, Seed::Tx { txid: txid(3) }, backward()).await;
+    let mixer = r
+        .leads
+        .iter()
+        .find(|l| l.kind == LeadKind::Endpoint && l.txid == Some(txid(2)))
+        .expect("came out of the CoinJoin");
+    // Output 0 (addr 60) came out of the mix; output 4 (addr 70) is the change, traced back
+    // through the participant's input at addr 2.
+    assert_eq!(mixer.via, Some(addr(60)), "{mixer:#?}");
+}
+
 /// 50 coins at distinct addresses swept into one output (tx 5); `first` is the input of
 /// the start's coin, if any.
 fn sweep_of_50(first: Option<(&str, u32, &ct_core::Address, u64)>) -> Vec<UtxoTx> {
@@ -183,6 +200,34 @@ async fn a_consolidation_at_the_backward_start_is_followed_when_a_sample_fails()
         r.leads
     );
     assert_eq!(r.stats.txs_examined, 3);
+}
+
+/// E3 reported (§2 "Data errors are never silent"): a sample that cannot be read at the start
+/// does not stop the start, but the report says so: the start transaction is counted, and
+/// its edges' note names what could not be checked.
+#[tokio::test]
+async fn a_failed_sample_at_the_backward_start_is_counted_and_noted() {
+    let p = MemoryBitcoin::new(with_funding(sweep_of_50(None)));
+    let r = run(
+        &p,
+        Seed::Tx { txid: txid(5) },
+        TraceConfig {
+            max_txs: 3,
+            ..backward()
+        },
+    )
+    .await;
+    assert_eq!(r.stats.start_input_checks_failed, 1, "{:#?}", r.stats);
+    let edge = r
+        .flows
+        .iter()
+        .find(|f| f.txid == txid(5))
+        .expect("an edge of the start");
+    let note = edge.note.as_deref().unwrap_or("");
+    assert!(
+        note.contains("could not all be checked") && note.contains("allowance"),
+        "{note}"
+    );
 }
 
 /// E3, forward (§2): the start address swept with 49 others is not a service stop either,
@@ -227,6 +272,45 @@ async fn the_start_address_swept_with_others_is_followed_when_a_sample_fails() {
         .find(|l| l.address == Some(addr(99)))
         .expect("followed through the sweep");
     assert_eq!(rest.kind, LeadKind::AtRest);
+}
+
+/// E3 reported, forward: the start address's sweep is followed when a sample cannot be read,
+/// and the report counts it and says on the sweep's edges what could not be checked.
+#[tokio::test]
+async fn a_failed_sample_at_the_forward_start_is_counted_and_noted() {
+    let victim = tx(
+        &txid(1),
+        100,
+        &[(&txid(900), 0, &addr(1), BTC + 10_000)],
+        &[(&addr(2), BTC)],
+    );
+    let mut txs = vec![victim];
+    txs.extend(sweep_of_50(Some((&txid(1), 0, &addr(2), BTC))));
+    let p = MemoryBitcoin::new(with_funding(txs));
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        TraceConfig {
+            max_txs: 3,
+            min_amount: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.stats.start_input_checks_failed, 1, "{:#?}", r.stats);
+    let edge = r
+        .flows
+        .iter()
+        .find(|f| f.txid == txid(5))
+        .expect("the sweep's edge");
+    let note = edge.note.as_deref().unwrap_or("");
+    assert!(
+        note.contains("could not all be checked") && note.contains("allowance"),
+        "{note}"
+    );
 }
 
 /// E4 (§3.3 "Change in a CoinJoin"): an output is a participant's change only if no other

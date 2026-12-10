@@ -821,6 +821,8 @@ export function LeadsPanel({
             ` ${btc.stats.address_checks_failed} address check${btc.stats.address_checks_failed === 1 ? "" : "s"} failed (data source error): those branches are listed as not followed; try again later.`}
           {(btc.stats.address_checks_skipped ?? 0) > 0 &&
             ` ${btc.stats.address_checks_skipped} address checks were skipped (their budget was used up): only labels were used there.`}
+          {(btc.stats.start_input_checks_failed ?? 0) > 0 &&
+            ` At the start, the inputs of ${btc.stats.start_input_checks_failed} transaction${btc.stats.start_input_checks_failed === 1 ? "" : "s"} could not all be checked (age, CoinJoin origin, funders): followed anyway, since nothing at the start is a service stop; the edge's note says what could not be checked.`}
         </p>
       )}
       {acct && (
