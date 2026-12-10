@@ -551,13 +551,30 @@ impl AccountProvider for AccountRecorder<'_> {
 }
 
 /// Serves exactly what an [`AccountRecording`] holds; anything else is "not found".
+/// Serves exactly what an [`AccountRecording`] holds; anything else is "not found", and
+/// counted ([`AccountReplay::misses`]), since the engine turns some failed reads into a
+/// quieter result: a replay test must check that nothing was missing.
 pub struct AccountReplay {
     recording: AccountRecording,
+    misses: std::sync::Mutex<Vec<String>>,
 }
 
 impl AccountReplay {
     pub fn new(recording: AccountRecording) -> Self {
-        AccountReplay { recording }
+        AccountReplay {
+            recording,
+            misses: Default::default(),
+        }
+    }
+
+    /// Every request the recording could not answer, in order.
+    pub fn misses(&self) -> Vec<String> {
+        self.misses.lock().unwrap().clone()
+    }
+
+    fn missing(&self, what: String) -> ProviderError {
+        self.misses.lock().unwrap().push(what.clone());
+        ProviderError::NotFound(what)
     }
 }
 
@@ -586,7 +603,7 @@ impl AccountProvider for AccountReplay {
             .accounts
             .get(address.as_str())
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(address.to_string()))
+            .ok_or_else(|| self.missing(format!("address {address}")))
     }
 
     async fn history(
@@ -599,7 +616,7 @@ impl AccountProvider for AccountReplay {
             .history
             .get(&history_key(address, token, cursor))
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(format!("history of {address}")))
+            .ok_or_else(|| self.missing(format!("history of {address}")))
     }
 
     async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
@@ -607,7 +624,7 @@ impl AccountProvider for AccountReplay {
             .txs
             .get(hash)
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
+            .ok_or_else(|| self.missing(format!("transaction {hash}")))
     }
 
     async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
@@ -615,17 +632,96 @@ impl AccountProvider for AccountReplay {
             .balances
             .get(&balance_key(address, block))
             .and_then(|b| b.parse().ok())
-            .ok_or_else(|| ProviderError::NotFound(format!("balance of {address} at {block}")))
+            .ok_or_else(|| self.missing(format!("balance of {address} at {block}")))
     }
 
     async fn recent(
         &self,
-        _address: &Address,
+        address: &Address,
         _cursor: Option<&str>,
     ) -> Result<HistoryPage, ProviderError> {
+        self.misses
+            .lock()
+            .unwrap()
+            .push(format!("recent activity of {address}"));
         Err(ProviderError::Unsupported(
             "a recording holds no address activity".into(),
         ))
+    }
+}
+
+/// An account source as it stood at a block: history pages hold nothing later, and the
+/// history ends there. A trace run `as_of_height` that block reads the same through it, and
+/// its recording then holds only what the trace could use, every history complete up to the
+/// block (set the recording's tip to it): the short-trace set (ADR-0035) checks no fact
+/// later than the trace's block.
+pub struct UpTo<'a> {
+    inner: &'a dyn AccountProvider,
+    block: u64,
+}
+
+impl<'a> UpTo<'a> {
+    pub fn new(inner: &'a dyn AccountProvider, block: u64) -> Self {
+        UpTo { inner, block }
+    }
+}
+
+#[async_trait]
+impl AccountProvider for UpTo<'_> {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn chain(&self) -> Chain {
+        self.inner.chain()
+    }
+
+    fn history_source(&self) -> String {
+        self.inner.history_source()
+    }
+
+    async fn tip_height(&self) -> Result<u64, ProviderError> {
+        Ok(self.inner.tip_height().await?.min(self.block))
+    }
+
+    async fn account(&self, address: &Address) -> Result<AccountSummary, ProviderError> {
+        self.inner.account(address).await
+    }
+
+    async fn history(
+        &self,
+        address: &Address,
+        token: Option<&Address>,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        let mut page = self.inner.history(address, token, cursor).await?;
+        let block = self.block;
+        let rows = page.transfers.len() + page.fees.len();
+        page.transfers.retain(|t| t.block_height <= block);
+        page.fees.retain(|f| f.block_height <= block);
+        page.unlisted.retain(|u| u.from_block <= block);
+        // Pages run oldest first and end on whole blocks: once one reaches past the block,
+        // the history up to it is complete.
+        if page.transfers.len() + page.fees.len() < rows {
+            page.next = None;
+        }
+        Ok(page)
+    }
+
+    async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
+        self.inner.tx(hash).await
+    }
+
+    async fn recent(
+        &self,
+        address: &Address,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        self.inner.recent(address, cursor).await
+    }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        self.inner.balance_at(address, block).await
     }
 }
 

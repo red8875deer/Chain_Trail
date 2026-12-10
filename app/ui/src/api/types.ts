@@ -339,6 +339,8 @@ export interface TraceConfig {
   continued_from?: string | null;
   /** Traced as the chain stood at this block: later spends were ignored. */
   as_of_height?: number | null;
+  /** Peel-chain steps followed outside the transaction budget at most (default 250). */
+  max_chain_steps?: number | null;
 }
 
 /** One output of the seed transaction included in the trace. */

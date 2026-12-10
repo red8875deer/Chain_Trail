@@ -398,7 +398,7 @@ struct Coin {
     /// peel chain is one flow, however long).
     depth: u32,
     /// The change of a peel-chain step: where it goes is fetched outside the transaction
-    /// budget (up to `MAX_CHAIN_TXS`).
+    /// budget (up to `MAX_CHAIN_TXS`, or the trace's `max_chain_steps`).
     on_chain: bool,
     time: Option<u64>,
     path: Vec<String>,
@@ -432,7 +432,7 @@ struct Source {
     /// output is its change do not (a peel chain is one flow, however long; as forward).
     depth: u32,
     /// Reached back along a peel chain: this transaction is fetched outside the transaction
-    /// budget (up to `MAX_CHAIN_TXS`).
+    /// budget (up to `MAX_CHAIN_TXS`, or the trace's `max_chain_steps`).
     on_chain: bool,
     receivers: Vec<Receiver>,
     path: Vec<String>,
@@ -766,7 +766,12 @@ impl<'a> Tracer<'a> {
     /// Whether where a coin went can be fetched outside the budget: it continues a peel chain
     /// and the chain allowance is not used up.
     fn chain_step(&self, coin: &Coin, txid: &str) -> bool {
-        coin.on_chain && !self.txs.contains_key(txid) && self.stats.chain_txs < MAX_CHAIN_TXS
+        coin.on_chain && !self.txs.contains_key(txid) && self.stats.chain_txs < self.chain_cap()
+    }
+
+    /// Peel-chain steps that may be fetched outside the budget.
+    fn chain_cap(&self) -> u32 {
+        self.config.max_chain_steps.unwrap_or(MAX_CHAIN_TXS)
     }
 
     async fn outspend(&mut self, txid: &str, vout: u32) -> Result<OutputSpend, ProviderError> {
@@ -1481,7 +1486,7 @@ impl<'a> Tracer<'a> {
                 // limit is not followed either way: it is reported as that, not as budget.
                 if self.budget_used() >= self.config.max_txs
                     && coin.depth < self.config.max_hops
-                    && !(coin.on_chain && self.stats.chain_txs < MAX_CHAIN_TXS)
+                    && !(coin.on_chain && self.stats.chain_txs < self.chain_cap())
                 {
                     let known = self
                         .spends
@@ -2237,7 +2242,7 @@ impl<'a> Tracer<'a> {
                 }
                 let chain_step = src.on_chain
                     && !self.txs.contains_key(&src.txid)
-                    && self.stats.chain_txs < MAX_CHAIN_TXS;
+                    && self.stats.chain_txs < self.chain_cap();
                 if !chain_step && !self.budget_left(&src.txid) {
                     self.unexplored_receivers(StopReason::Budget, &src);
                     continue;

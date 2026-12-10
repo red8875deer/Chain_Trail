@@ -1,0 +1,183 @@
+# 0035: The short-trace set and the measured error rates (the rest of the ADR-0015 gate)
+
+**Status:** Proposed (2026-12-10). Accepted once the accuracy gate has passed with both on a release
+commit. Point A.10 (what the "scenario set" is) is the owner's decision.
+
+## Context
+ADR-0015 point 4 makes a release depend on two checks that did not exist: the verifier finds zero
+wrong facts over "the large set of short traces", and "the error rates in TRACING.md are current for
+the heuristics and label data shipped". ADR-0034 point 3 (the owner's decision, 2026-12-10) refuses
+any release until both exist; `release.yml` looks for `crates/ct-verify/tests/short_traces_live.rs`
+and a `## Measured error rates` section in TRACING.md.
+
+What the gate checked before this record: nine golden cases (five Bitcoin, two Ethereum, two Tron),
+each a documented flow. They prove that the engine reproduces those flows and that the facts they
+read are right. They are few, hand-chosen and long, so they say little about how often an ordinary
+trace reads a wrong fact, and nothing checked the trace's own arithmetic (allocation, accounting,
+hops, where funds rest) except the engine's own invariants. No heuristic had a measured error rate.
+
+An independent review of the first draft of this record (three reviewers: accuracy, feasibility,
+measurement) found, among other things, that the Bitcoin engine could credit a coin with a few
+satoshis more than it holds while calling the amount a fact (several traced coins meeting in one
+transaction, each rounding its remainder onto the largest output). That is fixed (TRACING.md §5:
+cumulative pro-rata shares, rounded down, rounding counted with fees), with tests. The decisions
+below take the review's other findings into account; where a finding is not acted on, it is listed
+under Consequences.
+
+## Decision
+
+### Part A: the short-trace set
+1. **Everything that decides which traces are in the set is fixed here, before any recording.**
+   Sampler, settings, budgets and exclusion reasons below; changing them means a new version of the
+   set, recorded afresh, never swapping out a trace that verified badly.
+2. **Seeds are sampled from the chain, never chosen.** A committed sampler walks blocks in an order
+   fixed by a hash of the chain name and height, over a fixed height range per chain, and in each
+   block considers transactions in an order fixed by a hash of their id. A frozen classifier in the
+   sampler (transaction structure only, not `ct-heuristics`, so a heuristic change does not move the
+   seeds) puts each candidate in a stratum, and a stratum takes candidates until it is full:
+   - Bitcoin (heights 300,000 to tip − 4,400): plain payments (1–2 inputs, 1–2 outputs), peel-like
+     steps (1–2 inputs, 2 outputs, one at least 5 times the other), consolidations (at least 20
+     inputs, at most 2 outputs), batch payouts (at least 20 outputs), equal-output transactions (at
+     least 5 outputs of one value and 5 inputs, 2015–2024 only); each forward from one output, and
+     backward from the whole transaction.
+   - Ethereum (blocks 4,370,000, Byzantium, to the finalized block − 216,000): ether transfers and
+     token transfers (`Transfer` of a token with a recorded name); forward and backward.
+   - Tron (from 2019, block 7,000,000, to the solidified block − 864,000): TRX and USDT transfers;
+     forward and backward.
+   The allocation rule rotates over the account traces, so all five rules are used.
+3. **Short settings.** Bitcoin: at most 2 hops, 12 transactions and 12 peel-chain steps (a new
+   `TraceConfig::max_chain_steps`; before, peel chains could run to 250 steps outside the budget),
+   address checks on. Ethereum and Tron: at most 2 hops, 8 addresses, 20 movements per history,
+   history pages of 21 rows (so a busy address records one page, not a thousand rows), address
+   checks off: an Ethereum activity band can be confirmed only by Infura's nonce, a lower bound, and
+   a Tron band check reads up to about 100 pages per busy address; the account goldens keep those
+   checks live, and the release notes say the account short traces ran without them. Labels off
+   everywhere, so the set checks the engine and the chain data, not the label packs (which decide
+   where a trace stops, so the set does not cover the label rules; the goldens do).
+4. **Frozen as of a block, a fixed time after the seed.** Each trace runs as the chain stood a fixed
+   window after its seed (Bitcoin 4,320 blocks, Ethereum 216,000 blocks, Tron 864,000 blocks: about
+   30 days each), well below the tip (Ethereum's `finalized` block, Tron's solidified block):
+   histories stay short, nothing later can change the trace, and nothing it reads can be reorganised
+   away. For Ethereum and Tron the recorded history pages stop at that block, and the recording's tip
+   is that block, so the verifier checks each history complete up to it and no further.
+5. **Admission.** A candidate is recorded live, replayed offline, then checked live by the verifier
+   once. It is admitted only if: replaying it needs nothing the recording lacks; its trace has no
+   lead stopped by a data error; checking it live found no wrong fact, no unverified fact and fits
+   the per-trace budget (Bitcoin 240 s: its check reads every input's previous transaction, about
+   four a second, so this admits transactions of up to about 900 inputs; Ethereum and Tron 180 s,
+   which bounds Infura's credits at about 30,000 a trace; a candidate whose recording holds more
+   transactions than its budget allows, at the verifier's pace, is not checked at all). Every candidate considered, admitted or not, is listed in the
+   manifest with its stratum and the reason, so the selection can be audited and its bias seen
+   (quiet addresses, data the verifier can check today). A **wrong fact found during admission stops
+   the sampler**: it is investigated and fixed (engine, reader or verifier) or written up, never
+   skipped.
+6. **Size:** as many as fit each chain's gate job (point 9): the sampler stops when the admitted
+   traces' checks add up to 150 minutes, or at 150 Bitcoin, 40 Ethereum and 40 Tron traces in the
+   first set, whichever comes first; the manifest says which. Zero wrong facts in *n* traces bounds the share of traces
+   with a wrong fact below about 3/*n* at 95% (2% for 150, 7.5% for 40); the gate's summary says so.
+7. **Offline on every push (CI)**, `crates/ct-verify/tests/short_traces.rs`: each recording is
+   replayed through the engine; replay must serve every request from the recording (counted, so a
+   silent fallback cannot hide a miss), the accounting must balance, the result must equal the
+   report stored when it was recorded, and it must equal the reference implementation's (point 8)
+   exactly.
+8. **The reference implementation** is separate code in `ct-verify`'s tests, written from TRACING.md,
+   importing nothing from the engine but the recording and report types. From the recording alone it
+   recomputes what the trace must find: which coins or transfers the traced funds reach, at which hop;
+   which are at rest as of the block; which stop at a CoinJoin, a service, the hop or step limit,
+   below the minimum, or as fees; every amount, by the documented integer rule (TRACING.md §5), so
+   equality is exact; whether each amount is a fact or an allocation; the accounting. It implements
+   the pure decisions too (transaction shape, CoinJoin, change, peel step, channel close, busy
+   address, and the engine's own dormancy, post-mix, regathering and mining-payout rules), from
+   TRACING.md's tables, on the recording's data. Where the engine's order of work matters (which
+   branches the budget reaches), the documented order (largest first, ties by coin) is the rule.
+   Every disagreement is either an engine bug (fixed) or a gap in TRACING.md (written down, and noted
+   in the reference's log of resolved disagreements); none is waved through. **Mutation tests** show
+   the comparison catches what it should: the CI test fails on a reference with the remainder on the
+   largest part, an uncapped share, a hop off by one, `<` for `<=` at the minimum, or a spend at the
+   as-of block treated as later.
+9. **Live in the accuracy gate** (`crates/ct-verify/tests/short_traces_live.rs`), one job per chain
+   (Bitcoin; Ethereum; Tron) in parallel, each at most 180 minutes, with a `concurrency` group so two
+   runs never share the keys' rate limits. Every fact of every recording is checked against the
+   second sources, as the golden cases are:
+   - a wrong fact in **any** attempt fails the gate;
+   - a recording with unverified facts is checked once more at the end of the job, after a pause,
+     and fails if any fact is still unverified; every fact that cleared only on the second attempt
+     is printed by name on the summary page;
+   - stated gaps do not fail it but are listed per trace;
+   - the summary gives per chain: traces, transactions, histories and addresses checked, proved,
+     agreed, wrong, unverified, and the 3/*n* bound;
+   - the Ethereum job stops at the first sign of a spent daily quota (Infura's HTTP 402) and says so.
+   The live tests now send the Tron keys (before, the gate set them but no test read them).
+10. **The scenario set** (ADR-0015 point 4; the owner's decision): proposed, real transactions
+    chosen to cover named engine paths the sampled set rarely reaches (a Lightning close, a Whirlpool
+    Tx0, a JoinMarket round with change, a chip split, a coinbase traced back, several traced coins
+    in one transaction, a spend at the as-of block), recorded and checked live like the short traces
+    and compared with the reference offline; the committed real-transaction fixtures of
+    `ct-heuristics` are the starting list. Until the owner decides, the synthetic random graphs the
+    reference is compared on in CI are not counted as the scenario set.
+11. **Retirement.** A recording whose facts no allowed second source can serve any more (a host
+    stops serving old blocks, or needs a key) is retired with its reason in the manifest and replaced
+    from the same stratum by rerunning the sampler; the count of retired recordings is published.
+    Never deleted silently.
+12. **Storage.** Recordings are stored gzip-compressed (`flate2`, already a dependency), with a
+    manifest giving each trace's seed, settings, as-of block, stratum, the recording's SHA-256 and the
+    admission result. CI fails if the set grows past 40 MB.
+
+### Part B: measured error rates
+1. **Only independent ground truth, named per row.** A rate is measured only against data the
+   heuristic does not use: documents that say who controls an address (court filings, which name
+   addresses as accounts at an exchange or as the defendants' own), an entity's own published list
+   (Bitfinex's `wallets.txt` with its hot and cold marks), and a coordinator's own fee addresses (the
+   Wasabi 1.x coordinator). Not used as ground truth: lists expanded by co-spending (the ransomware
+   packs, mostly one family), crowdsourced lists, OFAC entries for individuals (they include deposit
+   addresses at exchanges) and anything taken from explorer label pages. Labels are off during the
+   measurement. Where no independent truth exists, TRACING.md says "not measured" and why.
+2. **What is measured** (first set), each question asked exactly as the engine decides it, labels off:
+   - **CoinJoin detection**, recall: Wasabi 1.x coordinator rounds (transactions paying the
+     coordinator's fee address, August 2018 to February 2020), a hash-ordered sample of 400. One
+     implementation in one period, so the row says it covers nothing else; false positives are "not
+     measured" (no single-owner population meets the rule's preconditions in useful numbers).
+   - **Service stop and deposit-address detection** at addresses court documents describe as
+     accounts at an exchange (should stop) and at addresses they describe as the defendants' own or as
+     intermediaries (should not), forward from the documented transfer.
+   - **Busy-wallet detection** (Bitcoin): Bitfinex's own hot and cold wallets, counted per role.
+   Not measured, with the reason in TRACING.md: change detection (the only independent truth,
+   change back to a listed address, is the address-reuse signal itself), peel steps, Whirlpool and
+   WabiSabi, Lightning closes, mining payouts, Ethereum and Tron busy wallets, and label accuracy
+   (whether a label names the real owner: no source independent of the label sources exists).
+3. **How a row is printed.** Each row says what one case is, how the cases were chosen, the truth
+   source and its limits, k of n, and the number of independent entities (exchanges, defendants,
+   coordinators). A percentage and its 95% Wilson interval are printed only when n is at least 35,
+   the cases come from at least 5 independent entities and none supplies more than a quarter of
+   them; otherwise the counts and the reason there is no rate. Counts are given per confidence level;
+   the levels are an order, not probabilities, and the section says so.
+4. **Current by construction.** The cases (each transaction or address count used, as recordings)
+   are committed. An offline test recomputes every row with the heuristics being shipped and fails
+   unless TRACING.md's `## Measured error rates` section is exactly what it computes, so a heuristic
+   cannot change without its rates. The facts the rows use were read from two independent operators
+   that had to agree when the corpus was built; the gate does not re-read them (it would take tens of
+   thousands of requests).
+5. **No silent regressions.** The rates as of the last release are committed beside them; the
+   offline test fails if any row's error count rises unless an accepted ADR is cited for that row.
+   No threshold on the values: a threshold would be a new accuracy promise for the owner to set.
+6. **No weights change in this step.** The rates show where calibration would help; changing a
+   weight is a separate decision with its own measurement on cases held out from the ones it is
+   judged on.
+
+## Consequences
+- A release needs a larger gate: three parallel jobs of up to 180 minutes, and per run about a third
+  of Infura's free daily credits (3M). The Ethereum job can pass at most once per UTC day; a
+  documentation commit after a passed gate means running it again (ADR-0034 unchanged).
+- A change to the engine that alters any short trace must be explained against the reference: the
+  offline test fails until the reference or TRACING.md says why.
+- A change to a heuristic updates the published rates in the same commit, and cannot raise an
+  error count without an ADR.
+- Not covered, stated in TRACING.md and the release notes: label rules (labels off), the account
+  address checks (off), bridge deposits and arrivals, swaps, the rollups, and Bitcoin address counts
+  below what the verifier can bound (the verifier checks only that a recorded count is not above
+  both hosts'). The goldens cover some of these.
+- Rates measured on court-documented and exchange wallets are not rates for every transaction;
+  TRACING.md says so next to each.
+- Recordings grow the repository by up to 40 MB, compressed.
+- If the repository is private, the gate's runner minutes count against GitHub's free monthly
+  allowance.

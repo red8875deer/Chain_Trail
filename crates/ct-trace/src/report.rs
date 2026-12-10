@@ -43,6 +43,11 @@ pub struct TraceConfig {
     /// is at rest. The seed must be confirmed at or below it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_height: Option<u64>,
+    /// Peel-chain steps followed outside the transaction budget at most. `None`:
+    /// [`crate::btc::MAX_CHAIN_TXS`]. Short traces (ADR-0035) set it small, so a trace that
+    /// meets a long peel chain stays short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chain_steps: Option<u32>,
 }
 
 impl Default for TraceConfig {
@@ -58,6 +63,7 @@ impl Default for TraceConfig {
             mixed_in: None,
             continued_from: None,
             as_of_height: None,
+            max_chain_steps: None,
         }
     }
 }

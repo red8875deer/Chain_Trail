@@ -2193,3 +2193,42 @@ async fn backward_splits_a_payment_between_unlisted_and_listed_sources() {
     assert_eq!(to(&r, 4), ETH, "{r:#?}");
     assert!(r.flows.iter().any(|f| f.from == eth(7)), "{r:#?}");
 }
+
+/// An address whose several payments are traced back ends in one lead, drawn along the first
+/// route: chain order decides which, never a hash map's order (found by the short-trace set,
+/// ADR-0035, where a replay drew another route than the live trace).
+#[tokio::test]
+async fn backward_routes_do_not_depend_on_map_order() {
+    let p = MemoryAccount::new([
+        atx(1, 100, 0, &eth(10), 0, &[(eth(10), eth(1), tok(), 100)]),
+        atx(2, 101, 0, &eth(11), 0, &[(eth(11), eth(1), tok(), 100)]),
+        atx(3, 102, 0, &eth(1), 0, &[(eth(1), eth(2), tok(), 60)]),
+        atx(4, 103, 0, &eth(1), 0, &[(eth(1), eth(2), tok(), 60)]),
+        atx(5, 104, 0, &eth(1), 0, &[(eth(1), eth(2), tok(), 60)]),
+        atx(6, 105, 0, &eth(2), 0, &[(eth(2), eth(3), tok(), 170)]),
+    ]);
+    let seed = AccountSeed {
+        tx_hash: hash(6),
+        to: eth(3),
+        token: Some(eth(500)),
+    };
+    let config = AccountTraceConfig {
+        max_hops: 2,
+        ..back()
+    };
+    let first = run(&p, seed.clone(), config.clone()).await;
+    // Both sources are reached through each of the three payments; the first in chain order
+    // (transaction 3) is the route drawn.
+    for source in [eth(10), eth(11)] {
+        let lead = first
+            .leads
+            .iter()
+            .find(|l| l.address == Some(source.clone()));
+        assert_eq!(lead.expect("a lead at the hop limit").path[1], hash(3));
+    }
+    let json = serde_json::to_string(&first).unwrap();
+    for _ in 0..40 {
+        let again = run(&p, seed.clone(), config.clone()).await;
+        assert_eq!(serde_json::to_string(&again).unwrap(), json);
+    }
+}

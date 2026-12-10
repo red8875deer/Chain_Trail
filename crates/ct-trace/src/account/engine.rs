@@ -7,7 +7,7 @@
 //! followed. Backward: every inflow of an address is its own colour; the replay tells which
 //! inflows funded the traced outflow, and each is followed back to its sender.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ct_core::{
     AccountSummary, AccountTx, Address, Asset, ChainPosition, Claim, Confidence, EntityCategory,
@@ -205,8 +205,9 @@ struct KeyState {
     rest_lead: Option<usize>,
     parked_lead: Option<(usize, u128, u128)>,
     /// Backward: the outflows of this address whose funding is traced back, with the traced
-    /// amount and equivalent (by position).
-    targets: HashMap<ChainPosition, Colour>,
+    /// amount and equivalent, in chain order (so the first route, and the order they are
+    /// traced back in, never depend on a hash map's order).
+    targets: BTreeMap<ChainPosition, Colour>,
     /// Backward: a contract whose payments are swap outputs, traced back through what the
     /// recipients gave for them.
     swap: bool,
