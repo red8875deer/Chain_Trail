@@ -10,7 +10,7 @@ Nothing enforced it: `release.yml` built and drafted installers for any commit i
 on, and the live checks ran only on someone's own computer, with nothing kept of what they
 showed.
 
-Two parts of that corpus do not exist yet: the large set of short real traces checked against a
+Two parts of the gate do not exist yet: the large set of short real traces checked against a
 reference implementation, and measured error rates for the heuristics and label data (ROADMAP,
 Accuracy control).
 
@@ -29,12 +29,14 @@ ADR-0001 rules out unless a free route exists.
    notes and stated gaps on its summary page and its log for 90 days.
 2. **`release.yml` refuses to build** unless CI (`ci.yml`) and the accuracy gate both passed on
    the exact commit being released (looked up by commit hash in GitHub's own run records).
-3. **The parts of the corpus not built yet are stated gaps, not a bar** (this record's reading of
-   ADR-0015 point 4 until they exist): every release's notes list them under "Not checked yet",
-   and releases stay marked pre-release. When the short-trace set or measured error rates exist,
-   they join the gate and leave the list.
+3. **No release until the whole of ADR-0015 point 4 exists** (the owner's decision,
+   2026-12-10, over stating the missing parts as gaps): `release.yml` refuses to build while the
+   large set of short real traces or the measured error rates are missing. It looks for them
+   where they are to live: the short-trace check as `crates/ct-verify/tests/short_traces_live.rs`
+   (an ignored live test, so the accuracy gate runs it), the rates under `## Measured error rates`
+   in TRACING.md. Whoever builds either may put it elsewhere, and then changes the check with it.
 4. **Each release says what was checked**: links to the CI run and the accuracy-gate run on its
-   commit, and the stated gaps, written into the release notes by the workflow.
+   commit, written into the release notes by the workflow. Releases stay marked pre-release.
 5. **Intel Macs**: a separate Intel installer, built on the Apple Silicon runner for
    `x86_64-apple-darwin` (Tauri's own pattern; GitHub's Intel runners are being retired). Test
    builds make it too and check that the binary is Intel code (`lipo -archs`).
@@ -53,4 +55,6 @@ ADR-0001 rules out unless a free route exists.
   would be a gate record made on the owner's computer, which this record does not set up.
 - A commit made after the gate (even one changing only documentation) needs the gate again.
 - The gate costs the providers' free quota each run; it is not run on every push.
-- Releases now say what they did not check, so a reader of a report made with one can see it.
+- Until the short-trace set and the error-rate measurements are built, no release can be made;
+  test builds (ADR-0015 point 5) remain the way to try the app. The pipeline after the gate
+  (builds, checksums, provenance, notes) is untried on a real release until then.

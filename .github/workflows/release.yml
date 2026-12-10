@@ -35,6 +35,23 @@ jobs:
       ci: ${{ steps.gate.outputs.ci }}
       accuracy: ${{ steps.gate.outputs.accuracy }}
     steps:
+      - uses: actions/checkout@v4
+      # ADR-0015 point 4 asks for more than the golden cases: zero wrong facts over a large set
+      # of short real traces, and current error rates. The owner decided (ADR-0034 point 3) that
+      # nothing is released until both exist. Each is looked for where ADR-0034 says it will be;
+      # whoever builds one moves it into the accuracy gate and keeps this check true.
+      - name: Every part of the ADR-0015 gate exists
+        run: |
+          missing=0
+          if [ ! -f crates/ct-verify/tests/short_traces_live.rs ]; then
+            echo "::error::The large set of short real traces checked against a reference implementation is not built yet (ADR-0015 point 4; ROADMAP, Accuracy control): no release until it is."
+            missing=1
+          fi
+          if ! grep -q '^## Measured error rates' docs/TRACING.md; then
+            echo "::error::The heuristics' and label data's error rates are not measured yet (ADR-0015 points 2 and 4; no '## Measured error rates' in docs/TRACING.md): no release until they are."
+            missing=1
+          fi
+          exit "$missing"
       - name: CI and the Accuracy gate passed on this commit
         id: gate
         env:
@@ -225,12 +242,9 @@ jobs:
           - Every golden recording checked live against the chain and second sources: no fact
             wrong or left unverified, apart from a source's defects each case file documents
             (each case's tallies, notes and stated gaps are on the run's summary page): $GATE_RUN
-
-          ### Not checked yet (stated gaps)
-          - The large set of short real traces checked against a reference implementation:
-            not built yet.
-          - Error rates of the heuristics and label data: not measured yet. The confidence
-            levels the app shows are set by the rules in TRACING.md, not measured rates.
+          - Zero wrong facts over the large set of short real traces, and the error rates in
+            TRACING.md current for the heuristics and label data shipped (the release workflow
+            refuses a commit without them).
 
           ### Checking a download
           - \`sha256sum -c SHA256SUMS --ignore-missing\` (macOS: \`shasum -a 256 -c SHA256SUMS --ignore-missing\`)

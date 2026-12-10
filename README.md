@@ -48,8 +48,7 @@ warns before opening them:
 To check a download is the file this repository built: `sha256sum -c SHA256SUMS --ignore-missing`
 (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) with the release's `SHA256SUMS`, or, with
 the GitHub CLI, `gh attestation verify <installer> --repo <owner>/<repo>` (the release notes give
-the command in full). Each release's notes say what was checked on its commit and what is not
-checked yet.
+the command in full). Each release's notes say what was checked on its commit.
 
 Test builds of the latest `main` (not releases: their version reads `0.3.0+test.<commit>`)
 are on the [Test build](../../actions/workflows/test-build.yml) runs: open the newest run and
@@ -57,7 +56,8 @@ download the installer for your system under *Artifacts* (signed-in GitHub users
 Releases are made only when the accuracy checks pass
 ([ADR-0015](docs/decisions/0015-accuracy-standard.md)); the release workflow refuses a commit on
 which CI and the live [Accuracy gate](../../actions/workflows/accuracy-gate.yml) have not both
-passed ([ADR-0034](docs/decisions/0034-release-pipeline.md)).
+passed ([ADR-0034](docs/decisions/0034-release-pipeline.md)). Until the rest of the gate is built
+(a large set of short traces checked, measured error rates), there are only test builds.
 
 **In your browser, on your own computer.** Needs Rust 1.88 or later and Node.js 22.
 Build once, then run from the repository folder:
