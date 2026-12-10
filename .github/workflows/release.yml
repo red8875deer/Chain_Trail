@@ -1,7 +1,13 @@
 name: Release installers
 
-# Builds desktop installers for Windows, macOS and Linux and attaches them to a draft
-# GitHub release. Run it from the Actions tab, or push a tag like v0.1.0.
+# Builds desktop installers for Windows, macOS (Apple Silicon and Intel) and Linux and attaches
+# them to a draft GitHub release, with SHA256SUMS and GitHub build provenance for each file.
+# Run it from the Actions tab, or push a tag like v0.1.0.
+#
+# The release gate (ADR-0015, ADR-0034) comes first: nothing is built unless, on this very
+# commit, CI passed (tests on Windows, macOS and Linux, offline golden cases, licences, UI)
+# and the Accuracy gate workflow passed (every golden recording checked live). Run the
+# Accuracy gate from the Actions tab on the commit first; it takes about an hour.
 #
 # The draft is made once, before the builds, and every build uploads to it: when each build
 # made its own, builds finishing in the same second each made one (0.3.0 got two drafts,
@@ -20,8 +26,39 @@ permissions:
   contents: write
 
 jobs:
+  gate:
+    name: release gate (CI and accuracy gate passed on this commit)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      ci: ${{ steps.gate.outputs.ci }}
+      accuracy: ${{ steps.gate.outputs.accuracy }}
+    steps:
+      - name: CI and the Accuracy gate passed on this commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The newest successful run of a workflow on exactly this commit, or nothing.
+          passed() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" \
+              --jq '.workflow_runs[0].html_url // empty'
+          }
+          ci=$(passed ci.yml)
+          accuracy=$(passed accuracy-gate.yml)
+          [ -n "$ci" ] || echo "::error::CI has not passed on $GITHUB_SHA: wait for it (or re-run it) before releasing."
+          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (about an hour), then run this workflow again."
+          [ -n "$ci" ] && [ -n "$accuracy" ] || exit 1
+          echo "CI: $ci"
+          echo "Accuracy gate: $accuracy"
+          echo "ci=$ci" >> "$GITHUB_OUTPUT"
+          echo "accuracy=$accuracy" >> "$GITHUB_OUTPUT"
+
   draft:
     name: draft release
+    needs: gate
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.draft.outputs.id }}
@@ -33,9 +70,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BODY: |
-            Early test build. The installers are not code-signed yet, so Windows and macOS will
+            Early release. The installers are not code-signed yet, so Windows and macOS will
             warn before opening them. See README.md for what this version can do.
             Third-party licences: THIRD_PARTY_NOTICES.md, installed with the app.
+            (What was checked, the checksums and the provenance are added when the builds finish.)
         run: |
           set -euo pipefail
           tag="v$(jq -r .version app/src-tauri/tauri.conf.json)"
@@ -76,14 +114,24 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
-    name: installers (${{ matrix.os }})
+    name: installers (${{ matrix.name }})
     needs: draft
     if: needs.draft.outputs.skip != 'true'
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        include:
+          - { name: Windows, os: windows-latest, target: "" }
+          - { name: macOS Apple Silicon, os: macos-latest, target: aarch64-apple-darwin }
+          # Intel Macs: built on the same (Apple Silicon) runner for the Intel target, as
+          # Tauri's own guide does; GitHub's Intel macOS runners are being retired.
+          - { name: macOS Intel, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: Linux, os: ubuntu-22.04, target: "" }
     steps:
       - uses: actions/checkout@v4
       - name: System libraries for Tauri (Linux)
@@ -99,9 +147,12 @@ jobs:
       - run: npm ci
         working-directory: app/ui
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
+          key: ${{ matrix.target }}
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -110,7 +161,80 @@ jobs:
           # `app/ui` as the frontend folder and `npm --prefix ui` would point to app/ui/ui.
           projectPath: app/src-tauri
           tauriScript: npx --yes @tauri-apps/cli@2.12.6
+          args: ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
           # Upload to the one draft made above (no tagName: the action makes no release).
           releaseId: ${{ needs.draft.outputs.id }}
           # The app has no updater, so there is no updater file to upload.
           includeUpdaterJson: false
+      # Provenance: a signed statement, kept by GitHub, that this file was built by this
+      # workflow from this commit. Anyone can check a download with
+      # `gh attestation verify <file> --repo <owner>/<repo>` (README.md).
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            app/src-tauri/target/**/release/bundle/msi/*.msi
+            app/src-tauri/target/**/release/bundle/nsis/*.exe
+            app/src-tauri/target/**/release/bundle/dmg/*.dmg
+            app/src-tauri/target/**/release/bundle/deb/*.deb
+            app/src-tauri/target/**/release/bundle/rpm/*.rpm
+            app/src-tauri/target/**/release/bundle/appimage/*.AppImage
+
+  finish:
+    name: checksums and what was checked
+    needs: [gate, draft, build]
+    if: needs.draft.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: SHA256SUMS of every installer, and the release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ID: ${{ needs.draft.outputs.id }}
+          CI_RUN: ${{ needs.gate.outputs.ci }}
+          GATE_RUN: ${{ needs.gate.outputs.accuracy }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          mkdir assets && cd assets
+          # Every installer on the draft, read back from the release itself (what people
+          # download), not from the build folders. A SHA256SUMS from an earlier run goes.
+          gh api "$api/$ID/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"' > ../assets.txt
+          while read -r aid name; do
+            if [ "$name" = SHA256SUMS ]; then
+              gh api -X DELETE "$api/assets/$aid"
+              continue
+            fi
+            gh api -H "Accept: application/octet-stream" "$api/assets/$aid" > "$name"
+          done < ../assets.txt
+          [ -n "$(ls)" ] || { echo "::error::The draft has no installers."; exit 1; }
+          sha256sum -- * > ../SHA256SUMS
+          cd ..
+          cat SHA256SUMS
+          upload=$(gh api "$api/$ID" --jq .upload_url)
+          curl --fail -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" --data-binary @SHA256SUMS \
+            "${upload%%\{*}?name=SHA256SUMS" > /dev/null
+          short=${GITHUB_SHA::7}
+          cat > body.md <<NOTES
+          Early release, built from commit $short. The installers are not code-signed yet, so
+          Windows and macOS will warn before opening them. See README.md for what this version
+          can do. Third-party licences: THIRD_PARTY_NOTICES.md, installed with the app.
+
+          ### What was checked on this commit (ADR-0015)
+          - All automated tests on Windows, macOS and Linux, including every golden case
+            offline: $CI_RUN
+          - Every golden recording checked live against the chain and second sources: no fact
+            wrong or left unverified, apart from a source's defects each case file documents
+            (each case's tallies, notes and stated gaps are on the run's summary page): $GATE_RUN
+
+          ### Not checked yet (stated gaps)
+          - The large set of short real traces checked against a reference implementation:
+            not built yet.
+          - Error rates of the heuristics and label data: not measured yet. The confidence
+            levels the app shows are set by the rules in TRACING.md, not measured rates.
+
+          ### Checking a download
+          - \`sha256sum -c SHA256SUMS --ignore-missing\` (macOS: \`shasum -a 256 -c SHA256SUMS --ignore-missing\`)
+          - \`gh attestation verify <installer> --repo $GITHUB_REPOSITORY\` proves it was built
+            by this repository's release workflow from commit $short.
+          NOTES
+          gh api -X PATCH "$api/$ID" -F body=@body.md --jq .html_url

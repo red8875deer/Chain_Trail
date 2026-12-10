@@ -1,0 +1,56 @@
+# 0034: Release pipeline: the gate enforced by the workflow, Intel Macs, checksums and provenance
+
+**Status:** Proposed (2026-12-10). Accepted once a release has gone through it end to end.
+
+## Context
+ADR-0015 point 4 says a release is made only when, on the commit to be released, the tests
+pass on Windows, macOS and Linux, every golden case passes offline and live, the verifier finds
+no wrong fact over the verification corpus, and the error rates in TRACING.md are current.
+Nothing enforced it: `release.yml` built and drafted installers for any commit it was started
+on, and the live checks ran only on someone's own computer, with nothing kept of what they
+showed.
+
+Two parts of that corpus do not exist yet: the large set of short real traces checked against a
+reference implementation, and measured error rates for the heuristics and label data (ROADMAP,
+Accuracy control).
+
+The installers also lacked an Intel macOS build (`macos-latest` runners are Apple Silicon), and a
+person downloading an installer had no way to check that it is the file this repository built.
+Code signing costs money on macOS (Apple's developer programme) and usually on Windows, which
+ADR-0001 rules out unless a free route exists.
+
+## Decision
+1. **The live gate runs in GitHub Actions** (`accuracy-gate.yml`, started by hand from the Actions
+   tab): `cargo test -p ct-verify -- --ignored`, which checks every golden recording, Bitcoin and
+   Ethereum/Tron, against the chain and second sources. Ethereum needs the owner's free Alchemy and
+   Infura keys, kept as repository secrets (`CT_ALCHEMY_KEY`, `CT_INFURA_KEY`; the optional Tron
+   keys as `CT_TRONGRID_KEY`, `CT_TRONSCAN_KEY`). They are never in the repository; GitHub hides
+   them in logs and gives them to no fork's pull request. The run keeps each case's tallies,
+   notes and stated gaps on its summary page and its log for 90 days.
+2. **`release.yml` refuses to build** unless CI (`ci.yml`) and the accuracy gate both passed on
+   the exact commit being released (looked up by commit hash in GitHub's own run records).
+3. **The parts of the corpus not built yet are stated gaps, not a bar** (this record's reading of
+   ADR-0015 point 4 until they exist): every release's notes list them under "Not checked yet",
+   and releases stay marked pre-release. When the short-trace set or measured error rates exist,
+   they join the gate and leave the list.
+4. **Each release says what was checked**: links to the CI run and the accuracy-gate run on its
+   commit, and the stated gaps, written into the release notes by the workflow.
+5. **Intel Macs**: a separate Intel installer, built on the Apple Silicon runner for
+   `x86_64-apple-darwin` (Tauri's own pattern; GitHub's Intel runners are being retired). Test
+   builds make it too and check that the binary is Intel code (`lipo -archs`).
+6. **Checking a download**: the release carries `SHA256SUMS`, computed from the files on the
+   release itself, and each installer gets GitHub build provenance (`actions/attest-build-provenance`,
+   free for public repositories), so `gh attestation verify <file> --repo <owner>/<repo>` shows it
+   was built by this workflow from the named commit. This is not code signing: the operating
+   systems still warn.
+7. **Code signing stays open.** macOS signing and notarisation need Apple's paid programme
+   (ADR-0001 rules it out unless the owner decides otherwise). For Windows, SignPath Foundation
+   signs open-source projects for free after an application by the owner; to be decided.
+
+## Consequences
+- A release needs about an hour of the gate first, and the keys as secrets once. If a provider
+  refuses GitHub's runners (rate limits for cloud addresses), the gate fails visibly; the fallback
+  would be a gate record made on the owner's computer, which this record does not set up.
+- A commit made after the gate (even one changing only documentation) needs the gate again.
+- The gate costs the providers' free quota each run; it is not run on every push.
+- Releases now say what they did not check, so a reader of a report made with one can see it.

@@ -15,20 +15,29 @@ permissions:
 
 jobs:
   build:
-    name: installers (${{ matrix.os }})
+    name: installers (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        # The same builds as release.yml.
+        include:
+          - { name: Windows, os: windows-latest, target: "", artifact: Windows }
+          - { name: macOS Apple Silicon, os: macos-latest, target: aarch64-apple-darwin, artifact: macOS-arm64 }
+          - { name: macOS Intel, os: macos-latest, target: x86_64-apple-darwin, artifact: macOS-x64 }
+          - { name: Linux, os: ubuntu-22.04, target: "", artifact: Linux }
     steps:
       - uses: actions/checkout@v4
       - name: Build id
         shell: bash
         run: |
           short=$(git rev-parse --short=7 HEAD)
-          echo "CT_BUILD_ID=test.$short" >> "$GITHUB_ENV"
-          echo "SHORT_SHA=$short" >> "$GITHUB_ENV"
+          {
+            echo "CT_BUILD_ID=test.$short"
+            echo "SHORT_SHA=$short"
+            # Where the build lands: target/<triple>/release for a named target.
+            echo "OUT=app/src-tauri/target/${{ matrix.target && format('{0}/', matrix.target) || '' }}release"
+          } >> "$GITHUB_ENV"
       - name: System libraries for Tauri (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -42,33 +51,50 @@ jobs:
       - run: npm ci
         working-directory: app/ui
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
+          key: ${{ matrix.target }}
       # The same Tauri CLI as release.yml, run from the shell's folder.
       - name: Build installers
         working-directory: app/src-tauri
         shell: bash
-        run: npx --yes @tauri-apps/cli@2.12.6 build
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          args=()
+          [ -z "$TARGET" ] || args=(--target "$TARGET")
+          npx --yes @tauri-apps/cli@2.12.6 build "${args[@]}"
       # The app records its version in every trace: it must say it is a test build.
       - name: The build says it is a test build
         shell: bash
         run: |
-          bin=app/src-tauri/target/release/chaintrail-app
+          bin=$OUT/chaintrail-app
           [ -f "$bin" ] || bin="$bin.exe"
           # app_version() joins the package version and this id when it runs: the id is in
           # the binary as written.
           grep -a -q "$CT_BUILD_ID" "$bin" || { echo "::error::$bin does not contain $CT_BUILD_ID"; exit 1; }
           echo "$bin records its version as <version>+$CT_BUILD_ID"
+      # The Intel build is made on an Apple Silicon runner: check it is Intel code.
+      - name: The macOS build is for the machine it names
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          want=${{ matrix.target == 'x86_64-apple-darwin' && 'x86_64' || 'arm64' }}
+          got=$(lipo -archs "$OUT/chaintrail-app")
+          [ "$got" = "$want" ] || { echo "::error::$OUT/chaintrail-app is $got, not $want"; exit 1; }
+          echo "$OUT/chaintrail-app is $got"
       - uses: actions/upload-artifact@v4
         with:
-          name: chaintrail-test-${{ runner.os }}-${{ env.SHORT_SHA }}
+          name: chaintrail-test-${{ matrix.artifact }}-${{ env.SHORT_SHA }}
           if-no-files-found: error
           retention-days: 30
           path: |
-            app/src-tauri/target/release/bundle/msi/*.msi
-            app/src-tauri/target/release/bundle/nsis/*.exe
-            app/src-tauri/target/release/bundle/dmg/*.dmg
-            app/src-tauri/target/release/bundle/deb/*.deb
-            app/src-tauri/target/release/bundle/rpm/*.rpm
-            app/src-tauri/target/release/bundle/appimage/*.AppImage
+            ${{ env.OUT }}/bundle/msi/*.msi
+            ${{ env.OUT }}/bundle/nsis/*.exe
+            ${{ env.OUT }}/bundle/dmg/*.dmg
+            ${{ env.OUT }}/bundle/deb/*.deb
+            ${{ env.OUT }}/bundle/rpm/*.rpm
+            ${{ env.OUT }}/bundle/appimage/*.AppImage

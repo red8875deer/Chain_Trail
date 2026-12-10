@@ -12,6 +12,8 @@ next session can continue without re-deriving context.
 - `docs/decisions/` – ADRs; add a new one for any significant decision
 - `docs/decisions/0015-accuracy-standard.md` – facts verified independently, release gate; no
   release without it (test builds come from `.github/workflows/test-build.yml` on every push to main)
+- `docs/decisions/0034-release-pipeline.md` – how to release: run `accuracy-gate.yml` (Actions tab, keys as
+  repository secrets, ~1 h) on the commit, then `release.yml`, which refuses a commit without CI and the gate
 
 ## Model, effort and agents (tell the owner; they toggle the switches)
 The owner sets the model, the effort level, and whether agents or sub-agents may run; Claude
