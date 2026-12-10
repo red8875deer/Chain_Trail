@@ -338,7 +338,7 @@ impl Verifier<'_> {
                 &mut unchecked,
             );
             if let Some(asm) = &i.witness_script {
-                match ri.witness.last().map(|w| script::asm(w)) {
+                match witness_script(&po.script, &ri.witness).map(script::asm) {
                     Some(Ok(chain)) if chain == *asm => {}
                     Some(Ok(_)) => wrong.push(format!("input {k}: a different witness script")),
                     Some(Err(e)) => unchecked.push(format!("input {k}: witness script: {e}")),
@@ -497,6 +497,24 @@ impl Verifier<'_> {
 }
 
 /// Whether the script type and address the trace used are those of the script.
+/// The script an input's witness runs: a P2WSH (or P2SH-wrapped) spend's last item; a taproot
+/// script-path spend's tapscript, the item before the control block (BIP 341: an annex, a
+/// last item starting 0x50 when there are two or more, comes off first). A taproot key-path
+/// spend has none.
+fn witness_script<'a>(prev_script: &[u8], witness: &'a [Vec<u8>]) -> Option<&'a [u8]> {
+    if script::classify(prev_script) != Kind::P2tr {
+        return witness.last().map(Vec::as_slice);
+    }
+    let items = match witness {
+        [rest @ .., annex] if !rest.is_empty() && annex.first() == Some(&0x50) => rest,
+        all => all,
+    };
+    match items {
+        [.., tapscript, _control] => Some(tapscript),
+        _ => None,
+    }
+}
+
 fn check_script(
     what: &str,
     claimed_type: Option<&ScriptType>,
@@ -745,4 +763,44 @@ pub async fn verify_recording_stoppable(
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(s: &str) -> Vec<u8> {
+        hex::decode(s).unwrap()
+    }
+
+    /// Input 0 of 00dd2ec84d80db26df41a6b58979966fa03f6797fa890f6a543981fdf7ac9bc3 (block
+    /// 927,495), a taproot script-path spend (an inscription's reveal): signature, tapscript,
+    /// control block.
+    const P2TR: &str = "512007b012b81da0eed50eae26f03f2c11a0bfd2a1a93fd52e28f3c93c9e189637d7";
+    const SIG: &str = "cf3800aec8862f4cffbac6a56c57a499eff813b9e96e17de3de9719515c308507e85dda48a53584158705a220bea81c0a9063d06957706e60ec5c1bc660329fc";
+    const TAPSCRIPT: &str = "20117f692257b2331233b5705ce9c682be8719ff1b2b64cbca290bd6faeb54423eac064a38e7168801750063036f7264010118746578742f706c61696e3b636861727365743d7574662d3800357b2270223a226272632d3230222c226f70223a226d696e74222c227469636b223a2262666679222c22616d74223a2231303030227d68";
+    const CONTROL: &str = "c1117f692257b2331233b5705ce9c682be8719ff1b2b64cbca290bd6faeb54423e";
+
+    #[test]
+    fn a_taproot_script_path_runs_the_item_before_its_control_block() {
+        let w = vec![h(SIG), h(TAPSCRIPT), h(CONTROL)];
+        let s = witness_script(&h(P2TR), &w).unwrap();
+        assert_eq!(s, h(TAPSCRIPT).as_slice());
+        // As Esplora gives it (`inner_witnessscript_asm`).
+        assert!(
+            script::asm(s)
+                .unwrap()
+                .starts_with("OP_PUSHBYTES_32 117f692257b2331233b5705ce9c682be8719ff1b2b64cbca290bd6faeb54423e OP_CHECKSIG")
+        );
+        // With an annex last, the same.
+        let mut annexed = w.clone();
+        annexed.push(vec![0x50, 1, 2]);
+        assert_eq!(witness_script(&h(P2TR), &annexed), Some(s));
+        // A key-path spend (a signature, perhaps an annex) runs no script.
+        assert_eq!(witness_script(&h(P2TR), &[h(SIG)]), None);
+        assert_eq!(witness_script(&h(P2TR), &[h(SIG), vec![0x50]]), None);
+        // P2WSH: the last item.
+        let p2wsh = h("0020701a8d401c84fb13e6baf169d59684e17abd9fa216c8cc5b9fc63d622ff8c58d");
+        assert_eq!(witness_script(&p2wsh, &w), Some(h(CONTROL).as_slice()));
+    }
 }
