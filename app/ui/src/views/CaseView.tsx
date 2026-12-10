@@ -7,6 +7,7 @@ import type { ActivityKind, Annotation, CaseFile, CaseFinding, CaseTraceEntry, C
 import { Amount, Breadcrumbs, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CaseContext, NoteEditor, caseChanged, useCaseFile } from "../components/CaseNotes";
 import { ActivitySection, BookmarkButton, BookmarksSection, EarlierVersions, FindingsSection } from "../components/CaseMemory";
+import { CaseReportPanel } from "../components/CaseReport";
 import { Term } from "../components/Term";
 import { CHAIN_NAMES } from "../lib/assets";
 import { currentCase, rerunRoute, setCurrentCase, shortDigest } from "../lib/cases";
@@ -132,6 +133,7 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
   const [error, setError] = useState<unknown>(null);
   const [exportNote, setExportNote] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const act = async (f: () => Promise<CaseFile>) => {
     setError(null);
     try {
@@ -156,16 +158,6 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
       }
       const bundle = await call("case_export", { id: file.id });
       setExportNote(await download(exportName(file), JSON.stringify(bundle), "application/json"));
-    } catch (e) {
-      setExportNote("");
-      setError(asServiceError(e));
-    }
-  };
-  const reportPdf = async () => {
-    setExportNote("Making the report…");
-    try {
-      const { exportCasePdf } = await import("../lib/pdfExport");
-      setExportNote(await exportCasePdf(file));
     } catch (e) {
       setExportNote("");
       setError(asServiceError(e));
@@ -233,10 +225,11 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
             <button
               type="button"
               className="btn"
-              title="A report to read and file: the case notes, your findings, every saved trace as it was found, and the notes on addresses and transactions"
-              onClick={() => void reportPdf()}
+              title="A report to read and file (PDF or HTML): what to know before it is made, which parts go in, then the case notes, your findings and every saved trace as it was found"
+              aria-expanded={reporting}
+              onClick={() => setReporting((r) => !r)}
             >
-              Report (PDF)
+              Report…
             </button>
             <button type="button" className="btn subtle" onClick={() => setDeleting(true)}>
               Delete case…
@@ -265,6 +258,8 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
           )}
           <ErrorBox error={error} />
         </header>
+
+        {reporting && <CaseReportPanel file={file} onClose={() => setReporting(false)} />}
 
         <ResumeCard file={file} />
 

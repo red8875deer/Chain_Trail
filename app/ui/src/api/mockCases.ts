@@ -133,6 +133,25 @@ function append(s: Store, id: string, entries: Omit<Entry, "at">[]): void {
   save(s);
 }
 
+/** As the service does after "Verify facts" on a saved trace (verify.rs): the outcome goes into
+ * the case's activity. Nothing when the case or the trace is not there. */
+export function mockLogVerification(caseId: string, trace: string, v: { findings: { severity: string }[]; gaps: string[]; verified_at: number }): void {
+  const s = load();
+  if (!s.cases[caseId]?.traces.some((t) => t.id === trace)) return;
+  const wrong = v.findings.filter((f) => f.severity === "mismatch").length;
+  const unverified = v.findings.filter((f) => f.severity === "unverified").length;
+  const passed = wrong === 0 && unverified === 0 && v.gaps.length === 0;
+  const text =
+    wrong > 0
+      ? `Facts of saved trace ${trace} checked: ${wrong} wrong (do not rely on it)`
+      : passed
+        ? `Facts of saved trace ${trace} checked: all verified, none wrong`
+        : `Facts of saved trace ${trace} checked: none wrong, but not everything could be checked (${unverified} not verified, ${v.gaps.length} kinds of fact not checked yet)`;
+  append(s, caseId, [
+    { kind: "facts_verified", subject: `trace:${trace}`, text, data: { passed, wrong, unverified, gaps: v.gaps.length, verified_at: v.verified_at } },
+  ]);
+}
+
 /** The service's record checks (cases/memory.rs `check_record`), on what mock mode keeps. */
 function checkRecord(c: CaseFile, r: RecordRef): RecordRef {
   switch (r.kind) {

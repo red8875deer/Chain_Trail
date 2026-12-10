@@ -398,7 +398,23 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       its record names, a point "on another chain" with a shape of its own, by a dash-dot line whose ending
       and label say how far it is known (arrived, recorded, not delivered, recipient not known), with its
       own details, legend lines and glossary entry; never by colour alone
-- [ ] Stage 5: completeness check before case reports, section picker, HTML export
+- [x] Stage 5: "Report…" on a case page opens a panel in three steps. First a check of the case
+      (`lib/caseChecks.ts`): saved traces that cannot be read, are incomplete, have no record of what they
+      were made with, or have no full check of their facts recorded (never checked, checked in part, checked
+      with wrong facts: the latest "Verify facts" outcome in the case's activity log); findings with no
+      records, with records no longer in the case, with no text, or with open questions; notes on something
+      no saved trace shows. It lists, in three groups by weight, with a link to each trace or finding; it
+      stops nothing and leaves nothing out. Then the parts: nine can be left out (the limits, case notes,
+      findings, lead tables, lead details, labels, notes on items, method, label packs), and a report with a
+      part left out says which at its start and in the case's activity log; the case's details, the reading
+      guide, the list of saved traces and each trace's warnings, record, verification and accounting are
+      always printed. The report gains "Limits of this report" (what the check pointed out), the recorded
+      outcome of each saved trace's facts check under that trace (a report on one saved trace says it too),
+      and "Method": the rules behind the verdicts the report holds, from the list behind "Why am I seeing
+      this?", naming the version whose rules they are and every trace another version made (that box now
+      says the same on such a trace). Last the file: PDF as before, or one HTML file written from the same blocks (`lib/html.ts`),
+      with every text escaped, no script, nothing loaded, and a policy in the file that forbids both.
+      Browser checks run the panel, open the HTML file and see that it asks the network for nothing.
 - [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide
 
 ## Later

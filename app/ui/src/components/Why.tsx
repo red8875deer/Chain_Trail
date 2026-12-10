@@ -2,10 +2,12 @@
 // rule made it, how that rule decides (its thresholds, as the code has them), what it found
 // here, the records it rests on, and what it does not establish.
 
+import { useContext } from "react";
 import { entryForRule } from "../lib/glossary";
 import { useAdvanced } from "../lib/level";
 import { type Trace, txHref } from "../lib/model";
-import { type Reason, type Rule, type WhyRecord, sectionText } from "../lib/rules";
+import { type Reason, type Rule, type WhyRecord, rulesVersionNote, sectionText } from "../lib/rules";
+import { StatusContext } from "./Advanced";
 import { Id } from "./bits";
 import { Term } from "./Term";
 
@@ -64,8 +66,11 @@ export function Why({
   /** Transactions on the lead's route, listed under "Route in time". */
   route?: number;
 }) {
+  const status = useContext(StatusContext);
   if (reasons.length === 0) return null;
   const terms = reasons.map((r) => entryForRule(r.rule.id)).filter((e, i, all) => e && all.indexOf(e) === i);
+  // A trace made by another version (a saved one, reopened later) was decided by that version's rules.
+  const version = trace && status ? rulesVersionNote(trace.source.view.data?.app_version, status.version) : null;
   return (
     <details className="why">
       <summary>Why am I seeing this?</summary>
@@ -100,6 +105,7 @@ export function Why({
           </ul>
         </section>
       )}
+      {version && <p className="muted small why-version">{version}</p>}
       {terms.length > 0 && (
         <p className="why-terms">
           In the glossary:{" "}

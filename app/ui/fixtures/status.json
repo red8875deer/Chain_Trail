@@ -1,9 +1,31 @@
 {
-  "cache": "/home/user/.cache/chaintrail/cache.sqlite",
-  "labelled_addresses": 48581,
-  "packs": 42,
+  "account_sources": [
+    {
+      "chain": "ethereum",
+      "name": "eth-mainnet.g.alchemy.com"
+    },
+    {
+      "chain": "arbitrum",
+      "name": "arb-mainnet.g.alchemy.com"
+    },
+    {
+      "chain": "optimism",
+      "name": "opt-mainnet.g.alchemy.com"
+    },
+    {
+      "chain": "base",
+      "name": "base-mainnet.g.alchemy.com"
+    },
+    {
+      "chain": "tron",
+      "name": "api.trongrid.io"
+    }
+  ],
+  "cache": "/home/user/.local/share/chaintrail/cache.sqlite",
+  "labelled_addresses": 48819,
+  "packs": 66,
   "provider": "mempool.space",
   "user_labels_dir": "/home/user/.local/share/chaintrail/labels",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "warnings": []
 }

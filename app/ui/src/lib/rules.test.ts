@@ -16,7 +16,7 @@ import ethBackward from "../../fixtures/synthetic-eth_trace_backward.json";
 import tronHamas from "../../fixtures/tron_trace_hamas.json";
 import tronSdny from "../../fixtures/tron_trace_sdny.json";
 import { type Trace, fromAccount, fromBtc, isAllocated } from "./model";
-import { RULES, claimHeuristic, claimRule, combinedReasons, edgeReasons, leadReasons, leadRecords, ruleFor, txReasons } from "./rules";
+import { RULES, claimHeuristic, claimRule, combinedReasons, edgeReasons, leadReasons, leadRecords, ruleFor, rulesVersionNote, txReasons } from "./rules";
 
 const traces: [string, Trace][] = [
   ...(
@@ -118,6 +118,25 @@ describe.each(traces)("why: %s", (_, t) => {
       if (e.role.role === "swap") expect(ids).toContain("swap");
       if (t.chain === "bitcoin") expect(ids).not.toContain("swap");
     }
+  });
+});
+
+describe("the version a trace's rules are printed from", () => {
+  it("says nothing when the trace was made by the running version", () => {
+    expect(rulesVersionNote("0.3.0", "0.3.0")).toBeNull();
+  });
+
+  it("says which version made the trace when it is another, or not recorded", () => {
+    expect(rulesVersionNote("0.2.0", "0.3.0")).toBe(
+      "This trace was made by ChainTrail 0.2.0; the rules are printed as ChainTrail 0.3.0 applies them. A threshold can have been different when the trace was made.",
+    );
+    expect(rulesVersionNote(null, "0.3.0")).toContain("by a version of ChainTrail that did not record its number");
+    expect(rulesVersionNote(undefined, "0.3.0")).not.toBeNull();
+  });
+
+  it("does not assume the versions agree when the running one is not known", () => {
+    expect(rulesVersionNote("0.3.0", null)).toContain("as the version now running applies them");
+    expect(rulesVersionNote(null, null)).not.toBeNull();
   });
 });
 
