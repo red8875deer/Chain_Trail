@@ -76,7 +76,7 @@
       "thresholds": [
         "Whirlpool-style: 5 to 8 inputs and as many outputs, all equal: High.",
         "WabiSabi (Wasabi 2.x): at least 50 inputs and outputs, at least 50% of the outputs standard denominations (2ⁿ, 3ⁿ, 2·3ⁿ, 10ⁿ, 2·10ⁿ or 5·10ⁿ sats, from 5,000 sats): High.",
-        "Equal outputs (JoinMarket, Wasabi 1.x): at least 3 equal outputs, at least as many inputs but at most 6 per equal output, inputs from two or more addresses, at most one change per mixed output: Medium, High with 5 or more equal outputs.",
+        "Equal outputs (JoinMarket, Wasabi 1.x): at least 3 equal outputs, at least as many inputs but at most 6 per equal output, inputs from two or more addresses, at most one change per mixed output plus one coordinator fee (outputs at any repeated value count as mixed): Medium, High with 5 or more equal outputs.",
         "Chip split (ChipMixer-style): at least 5 outputs of one value 2ᵏ × 0.001 BTC and at most one small remainder, inputs from two or more addresses: Medium.",
         "In every kind the equal outputs go to separate addresses (at least 90% distinct). Batch payouts and consolidations are not CoinJoins. A labelled mixer address in the transaction names it."
       ]

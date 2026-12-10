@@ -11,7 +11,7 @@
 //! engine entry against the reference's entry at the same place.
 
 use ct_core::Claim;
-use ct_trace::{Flow, Lead, SmallBranch, TraceReport};
+use ct_trace::{Flow, FlowRole, Lead, SmallBranch, TraceReport};
 use serde_json::{Value, json};
 
 use super::reference::{COUNTED, NOTE_ANY};
@@ -88,10 +88,23 @@ pub fn flow(f: &Flow, rule: Option<&Flow>) -> Value {
         "to_coin": f.to_coin,
         "mixed_in": f.mixed_in,
         "amount": f.amount,
-        "role": f.role,
+        "role": role(&f.role),
         "peel": f.peel,
         "note": note,
     })
+}
+
+/// A flow's role and, for change, its confidence. What picked a change output (the engine's
+/// `evidence` on the role, shown by the app's "Why am I seeing this?") is an explanation like
+/// the other evidence texts: TRACING.md gives none of its texts, so it is not compared, and the
+/// reference leaves it empty.
+fn role(r: &FlowRole) -> Value {
+    match r {
+        FlowRole::Change { confidence, .. } => {
+            json!({ "role": "change", "confidence": confidence })
+        }
+        other => json!(other),
+    }
 }
 
 pub fn small(s: &SmallBranch) -> Value {

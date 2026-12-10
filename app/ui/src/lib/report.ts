@@ -276,7 +276,7 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
     kind: "fields",
     rows: [
       { label: `Leads (${formatInt(t.leads.length)})`, value: `${amount(leadsTotal)} (${formatShare(leadsTotal, t.seedAmount)})` },
-      { label: "Fees", value: amount(t.fees) },
+      { label: "Fees", value: t.chain === "bitcoin" && t.fees > 0n ? `${amount(t.fees)} (transaction fees, and the few satoshis rounding leaves)` : amount(t.fees) },
       { label: "Small branches", value: `${amount(t.belowThreshold)} in branches under ${amount(t.minAmount)}, not followed` },
       ...(t.overAllocated > 0n
         ? [{ label: "Counted twice", value: `-${amount(t.overAllocated)} (replay corrections: a branch already followed got slightly less on a later replay)` }]
