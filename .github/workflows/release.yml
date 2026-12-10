@@ -6,8 +6,8 @@ name: Release installers
 #
 # The release gate (ADR-0015, ADR-0034) comes first: nothing is built unless, on this very
 # commit, CI passed (tests on Windows, macOS and Linux, offline golden cases, licences, UI)
-# and the Accuracy gate workflow passed (every golden recording checked live). Run the
-# Accuracy gate from the Actions tab on the commit first; it takes about an hour.
+# and the Accuracy gate workflow passed (every golden recording and short trace checked live). Run the
+# Accuracy gate from the Actions tab on the commit first; it takes up to about three hours.
 #
 # The draft is made once, before the builds, and every build uploads to it: when each build
 # made its own, builds finishing in the same second each made one (0.3.0 got two drafts,
@@ -66,7 +66,7 @@ jobs:
           ci=$(passed ci.yml)
           accuracy=$(passed accuracy-gate.yml)
           [ -n "$ci" ] || echo "::error::CI has not passed on $GITHUB_SHA: wait for it (or re-run it) before releasing."
-          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (about an hour), then run this workflow again."
+          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (up to about three hours), then run this workflow again."
           [ -n "$ci" ] && [ -n "$accuracy" ] || exit 1
           echo "CI: $ci"
           echo "Accuracy gate: $accuracy"
@@ -242,9 +242,14 @@ jobs:
           - Every golden recording checked live against the chain and second sources: no fact
             wrong or left unverified, apart from a source's defects each case file documents
             (each case's tallies, notes and stated gaps are on the run's summary page): $GATE_RUN
-          - Zero wrong facts over the large set of short real traces, and the error rates in
-            TRACING.md current for the heuristics and label data shipped (the release workflow
-            refuses a commit without them).
+          - The short-trace set (ADR-0035): seeds sampled from the chain, each trace replayed
+            offline and compared with an independent reference implementation in CI, and every
+            fact checked live in the same run as above, with no fact wrong or left unverified.
+            Not covered by it: label rules (labels off), the Ethereum and Tron address checks
+            (off), bridges, swaps and the rollups; the golden cases cover some of these.
+          - The error rates in TRACING.md ("Measured error rates") computed from their committed
+            cases with the heuristics shipped; decisions without independent ground truth say
+            "not measured".
 
           ### Checking a download
           - \`sha256sum -c SHA256SUMS --ignore-missing\` (macOS: \`shasum -a 256 -c SHA256SUMS --ignore-missing\`)

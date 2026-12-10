@@ -1,39 +1,73 @@
 name: Accuracy gate
 
-# The live part of the release gate (ADR-0015, ADR-0034): every golden recording checked
-# against the chain and second sources, on the commit this workflow runs on. Start it from
-# the Actions tab ("Run workflow") on the branch to be released; it takes about an hour.
-# release.yml makes a release only for a commit on which this workflow and CI both passed.
+# The live part of the release gate (ADR-0015, ADR-0034, ADR-0035): every golden recording and
+# every trace of the short-trace set checked against the chain and second sources, on the
+# commit this workflow runs on, one job per chain in parallel (each up to three hours). Start it
+# from the Actions tab ("Run workflow") on the branch to be released. release.yml makes a
+# release only for a commit on which this workflow (every job) and CI both passed.
 #
 # Ethereum needs the owner's free keys, kept as repository secrets CT_ALCHEMY_KEY and
 # CT_INFURA_KEY (Settings → Secrets and variables → Actions). GitHub hides them in the log;
-# the tests never print them. Without them the Ethereum cases fail: nothing else checks them.
-# The optional Tron keys (ADR-0020) make the Tron cases faster if they are set.
+# the tests never print them, and the saved logs are scrubbed of them too. Without them the
+# Ethereum job fails: nothing else checks its facts. A run uses up to about 40% of Infura's
+# free daily credits, so the Ethereum job can pass about twice a day at most; if Infura says
+# the day's credits are spent (HTTP 402), run it again after 00:00 UTC.
+# The optional Tron keys (ADR-0020) make the Tron job faster; set CT_TRONGRID_KEY and
+# CT_TRONSCAN_KEY as secrets to use them.
 #
 # Only from the Actions tab: a fork's pull request never sees the secrets, and the gate is
-# not something to run on every push (it is an hour of the providers' free quota).
+# not something to run on every push (hours of the providers' free quota).
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Two runs at once would share the keys' rate limits and the daily quota.
+concurrency:
+  group: accuracy-gate
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  gate:
-    name: golden recordings checked live
+  assigned:
+    name: every live check is run by a job
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Each ignored test belongs to a chain's job
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p ct-verify -- --ignored --list 2>/dev/null | grep ': test$' | sed 's/: test$//' > live.txt
+          cat live.txt
+          [ -s live.txt ] || { echo "::error::no live checks found"; exit 1; }
+          if grep -vE '(^|::)(bitcoin|ethereum|tron)_' live.txt; then
+            echo "::error::the live checks above belong to no job: name them bitcoin_, ethereum_ or tron_ (or add a job)"
+            exit 1
+          fi
+
+  live:
+    name: ${{ matrix.chain }} checked live
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        chain: [bitcoin, ethereum, tron]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build the checks
         run: cargo test -p ct-verify --no-run
-      - name: Check every golden recording live
+      - name: Check the ${{ matrix.chain }} golden recordings and short traces live
         env:
+          CHAIN: ${{ matrix.chain }}
           CT_ALCHEMY_KEY: ${{ secrets.CT_ALCHEMY_KEY }}
           CT_INFURA_KEY: ${{ secrets.CT_INFURA_KEY }}
           CT_TRONGRID_KEY: ${{ secrets.CT_TRONGRID_KEY }}
@@ -41,20 +75,30 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          for k in CT_ALCHEMY_KEY CT_INFURA_KEY; do
-            [ -n "${!k}" ] || echo "::warning::$k is not set: the Ethereum cases will fail."
-          done
-          # One test at a time: both share the providers' rate limits.
-          cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 2>&1 | tee gate.log
+          if [ "$CHAIN" = ethereum ]; then
+            for k in CT_ALCHEMY_KEY CT_INFURA_KEY; do
+              [ -n "${!k}" ] || echo "::warning::$k is not set: the Ethereum checks will fail."
+            done
+          fi
+          # The keys never reach the saved log, whatever a test prints.
+          scrub() {
+            local s=cat
+            for k in CT_ALCHEMY_KEY CT_INFURA_KEY CT_TRONGRID_KEY CT_TRONSCAN_KEY; do
+              [ -n "${!k}" ] && s="$s | sed -e 's/${!k}/[key]/g'"
+            done
+            eval "$s"
+          }
+          # One test at a time: they share the providers' rate limits.
+          cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 "${CHAIN}_" 2>&1 | scrub | tee gate.log
       - name: What was checked
         if: always()
         shell: bash
         run: |
           [ -f gate.log ] || exit 0
           {
-            echo "## Accuracy gate on \`${GITHUB_SHA::7}\`"
+            echo "## Accuracy gate on \`${GITHUB_SHA::7}\`: ${{ matrix.chain }}"
             echo
-            echo "Each case: what was confirmed, its notes and its stated gaps (a gap does not fail the gate, but stays visible)."
+            echo "Each golden case and short trace: what was confirmed, its findings and its stated gaps (a gap does not fail the gate, but stays visible)."
             echo
             echo '```'
             grep -E '^(==|   |test |test result)' gate.log || true
@@ -63,7 +107,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: accuracy-gate-${{ github.sha }}
+          name: accuracy-gate-${{ matrix.chain }}-${{ github.sha }}
           path: gate.log
           if-no-files-found: ignore
           retention-days: 90
