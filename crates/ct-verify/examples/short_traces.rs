@@ -801,6 +801,8 @@ impl Sampler {
 
     async fn tron_post(&self, url: &str, body: Value) -> Result<Value, String> {
         for attempt in 0..4 {
+            // Under the keyed limit (3 a second) when walking past decided blocks.
+            tokio::time::sleep(Duration::from_millis(500)).await;
             let mut req = self.web.post(url).json(&body);
             if let Some(k) = env_key("CT_TRONGRID_KEY") {
                 req = req.header("TRON-PRO-API-KEY", k);
@@ -808,6 +810,12 @@ impl Sampler {
             match req.send().await {
                 Ok(r) if r.status().is_success() => {
                     return r.json().await.map_err(|e| e.without_url().to_string());
+                }
+                // A key asked too fast is locked out for 30 s (DATA_SOURCES).
+                Ok(r) if attempt < 3 && r.status().as_u16() == 429 => {
+                    eprintln!("  TronGrid: HTTP 429, again in 35 s");
+                    tokio::time::sleep(Duration::from_secs(35)).await;
+                    continue;
                 }
                 Ok(r) if attempt < 3 => eprintln!("  TronGrid: HTTP {}, again", r.status()),
                 Ok(r) => return Err(format!("TronGrid: HTTP {}", r.status())),
