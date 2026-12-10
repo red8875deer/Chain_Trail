@@ -103,8 +103,9 @@ under Consequences.
    Every disagreement is either an engine bug (fixed) or a gap in TRACING.md (written down, and noted
    in the reference's log of resolved disagreements); none is waved through. **Mutation tests** show
    the comparison catches what it should: the CI test fails on a reference with the remainder on the
-   largest part, an uncapped share, a hop off by one, `<` for `<=` at the minimum, or a spend at the
-   as-of block treated as later.
+   largest part (on Ethereum and Tron, whose documented remainder goes to the largest part, the
+   mutation gives it to the smallest), an uncapped share, a hop off by one, `<` for `<=` at the
+   minimum, or a spend at the as-of block treated as later.
 9. **Live in the accuracy gate** (`crates/ct-verify/tests/short_traces_live.rs`), one job per chain
    (Bitcoin; Ethereum; Tron) in parallel, each at most 180 minutes, with a `concurrency` group so two
    runs never share the keys' rate limits. Every fact of every recording is checked against the

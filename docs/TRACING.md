@@ -337,15 +337,21 @@ How account traces work is decided in ADR-0012; in short (implemented in
   contract, as its label's endpoint when that label stops (a bridge: its record of the
   starting transfer is read, §4.4). The zero address is recognised before labels (a label on
   it would hide every mint and burn).
-- **Same transfer, two sources.** A transfer is recognised by its transaction, block and index
-  within it, not by its position in the block: token transfer lists (TronGrid's, and Ethereum's
-  token and WETH histories) do not say where a transaction sits in its block, while the
-  transaction lookup does. When the indexes differ too (TronGrid's TRC-20 lists number an
-  address's own transfers in a transaction, its lookups number event logs; Tronscan uses its
-  own order), the transfer is the one of the same transaction with the same counterparty
-  (forward, also of at least the traced amount; §4.5). The same transfer reached twice (by two
-  routes, or as a seed transfer and again from a history) is one traced inflow forward and one
-  traced outflow backward.
+- **Same transfer, two sources.** A transfer is recognised by its transaction, block, index
+  within it and the address on its other side, not by its position in the block: token
+  transfer lists (TronGrid's, and Ethereum's token and WETH histories) do not say where a
+  transaction sits in its block, while the transaction lookup does; and TronGrid's TRC-20 lists
+  number each address's own transfers in a transaction, so two senders' payments to one address
+  can both be index 0 in their senders' histories. Tron sources also number one transaction's
+  transfers differently (TronGrid's lookups number event logs, its TRC-20 lists an address's own
+  transfers; Tronscan uses its own order): a seed transfer (numbered by the lookup) and a
+  transfer reached from a history are the same transfer also when their indexes differ, if
+  their transaction, block, other side and amount agree. In a history, a transfer whose index
+  differs is found by its transaction and other side (forward, also of at least the traced
+  amount; §4.5 rules 5 and 10). The same transfer reached twice (by two routes, or as a seed
+  transfer and again from a history) is one traced inflow forward and one traced outflow
+  backward, and carries at most the transfer's amount; its seed equivalent can be more (a seed
+  transaction that pays the same funds to the seed address twice counts them twice).
 - **Order within a Tron block.** Tron sources do not give the order of transactions in a
   block, so within one block incoming transfers are taken to come first, then fees, then
   outgoing transfers (an address cannot spend what it has not received). Ethereum
@@ -355,13 +361,19 @@ How account traces work is decided in ADR-0012; in short (implemented in
   order. Two transfers of different transactions can therefore share a position only on
   Tron, where every transaction of a block is at position 0: a transfer is always known by its
   transaction too.
+- **Route order.** Traced funds reached an address after every transaction their route went
+  through. Where a Tron block's order would let them pay for a transaction they already went
+  through (A pays B, and B pays A back in the same block), the route's order wins: they are
+  replayed after the address's own movements in that transaction (§4.5, "Route order"). On
+  Ethereum the chain order already says so. Within one transaction this is not done (§8).
 - **Swaps** (§4.3) continue in the asset received.
 - **Accounting.** Every lead says how much of the seed amount it stands for
-  (`seed_equivalent`, equal to its amount unless swapped): leads + fees + small branches
-  = the traced amount, except under Poison (its amounts are upper bounds, and its seed
-  equivalents can add up to more than the traced amount too). A replay correction that
-  cannot be taken back is counted in `over_allocated` (§4.5, rule 7); the identity is then
-  leads + fees + small branches = the traced amount + `over_allocated`.
+  (`seed_equivalent`, equal to its amount unless swapped, or the same funds reached it twice):
+  leads + fees + small branches = the traced amount + `over_allocated`, exactly, except under
+  Poison (its amounts are upper bounds, and its seed equivalents can add up to more than the
+  traced amount too). `over_allocated` is what addresses sent on beyond what their traced
+  inflows carry in the end: a replay correction that cannot be taken back (§4.5, rules 7 and
+  9). It is 0 unless a later replay moved traced funds away from a payment already followed.
 - **Limits.** Max hops (transfers from the seed), max addresses (histories read; also 8
   work steps per address, `REPLAYS_PER_ADDRESS`) and the history limit per address (default
   2,000 movements).
@@ -547,28 +559,51 @@ user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
 - A movement's **position** is its block, the position of its transaction in the block, and its
   place in the transaction: a transfer's place is its index plus 1, a fee's place is 0 (so a
   transaction's fee comes before its transfers).
-- Two sightings are the **same transfer** when their transaction, block and index agree; the
-  transaction's position in the block is not compared (§4, "Same transfer, two sources").
 - Forward, a **traced inflow** of a key is a transfer into the address that carries traced
   funds; backward, a **traced outflow** is a transfer out of the address whose funding is traced
   back. Each has a position, a transaction, the address on its other side (forward its sender,
   backward its recipient), a time, an amount, a seed equivalent, a `certain` part, a hop count,
-  a path (the transactions from the seed to it, none repeated in a row) and a mixing point (a
-  transaction, or none; §6). Its **route** is its hop count, path, transaction, other side and
-  time; a lead that takes one's route takes all five.
+  a path (the transactions from the seed to it, none repeated in a row), a mixing point (a
+  transaction, or none; §6), its transfer's own amount, and whether the transaction lookup
+  numbered it (the seed transfers) or a history did (all others). Its **route** is its hop
+  count, path, transaction, other side and time; a lead that takes one's route takes all five.
+  It never carries more than its transfer: when made, its amount is cut to the transfer's
+  amount and its `certain` part to its amount (this changes nothing unless the same funds
+  reached it twice, below).
+- Two sightings are the **same transfer** when their transaction, block, index and other side
+  agree (the transaction's position in the block is not compared), or when one was numbered by
+  the lookup and the other by a history and their transaction, block, other side and transfer
+  amount agree (§4, "Same transfer, two sources").
 - **Key order:** a key's traced inflows are kept in the order they first reached it.
   **Target order:** a key's traced outflows are kept ordered by block, then the position of the
-  transaction in the block, then place, then transaction hash (as text), each under the position
-  it was first reached with: a seed transfer's comes from the transaction lookup (on Ethereum,
-  with the transaction's real position in its block), any other from the recipient's history
-  (on Ethereum token and WETH histories, transaction position 0). So in the seed's block, on
-  Ethereum tokens, outflows reached from histories come before the seed transfers unless the
-  seed transaction is the first in its block.
-- **Reaching a key again.** Forward, a traced inflow that is the same transfer as one the key
-  already has joins it: amounts, seed equivalents and `certain` parts add up; it takes the new
-  route (hop and path) only if that has strictly fewer hops (on equal hops the first stays);
-  it takes the new mixing point only if it had none; it keeps its first position, other side
-  and time. Backward the same holds for traced outflows.
+  transaction in the block, then place, then transaction hash (as text), then the recipient's
+  address (as text), each under the position it was first reached with: a seed transfer's comes
+  from the transaction lookup (on Ethereum, with the transaction's real position in its block),
+  any other from the recipient's history (on Ethereum token and WETH histories, transaction
+  position 0). So in the seed's block, on Ethereum tokens, outflows reached from histories come
+  before the seed transfers unless the seed transaction is the first in its block.
+- **Reaching a key again.** Forward, a traced inflow that reaches a key joins the first one the
+  key already has (key order) that is the same transfer by transaction, block, index and other
+  side; failing that, the first that is the same transfer by the lookup-and-history test. Joined,
+  their amounts add up to at most the transfer's amount, their `certain` parts to at most the
+  joined amount, and their seed equivalents in full; it takes the new route (hop and path) only
+  if that has strictly fewer hops (on equal hops the first stays); it takes the new mixing point
+  only if it had none; it keeps its first position, other side, time, transfer amount and
+  numbering. Backward the same holds for traced outflows (first in target order). The amount
+  is cut when the seed transaction pays the same funds to the seed address twice (1 pays 2, 2
+  pays 3 and 3 pays 2 back, all in the seed transaction): the seed counts them twice, and the
+  transfer reached again keeps its own amount with both routes' seed equivalent.
+- **Route order.** A traced inflow's path lists the transactions its funds went through, in
+  order, so they reached the address after all of them. In a forward replay (rule 5) the traced
+  part of an inflow is therefore placed right after the last of the address's own movements
+  (in history order) that belongs to a transaction on its path other than the one it arrived by,
+  when that movement comes later than the inflow's own place; the rest of its transfer, if any,
+  stays where it was, and inflows moved after the same movement keep their order. Backward
+  (rule 10), for each traced outflow, the address's incoming transfers that come before it and
+  belong to a transaction on its path other than its own are moved right after it, keeping
+  their order, for that outflow's replay only. On Ethereum, whose histories are in exact chain
+  order, this never moves anything. On Tron, where a block's incoming transfers come first, it
+  stops traced funds from paying for a transaction they already went through.
 
 **1. The seed.** The seed transaction must have succeeded; as of a block, it must be confirmed
 at or below that block. The **seed transfers** are the transaction lookup's transfers of the
@@ -580,9 +615,10 @@ rounded down, at least 1 base unit. Each seed transfer's share is the traced amo
 over the transfers' amounts (§5.1; with the whole sum traced, each share is its transfer's
 amount). A transfer whose share is 0 is left out. Each other one is traced on its own: forward
 a traced inflow of the seed address (other side: its sender), backward a traced outflow of its
-sender (other side: the seed address), with the lookup's position, amount = seed equivalent =
-its share, `certain` = its share (0 when continuing funds already mixed, whose mixing point it
-then carries), hop 0 and path [the seed transaction]. The report's seed sender is the first
+sender (other side: the seed address), with the lookup's position, time = the seed block's
+time, amount = seed equivalent = its share, `certain` = its share (0 when continuing funds
+already mixed, whose mixing point it then carries), hop 0, path [the seed transaction], its
+transfer's amount, numbered by the lookup. The report's seed sender is the first
 seed transfer's sender; its transfer amount is the sum.
 
 **2. Reading a history.** An address's history of the asset lists every transfer in or out of
@@ -632,27 +668,27 @@ read after `max-addresses` histories were read ends the same way. Either sets
 
 **5. Matching traced inflows to the history (forward).** Traced inflows at the hop limit are
 left out of the replay: their transfers count as other funds there. The others, in key order,
-are each matched to the history's incoming transfer that is the same transfer; then each one
-still unmatched, again in key order, to the first incoming transfer (in history order) of the
-same transaction from the same sender, of at least the traced inflow's amount, that no other
-traced inflow matched. The replay then takes the history in order: an incoming transfer is its
-traced inflow, if one matched it, for at most the transfer's amount, followed by the rest of
-the transfer, if any, as other funds; an outgoing transfer or a fee is an outflow. A traced
-inflow that matched nothing (its source should list it) is added for its whole amount at its
-own position, sorted in as an incoming transfer of its own transaction after the movements that
-order the same. Capping a traced inflow at its transfer changes only what is replayed: its whole
-seed equivalent is still shared over where it went (rule 7), so the cap counts nothing as
-over-allocated. (A traced inflow larger than its transfer happens on Tron, where traced funds
-paid back to the seed's sender in the seed's block return through the seed transfer itself.)
+are each matched to the first incoming transfer of the history (in history order), not matched
+yet, with the same transaction, block, index and sender; then each one still unmatched, again in
+key order, to the first incoming transfer (in history order) of the same transaction from the
+same sender, of at least the traced inflow's amount, that no other traced inflow matched. The
+replay then takes the history in order: an incoming transfer is its traced inflow, if one
+matched it, for at most the transfer's amount, followed by the rest of the transfer, if any, as
+other funds; an outgoing transfer or a fee is an outflow. A traced inflow that matched nothing
+(its source should list it) is added for its whole amount at its own position, sorted in as an
+incoming transfer of its own transaction after the movements that order the same. Last, route
+order (Terms) moves the traced part of an inflow right after the last movement of an earlier
+transaction of its route, where that is later. The inflow's whole seed equivalent is shared
+over where it went (rule 7), also when it is more than its amount.
 
 **6. Hop limit (forward).** Traced inflows that reached a key `max-hops` transfers after the seed
 are not followed. A key keeps one lead "Not followed: hop limit reached" holding exactly its
 traced inflows at the limit (the sums of their amounts, seed equivalents and `certain` parts),
 updated at every work step at the key that does not end it; it can drop to nothing when a
-shorter route reached one of them (a lead of nothing is dropped at the end). It is made when
-the key first has any: its route is that of the one with the fewest hops among them (of equal
-ones the first in key order); its mixing point is the first one's among them that has one
-(later ones: §6).
+shorter route reached one of them (a lead of nothing is dropped at the end). It is made at the
+first work step at the key that finds any (rule 4 step 3 or 5), after that step's funds-at-rest
+lead: its route is that of the one with the fewest hops among them (of equal ones the first in
+key order); its mixing point is the first one's among them that has one (later ones: §6).
 
 **7. Following payments.** Each work step replays the whole history afresh with all the traced
 inflows below the hop limit (§5.1). Each traced inflow's seed equivalent is apportioned (§5.1)
@@ -660,11 +696,10 @@ over its parts: the outflows it has a part in, in replay order, then what it sti
 end (possibly 0). Then for each outflow carrying traced funds, in replay order (an outflow
 carrying none this time is passed over, whatever an earlier step sent on it):
 - Its traced amount *A* is the sum of its parts; its seed equivalent *E* is the sum of those
-  traced inflows' equivalent parts at it. An outflow is known across steps by its position and
-  transaction; what earlier steps sent on it is *SA* (amount), *SE* (equivalent) and *SC*
-  (certain), 0 at first.
-- If *E* < *SE*, the difference is added to `over_allocated` (on every step where it is lower).
-  The **increase** is *dA* = *A* − *SA* and *dE* = *E* − *SE*, each at least 0; if both are 0,
+  traced inflows' equivalent parts at it. An outflow is known across steps by its position,
+  transaction and recipient (none for a fee); what earlier steps sent on it is *SA* (amount),
+  *SE* (equivalent) and *SC* (certain), 0 at first.
+- The **increase** is *dA* = *A* − *SA* and *dE* = *E* − *SE*, each at least 0; if both are 0,
   nothing more happens. Its sure part is the lower of *A* and the outflow's bound (§5.1), and
   *dC* = (sure − *SC*, at least 0), at most *dA*. Then *SA* becomes the larger of *SA* and *A*,
   *SE* the larger of *SE* and *E*, and *SC* grows by *dC*.
@@ -678,40 +713,49 @@ carrying none this time is passed over, whatever an earlier step sent on it):
   amounts to an endpoint. Otherwise it is a flow (role payment: the transfer's transaction,
   time and amount, *dA*, *dE*, *dC*) and a traced inflow of the recipient's key with *dA*,
   *dE*, *dC*, that route and mixing point, at the position this history gives the transfer,
-  other side this address.
+  other side this address, numbered by a history.
 
-**8. Funds at rest.** What the replay leaves held of the traced inflows is, at each key, one lead
-"Funds at rest (still held as of block N)" ("Funds at rest (still held)" without an as-of
-block): amount = what the traced inflows still hold, seed equivalent = their equivalent parts at
-the end, `certain` = the end's bound (§5.1), at most the amount. It is made at the first step
-that leaves something held (an amount or an equivalent above 0); its route is that of the held
-traced inflow with the fewest hops (of equal ones the first in key order), or of the first
-traced inflow if none is held. Later steps update only its amount, equivalent and `certain`
-(possibly to nothing: then it is dropped at the end), and its mixing point (§6). Its kind is
-`at_rest`; it is a fact unless mixed (§6).
+After the outflows, the key's part of `over_allocated` is set (it replaces the key's earlier
+part; `over_allocated` is the sum of all keys' parts): over every outflow anything was ever sent
+on, *SE* less the *E* it carries in this replay (0 if it carries no traced funds now), each at
+least 0. A later replay can move traced funds away from a payment already followed (rounding,
+or traced funds that now arrive elsewhere in the replay); what was sent on stays sent, and this
+part says by how much it exceeds what the payments now carry.
+
+**8. Funds at rest.** What the replay leaves held of the traced inflows is, at each key, one
+lead "Funds at rest (still held as of block N)" ("Funds at rest (still held)" without an as-of
+block): amount = what the traced inflows still hold, seed equivalent = their equivalent parts
+at the end, `certain` = the end's bound (§5.1), at most the amount. It is made at the first
+step that leaves something held (an amount or an equivalent above 0); its route is that of the
+held traced inflow with the fewest hops (of equal ones the first in key order), or, if none is
+held, of the first traced inflow below the hop limit (key order). Later steps update only its
+amount, equivalent and `certain` (possibly to nothing: then it is dropped at the end), and its
+mixing point (§6). Its kind is `at_rest`; it is a fact unless it is an allocation (§6).
 
 **9. Ending a key.** A key ends when it is busy, out of budget, a data error, the zero address,
 or (backward) when all its traced outflows are at the hop limit. It gets one lead holding every
 traced amount that reached it (forward its traced inflows, those at the hop limit included;
 backward its traced outflows) less what earlier steps sent on from it (forward, every outflow's
 *SA*, fees and small branches included) or traced back (backward), and less what is at rest
-there; the seed equivalent likewise; `certain` = the sum of the `certain` parts less the same
-amounts, at least 0 and at most the amount. Its route is that of the one with the fewest hops
-(of equal ones the first in key order forward, in target order backward), but its time is the
-earliest of them all; its mixing point is the first one's that has one. Its hop-limit lead, if
-any, is emptied into it. Traced funds that reach it later are added on its next step: the lead
-is recomputed the same way (route unchanged; mixing point §6). Leads (with the report's kind):
-"Not followed: budget used up", "Not followed: data error (…)", "Not followed: hop limit
-reached" (`unexplored`, stop `budget`, `error`, `hop_limit`; claims §6); "Likely service (busy
-wallet)" (`endpoint`, category unidentified service, an inference, Medium, whatever the
-mixing); "Destroyed: …" (`burned`, a fact); "Newly issued *symbol*" (`mined`, a fact). With
-address checks on (outside these rules), each address's activity counts are checked at its
-first step, before its history: 1,000 or more transactions or token transfers make it a busy
-wallet at Medium, 10,000 or more at High (`ACCOUNT_SERVICE_*`), and a contract other than a
-smart-contract wallet is "Sent to a contract" (High). Only an address the counts did not decide
-(fewer, or the checks' budget of 4 per address of `max-addresses`, at least 20, spent) is
-judged by its history's length, at Medium. The seed address forward is never a busy wallet
-(rule 4).
+there, at least 0; the seed equivalent likewise; `certain` = the sum of the `certain` parts
+less the same amounts, at least 0 and at most the amount. The key's part of `over_allocated`
+(rule 7) becomes what it sent on or traced back plus what is at rest there, in seed equivalent,
+less the seed equivalent of everything that reached it, if above 0. Its route is that of the
+one with the fewest hops (of equal ones the first in key order forward, in target order
+backward), but its time is the earliest of them all; its mixing point is the first one's that
+has one. Its hop-limit lead, if any, is emptied into it. Traced funds that reach it later are
+added on its next step: the lead is recomputed the same way (route unchanged; mixing point §6).
+Leads (with the report's kind): "Not followed: budget used up", "Not followed: data error (…)",
+"Not followed: hop limit reached" (`unexplored`, stop `budget`, `error`, `hop_limit`; claims
+§6); "Likely service (busy wallet)" (`endpoint`, category unidentified service, an inference,
+Medium, whatever the mixing); "Destroyed: …" (`burned`, a fact); "Newly issued *symbol*"
+(`mined`, a fact). With address checks on (outside these rules), each address's activity counts
+are checked at its first step, before its history: 1,000 or more transactions or token
+transfers make it a busy wallet at Medium, 10,000 or more at High (`ACCOUNT_SERVICE_*`), and a
+contract other than a smart-contract wallet is "Sent to a contract" (High). Only an address the
+counts did not decide (fewer, or the checks' budget of 4 per address of `max-addresses`, at
+least 20, spent) is judged by its history's length, at Medium. The seed address forward is
+never a busy wallet (rule 4).
 
 **10. Tracing back.** A work step backward:
 1. A key that has ended: its lead is recomputed (rule 9).
@@ -723,35 +767,48 @@ judged by its history's length, at Medium. The seed address forward is never a b
 5. The replay (§5.1): every incoming transfer is a source of its own, in history order; every
    outgoing transfer and fee is an outflow. Other funds are only credits the history lacks.
    Then each traced outflow below the hop limit, in target order:
-   - Its increase *dA*, *dE* (its amount and equivalent less what earlier steps traced back of
-     it, each at least 0; both 0: skip) and *dC* (its `certain` less what was traced back as
-     certain, at least 0, at most *dA*). What it holds now is recorded as traced back.
-   - It is the history's outgoing transfer that is the same transfer, else the first outgoing
-     transfer (history order) of the same transaction to the same recipient, whatever its
-     amount. If there is none: a lead "Credited without a transfer" for *dA* and *dE*, saying
-     the transfer is not in the sender's history (no shortfall counted).
-   - Weights: what each source put into that outflow under the rule (§5.1), in source order,
-     then the **credit part**: the outflow's amount less all the sources' parts. *dA* and *dE*
-     are each apportioned over these weights (§5.1).
+   - Its **outflow** is the first outgoing transfer of the history (history order) with the
+     same transaction, block, index and recipient, else the first outgoing transfer of the same
+     transaction to the same recipient, whatever its amount; there may be none.
+   - Its increase: *dA* is the lower of its amount and the outflow's amount, less the lower of
+     what earlier steps traced back of its amount and the outflow's amount, at least 0 (with no
+     outflow: its amount less what was traced back, at least 0); *dE* is its seed equivalent
+     less what was traced back of it, at least 0 (in full: a traced outflow reached twice can
+     have more seed equivalent than amount). Both 0: skip. *dC* is the lower of its `certain`
+     and the outflow's amount (with no outflow: its `certain`), less what was traced back as
+     certain, at least 0, at most *dA*. Its whole amount and equivalent are then recorded as
+     traced back, and *dC* is added to what was traced back as certain.
+   - With no outflow: a lead "Credited without a transfer" for *dA* and *dE*, made as the
+     credit part's lead below but with the evidence "the transfer is not in the sender's
+     history" (no shortfall counted). Nothing else.
+   - The outflow's sources: route order (Terms) first; if it moves no incoming transfer, the
+     shared replay is used, else this outflow's own replay with those transfers moved right
+     after it (§5.1, for this outflow only). Weights: what each source put into the outflow
+     under the rule, in source order, then the **credit part**: the outflow's amount less all
+     the sources' parts. *dA* is split (§5.1, Split) and *dE* apportioned (§5.1, Apportion)
+     over these weights, so no part is more than its source put in.
    - Each source part with an amount or equivalent above 0 gets `certain` = *dC* + least − the
      outflow's amount, at least 0 and at most its amount, where *least* is the outflow's bound
-     with only that source's inflow counted as sure (§5.1). Hop + 1; path plus the source's
-     transaction unless it is already last; mixing point: §6. If its equivalent is below the
-     minimum branch it is a small branch (the source's transaction, from its sender to this
-     address), counted in below-threshold; else a flow (role source: the source's transaction
-     and time, its sender to this address, the part, the transfer's amount, its equivalent and
-     `certain`) and a traced outflow of the sender's key, at the position this history gives
-     the transfer, other side this address.
+     with only that source's inflow counted as sure (§5.1), in the same replay as the weights.
+     Hop + 1; path plus the source's transaction unless it is already last; mixing point: §6.
+     If its equivalent is below the minimum branch it is a small branch (the source's
+     transaction, from its sender to this address), counted in below-threshold; else a flow
+     (role source: the source's transaction and time, its sender to this address, the part, the
+     transfer's amount, its equivalent and `certain`) and a traced outflow of the sender's key,
+     at the position this history gives the transfer, other side this address, numbered by a
+     history.
    - A credit part above 0 (amount or equivalent) is its own lead "Credited without a
-     transfer" (`mined`) at this address (§6), with the traced outflow's route (hops, path,
-     transaction, other side, time) and mixing point, and counts one shortfall: one lead per
-     traced outflow per step.
-At the end, each key that did not end and has traced outflows at the hop limit gets one lead
-"Not followed: hop limit reached" holding them all (sums; the route of the one with the fewest
-hops, of equal ones the first in target order; the first mixing point among them). A key that
-ended at the hop limit is final: traced outflows with fewer hops that reach it later join its
-lead instead of being traced back (this cannot happen with 2 hops and one seed transfer; it can
-with several seed transfers).
+     transfer" (`mined`) at this address, with the traced outflow's route (hops, path,
+     transaction, other side, time) and mixing point, `certain` 0, an inference (Medium,
+     `account.unexplained_credit`, evidence "credited without a transfer the history shows
+     (rewards, withdrawals or other credits)"), and counts one shortfall: one lead per traced
+     outflow per step.
+At the end, keys in the order they were first reached: each that did not end and has traced
+outflows at the hop limit gets one lead "Not followed: hop limit reached" holding them all
+(sums; the route of the one with the fewest hops, of equal ones the first in target order; the
+first mixing point among them). A key that ended at the hop limit is final: traced outflows
+with fewer hops that reach it later join its lead instead of being traced back (this cannot
+happen with 2 hops and one seed transfer; it can with several seed transfers).
 
 **11. Credits the history lacks.** An outflow larger than what the address held under the
 rule needs a credit the history does not show (staking, rewards, other credits; §5.1 says how
@@ -765,7 +822,8 @@ by seed equivalent, largest first, then by fewer hops, else in the order they we
 and small branches in the order they were made. The statistics a reference reproduces:
 histories, fees, below-threshold, shortfalls, `over_allocated` and `budget_exhausted` (requests
 count lookups and depend on what was already read). Accounting: leads + fees + small branches
-= the traced amount + `over_allocated` under every rule but Poison.
+= the traced amount + `over_allocated`, exactly, under every rule but Poison (rules 7 and 9;
+backward `over_allocated` is always 0).
 
 ## 5. Allocation in mixed wallets
 
@@ -819,12 +877,13 @@ All amounts are whole base units; every product is exact (256 bits wide) before 
 and every division rounds down.
 
 **Two integer splits.**
-- **Split** (dividing an outflow among what is held): amount *A* over weights *w₁…wₙ* with
-  total *W* (*A* ≤ *W*). Each part is *A* × *wᵢ* ÷ *W*, rounded down. The remainder goes to the
+- **Split** (dividing an outflow among what is held; backward, also the amount traced back of
+  an outflow over what each source put into it): amount *A* over weights *w₁…wₙ* with total
+  *W* (*A* ≤ *W*). Each part is *A* × *wᵢ* ÷ *W*, rounded down. The remainder goes to the
   parts in order of weight, largest first (of equal weights the first), each taking as much as
   it can without passing its own weight, until none is left. No part exceeds its weight.
 - **Apportion** (sharing an amount over parts that need not add up to it: the seed's shares,
-  seed equivalents, the parts traced back): each part is *A* × *wᵢ* ÷ *W*, rounded down, and the
+  seed equivalents): each part is *A* × *wᵢ* ÷ *W*, rounded down, and the
   whole remainder goes to the largest weight (of equal weights the first). If every weight is
   0, all of *A* goes to the first part.
 
@@ -837,7 +896,10 @@ below refer to that numbering. For each outflow the rule gives its part of each 
 funds, so its traced part is the rule's choice), and any **credit** it needed: an outflow
 larger than everything held needs the difference as a credit the history lacks, added as
 other funds just before it (one shortfall per step forward, §4.5 rule 11). At the end the rule
-gives what each traced inflow still holds and whether that is mixed.
+gives what each traced inflow still holds and whether that is mixed. Backward, a traced
+outflow whose route order moves incoming transfers (§4.5, Terms) gets its parts, its mixing and
+its bounds from a replay of its own with those transfers moved; every other outflow uses the
+shared replay.
 
 - **Pro rata.** Each traced inflow has a holding, the other funds one more. An inflow adds to
   its own. An outflow is mixed if some traced holding and the other funds are both above 0
@@ -857,10 +919,10 @@ gives what each traced inflow still holds and whether that is mixed.
   kinds are left.
 - **LIBR.** The balance and each traced inflow's holding. An inflow adds to the balance and to
   its holding. A credit raises the balance to the outflow. An outflow is mixed if the balance
-  before it is above everything traced held and that is above 0. The balance then falls by the
-  outflow; if what is traced held is now above the balance, the excess leaves, split (above)
-  over the traced holdings. The end is mixed if something traced is held and the balance is
-  above it.
+  before it (after any credit) is above everything traced held and that is above 0. The balance
+  then falls by the outflow; if what is traced held is now above the balance, the excess
+  leaves, split (above) over the traced holdings. The end is mixed if something traced is held
+  and the balance is above it.
 
 **The lower bound** (`certain`; ADR-0012). The same events, each inflow counted as **sure** funds
 and **other** funds: forward, a traced inflow's sure part is the lower of its `certain` and the
@@ -883,34 +945,40 @@ traced funds whatever the rule, and every rule's traced part is at least its bou
 
 A path's confidence is the **lowest** confidence of any hop on it.
 
-**Amounts after mixing are allocations, not facts.** A lead's amount is an on-chain fact
-only if the traced funds were never mixed with other funds on the way (forward: every input
-of each transaction was a coin wholly made of traced funds that were never mixed — a coin
-only partly traced, or a share after mixing, counts as other funds; backward: every output
-with value was traced; fees are not other funds). A trace continued with only part of an output starts as an
-allocation. After mixing, amounts are pro-rata shares: the lead records the transaction where the
-funds were first mixed (`mixed_in`), shows "pro-rata share", and a lead that would be a
-fact (funds at rest, not followed) becomes an inference about the amount (Medium) whose
-evidence names that transaction. Identifications (labels, service and CoinJoin detection)
-keep their own confidence; the amount basis is shown next to them.
+**Amounts after mixing are allocations, not facts.** On Bitcoin (account chains below), a
+lead's amount is an on-chain fact only if the traced funds were never mixed with other funds on
+the way (forward: every input of each transaction was a coin wholly made of traced funds that
+were never mixed — a coin only partly traced, or a share after mixing, counts as other funds;
+backward: every output with value was traced; fees are not other funds). A trace continued with
+only part of an output starts as an allocation. After mixing, amounts are pro-rata shares: the
+lead records the transaction where the funds were first mixed (`mixed_in`), shows "pro-rata
+share", and a lead that would be a fact (funds at rest, not followed) becomes an inference
+about the amount (Medium) whose evidence names that transaction. Identifications (labels,
+service and CoinJoin detection) keep their own confidence; the amount basis is shown next to
+them.
 
-**Account chains** (§4, exact rules §4.5). An amount is a fact only if its traced funds were
-never mixed with other funds on the way *and* all of it is traced funds whatever the rule
-(`certain` = amount, §5). Every flow, small branch and lead records where its funds were first
-mixed (`mixed_in`), or nothing:
+**Account chains** (§4, exact rules §4.5). Every flow, small branch and lead records a mixing
+point (`mixed_in`), the transaction the trace names for where its funds were mixed with other
+funds, or nothing. An amount is an allocation under the rule (§5) when it has a mixing point
+and not all of it is traced funds whatever the rule (`certain` below the amount); otherwise it
+is a fact. An amount above its `certain` part always has a mixing point (the rules below make
+sure of it), so above 0 an amount is a fact exactly when all of it is `certain`, mixed or not
+(mixed only with dust, §5: the mixing point is still shown). An amount of 0 (seed equivalent
+only) is a fact when it has no mixing point. The mixing point:
 - **A payment** (forward): the mixing point of the first traced inflow in it (key order) that
   has one; else, if the payment is mixed under the rule (§5.1) or its sure part is below its
-  traced amount (§4.5 rule 7), the payment's own transaction.
+  traced amount (§4.5 rule 7), the payment's own transaction: the funds it carries were mixed
+  by then, at the address that made it.
 - **A source part** (backward): the traced outflow's mixing point; else, if that outflow is
   mixed under the rule, was paid from more than one source, or this part's `certain` is below
-  its amount, the outflow's own transaction.
+  its amount, the outflow's own transaction: mixed by then, at the address that made it.
 - **Funds at rest:** the mixing point of the first held traced inflow (key order) that has one;
   else, if any outflow of the replay or the end is mixed under the rule, or the `certain` held is
   below the amount held, the transaction of the held traced inflow with the fewest hops at that
-  step (of equal ones the first in key order; the first traced inflow if none is held), which
-  on the step that made the lead is the one whose route it took (§4.5 rule 8). The funds were
-  mixed **in or after** that transaction (the replay does not name the moment), and the lead's
-  evidence says so.
+  step (of equal ones the first in key order; the first traced inflow below the hop limit, in
+  key order, if none is held), which on the step that made the lead is the one whose route it
+  took (§4.5 rule 8). The funds were mixed **in or after** that transaction (the replay does
+  not name the moment).
 - **Hop-limit and ending leads:** the first mixing point among their traced inflows (backward:
   traced outflows).
 - A traced inflow or outflow keeps the first mixing point it gets, and so does a lead: a lead
@@ -919,12 +987,19 @@ mixed (`mixed_in`), or nothing:
 
 Claims: funds at rest and leads not followed (hop limit, budget, data error) are facts
 (Certain) without a mixing point, else inferences about the amount (`allocation.<rule>`,
-Medium) whose evidence names it; at the end, those whose `certain` equals their amount are
-facts again (Certain), the mixing point still shown (dust, §5). "Likely service (busy wallet)"
-is an inference (Medium, `service.busy_wallet`) whatever the mixing. "Destroyed" and "Newly
-issued" are facts, with any mixing point shown next to them. "Credited without a transfer" is
+Medium); at the end, those whose amount is above 0 and all `certain` are facts again
+(Certain), the mixing point still shown. The evidence of such an inference uses the same
+words whatever kind of mixing point it names: funds at rest "the traced funds were mixed with
+other funds (in or after transaction *m*); the amount still held is their share under the
+*rule* rule", every other lead "the traced funds were mixed with other funds in or after
+transaction *m*; amounts are their share under the *rule* rule" (*rule* as in
+`allocation.<rule>`). Where *m* is a payment's or a traced outflow's own transaction, the
+funds were in fact mixed by then (the words are not yet exact, §8). "Likely service (busy
+wallet)" is an inference (Medium, `service.busy_wallet`) whatever the mixing. "Destroyed" and
+"Newly issued" are facts about the burn or the issue; their amount is still an allocation by
+the rule above, and the mixing point is shown next to them. "Credited without a transfer" is
 an inference (Medium, `account.unexplained_credit`) with `certain` 0. Flows and small branches
-carry no claim of their own: a mixing point marks their amount as an allocation.
+carry no claim of their own: their amount is a fact or an allocation by the rule above.
 
 **Continuing a trace.** A continuation follows only the share the earlier trace carried
 (`seed_share`), keeps its earlier mixing (`mixed_in`) and records the earlier trace's seed
@@ -986,6 +1061,19 @@ Each case file quotes the document and states exactly what is and is not verifie
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.
+- **Traced funds going round inside one Tron transaction:** a transaction's incoming
+  transfers are taken before its outgoing ones, and route order (§4) does not reorder within
+  one transaction. Funds that leave an address and come back to it in the same transaction
+  are therefore traced round again through the transfer that brought them. A transfer
+  carries at most its own amount (§4.5), so the later rounds carry seed equivalent only (flows
+  of amount 0, each with a mixing point): the leads still account for the whole seed
+  equivalent, but their amounts can add up to less than the traced amount, and under some
+  rules (LIFO) the rounds go on until the budget is used up ("Not followed: budget used up").
+- **Wording of a mixing point** (§6): an allocation's evidence says the funds were mixed "in or
+  after" its mixing point. That is exact for funds at rest; where the mixing point is a
+  payment's or a traced outflow's own transaction, the funds were mixed by then. Correcting
+  the words changes the stored reports of the short-trace set (ADR-0035), so it waits until
+  those recordings are made again.
 - **On-demand analysis:** clusters are built from what the trace touched, not from the
   whole chain, so they can be smaller than the true wallet. This under-merges (safe)
   rather than over-merges (dangerous).

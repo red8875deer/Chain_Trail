@@ -16,7 +16,9 @@ use ct_core::{
 use ct_heuristics::account::{Move, contract_wallet, deposit_pattern, service_from_account};
 use ct_providers::{AccountProvider, ProviderError};
 
-use super::allocate::{AllocationRule, Bound, Event, allocate, apportion, lower_bounds, mul_div};
+use super::allocate::{
+    AllocationRule, Bound, Event, allocate, apportion, lower_bounds, mul_div, split,
+};
 use super::bridge;
 use super::report::{
     AccountFlow, AccountFlowRole, AccountLead, AccountSeed, AccountSmallBranch, AccountTraceConfig,
@@ -29,6 +31,11 @@ use crate::report::{Direction, LabelSeen, LeadKind, Progress, StopReason};
 
 /// An address and an asset (`None`: the native coin; else the token contract).
 type Key = (Address, Option<Address>);
+
+/// One movement of a key known across work steps: its position, transaction and the address
+/// on its other side (none for a fee). Two transfers of one transaction can share a position
+/// when different histories numbered them (Tron), never also their other side.
+type Spot = (ChainPosition, String, Option<Address>);
 
 /// Address lookups allowed per address history of the budget.
 pub const ACCOUNT_CHECKS_PER_ADDRESS: u32 = 4;
@@ -76,13 +83,61 @@ struct Colour {
     hop: u32,
     path: Vec<String>,
     mixed_at: Option<String>,
+    /// The transfer's own amount: a traced inflow or outflow never carries more.
+    transfer: u128,
+    /// Numbered by the transaction lookup (a seed transfer, or a swap's), not by a history.
+    lookup: bool,
 }
 
-/// Whether two sightings are the same transfer. A transaction lookup and an address history
-/// can disagree on `tx_index` (token transfer lists do not say where a transaction sits in its
-/// block), so a transfer is known by its transaction, block and index within it.
-fn same_transfer(a: &ChainPosition, a_hash: &str, b: &ChainPosition, b_hash: &str) -> bool {
-    a_hash == b_hash && a.block_height == b.block_height && a.index == b.index
+impl Colour {
+    /// Whether `other` is a sighting of the same transfer (TRACING.md §4.5, "same transfer").
+    fn same_transfer(&self, other: &Colour) -> bool {
+        same_transfer(
+            (&self.pos, &self.tx_hash, self.from.as_ref()),
+            (&other.pos, &other.tx_hash, other.from.as_ref()),
+        )
+    }
+
+    /// Whether `other` is this transfer numbered by another source: one sighting from the
+    /// transaction lookup, the other from a history, with the same transaction, block, other
+    /// side and transfer amount (Tron lookups number a transaction's event logs, TronGrid's
+    /// TRC-20 lists each address's own transfers in it).
+    fn renumbered(&self, other: &Colour) -> bool {
+        self.lookup != other.lookup
+            && self.tx_hash == other.tx_hash
+            && self.pos.block_height == other.pos.block_height
+            && self.from == other.from
+            && self.transfer == other.transfer
+    }
+
+    /// Another sighting of the same transfer joins this one: amounts and `certain` parts add
+    /// up to at most the transfer, seed equivalents in full; the route with fewer hops and the
+    /// first mixing point are kept.
+    fn join(&mut self, c: Colour) {
+        self.amount = (self.amount + c.amount).min(self.transfer);
+        self.equiv += c.equiv;
+        self.certain = (self.certain + c.certain).min(self.amount);
+        if c.hop < self.hop {
+            self.hop = c.hop;
+            self.path = c.path;
+        }
+        if self.mixed_at.is_none() {
+            self.mixed_at = c.mixed_at;
+        }
+    }
+}
+
+/// Whether two sightings (position, transaction, other side) are the same transfer. A
+/// transaction lookup and an address history can disagree on `tx_index` (token transfer lists
+/// do not say where a transaction sits in its block), so a transfer is known by its
+/// transaction, block and index within it, and by the address on its other side: TronGrid's
+/// TRC-20 lists number each address's own transfers in a transaction, so two senders' payments
+/// to one address can both be index 0 in their senders' histories.
+fn same_transfer(
+    (a, a_hash, a_side): (&ChainPosition, &str, Option<&Address>),
+    (b, b_hash, b_side): (&ChainPosition, &str, Option<&Address>),
+) -> bool {
+    a_hash == b_hash && a.block_height == b.block_height && a.index == b.index && a_side == b_side
 }
 
 /// The history event that is the transfer seen elsewhere as (`tx_hash`, `pos`) with
@@ -109,7 +164,13 @@ fn find_event(
     }
     history
         .iter()
-        .position(|e| side(e, inflow).is_some() && same_transfer(&e.pos, &e.tx_hash, pos, tx_hash))
+        .position(|e| {
+            side(e, inflow).is_some()
+                && same_transfer(
+                    (&e.pos, &e.tx_hash, side(e, inflow)),
+                    (pos, tx_hash, counterparty),
+                )
+        })
         .or_else(|| {
             history.iter().enumerate().position(|(i, e)| {
                 e.tx_hash == tx_hash
@@ -198,18 +259,23 @@ struct KeyState {
     balances: HashMap<u64, u128>,
     balance_reads: u32,
     /// Traced (amount, equivalent) already sent on per outflow (forward) or already traced
-    /// back per target (backward), by position and transaction (Tron histories give every
-    /// transfer of a block the same position).
-    emitted: HashMap<(ChainPosition, String), (u128, u128)>,
-    /// Forward: the lower bound already sent on per outflow, by position and transaction.
-    emitted_certain: HashMap<(ChainPosition, String), u128>,
+    /// back per target (backward), by position, transaction and other side (Tron histories
+    /// give every transfer of a block the same position).
+    emitted: HashMap<Spot, (u128, u128)>,
+    /// The lower bound already sent on per outflow (forward) or traced back per target
+    /// (backward).
+    emitted_certain: HashMap<Spot, u128>,
     rest_lead: Option<usize>,
+    /// Forward: the seed equivalent this key sent on beyond what its traced inflows now
+    /// carry (its part of `over_allocated`, TRACING.md §4.5 rule 7).
+    over: u128,
     parked_lead: Option<(usize, u128, u128)>,
     /// Backward: the outflows of this address whose funding is traced back, with the traced
     /// amount and equivalent, ordered by the position each was first reached with, then
-    /// transaction (TRACING.md §4.5, "target order"; so the first route, and the order they
-    /// are traced back in, never depend on a hash map's order). One entry per transfer.
-    targets: BTreeMap<(ChainPosition, String), Colour>,
+    /// transaction, then recipient (TRACING.md §4.5, "target order"; so the first route, and
+    /// the order they are traced back in, never depend on a hash map's order). One entry per
+    /// transfer.
+    targets: BTreeMap<Spot, Colour>,
     /// Backward: a contract whose payments are swap outputs, traced back through what the
     /// recipients gave for them.
     swap: bool,
@@ -386,6 +452,8 @@ pub async fn trace_account(
             hop: 0,
             path: vec![tr.tx_hash.clone()],
             mixed_at: t.config.mixed_in.clone(),
+            transfer: tr.amount.raw,
+            lookup: true,
         };
         match t.config.direction {
             // Forward: the recipient holds the traced funds.
@@ -438,59 +506,44 @@ impl<'a> AccountTracer<'a> {
         st
     }
 
-    /// Traced funds arrive at a key (forward).
-    fn add_colour(&mut self, key: Key, asset: &Asset, c: Colour) {
+    /// Traced funds arrive at a key (forward). The same transfer reached again joins the
+    /// traced inflow it already is, also when another source numbered it (TRACING.md §4.5).
+    fn add_colour(&mut self, key: Key, asset: &Asset, mut c: Colour) {
         let st = self.state(&key, asset);
         st.pending += c.equiv.max(1);
-        match st
+        c.amount = c.amount.min(c.transfer);
+        c.certain = c.certain.min(c.amount);
+        let found = st
             .colours
-            .iter_mut()
-            .find(|x| same_transfer(&x.pos, &x.tx_hash, &c.pos, &c.tx_hash))
-        {
-            Some(x) => {
-                x.amount += c.amount;
-                x.equiv += c.equiv;
-                x.certain += c.certain;
-                if c.hop < x.hop {
-                    x.hop = c.hop;
-                    x.path = c.path;
-                }
-                if x.mixed_at.is_none() {
-                    x.mixed_at = c.mixed_at;
-                }
-            }
+            .iter()
+            .position(|x| x.same_transfer(&c))
+            .or_else(|| st.colours.iter().position(|x| x.renumbered(&c)));
+        match found {
+            Some(i) => st.colours[i].join(c),
             None => st.colours.push(c),
         }
     }
 
     /// An outflow whose funding is traced back (backward). The same transfer reached again is
     /// the same target, also under another position (a transaction lookup gives the
-    /// transaction's place in its block, token histories do not): it keeps the position it
-    /// was first reached with.
-    fn add_target(&mut self, key: Key, asset: &Asset, c: Colour) {
+    /// transaction's place in its block, token histories do not) or another index (Tron): it
+    /// keeps the position it was first reached with.
+    fn add_target(&mut self, key: Key, asset: &Asset, mut c: Colour) {
         let st = self.state(&key, asset);
         st.pending += c.equiv.max(1);
+        c.amount = c.amount.min(c.transfer);
+        c.certain = c.certain.min(c.amount);
         let spot = st
             .targets
-            .keys()
-            .find(|(p, h)| same_transfer(p, h, &c.pos, &c.tx_hash))
-            .cloned()
-            .unwrap_or_else(|| (c.pos, c.tx_hash.clone()));
-        match st.targets.get_mut(&spot) {
-            Some(x) => {
-                x.amount += c.amount;
-                x.equiv += c.equiv;
-                x.certain += c.certain;
-                if c.hop < x.hop {
-                    x.hop = c.hop;
-                    x.path = c.path;
-                }
-                if x.mixed_at.is_none() {
-                    x.mixed_at = c.mixed_at;
-                }
-            }
+            .iter()
+            .find(|(_, x)| x.same_transfer(&c))
+            .or_else(|| st.targets.iter().find(|(_, x)| x.renumbered(&c)))
+            .map(|(k, _)| k.clone());
+        match spot {
+            Some(k) => st.targets.get_mut(&k).expect("found").join(c),
             None => {
-                st.targets.insert((c.pos, c.tx_hash.clone()), c);
+                st.targets
+                    .insert((c.pos, c.tx_hash.clone(), c.from.clone()), c);
             }
         }
     }
@@ -871,7 +924,11 @@ impl<'a> AccountTracer<'a> {
             .sum::<u128>()
             .saturating_sub(sent.0 + rest.0)
             .min(amount);
-        if let Some(term) = st.terminal.clone() {
+        // Sent on or held beyond what reached it: the key's part of `over_allocated`.
+        let surplus = (sent.1 + rest.1).saturating_sub(items.iter().map(|c| c.equiv).sum());
+        let terminal = st.terminal.clone();
+        self.set_over(key, surplus);
+        if let Some(term) = terminal {
             // More funds reached a key that already ended: its lead takes them.
             let lead = &mut self.leads[term.lead];
             lead.amount = amount;
@@ -1330,9 +1387,15 @@ impl<'a> AccountTracer<'a> {
                     continue;
                 }
                 let found = if exact {
-                    history.iter().position(|e| {
-                        matches!(e.kind, HKind::In(_))
-                            && same_transfer(&c.pos, &c.tx_hash, &e.pos, &e.tx_hash)
+                    history.iter().enumerate().position(|(i, e)| {
+                        let HKind::In(from) = &e.kind else {
+                            return false;
+                        };
+                        !taken[i]
+                            && same_transfer(
+                                (&c.pos, &c.tx_hash, c.from.as_ref()),
+                                (&e.pos, &e.tx_hash, Some(from)),
+                            )
                     })
                 } else {
                     find_event(
@@ -1424,19 +1487,45 @@ impl<'a> AccountTracer<'a> {
                 inflow_tx.push(c.tx_hash.clone());
             }
         }
+        // Route order: a traced inflow reached this address after every transaction its route
+        // went through before the one it arrived by, so it comes after this address's own
+        // movements in them (the last of them in the history). On Ethereum it always does;
+        // on Tron a block's inflows otherwise come first, and traced funds could pay for a
+        // transaction they already went through (TRACING.md §4.5, "Route order").
+        let after: Vec<Option<usize>> = colours
+            .iter()
+            .map(|c| {
+                history
+                    .iter()
+                    .rposition(|e| e.tx_hash != c.tx_hash && c.path.contains(&e.tx_hash))
+            })
+            .collect();
         // In the history's chain order (stable: within one position history order is kept;
         // added inflows come after). Each entry's transaction and kind: from its history
-        // event, or for an added inflow, from its colour.
+        // event, or for an added inflow, from its colour; a traced inflow that must come
+        // after a movement of its route comes right after it.
         let tron = self.provider.chain() == ct_core::Chain::Tron;
         let mut order: Vec<usize> = (0..timeline.len()).collect();
         {
+            let at = |hi: usize| {
+                let e = &history[hi];
+                chain_order(tron, &e.pos, rank(&e.kind), &e.tx_hash)
+            };
             let key_of = |i: usize| {
                 let (pos, e, hist) = &timeline[i];
-                let (r, tx) = match (hist, e) {
-                    (Some(hi), _) => (rank(&history[*hi].kind), history[*hi].tx_hash.as_str()),
-                    (None, _) => (0, inflow_tx[i].as_str()),
+                let own = match (hist, e) {
+                    (Some(hi), _) => (at(*hi), 0u8),
+                    (None, _) => (chain_order(tron, pos, 0, inflow_tx[i].as_str()), 0u8),
                 };
-                chain_order(tron, pos, r, tx)
+                match e {
+                    Event::In {
+                        colour: Some(ci), ..
+                    } => match after[*ci] {
+                        Some(hi) => own.max((at(hi), 1)),
+                        None => own,
+                    },
+                    _ => own,
+                }
             };
             order.sort_by(|a, b| key_of(*a).cmp(&key_of(*b)));
         }
@@ -1502,6 +1591,8 @@ impl<'a> AccountTracer<'a> {
                 .position(|e| *e == event)
                 .map_or(0, |j| equiv_parts[ci][j])
         };
+        // The seed equivalent each outflow carries in this replay (none: 0).
+        let mut carried: HashMap<Spot, u128> = HashMap::new();
         for (i, (pos, _, hist)) in timeline.iter().enumerate() {
             let Some(hi) = hist else { continue };
             if alloc.parts[i].is_empty() {
@@ -1509,15 +1600,17 @@ impl<'a> AccountTracer<'a> {
             }
             let amount: u128 = alloc.parts[i].iter().map(|(_, a)| a).sum();
             let equiv: u128 = alloc.parts[i].iter().map(|(c, _)| equiv_of(*c, i)).sum();
-            let spot = (*pos, history[*hi].tx_hash.clone());
+            let side = match &history[*hi].kind {
+                HKind::Out(to) => Some(to.clone()),
+                _ => None,
+            };
+            let spot = (*pos, history[*hi].tx_hash.clone(), side);
             let (sent_a, sent_e) = self.keys[key]
                 .emitted
                 .get(&spot)
                 .copied()
                 .unwrap_or_default();
-            if equiv < sent_e {
-                self.stats.over_allocated += sent_e - equiv;
-            }
+            carried.insert(spot.clone(), equiv);
             let (da, de) = (amount.saturating_sub(sent_a), equiv.saturating_sub(sent_e));
             if da == 0 && de == 0 {
                 continue;
@@ -1557,6 +1650,15 @@ impl<'a> AccountTracer<'a> {
                 HKind::In(_) => {}
             }
         }
+        // Sent on beyond what the outflows now carry: a correction that cannot be taken back.
+        let over: u128 = self.keys[key]
+            .emitted
+            .iter()
+            .map(|(spot, (_, sent_e))| {
+                sent_e.saturating_sub(carried.get(spot).copied().unwrap_or(0))
+            })
+            .sum();
+        self.set_over(key, over);
         // What is still held.
         let rest_amount: u128 = alloc.end.iter().map(|(_, a)| a).sum();
         let rest_equiv: u128 = colours
@@ -1572,6 +1674,12 @@ impl<'a> AccountTracer<'a> {
             &colours,
             &alloc,
         );
+    }
+
+    /// The key's part of `over_allocated` is now `over`.
+    fn set_over(&mut self, key: &Key, over: u128) {
+        let old = std::mem::replace(&mut self.keys.get_mut(key).expect("known").over, over);
+        self.stats.over_allocated = self.stats.over_allocated - old + over;
     }
 
     fn set_rest(
@@ -1595,7 +1703,10 @@ impl<'a> AccountTracer<'a> {
             .or_else(|| colours.first().cloned())
             .expect("traced funds");
         // Still held, but the address also held other funds since they arrived (or an
-        // inflow was already an allocation): the amount is an allocation.
+        // inflow was already an allocation): the amount is an allocation. `certain < amount`
+        // is a guard only: a held inflow with less than its amount certain already carries a
+        // mixing point, and sure funds held next to other funds make every rule mix (no case
+        // is known where it decides).
         let mixed_in = held.iter().find_map(|c| c.mixed_at.clone()).or_else(|| {
             (alloc.end_mixed || alloc.mixed.iter().any(|m| *m) || certain < amount)
                 .then(|| main.tx_hash.clone())
@@ -1774,6 +1885,8 @@ impl<'a> AccountTracer<'a> {
                             hop,
                             path: path.clone(),
                             mixed_at: mixed.clone(),
+                            transfer: r.amount.raw,
+                            lookup: true,
                         },
                     );
                 }
@@ -1810,6 +1923,8 @@ impl<'a> AccountTracer<'a> {
                 hop,
                 path,
                 mixed_at,
+                transfer: event.amount,
+                lookup: false,
             },
         );
     }
@@ -1890,43 +2005,41 @@ impl<'a> AccountTracer<'a> {
             });
         }
         events.extend((next..others.len()).map(unlisted_in));
-        let alloc = allocate(&events, inflows.len() + others.len(), self.config.rule);
+        let colours = inflows.len() + others.len();
+        let alloc = allocate(&events, colours, self.config.rule);
         // Per source inflow (lazily): the least of each outflow that came from it, whatever
         // the rule.
         let mut from_source: HashMap<usize, Vec<u128>> = HashMap::new();
         let mut least_from = |c: usize, ei: usize| -> u128 {
-            from_source.entry(c).or_insert_with(|| {
-                lower_bounds(
-                    &events
-                        .iter()
-                        .map(|e| match *e {
-                            Event::In { amount, colour } if colour == Some(c) => Bound::In {
-                                sure: amount,
-                                other: 0,
-                            },
-                            Event::In { amount, .. } => Bound::In {
-                                sure: 0,
-                                other: amount,
-                            },
-                            Event::Out { amount } => Bound::Out { amount },
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })[ei]
+            from_source
+                .entry(c)
+                .or_insert_with(|| source_bounds(&events, c))[ei]
         };
         let targets: Vec<Colour> = self.keys[key].targets.values().cloned().collect();
         for target in targets {
             if target.hop >= max_hops {
                 continue;
             }
-            let spot = (target.pos, target.tx_hash.clone());
+            let found = find_event(
+                &history,
+                false,
+                &target.tx_hash,
+                &target.pos,
+                target.from.as_ref(),
+                0,
+                &[],
+            );
+            // A traced outflow carries at most its transfer (its seed equivalent is traced
+            // back in full).
+            let cap = |a: u128| found.map_or(a, |ei| a.min(history[ei].amount));
+            let spot = (target.pos, target.tx_hash.clone(), target.from.clone());
             let (done_a, done_e) = self.keys[key]
                 .emitted
                 .get(&spot)
                 .copied()
                 .unwrap_or_default();
             let (da, de) = (
-                target.amount.saturating_sub(done_a),
+                cap(target.amount).saturating_sub(cap(done_a)),
                 target.equiv.saturating_sub(done_e),
             );
             if da == 0 && de == 0 {
@@ -1937,20 +2050,12 @@ impl<'a> AccountTracer<'a> {
                 .get(&spot)
                 .copied()
                 .unwrap_or_default();
-            let dc = target.certain.saturating_sub(done_c).min(da);
+            let dc = cap(target.certain).saturating_sub(done_c).min(da);
             let st = self.keys.get_mut(key).expect("known");
             st.emitted
                 .insert(spot.clone(), (target.amount, target.equiv));
             st.emitted_certain.insert(spot, done_c + dc);
-            let Some(ei) = find_event(
-                &history,
-                false,
-                &target.tx_hash,
-                &target.pos,
-                target.from.as_ref(),
-                0,
-                &[],
-            ) else {
+            let Some(ei) = found else {
                 self.unexplained(
                     key,
                     &asset,
@@ -1961,24 +2066,59 @@ impl<'a> AccountTracer<'a> {
                 );
                 continue;
             };
-            let parts = &alloc.parts[event_of[ei]];
+            // Route order: what this address received in a transaction the route went through
+            // after this outflow cannot have paid for it (on Tron a block's inflows otherwise
+            // come first): those inflows are replayed right after it, for this outflow only
+            // (TRACING.md §4.5, "Route order").
+            let later: Vec<usize> = (0..ei)
+                .filter(|i| {
+                    let e = &history[*i];
+                    matches!(e.kind, HKind::In(_))
+                        && e.tx_hash != target.tx_hash
+                        && target.path.contains(&e.tx_hash)
+                })
+                .map(|i| event_of[i])
+                .collect();
+            let (parts, rule_mixed, leasts) = if later.is_empty() {
+                let parts = alloc.parts[event_of[ei]].clone();
+                let leasts: Vec<u128> = parts
+                    .iter()
+                    .map(|(c, _)| least_from(*c, event_of[ei]))
+                    .collect();
+                (parts, alloc.mixed[event_of[ei]], leasts)
+            } else {
+                let mut order: Vec<usize> =
+                    (0..events.len()).filter(|i| !later.contains(i)).collect();
+                let at = order
+                    .iter()
+                    .position(|i| *i == event_of[ei])
+                    .expect("the outflow is kept");
+                order.splice(at + 1..at + 1, later.iter().copied());
+                let moved: Vec<Event> = order.iter().map(|i| events[*i]).collect();
+                let a = allocate(&moved, colours, self.config.rule);
+                let leasts: Vec<u128> = a.parts[at]
+                    .iter()
+                    .map(|(c, _)| source_bounds(&moved, *c)[at])
+                    .collect();
+                (a.parts[at].clone(), a.mixed[at], leasts)
+            };
             let funded: u128 = parts.iter().map(|(_, a)| a).sum();
             let out_amount = history[ei].amount;
             // Part of the outflow came from credits the history does not show.
             let mut weights: Vec<u128> = parts.iter().map(|(_, a)| *a).collect();
             weights.push(out_amount.saturating_sub(funded));
-            let amounts = apportion(da, &weights);
+            // Amounts are parts of the outflow (none more than its source put in); seed
+            // equivalents are shared in the same proportions.
+            let amounts = split(da, &weights);
             let equivs = apportion(de, &weights);
-            let mixed = alloc.mixed[event_of[ei]] || parts.len() > 1;
+            let mixed = rule_mixed || parts.len() > 1;
             for (j, (c, _)) in parts.iter().enumerate() {
                 if amounts[j] == 0 && equivs[j] == 0 {
                     continue;
                 }
                 // Of the sure part of the outflow, at least what the source must have paid
                 // into it beyond the rest of the outflow came from this source.
-                let certain = (dc + least_from(*c, event_of[ei]))
-                    .saturating_sub(out_amount)
-                    .min(amounts[j]);
+                let certain = (dc + leasts[j]).saturating_sub(out_amount).min(amounts[j]);
                 // Several sources, a credit, or more from this source than every rule puts
                 // there: the part is the rule's allocation, not a fact (TRACING.md §5).
                 let mixed_at = target.mixed_at.clone().or_else(|| {
@@ -2051,6 +2191,8 @@ impl<'a> AccountTracer<'a> {
                         hop,
                         path,
                         mixed_at,
+                        transfer: e.amount,
+                        lookup: false,
                     },
                 );
             }
@@ -2087,7 +2229,7 @@ impl<'a> AccountTracer<'a> {
         let targets: Vec<Colour> = self.keys[key].targets.values().cloned().collect();
         let mut handled = false;
         for target in targets {
-            let spot = (target.pos, target.tx_hash.clone());
+            let spot = (target.pos, target.tx_hash.clone(), target.from.clone());
             let (done_a, done_e) = self.keys[key]
                 .emitted
                 .get(&spot)
@@ -2179,6 +2321,8 @@ impl<'a> AccountTracer<'a> {
                         hop: target.hop,
                         path: target.path.clone(),
                         mixed_at,
+                        transfer: g.amount.raw,
+                        lookup: true,
                     },
                 );
             }
@@ -2411,6 +2555,27 @@ impl<'a> AccountTracer<'a> {
                 .then(a.hops.cmp(&b.hops))
         });
     }
+}
+
+/// The rule-independent lower bound of every outflow with one source inflow (colour `c`) as
+/// the sure funds and every other inflow as other funds (backward, TRACING.md §5.1).
+fn source_bounds(events: &[Event], c: usize) -> Vec<u128> {
+    lower_bounds(
+        &events
+            .iter()
+            .map(|e| match *e {
+                Event::In { amount, colour } if colour == Some(c) => Bound::In {
+                    sure: amount,
+                    other: 0,
+                },
+                Event::In { amount, .. } => Bound::In {
+                    sure: 0,
+                    other: amount,
+                },
+                Event::Out { amount } => Bound::Out { amount },
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// The part of one traced payment that came from one piece of unlisted ether.
