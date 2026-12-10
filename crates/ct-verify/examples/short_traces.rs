@@ -89,7 +89,7 @@ const TRANSFER: &str = "a9059cbb";
 /// scenario is about and its block, the seed: forward from an output, often one the scenario's
 /// transaction spends, or backward from a transaction.) Each runs as the chain stood 4,320
 /// blocks after the scenario's block, with the sampled set's settings and admission rules.
-const SCENARIOS: [(&str, u64, &str, Direction, Option<u32>); 11] = [
+const SCENARIOS: [(&str, u64, &str, Direction, Option<u32>); 12] = [
     // A Lightning channel closed by both parties: from the funding output, and back.
     (
         "lightning-close",
@@ -104,6 +104,15 @@ const SCENARIOS: [(&str, u64, &str, Direction, Option<u32>); 11] = [
         "4f5e53ecd90bf9ee30a6b97f0b4a52ab6df71e1e28db348914c4bf26ec6e1a9d",
         Direction::Backward,
         None,
+    ),
+    // Forward, the close above leads into transactions too large to check within the budget;
+    // this one (closed in aa67cb21…, both outputs still unspent 4,320 blocks later) is not.
+    (
+        "lightning-close",
+        900_007,
+        "aeb1b534c7744e02c08fa3bc050cda29b979502d45c916df7442bc3bd7aaaeee",
+        Direction::Forward,
+        Some(0),
     ),
     // Into a Whirlpool Tx0 (244 premix outputs).
     (
