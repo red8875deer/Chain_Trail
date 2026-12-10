@@ -139,6 +139,28 @@ this shows that the engine accepts the seed, not what it would report on real da
 as-of block (rule 1 refuses it), or how an unconfirmed seed's transfers are positioned and
 timed and what a lead reached through them shows as its time.
 
+Adjudication (follow-up round 1): ENGINE BUG. Rule 1 gives every seed transfer the lookup's
+position and the seed block's time, so it presupposes a seed in a block, and an account trace
+has no rule for funds reached through a transaction not in the chain (Bitcoin's "unconfirmed"
+rules, §2 and §6, have no account counterpart). Tracing such a seed presents a guess as a fact:
+on this case the engine showed Z's 60 as a fact at full confidence, although S paid Z in block
+101 and the seed, in no block, had moved nothing (it can still be replaced or dropped), and
+S's 40 as a fact with no time. Refusing, as the reference did, is right, and it is now the
+rule: a seed transaction must be confirmed also without an as-of block. On real data
+nothing changes in what is traced: the data sources report a transaction not mined yet as
+not succeeded with nothing moved, so it was already refused, but as "failed"; the engine now
+checks confirmation first, so such a seed is refused as not confirmed. Fixed in commit
+0449c9e, with a test in `crates/ct-trace/tests/reference_account_findings.rs` (fails before
+the fix: the trace runs and gives the two facts above). TRACING.md: §4.5 rule 1 now says the
+seed transaction must be confirmed (in a block; as of a block, at or below it) and must have
+succeeded, and that a transaction in no block is refused also without an as-of block; §1's
+as-of paragraph points to it. No short-trace recording's report changed (every recording
+replays to its stored report). The reference still marks this case as outside the rules, so
+the synthetic comparison keeps listing it as a graph the reference could not run until the
+reference follows the new rule 1 (refusing the seed as not confirmed; interpretation 23's list
+of conditions then reads "not confirmed, or as of a block not confirmed at or below it");
+the engine already refuses it as the caller's input.
+
 ## Interpretations
 
 Places where the text admits more than one reading. Unless marked, the comparison shows the
