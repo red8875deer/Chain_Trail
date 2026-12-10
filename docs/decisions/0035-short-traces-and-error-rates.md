@@ -1,8 +1,8 @@
 # 0035: The short-trace set and the measured error rates (the rest of the ADR-0015 gate)
 
 **Status:** Proposed (2026-12-10). Accepted once the accuracy gate has passed with both on a release
-commit. Point A.10 (what the "scenario set" is) is the owner's decision; it is built as proposed
-until they decide.
+commit. Point A.10 (what the "scenario set" is) is the owner's decision (2026-12-10: real
+transactions per engine path).
 
 ## Context
 ADR-0015 point 4 makes a release depend on two checks that did not exist: the verifier finds zero
@@ -114,8 +114,8 @@ under Consequences.
      agreed, wrong, unverified, and the 3/*n* bound;
    - the Ethereum job stops at the first sign of a spent daily quota (Infura's HTTP 402) and says so.
    The live tests now send the Tron keys (before, the gate set them but no test read them).
-10. **The scenario set** (ADR-0015 point 4; the owner's decision, built as proposed until they
-    decide): real transactions chosen to reach named engine paths the sampled set rarely does, in
+10. **The scenario set** (ADR-0015 point 4; the owner's decision, 2026-12-10): real transactions
+    chosen to reach named engine paths the sampled set rarely does, in
     `tests/short_traces/bitcoin-scenarios/`, listed in the sampler (`SCENARIOS`, mostly the
     committed real-transaction fixtures of `ct-heuristics`): a Lightning close (forward from its
     funding output, and back), funds entering a Whirlpool Tx0, a JoinMarket round, a Wasabi 1.x
