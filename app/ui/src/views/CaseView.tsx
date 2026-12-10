@@ -7,6 +7,7 @@ import type { ActivityKind, Annotation, CaseFile, CaseFinding, CaseTraceEntry, C
 import { Amount, Breadcrumbs, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CaseContext, NoteEditor, caseChanged, useCaseFile } from "../components/CaseNotes";
 import { ActivitySection, BookmarkButton, BookmarksSection, EarlierVersions, FindingsSection } from "../components/CaseMemory";
+import { Term } from "../components/Term";
 import { CHAIN_NAMES } from "../lib/assets";
 import { currentCase, rerunRoute, setCurrentCase, shortDigest } from "../lib/cases";
 import { download } from "../lib/export";
@@ -290,7 +291,9 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
 
         <section className="panel" style={{ display: "grid", gap: 12 }}>
           <div className="panel-head" style={{ marginBottom: 0 }}>
-            <h2>Saved traces</h2>
+            <h2>
+              <Term id="saved-trace">Saved traces</Term>
+            </h2>
             <span className="muted small">{formatInt(file.traces.length)}</span>
           </div>
           {file.traces.length === 0 ? (

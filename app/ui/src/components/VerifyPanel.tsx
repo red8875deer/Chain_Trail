@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Verification } from "../api/types";
 import { SEVERITY_NAMES, VERIFICATION_GUIDE, tallies, verdict, whenAndWhere } from "../lib/verification";
 import { href } from "../lib/route";
+import { Term } from "./Term";
 
 /** Findings shown before "Show all". */
 const SHOW = 12;
@@ -63,6 +64,10 @@ export function VerifyPanel({ v }: { v: Verification }) {
       <details className="small">
         <summary>What the words mean</summary>
         <p>{VERIFICATION_GUIDE}</p>
+        <p>
+          <Term id="verification">Verification</Term> covers the on-chain facts the trace read. It does not raise the{" "}
+          <Term id="confidence">confidence</Term> of anything inferred or taken from a label.
+        </p>
       </details>
     </section>
   );

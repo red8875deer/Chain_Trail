@@ -11,6 +11,7 @@ import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, lea
 import { formatInt } from "../lib/format";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
+import { DataRecord } from "./Advanced";
 import { ErrorBox } from "./bits";
 import { CaseContext } from "./CaseNotes";
 import { DetailsPanel } from "./DetailsPanel";
@@ -18,6 +19,7 @@ import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
 import { type Saveable, SaveToCase } from "./SaveToCase";
+import { Glossed } from "./Term";
 import { VerifyPanel } from "./VerifyPanel";
 
 /** What the investigator had on screen for a trace, kept in its history entry. */
@@ -506,8 +508,10 @@ function Board({
             onLowerMinimum={trace.minAmount <= 1n ? undefined : onLowerMinimum}
           />
           <div className="callout">
-            Leads are leads, not proof. Anything inferred or taken from a label is marked as such; check it before acting on
-            it.
+            <Glossed
+              text="Leads are leads, not proof. Anything inferred or taken from a label is marked as such; check it before acting on it."
+              terms={["lead", "inference", "label"]}
+            />
           </div>
           <div className="actions">
             <button
@@ -587,6 +591,7 @@ function Board({
           )}
           <ErrorBox error={verifyError} />
           {verification && !verifying && <VerifyPanel v={verification} />}
+          <DataRecord view={trace.source.view} />
         </div>
       </aside>
     </div>

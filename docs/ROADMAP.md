@@ -382,8 +382,13 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       how it decides, the records it rests on and what it does not establish. The rules and their thresholds
       are the engine's own list (`ct_trace::rules`, written from the code's constants; `rules.json` for the
       UI is generated from it and a test fails when it is out of date)
-- [ ] Stage 4b: glossary page with short tooltips linked to it; Standard/Advanced toggle (rule ids, raw
-      fields, provider and fetch time)
+- [x] Stage 4b: a glossary page (the words the app uses, in plain language, by section, with a search box;
+      a word the engine decides by a rule shows that rule under it from the same list as "Why am I seeing
+      this?", so an entry states no number of its own), and its words across the app: hovering shows the
+      short meaning, pressing opens it in place with a link to the entry, so looking a word up never
+      leaves a trace. A Standard/Advanced switch in the top bar: Advanced adds rule ids, the raw fields of
+      a lead, flow or point as the report has them, the record of what a trace was made with value by
+      value, and a looked-up page's data source and when it was received. It changes only what is shown
 - [ ] Stage 4c: flow view of a lead's path; cross-chain link styles by status
 - [ ] Stage 5: completeness check before case reports, section picker, HTML export
 - [ ] Stage 6: resizable panels, running-tasks strip, shortcut sheet, reduced motion app-wide

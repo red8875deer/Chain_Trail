@@ -132,3 +132,13 @@ describe("links to a lead of a saved trace", () => {
     expect(r.page === "ctrace" && r.lead).toBe(undefined);
   });
 });
+
+describe("glossary links", () => {
+  it("open the glossary, or one of its words", () => {
+    expect(parseRoute("#/glossary")).toEqual({ page: "glossary" });
+    expect(href({ page: "glossary" })).toBe("#/glossary");
+    const r = { page: "glossary" as const, term: "peel-chain" };
+    expect(href(r)).toBe("#/glossary/peel-chain");
+    expect(parseRoute(href(r))).toEqual(r);
+  });
+});

@@ -4,6 +4,7 @@
 import { call } from "../api/client";
 import type { AccountChain, AccountTxView as View, TransferView } from "../api/types";
 import { AccountWho, AssetTag, OtherEvmChains, transferKindHelp, transferKindName } from "../components/account";
+import { SourceLine } from "../components/Advanced";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { CHAIN_NAMES, sameAsset } from "../lib/assets";
 import { describeMethod, formatAmount, formatInt, formatUtc, shortId } from "../lib/format";
@@ -259,6 +260,7 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
             <p className="small muted">
               <Id value={tx.hash} copy /> {tx.block && <span>· block hash {shortId(tx.block.hash)}</span>}
             </p>
+            <SourceLine chain={chain} loaded={tx} />
           </>
         )}
       </div>

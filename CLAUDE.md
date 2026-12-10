@@ -58,7 +58,9 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   places ether Arbitrum/OP Mainnet histories do not list by the balance at blocks (ADR-0026 point 9; balances
   recorded in `AccountRecording::balances`, checked by the verifier on Infura); `rules.rs` is the list of rules
   behind every verdict, thresholds from the constants (ADR-0036 stage 4; UI `components/Why.tsx`,
-  `lib/rules.ts`, generated `lib/rules.json`)
+  `lib/rules.ts`, generated `lib/rules.json`; the glossary `lib/glossary.ts`, `views/GlossaryView.tsx` and
+  `components/Term.tsx` prints the same rules under its words; Advanced view `lib/level.ts`,
+  `components/Advanced.tsx` adds rule ids, raw fields and the data record, display only)
 - `crates/ct-verify` – independent fact checker (ADR-0015); `tests/short_traces/<chain>/` is the short-trace set
   (manifest + gzip recordings, format in `tests/short/mod.rs`, made by `examples/short_traces.rs`, ADR-0035), compared with the
   blind reference implementations `tests/reference_btc*` and `tests/reference_account*` (written from TRACING.md alone, never
@@ -131,7 +133,7 @@ CT_UPDATE_RULES=1 cargo test -p ct-trace rules   # regenerate app/ui/src/lib/rul
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… cargo test -p ct-providers alchemy   # record the reader's fixtures (filed without keys)
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
-(cd app/ui && npm run e2e)            # graph, case-file and PDF browser checks on recorded traces (after build)
+(cd app/ui && npm run e2e)            # graph, case-file, PDF and glossary browser checks on recorded traces (after build)
 #   CT_E2E_PDF_DIR=<folder> keeps the PDFs the checks make; read them with pdftotext / pdftoppm
 (cd app/ui && npm run dev)            # http://localhost:5173/#token=devtoken (proxies /api to 7979)
 http://localhost:5173/?mock=1         # UI on recorded fixtures, no network
@@ -151,7 +153,9 @@ Linux GUI testing: `xvfb-run` + `import -window root` screenshots; Playwright is
 - Heuristic thresholds/weights live as named constants next to their tests; change them
   together with `docs/TRACING.md`. `ct_trace::rules` (the UI's "Why am I seeing this?") is written
   from those constants: a new heuristic id needs a rule there (a test fails without one), and after any
-  change to it or to a constant it prints, regenerate `app/ui/src/lib/rules.json`.
+  change to it or to a constant it prints, regenerate `app/ui/src/lib/rules.json`. A new rule also needs a
+  word in the UI's glossary (`app/ui/src/lib/glossary.ts`, a test fails without one); glossary entries
+  state no numbers (the rule under the word has them).
 - Dependency licences: see ADR-0007 (no copyleft without a decision).
 - UI: amounts are integer base units (sats; wei/sun/token units as decimal strings), formatted with the
   BigInt helpers in `app/ui/src/lib/format.ts` (`formatUnits`); never present an inference or label as a

@@ -3,6 +3,19 @@
 import { NODE_SHAPES } from "../lib/graph";
 import type { Trace } from "../lib/model";
 import { NODE_STYLES, type NodeStyleKey, nodeStyleKey } from "../lib/meaning";
+import { Term } from "./Term";
+
+/** Meanings the glossary explains. */
+const NODE_TERMS: Partial<Record<NodeStyleKey, string>> = {
+  seed: "seed",
+  sanctioned: "sanctioned",
+  unidentified: "unidentified-service",
+  at_rest: "at-rest",
+  unexplored: "not-followed",
+  swap: "swap",
+  origin: "origin",
+  mining: "mining",
+};
 
 function points(n: number, r: number, rot = -Math.PI / 2): string {
   return Array.from({ length: n }, (_, i) => {
@@ -91,7 +104,7 @@ export function Legend({ trace }: { trace: Trace }) {
         {keys.map((k) => (
           <li key={k} title={NODE_STYLES[k].description}>
             <ShapeIcon k={k} />
-            {NODE_STYLES[k].name}
+            {NODE_TERMS[k] ? <Term id={NODE_TERMS[k]}>{NODE_STYLES[k].name}</Term> : NODE_STYLES[k].name}
           </li>
         ))}
         <li>
@@ -120,7 +133,9 @@ export function Legend({ trace }: { trace: Trace }) {
             <svg width="16" height="16" aria-hidden="true">
               <line x1="1" y1="8" x2="15" y2="8" stroke="var(--trail)" strokeWidth="2.5" strokeDasharray="1.5 2" />
             </svg>
-            Into and out of a swap: the value continues in another asset (an allocation)
+            <span>
+              Into and out of a swap: the value continues in another asset (an <Term id="allocation">allocation</Term>)
+            </span>
           </li>
         )}
         {hasChange && (
@@ -128,21 +143,27 @@ export function Legend({ trace }: { trace: Trace }) {
             <svg width="16" height="16" aria-hidden="true">
               <line x1="1" y1="8" x2="15" y2="8" stroke="var(--trail)" strokeWidth="2.5" strokeDasharray="4 2" />
             </svg>
-            Likely change back to the sender (inferred)
+            <span>
+              Likely <Term id="change">change</Term> back to the sender (inferred)
+            </span>
           </li>
         )}
         <li>
           <svg width="16" height="16" aria-hidden="true">
             <rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="var(--ink)" strokeWidth="1.5" strokeDasharray="2 1.5" />
           </svg>
-          Dashed outline: identified by inference
+          <span>
+            Dashed outline: identified by <Term id="inference">inference</Term>
+          </span>
         </li>
         <li>
           <svg width="16" height="16" aria-hidden="true">
             <circle cx="8" cy="8" r="4" fill="var(--n-exchange)" />
             <circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--ink)" strokeWidth="1.2" opacity="0.7" />
           </svg>
-          Outer ring: named from a third-party label (source in the details)
+          <span>
+            Outer ring: named from a third-party <Term id="label">label</Term> (source in the details)
+          </span>
         </li>
         <li>
           <span aria-hidden="true" className="mono" style={{ fontSize: "0.7rem", width: 16 }}>

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { call } from "../api/client";
 import type { AccountChain, AddressTransferView, TokenBalanceView } from "../api/types";
 import { AccountWho, AssetTag, OtherEvmChains, transferKindHelp, transferKindName } from "../components/account";
+import { SourceLine } from "../components/Advanced";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
 import { Why } from "../components/Why";
 import { CHAIN_NAMES, tokenStatus } from "../lib/assets";
@@ -265,6 +266,7 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
             <p className="small muted">
               <Id value={shown} copy />
             </p>
+            <SourceLine chain={chain} loaded={data} />
           </>
         )}
       </div>

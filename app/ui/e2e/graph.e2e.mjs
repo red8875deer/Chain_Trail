@@ -218,6 +218,58 @@ try {
     else
       for (const want of ["How it decides", "What it does not establish", "TRACING.md §"])
         if (!leadWhy.includes(want)) fail(`the lead's "Why am I seeing this?" does not say "${want}"`);
+    // Glossary terms (ADR-0036 stage 4): a dotted word in the details opens its meaning in
+    // place with a link to its glossary entry. Nothing navigates, and Escape closes it.
+    const hashBefore = await page.evaluate(() => location.hash);
+    const term = await page.$(".details .term");
+    if (!term) fail("the selected lead's details have no glossary term");
+    else {
+      await term.click();
+      const pop = await page.waitForSelector(".term-pop", { timeout: 2000 }).catch(() => null);
+      if (!pop) fail("pressing a glossary term opened nothing");
+      else {
+        await page.waitForFunction(() => getComputedStyle(document.querySelector(".term-pop")).visibility === "visible");
+        const box = await pop.boundingBox();
+        if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 1440 || box.y + box.height > 900)
+          fail("a term's meaning opens outside the window");
+        const link = await pop.$eval("a", (a) => a.getAttribute("href"));
+        if (!/^#\/glossary\/[a-z-]+$/.test(link ?? "")) fail(`a term's meaning does not link to its glossary entry (${link})`);
+        await page.keyboard.press("Escape");
+        if (await page.$(".term-pop")) fail("Escape does not close a term's meaning");
+        if (!(await page.evaluate(() => document.activeElement?.classList.contains("term"))))
+          fail("closing a term's meaning does not return to the word");
+      }
+      if ((await page.evaluate(() => location.hash)) !== hashBefore) fail("looking a term up left the trace");
+    }
+    // Standard or Advanced (ADR-0036 stage 4): Advanced adds the rule's id, the lead's raw
+    // fields and the data record. The leads, the accounting and the graph stay as they were.
+    const shown = () =>
+      page.evaluate(() => ({
+        leads: [...document.querySelectorAll(".side-scroll .lead")].map((e) => e.textContent).join("\n"),
+        accounting: document.querySelector(".accounting")?.textContent ?? "",
+        graph: JSON.stringify(window.__chaintrailCy.nodes().map((n) => [n.id(), n.position()])),
+      }));
+    const ADVANCED = ".rule-id, .technical, .data-record";
+    if (await page.$(ADVANCED)) fail("Standard view shows Advanced details");
+    const standard = await shown();
+    await page.click(".level-switch");
+    await page.waitForSelector(".data-record", { timeout: 2000 }).catch(() => fail("Advanced view shows no data record"));
+    if (JSON.stringify(await shown()) !== JSON.stringify(standard)) fail("Advanced view changed the leads, the accounting or the graph");
+    if (!(await page.$(".details .why .rule-id"))) fail("Advanced view does not show the rule's id");
+    if (!/Traced at/.test((await page.$eval(".data-record", (e) => e.textContent).catch(() => "")) ?? ""))
+      fail("the data record does not say when the trace ran");
+    const rawText = await page.$eval(".details .technical pre", (e) => e.textContent).catch(() => null);
+    let rawLead = null;
+    try {
+      rawLead = JSON.parse(rawText ?? "");
+    } catch {
+      // reported below
+    }
+    const heading = await page.$eval(".details h3", (h) => h.textContent);
+    if (!rawLead || rawLead.title !== heading) fail("Advanced view does not show the selected lead's raw fields");
+    await page.click(".level-switch");
+    await page.waitForTimeout(100);
+    if (await page.$(ADVANCED)) fail("back in Standard view, Advanced details are still shown");
     if (!account) {
       const tapped = await page.evaluate(() => {
         const e = window.__chaintrailCy.edges(".change").first();

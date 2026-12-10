@@ -41,6 +41,9 @@ export interface Reason {
   signals?: string[];
   /** Said instead of the signals when they are not known. */
   note?: string;
+  /** The id the engine wrote on the claim, when it is narrower than the rule's
+   * (`allocation.fifo` for the rule `allocation`). Shown in Advanced view. */
+  heuristic?: string;
 }
 
 /** A transaction a verdict rests on. */
@@ -72,11 +75,16 @@ export function claimRule(claim: Claim): Rule | undefined {
   }
 }
 
+/** The id on an inferred claim, when its rule goes by a shorter one. */
+export function claimHeuristic(claim: Claim): Pick<Reason, "heuristic"> {
+  return claim.kind === "inference" && claimRule(claim)?.id !== claim.heuristic ? { heuristic: claim.heuristic } : {};
+}
+
 /** Why a lead says what it says: its claim's rule, and the allocation or swap its amount
  * rests on when it is not the claim's own. */
 export function leadReasons(t: Trace, lead: MLead): Reason[] {
   const out: Reason[] = [];
-  add(out, claimRule(lead.claim));
+  add(out, claimRule(lead.claim), claimHeuristic(lead.claim));
   if (t.chain !== "bitcoin" && assetKey(lead.asset) !== assetKey(t.seedAsset)) add(out, ruleById("swap"));
   if (isAllocated(t, lead)) add(out, ruleById("allocation"));
   return out;

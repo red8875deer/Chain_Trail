@@ -14,6 +14,7 @@ import { categoryName, leadKindName } from "../lib/meaning";
 import { type MLead, type Trace, RULE_NAMES, allocationTag, assetKey, certainPart, isAllocated, isCertain } from "../lib/model";
 import { continuationTrail, href } from "../lib/route";
 import { Amount, Basis, Meter, categoryColor } from "./bits";
+import { Term } from "./Term";
 
 /** An exact amount in words: all 8 decimals for BTC (as before), every significant one else. */
 export function exactText(t: Trace, amount: bigint, a: { symbol: string; decimals: number }): string {
@@ -603,7 +604,9 @@ function Accounting({ trace }: { trace: Trace }) {
   return (
     <section className="accounting" aria-label="Accounting">
       <div className="row">
-        <span>Leads</span>
+        <span>
+          <Term id="lead">Leads</Term>
+        </span>
         <Amount units={leadsTotal} asset={a} />
       </div>
       <div className="row">
@@ -611,7 +614,9 @@ function Accounting({ trace }: { trace: Trace }) {
         <Amount units={trace.fees} asset={a} />
       </div>
       <div className="row">
-        <span>Small branches not followed</span>
+        <span>
+          <Term id="small-branches">Small branches</Term> not followed
+        </span>
         <Amount units={trace.belowThreshold} asset={a} />
       </div>
       {trace.overAllocated > 0n && (
@@ -621,7 +626,9 @@ function Accounting({ trace }: { trace: Trace }) {
         </div>
       )}
       <div className="row total">
-        <span>Traced amount</span>
+        <span>
+          <Term id="traced-amount">Traced amount</Term>
+        </span>
         <Amount units={sum} asset={a} />
       </div>
       {account ? (
@@ -689,7 +696,9 @@ export function LeadsPanel({
   return (
     <>
       <section aria-label="Traced amount">
-        <p className="muted small">{forward ? "Traced forward from" : "Traced back from"}</p>
+        <p className="muted small">
+          <Term id="direction">{forward ? "Traced forward" : "Traced back"}</Term> from
+        </p>
         <p className="summary-amount">
           <Amount units={t.seedAmount} asset={t.seedAsset} />
         </p>
@@ -717,7 +726,7 @@ export function LeadsPanel({
         )}
         {account && (
           <p className="small muted">
-            Allocation: <strong>{RULE_NAMES[t.rule]}</strong>
+            <Term id="allocation">Allocation</Term>: <strong>{RULE_NAMES[t.rule]}</strong>
             {t.rule === "pro_rata" ? " (default)" : ""}
           </p>
         )}
@@ -725,7 +734,7 @@ export function LeadsPanel({
 
       {account && t.rule === "poison" && (
         <p className="upper-bound" role="note">
-          <strong>Upper bound.</strong> Under the Poison rule every payment made while traced funds were held counts as
+          <strong>Upper bound.</strong> Under the <Term id="allocation">Poison rule</Term> every payment made while traced funds were held counts as
           fully traced, so the amounts below can add up to more than the traced amount. Use this to find every place the
           funds could have gone, not to state how much went there.
         </p>
@@ -796,7 +805,9 @@ export function LeadsPanel({
 
       {t.labelsSeen.length > 0 && (
         <section aria-label="Labelled addresses passed through">
-          <h3 style={{ marginBottom: 6 }}>Labelled addresses passed through</h3>
+          <h3 style={{ marginBottom: 6 }}>
+            <Term id="passed-through">Labelled addresses passed through</Term>
+          </h3>
           <p className="muted small" style={{ marginBottom: 6 }}>
             The trace went on past these: wallets of perpetrators and individuals are followed through, and other labels
             here were too weak to stop it.

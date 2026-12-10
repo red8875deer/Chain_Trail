@@ -68,8 +68,8 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 | Requirement | Status | Evidence / note |
 |---|---|---|
 | Plain language first, detail on request | Done | `describeClaim` headline + evidence list; `<details>` for limits and method text in trace forms; route timeline collapsed past 6 steps. |
-| Technical level (provider, fetch time, rule ids) | Partial | Data record shown on saved traces and in exports; rule names in claims; no single "technical" toggle. |
-| Glossary and tooltips | Partial | Tooltips on transfer kinds, allocation rules, legend; no central glossary page. |
+| Technical level (provider, fetch time, rule ids) | Done (stage 4b) | Advanced view (`lib/level.ts`, the switch in the top bar; `components/Advanced.tsx`): rule ids in "Why am I seeing this?" and the glossary, raw fields of a lead, flow or point, the data record on every trace, the data source and time received under looked-up pages. Lookups have no recorded fetch time (the time shown is when the window received the answer). |
+| Glossary and tooltips | Done (stage 4b) | `views/GlossaryView.tsx` (`#/glossary`, `#/glossary/<word>`) from `lib/glossary.ts`; `components/Term.tsx` puts its words in the details, lead and accounting headings, legend, verification, case headings and a transaction's page: short meaning on hover, opened in place when pressed, linked to the entry. Not inside buttons, links, labels or list options. |
 | "Why am I seeing this?" | Done (stage 4a) | `components/Why.tsx` under every verdict (leads, flows, labels, a transaction's page): the rule and its thresholds from the engine's own list (`ct_trace::rules` → `lib/rules.json`), what it found, the records it rests on, what it does not establish. |
 
 ## Guided workflow (spec §8)
@@ -133,7 +133,7 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 |---|---|---|
 | Keyboard, focus, contrast | Done | Third/fifth UI audits (ROADMAP Phase 3); e2e checks. |
 | Reduced motion | Partial | Graph animations honour `prefers-reduced-motion` (`GraphCanvas.tsx`); not checked app-wide. |
-| Standard / advanced mode | Missing | |
+| Standard / advanced mode | Done (stage 4b) | A switch (`role="switch"`) in the top bar, remembered per window; changes only what is shown (browser check: leads, accounting and graph identical in both). |
 | Shortcut help | Missing | |
 | Dark navy forensic theme | Not adopted for now | Current light theme is contrast-audited; a dark theme is a later option, not a redesign. |
 

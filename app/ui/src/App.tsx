@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { call, isMock } from "./api/client";
 import type { StatusView } from "./api/types";
+import { StatusContext } from "./components/Advanced";
 import { ErrorBox } from "./components/bits";
 import { CaseProvider } from "./components/CaseNotes";
 import { Search } from "./components/Search";
 import { useCurrentCase } from "./lib/cases";
 import { extractId, formatInt } from "./lib/format";
+import { storeLevel, useAdvanced } from "./lib/level";
 import { addRecent, recentEntry } from "./lib/recent";
 import { go, href, useRoute } from "./lib/route";
 import { useSaveStatus } from "./lib/saveStatus";
@@ -16,6 +18,7 @@ import { AddressView } from "./views/AddressView";
 import { CaseTraceView } from "./views/CaseTraceView";
 import { CasesView } from "./views/CasesView";
 import { CaseView } from "./views/CaseView";
+import { GlossaryView } from "./views/GlossaryView";
 import { Home } from "./views/Home";
 import { LabelsView } from "./views/LabelsView";
 import { SettingsView } from "./views/SettingsView";
@@ -51,6 +54,26 @@ function SaveIndicator() {
       {s.state === "saved" && `Saved ${time(s.at)}`}
       {s.state === "failed" && `Not saved (${time(s.at)}): ${s.message}`}
     </span>
+  );
+}
+
+/** Standard or Advanced view (lib/level.ts): how much technical detail is shown. */
+function LevelSwitch() {
+  const advanced = useAdvanced();
+  return (
+    <button
+      type="button"
+      className="level-switch"
+      role="switch"
+      aria-checked={advanced}
+      title="Advanced view adds rule ids, raw fields, the data source and times. It changes only what is shown, never a trace or what is saved."
+      onClick={() => storeLevel(advanced ? "standard" : "advanced")}
+    >
+      <span className="level-track" aria-hidden="true">
+        <i />
+      </span>
+      Advanced
+    </button>
   );
 }
 
@@ -119,6 +142,9 @@ export function App() {
     case "settings":
       page = <SettingsView />;
       break;
+    case "glossary":
+      page = <GlossaryView key={route.term ?? ""} term={route.term} />;
+      break;
     case "cases":
       page = <CasesView />;
       break;
@@ -167,10 +193,14 @@ export function App() {
           <a href={href({ page: "labels" })} aria-current={route.page === "labels" ? "page" : undefined}>
             Labels
           </a>
+          <a href={href({ page: "glossary" })} aria-current={route.page === "glossary" ? "page" : undefined}>
+            Glossary
+          </a>
           <a href={href({ page: "settings" })} aria-current={route.page === "settings" ? "page" : undefined}>
             Settings
           </a>
         </nav>
+        <LevelSwitch />
         {current && (
           <a
             className="current-case"
@@ -194,7 +224,9 @@ export function App() {
       ) : null}
       {/* Notes on addresses and transactions go into the current case; case pages provide
           their own case. */}
-      {casePage ? page : <CaseProvider id={current?.id}>{page}</CaseProvider>}
+      <StatusContext.Provider value={status}>
+        {casePage ? page : <CaseProvider id={current?.id}>{page}</CaseProvider>}
+      </StatusContext.Provider>
     </div>
   );
 }
