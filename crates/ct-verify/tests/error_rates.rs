@@ -2343,7 +2343,10 @@ fn allowed_by_in(root: &std::path::Path, adr: &str, id: &str) -> Result<(usize, 
     {
         return Err(format!("{adr} is not an ADR under docs/decisions/"));
     }
-    let text = std::fs::read_to_string(root.join(path)).map_err(|e| format!("{adr}: {e}"))?;
+    // A Windows checkout may turn line ends into CRLF: compare text, not line ends.
+    let text = std::fs::read_to_string(root.join(path))
+        .map_err(|e| format!("{adr}: {e}"))?
+        .replace("\r\n", "\n");
     let status = text
         .lines()
         .find(|l| l.trim_start().starts_with("**Status:**"))
@@ -2530,7 +2533,10 @@ async fn measured_error_rates_are_current() {
 
     let expected = render(&rows, &compared);
     let path = repo_root().join("docs/TRACING.md");
-    let doc = std::fs::read_to_string(&path).expect("docs/TRACING.md");
+    // A Windows checkout may turn line ends into CRLF: compare text, not line ends.
+    let doc = std::fs::read_to_string(&path)
+        .expect("docs/TRACING.md")
+        .replace("\r\n", "\n");
     let current = section(&doc).map(|(a, b)| &doc[a..b]);
     let current_trimmed = current.map(|t| t.trim_end_matches('\n'));
     if current_trimmed != Some(expected.trim_end_matches('\n')) {
