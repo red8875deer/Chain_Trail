@@ -228,6 +228,127 @@ async fn tron_blocks_keep_inflows_first_whatever_their_index() {
     assert_eq!(l.seed_equivalent, 100_000_000, "{:#?}", r.leads);
 }
 
+/// Address 2 receives 100 and pays 30 to 3 (tx 3) and 70 to 4 (tx 4) in block 101. Tron
+/// histories give both payments the same position (`tx_index` 0, first transfer), so a
+/// transfer is known by its transaction too (TRACING.md §4).
+fn two_payments_in_one_block(back_to: Option<u16>) -> MemoryAccount {
+    let mut txs = vec![
+        victim_pays(),
+        atx(
+            3,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 30_000_000)],
+        ),
+        atx(
+            4,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(4), tok(), 70_000_000)],
+        ),
+    ];
+    if let Some(n) = back_to {
+        // 7 paid 2 30 before the victim did (tx 7); 3 and 4 pass both payments on to `n`
+        // in tx 5.
+        txs.push(atx(
+            7,
+            99,
+            0,
+            &eth(7),
+            0,
+            &[(eth(7), eth(2), tok(), 30_000_000)],
+        ));
+        txs.push(atx(
+            5,
+            102,
+            0,
+            &eth(3),
+            0,
+            &[
+                (eth(3), eth(n), tok(), 30_000_000),
+                (eth(4), eth(n), tok(), 70_000_000),
+            ],
+        ));
+    }
+    MemoryAccount::new(txs)
+        .without_history_tx_index()
+        .with_chain(ct_core::Chain::Tron)
+}
+
+#[tokio::test]
+async fn forward_payments_at_one_position_are_each_followed() {
+    let r = run(&two_payments_in_one_block(None), seed_to(2, 1), fwd()).await;
+    for (n, amount) in [(3, 30_000_000), (4, 70_000_000)] {
+        let l = r.leads.iter().find(|l| l.address == Some(eth(n))).unwrap();
+        assert_eq!(l.seed_equivalent, amount, "{:#?}", r.leads);
+    }
+    assert_eq!(r.stats.over_allocated, 0);
+}
+
+#[tokio::test]
+async fn backward_payments_at_one_position_are_each_traced_back() {
+    // First in, first out: the 30 to 3 is 7's 30, the 70 to 4 the victim's first 70.
+    let config = AccountTraceConfig {
+        rule: AllocationRule::Fifo,
+        ..back()
+    };
+    let r = run(&two_payments_in_one_block(Some(6)), seed_to(6, 5), config).await;
+    for (n, amount) in [(3, 30_000_000), (4, 70_000_000)] {
+        let f = r
+            .flows
+            .iter()
+            .find(|f| f.from == eth(2) && f.to == eth(n))
+            .unwrap_or_else(|| panic!("no flow 2 -> {n}: {:#?}", r.flows));
+        assert_eq!(f.seed_equivalent, amount, "{:#?}", r.flows);
+    }
+    for (n, amount) in [(7, 30_000_000), (1, 70_000_000)] {
+        let from: u128 = r
+            .flows
+            .iter()
+            .filter(|f| f.from == eth(n))
+            .map(|f| f.seed_equivalent)
+            .sum();
+        assert_eq!(from, amount, "from {n}: {:#?}", r.flows);
+    }
+}
+
+/// Tron: the victim (1, holding 100 of its own) pays 2 the seed's 100 in block 100, and 2
+/// pays 50 back to 1 in the same block. A block's inflows come first, so at 1 the 50 arrives
+/// before the seed transfer leaves, and part of it returns to 2 through the seed transfer,
+/// which already carries all it can. Its whole equivalent is still shared over what 2 paid
+/// and holds, so nothing is counted twice: the accounting balances with nothing
+/// over-allocated (TRACING.md §4 "Accounting").
+#[tokio::test]
+async fn traced_funds_returning_through_the_seed_transfer_are_not_over_allocated() {
+    let p = MemoryAccount::new([
+        atx(
+            9,
+            90,
+            0,
+            &eth(9),
+            0,
+            &[(eth(9), eth(1), tok(), 100_000_000)],
+        ),
+        victim_pays(),
+        atx(
+            2,
+            100,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(1), tok(), 50_000_000)],
+        ),
+    ])
+    .without_history_tx_index()
+    .with_chain(ct_core::Chain::Tron);
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.stats.over_allocated, 0, "{:#?}", r.leads);
+}
+
 /// Address 2 already holds 100 untraced tokens, receives the 100 traced, then pays 50 to 4
 /// and 150 to 5.
 fn mixed_wallet() -> MemoryAccount {

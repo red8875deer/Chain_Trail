@@ -1134,7 +1134,11 @@ impl<'a> Tracer<'a> {
         };
         self.sample_failed = None;
         let mut v = at_start(start, self.service_shape(tx, shape).await, shape);
-        if let Some(stop) = self.sample_failed.take() {
+        // Nothing is a service stop at the start: a sample that could not be read only
+        // leaves out its note.
+        if let Some(stop) = self.sample_failed.take()
+            && !start
+        {
             return Err(stop);
         }
         if v.0.is_some()
@@ -2409,6 +2413,9 @@ impl<'a> Tracer<'a> {
                                 },
                             );
                         }
+                        // What came out of the mix keeps the branch's own mixing: only the
+                        // changes' routes are inferences from here on.
+                        self.mixed_in = src.mixed_at.clone();
                         let mixed: u64 = rest.receivers.iter().map(|r| r.amount).sum();
                         if mixed > 0 {
                             self.flows_from_tx(&tx, &rest, time, Some(shape.describe()));
@@ -2438,14 +2445,18 @@ impl<'a> Tracer<'a> {
                 // A service payout stops even at the start transaction (that is where the funds
                 // came from); a consolidation at the start does not: the user traces back from its
                 // output, and its inputs are where the funds came from.
+                let at_start_consolidation =
+                    src.hop == 0 && matches!(shape, TxShape::Consolidation { .. });
                 self.sample_failed = None;
                 let verdict = self.service_shape(&tx, &shape).await;
-                if let Some(stop) = self.sample_failed.take() {
+                // A consolidation at the start is followed back whatever its inputs' age or
+                // origin: a sample that could not be read only leaves out its note.
+                if let Some(stop) = self.sample_failed.take()
+                    && !at_start_consolidation
+                {
                     self.unexplored_receivers(stop, &src);
                     continue;
                 }
-                let at_start_consolidation =
-                    src.hop == 0 && matches!(shape, TxShape::Consolidation { .. });
                 // Perpetrators' labelled addresses as at least half the inputs: their own
                 // wallet (a few among many are customers of a service).
                 let perpetrator = if verdict.0.is_some() && !at_start_consolidation {
@@ -2614,19 +2625,13 @@ impl<'a> Tracer<'a> {
                     .or_else(|| (shape != TxShape::Simple).then(|| shape.describe()));
                 let weights: Vec<u64> = tx.inputs.iter().map(|i| i.value).collect();
                 for r in &src.receivers {
-                    // Each traced output's amount, as traced into it so far, split pro rata
-                    // over the inputs and rounded down (`Splits`); the rounding is counted
-                    // with fees, so no input is credited with more than it held.
-                    let key = format!(
-                        "{}<{}",
-                        tx.txid,
-                        r.coin
-                            .clone()
-                            .or_else(|| r.address.as_ref().map(|a| a.to_string()))
-                            .unwrap_or_default()
-                    );
+                    // The amount traced into the transaction so far, over all its traced
+                    // outputs, split pro rata over the inputs and rounded down (`Splits`, one
+                    // per transaction, §5); each output is credited with what it raised each
+                    // input's part by. The rounding is counted with fees, so no input is
+                    // credited with more than it held.
                     let (shares, lost_before, lost_now) =
-                        self.split.add(&key, r.amount, &weights, total_in);
+                        self.split.add(&tx.txid, r.amount, &weights, total_in);
                     self.stats.fees = self.stats.fees - lost_before + lost_now;
                     for (k, input) in tx.inputs.iter().enumerate() {
                         let share = shares[k];

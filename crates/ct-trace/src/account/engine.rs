@@ -198,16 +198,17 @@ struct KeyState {
     balances: HashMap<u64, u128>,
     balance_reads: u32,
     /// Traced (amount, equivalent) already sent on per outflow (forward) or already traced
-    /// back per target (backward), by position.
-    emitted: HashMap<ChainPosition, (u128, u128)>,
-    /// Forward: the lower bound already sent on per outflow, by position.
-    emitted_certain: HashMap<ChainPosition, u128>,
+    /// back per target (backward), by position and transaction (Tron histories give every
+    /// transfer of a block the same position).
+    emitted: HashMap<(ChainPosition, String), (u128, u128)>,
+    /// Forward: the lower bound already sent on per outflow, by position and transaction.
+    emitted_certain: HashMap<(ChainPosition, String), u128>,
     rest_lead: Option<usize>,
     parked_lead: Option<(usize, u128, u128)>,
     /// Backward: the outflows of this address whose funding is traced back, with the traced
     /// amount and equivalent, in chain order (so the first route, and the order they are
     /// traced back in, never depend on a hash map's order).
-    targets: BTreeMap<ChainPosition, Colour>,
+    targets: BTreeMap<(ChainPosition, String), Colour>,
     /// Backward: a contract whose payments are swap outputs, traced back through what the
     /// recipients gave for them.
     swap: bool,
@@ -465,7 +466,7 @@ impl<'a> AccountTracer<'a> {
     fn add_target(&mut self, key: Key, asset: &Asset, c: Colour) {
         let st = self.state(&key, asset);
         st.pending += c.equiv.max(1);
-        match st.targets.get_mut(&c.pos) {
+        match st.targets.get_mut(&(c.pos, c.tx_hash.clone())) {
             Some(x) => {
                 x.amount += c.amount;
                 x.equiv += c.equiv;
@@ -476,7 +477,7 @@ impl<'a> AccountTracer<'a> {
                 }
             }
             None => {
-                st.targets.insert(c.pos, c);
+                st.targets.insert((c.pos, c.tx_hash.clone()), c);
             }
         }
     }
@@ -1343,11 +1344,11 @@ impl<'a> AccountTracer<'a> {
                     let mut left = e.amount;
                     for (ci, c) in colours.iter().enumerate() {
                         if !placed[ci] && event_of[ci] == Some(hi) {
+                            // No more than the transfer carries (traced funds can come back
+                            // through the seed transfer on Tron, where a block's inflows come
+                            // first). The inflow's whole equivalent is still shared over its
+                            // parts, so nothing is over-allocated.
                             let a = c.amount.min(left);
-                            if a < c.amount {
-                                self.stats.over_allocated +=
-                                    c.equiv - mul_div(c.equiv, a, c.amount);
-                            }
                             left -= a;
                             placed[ci] = true;
                             timeline.push((
@@ -1495,7 +1496,12 @@ impl<'a> AccountTracer<'a> {
             }
             let amount: u128 = alloc.parts[i].iter().map(|(_, a)| a).sum();
             let equiv: u128 = alloc.parts[i].iter().map(|(c, _)| equiv_of(*c, i)).sum();
-            let (sent_a, sent_e) = self.keys[key].emitted.get(pos).copied().unwrap_or_default();
+            let spot = (*pos, history[*hi].tx_hash.clone());
+            let (sent_a, sent_e) = self.keys[key]
+                .emitted
+                .get(&spot)
+                .copied()
+                .unwrap_or_default();
             if equiv < sent_e {
                 self.stats.over_allocated += sent_e - equiv;
             }
@@ -1506,14 +1512,14 @@ impl<'a> AccountTracer<'a> {
             let sure = bounds[i].min(amount);
             let sent_c = self.keys[key]
                 .emitted_certain
-                .get(pos)
+                .get(&spot)
                 .copied()
                 .unwrap_or_default();
             let dc = sure.saturating_sub(sent_c).min(da);
             let st = self.keys.get_mut(key).expect("known");
             st.emitted
-                .insert(*pos, (sent_a.max(amount), sent_e.max(equiv)));
-            st.emitted_certain.insert(*pos, sent_c + dc);
+                .insert(spot.clone(), (sent_a.max(amount), sent_e.max(equiv)));
+            st.emitted_certain.insert(spot, sent_c + dc);
             let main_ci = alloc.parts[i]
                 .iter()
                 .max_by_key(|(_, a)| *a)
@@ -1897,9 +1903,10 @@ impl<'a> AccountTracer<'a> {
             if target.hop >= max_hops {
                 continue;
             }
+            let spot = (target.pos, target.tx_hash.clone());
             let (done_a, done_e) = self.keys[key]
                 .emitted
-                .get(&target.pos)
+                .get(&spot)
                 .copied()
                 .unwrap_or_default();
             let (da, de) = (
@@ -1911,13 +1918,14 @@ impl<'a> AccountTracer<'a> {
             }
             let done_c = self.keys[key]
                 .emitted_certain
-                .get(&target.pos)
+                .get(&spot)
                 .copied()
                 .unwrap_or_default();
             let dc = target.certain.saturating_sub(done_c).min(da);
             let st = self.keys.get_mut(key).expect("known");
-            st.emitted.insert(target.pos, (target.amount, target.equiv));
-            st.emitted_certain.insert(target.pos, done_c + dc);
+            st.emitted
+                .insert(spot.clone(), (target.amount, target.equiv));
+            st.emitted_certain.insert(spot, done_c + dc);
             let Some(ei) = find_event(
                 &history,
                 false,
@@ -2062,9 +2070,10 @@ impl<'a> AccountTracer<'a> {
         let targets: Vec<Colour> = self.keys[key].targets.values().cloned().collect();
         let mut handled = false;
         for target in targets {
+            let spot = (target.pos, target.tx_hash.clone());
             let (done_a, done_e) = self.keys[key]
                 .emitted
-                .get(&target.pos)
+                .get(&spot)
                 .copied()
                 .unwrap_or_default();
             if target.amount <= done_a && target.equiv <= done_e {
@@ -2091,7 +2100,7 @@ impl<'a> AccountTracer<'a> {
                 .get_mut(key)
                 .expect("known")
                 .emitted
-                .insert(target.pos, (target.amount, target.equiv));
+                .insert(spot, (target.amount, target.equiv));
             let target = Colour {
                 amount: target.amount.saturating_sub(done_a),
                 equiv: target.equiv.saturating_sub(done_e),
