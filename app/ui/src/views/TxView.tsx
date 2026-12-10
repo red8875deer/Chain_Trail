@@ -2,8 +2,10 @@ import { useState } from "react";
 import { call } from "../api/client";
 import type { LabelView } from "../api/types";
 import { Btc, CategoryTag, ErrorBox, Id, Loading, Meter, useLoad } from "../components/bits";
+import { Why } from "../components/Why";
 import { formatInt, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
+import { txReasons } from "../lib/rules";
 
 function Who({ address, label, script }: { address: string | null; label: LabelView | null; script: string | null }) {
   return (
@@ -116,6 +118,7 @@ export function TxView({ txid }: { txid: string }) {
                 <p className="muted small">No output stands out as change.</p>
               )}
               {tx.peel && <p className="small">Looks like a step in a peel chain: a small payment split off a large balance.</p>}
+              <Why reasons={txReasons(tx)} />
             </section>
             <div className="io">
               <section className="panel">

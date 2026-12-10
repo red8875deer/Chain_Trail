@@ -1478,6 +1478,41 @@ table.ledger a:hover,
   cursor: pointer;
 }
 
+/* "Why am I seeing this?" under a verdict (ADR-0036 stage 4): closed until asked. */
+.why {
+  border-left: 3px solid var(--rule);
+  padding-left: 10px;
+  font-size: 0.85rem;
+}
+.why > summary {
+  cursor: pointer;
+  color: var(--trail);
+  text-decoration: underline dotted;
+  width: fit-content;
+}
+.why[open] > summary {
+  margin-bottom: 6px;
+}
+.why-rule {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.why-rule h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.why-rule p {
+  margin: 0;
+}
+.why-rule .evidence {
+  margin-top: 0;
+}
+.why-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
 /* Visible only when focused: keyboard users jump past the form and graph. */
 .skip-link {
   position: absolute;

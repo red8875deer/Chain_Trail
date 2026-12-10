@@ -1071,6 +1071,55 @@ async fn long_histories_are_busy_wallets() {
 }
 
 #[tokio::test]
+async fn a_perpetrators_long_history_is_not_called_a_service() {
+    // The same wallet, labelled as a ransomware group's: perpetrators' wallets are followed
+    // whatever their activity (TRACING.md §4), so one whose history is past the limit is "not
+    // followed" with the reason, in both directions, never "likely service".
+    let mut txs = vec![victim_pays()];
+    for k in 0..30u32 {
+        txs.push(atx(
+            100 + k,
+            50 + k as u64,
+            0,
+            &eth(20),
+            0,
+            &[(eth(20), eth(3), tok(), 1_000)],
+        ));
+    }
+    txs.push(atx(
+        2,
+        101,
+        0,
+        &eth(2),
+        0,
+        &[(eth(2), eth(3), tok(), 100_000_000)],
+    ));
+    txs.push(atx(
+        3,
+        102,
+        0,
+        &eth(3),
+        0,
+        &[(eth(3), eth(4), tok(), 100_000_000)],
+    ));
+    let p = MemoryAccount::new(txs).with_page(10);
+    let labels = MemoryLabels::new([label(3, "Example Gang", EntityCategory::Ransomware)]);
+    let config = |c: AccountTraceConfig| AccountTraceConfig {
+        max_history: 20,
+        ..c
+    };
+    for (seed, c) in [(seed_to(2, 1), fwd()), (seed_to(4, 3), back())] {
+        let r = run_with(&p, &labels, seed, config(c)).await;
+        let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+        assert!(
+            matches!(&l.kind, LeadKind::Unexplored { stop: StopReason::Error(e) } if e.contains("more than 20 movements")),
+            "{l:#?}"
+        );
+        assert!(r.labels_seen.iter().any(|s| s.entity == "Example Gang"));
+    }
+}
+
+#[tokio::test]
 async fn data_errors_are_reported() {
     let p = MemoryAccount::new([
         victim_pays(),

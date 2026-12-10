@@ -66,6 +66,18 @@ minimum 69, no seed output 25, share 15), none differ; 10,000 graphs: 9,200 comp
 refused by both, none differ. Each of the 47 mutations is caught by a difference (the three
 new ones in 18, 21 and 12 synthetic cases). Nothing is OPEN.
 
+After the engine's "change" edges began to say what picked the output (ADR-0036 stage 4a:
+`evidence` on the role, the signals that voted or the CoinJoin amount match). §2 "Flows" now
+says so and calls it an explanation, not a rule, so `compare.rs` compares a change edge's role
+and confidence and leaves that text out, as it leaves out the other evidence texts' wording.
+`reference.rs` changed in one way only: the two places that make a change edge fill the new
+field with nothing, because the engine's type now requires it; no rule was read from the
+engine for it. The stored reports with a change edge were refreshed for the new field
+(ADR-0035 A.13: `bitcoin` 40, `bitcoin-scenarios` 4; recordings kept). Re-run: 161 of 161
+recordings compared (`bitcoin` 150, `bitcoin-scenarios` 11), no difference; synthetic, default
+3,200 graphs: 2,936 compared, 264 refused by both, none differ; every mutation is still
+caught. Nothing is OPEN.
+
 ## D1. A 2-of-2 witness script whose key is not 33 bytes is a channel close to the engine
 
 - **Status:** RESOLVED (adjudicated in round 1: DOC GAP). The reference now follows §3.3 as

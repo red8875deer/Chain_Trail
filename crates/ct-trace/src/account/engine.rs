@@ -876,6 +876,13 @@ impl<'a> AccountTracer<'a> {
             && label.claim.confidence() >= self.config.stop_confidence
     }
 
+    /// Whether the key's address is labelled as a perpetrator's or a person's wallet.
+    fn labelled_followed(&self, key: &Key) -> bool {
+        self.labels
+            .lookup(&key.0)
+            .is_some_and(|l| self.followed_through(&l))
+    }
+
     fn saw_label(&mut self, label: Label) {
         if !self.labels_seen.iter().any(|l| l.address == label.address) {
             self.labels_seen.push(LabelSeen {
@@ -1117,7 +1124,10 @@ impl<'a> AccountTracer<'a> {
         None
     }
 
-    /// Loads the key's history once; ends the key if it cannot be loaded or is too long.
+    /// Loads the key's history once; ends the key if it cannot be loaded or is too long. A
+    /// history past the limit is a likely service's (busy wallet), except at an `exempt`
+    /// address (the start, or a wallet labelled as a perpetrator's or a person's): there it is
+    /// reported as not followed, never as a service.
     async fn ensure_history(&mut self, key: &Key, exempt: bool) -> bool {
         if self.keys[key].history.is_some() {
             return true;
@@ -1193,7 +1203,8 @@ impl<'a> AccountTracer<'a> {
             self.park(key);
             return;
         }
-        if !self.ensure_history(key, exempt).await {
+        let named = exempt || self.labelled_followed(key);
+        if !self.ensure_history(key, named).await {
             return;
         }
         if !exempt && let Some(end) = self.deposit_check(key).await {
@@ -1969,7 +1980,8 @@ impl<'a> AccountTracer<'a> {
             self.terminate(key, Terminate::Unexplored(StopReason::HopLimit));
             return;
         }
-        if !self.ensure_history(key, false).await {
+        let named = self.labelled_followed(key);
+        if !self.ensure_history(key, named).await {
             return;
         }
         // Backward every inflow counts: unlisted ether is placed by the balance where it

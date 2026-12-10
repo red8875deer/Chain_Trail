@@ -6,9 +6,11 @@ import { call } from "../api/client";
 import type { AccountChain, AddressTransferView, TokenBalanceView } from "../api/types";
 import { AccountWho, AssetTag, OtherEvmChains, transferKindHelp, transferKindName } from "../components/account";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
+import { Why } from "../components/Why";
 import { CHAIN_NAMES, tokenStatus } from "../lib/assets";
 import { formatCount, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
+import { reasons, ruleById } from "../lib/rules";
 import { LabelList } from "./AddressView";
 
 /** Current token balances: official tokens first; look-alikes flagged; the rest folded (anyone
@@ -137,6 +139,7 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
                 </a>
               </div>
               <LabelList labels={data.labels} />
+              {data.labels.length > 0 && <Why reasons={reasons(ruleById("label"))} />}
             </section>
             <section className="panel">
               <dl className="facts">

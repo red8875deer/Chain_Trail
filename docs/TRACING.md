@@ -2,6 +2,9 @@
 
 What the engine does, how it decides, and how it reports uncertainty.
 This document is the reference; code comments link back to the section that justifies them.
+The app's "Why am I seeing this?" shows the same rules from `ct_trace::rules`, which names the
+section of this document for each and prints the thresholds from the code's constants: a rule
+changed here is changed there too (tests check the ids and the sections, not the wording).
 
 ## 1. What a trace produces
 
@@ -482,6 +485,10 @@ coins' hop; backward the branch's), its block time and a note (for an ordinary t
 the channel close, else the verdict's note, else its shape when it has one). Edges that agree
 on transaction, from and to (coin and address), hop and mixing are one edge: their amounts
 add, in the order first made, with the first's role, peel flag, note and time.
+A "change" edge's role also carries `evidence`, what picked the output: the signals of §3.2
+that voted for it or, in a CoinJoin, how the change was matched by amount (§3.3). Like the
+other evidence texts it is an explanation, not a rule (the app's "Why am I seeing this?"
+shows it); a report saved before it was recorded has none.
 
 **Small branches.** Forward, one per coin taken from the queue at step 1: the coin, its
 address, amount, hop and mixing. Backward, one per traced output of a branch at step 1: the
@@ -847,7 +854,9 @@ How account traces work is decided in ADR-0012; in short (implemented in
   explorer's contract name `GnosisSafeProxy` or `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
   (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
   history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
-  and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
+  and persons' wallets are followed; one whose history is longer than the limit is "not
+  followed" with that reason, like the start address, never a "likely service" (its label says
+  whose it is). Backward, tokens issued by the zero address (Tron:
   its "black hole" address) end as "Newly issued", and credits the history does not show as
   "Credited without a transfer". Forward, funds sent to the zero address are "Destroyed"
   (burned; a fact). The address a trace starts at is followed whatever its label (it was

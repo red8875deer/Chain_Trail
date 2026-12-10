@@ -12,7 +12,7 @@
       "direction": "forward",
       "block": 574045,
       "as_of": 578365,
-      "sha256": "4aefdbc24b6fb040545fb486ad8c592715445226090321ab81579b4372ef6496",
+      "sha256": "7a0d1aaf1dfa45474cb2c845adeb028266ead40115c185f09d4716bf4d3cb066",
       "check_secs": 14.3
     },
     {
@@ -21,7 +21,7 @@
       "direction": "forward",
       "block": 891378,
       "as_of": 895698,
-      "sha256": "b5eaa58154ec4a010cb3848fb713559230ab1a327392d8fd643a02472cc140bc",
+      "sha256": "3523c3d6c220be4176c881a4162e1e2a43a1d3eede5826559cb06ed134954170",
       "check_secs": 13.8
     },
     {
@@ -57,7 +57,7 @@
       "direction": "forward",
       "block": 531417,
       "as_of": 535737,
-      "sha256": "87c117f56a59782e5ba44a070dd1eac1a2b662721dea77dd2f8b7a3f51cc21cf",
+      "sha256": "de768a1b1235a34d1d53bbed8c0cf0bc444c79c8479fb0b2db3f6a58ae7f4860",
       "check_secs": 34.6
     },
     {
@@ -75,7 +75,7 @@
       "direction": "forward",
       "block": 500392,
       "as_of": 504712,
-      "sha256": "653d4512ac18d71f763b0d31a282bdd4c9adc2c0739432ba92135cd51b4fdaa2",
+      "sha256": "6a2ef49c77d8b93ff18d42da83b311c1d5572deccb57a0ab284c583c040e1f00",
       "check_secs": 228.4
     },
     {
@@ -196,5 +196,31 @@
   "made_with": [
     "573f89d8486a",
     "bd62385b477d"
+  ],
+  "refreshed": [
+    {
+      "id": "001-whirlpool-tx0-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "002-joinmarket-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "006-regather-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "008-consolidation-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    }
   ]
 }

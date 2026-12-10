@@ -204,6 +204,34 @@ try {
       prev = cur.pos;
     }
     if (worst > 2) fail(`selecting leads moved drawn nodes up, down or left by up to ${Math.round(worst)}px`);
+    // "Why am I seeing this?" (ADR-0036 stage 4): the selected lead says which rule made it,
+    // how that rule decides (its thresholds) and what it does not establish; so does a
+    // change output on Bitcoin.
+    const whyText = async () => {
+      const why = await page.$(".details .why");
+      if (!why) return null;
+      await why.$eval("summary", (s) => s.click());
+      return (await why.textContent()) ?? "";
+    };
+    const leadWhy = await whyText();
+    if (leadWhy === null) fail('the selected lead has no "Why am I seeing this?"');
+    else
+      for (const want of ["How it decides", "What it does not establish", "TRACING.md §"])
+        if (!leadWhy.includes(want)) fail(`the lead's "Why am I seeing this?" does not say "${want}"`);
+    if (!account) {
+      const tapped = await page.evaluate(() => {
+        const e = window.__chaintrailCy.edges(".change").first();
+        if (e.empty()) return false;
+        e.emit("tap");
+        return true;
+      });
+      if (tapped) {
+        await page.waitForTimeout(300);
+        const changeWhy = await whyText();
+        if (!changeWhy?.includes("Change detection") || !changeWhy.includes("Address reuse (weight 0.95)"))
+          fail('a change output\'s "Why am I seeing this?" does not explain change detection');
+      }
+    }
     if (errors.length) fail(`console errors: ${errors.slice(0, 2).join(" | ")}`);
     console.log(
       `${failures.some((f) => f.startsWith(name)) ? "FAIL" : "ok  "} ${name}: ${m.nodes} nodes, zoom ${m.zoom.toFixed(2)}, ` +

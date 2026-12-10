@@ -569,8 +569,17 @@ pub const CHOSEN_AMOUNT_UNIT: u64 = 1_000_000;
 /// peel off it (the cash-out points).
 pub const MAX_CHAIN_TXS: u32 = 250;
 /// With a chosen amount, at least this many of the sampled inputs funded by one address
-/// (and at least 60% of them) mean one owner regathering coins it spread out: followed.
+/// (and at least `REGATHER_FUNDED_PCT` of them) mean one owner regathering coins it spread
+/// out: followed.
 pub const REGATHER_MIN_FUNDED: usize = 3;
+pub const REGATHER_FUNDED_PCT: usize = 60;
+/// Post-mix rule: a consolidation of at least this many inputs, at least
+/// `POSTMIX_STANDARD_PCT` of them standard CoinJoin amounts and at least
+/// `POSTMIX_FROM_COINJOIN_PCT` of the sampled ones created by CoinJoins, is one user merging
+/// mixed coins, not a service.
+pub const POSTMIX_MIN_INPUTS: usize = 5;
+pub const POSTMIX_STANDARD_PCT: usize = 80;
+pub const POSTMIX_FROM_COINJOIN_PCT: usize = 60;
 
 /// A non-coinbase transaction whose outputs exceed its inputs: the data is wrong.
 fn inconsistent(tx: &UtxoTx) -> bool {
@@ -944,7 +953,9 @@ impl<'a> Tracer<'a> {
             .iter()
             .filter(|i| is_standard_denomination(i.value))
             .count();
-        if tx.inputs.len() < 5 || standard * 10 < tx.inputs.len() * 8 {
+        if tx.inputs.len() < POSTMIX_MIN_INPUTS
+            || standard * 100 < tx.inputs.len() * POSTMIX_STANDARD_PCT
+        {
             return None;
         }
         let mut inputs: Vec<_> = tx.inputs.iter().filter(|i| i.prev_txid.is_some()).collect();
@@ -969,7 +980,7 @@ impl<'a> Tracer<'a> {
                 }
             }
         }
-        (sampled >= 2 && from_coinjoins * 10 >= sampled * 6).then_some((
+        (sampled >= 2 && from_coinjoins * 100 >= sampled * POSTMIX_FROM_COINJOIN_PCT).then_some((
             standard,
             from_coinjoins,
             sampled,
@@ -1094,7 +1105,7 @@ impl<'a> Tracer<'a> {
         let (funder, n) = funders
             .into_iter()
             .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))?;
-        if n < REGATHER_MIN_FUNDED || n * 10 < sampled * 6 {
+        if n < REGATHER_MIN_FUNDED || n * 100 < sampled * REGATHER_FUNDED_PCT {
             return None;
         }
         let amount = ct_core::Amount::new(paid.value as u128, 8);
@@ -1780,14 +1791,15 @@ impl<'a> Tracer<'a> {
                         );
                         let change = inc[0];
                         mixed = coin.amount - change;
-                        evidence.push(format!(
+                        let matched = format!(
                             "this input's change, output {} ({} sats = input − {} sats mixed {} {} sats fee), was matched by amount and followed",
                             out.index,
                             out.value,
                             info.equal_value,
                             if p.delta >= 0 { "+" } else { "−" },
                             p.delta.unsigned_abs()
-                        ));
+                        );
+                        evidence.push(matched.clone());
                         // The change amount is arithmetic, but identifying it is an inference:
                         // from here on amounts are not on-chain facts.
                         let after = coin.mixed_at.clone().or_else(|| Some(stx.txid.clone()));
@@ -1802,6 +1814,7 @@ impl<'a> Tracer<'a> {
                             amount: change,
                             role: FlowRole::Change {
                                 confidence: Confidence::High,
+                                evidence: vec![matched],
                             },
                             peel: false,
                             note: Some(format!(
@@ -2034,6 +2047,7 @@ impl<'a> Tracer<'a> {
                         Some(c) if c.output == o.index && c.confidence.followable() => {
                             FlowRole::Change {
                                 confidence: c.confidence,
+                                evidence: c.evidence.clone(),
                             }
                         }
                         _ => FlowRole::Payment,

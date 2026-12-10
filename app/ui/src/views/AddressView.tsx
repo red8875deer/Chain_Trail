@@ -1,8 +1,10 @@
 import { call } from "../api/client";
 import type { LabelView } from "../api/types";
 import { Btc, CategoryTag, ErrorBox, Id, Loading, Meter, useLoad } from "../components/bits";
+import { Why } from "../components/Why";
 import { formatInt, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
+import { reasons, ruleById } from "../lib/rules";
 
 export function LabelList({ labels }: { labels: LabelView[] }) {
   if (labels.length === 0) {
@@ -58,6 +60,7 @@ export function AddressView({ address }: { address: string }) {
                 </a>
               </div>
               <LabelList labels={data.labels} />
+              {data.labels.length > 0 && <Why reasons={reasons(ruleById("label"))} />}
             </section>
             <section className="panel">
               <dl className="facts">

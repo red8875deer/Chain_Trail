@@ -70,7 +70,7 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 | Plain language first, detail on request | Done | `describeClaim` headline + evidence list; `<details>` for limits and method text in trace forms; route timeline collapsed past 6 steps. |
 | Technical level (provider, fetch time, rule ids) | Partial | Data record shown on saved traces and in exports; rule names in claims; no single "technical" toggle. |
 | Glossary and tooltips | Partial | Tooltips on transfer kinds, allocation rules, legend; no central glossary page. |
-| "Why am I seeing this?" | Partial | Every lead and claim shows its basis and evidence (`DetailsPanel.tsx` `ClaimBlock`); not phrased as the spec's five questions (what, why, records, rule, what it does not establish). |
+| "Why am I seeing this?" | Done (stage 4a) | `components/Why.tsx` under every verdict (leads, flows, labels, a transaction's page): the rule and its thresholds from the engine's own list (`ct_trace::rules` → `lib/rules.json`), what it found, the records it rests on, what it does not establish. |
 
 ## Guided workflow (spec §8)
 
