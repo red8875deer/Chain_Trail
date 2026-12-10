@@ -1,0 +1,147 @@
+# UX audit: the owner's UX specification against the app (December 2026)
+
+The owner's "Master UX/UI and product implementation guide" (v1, December 2026) describes an
+investigation workspace. It was written without the repository in view: it assumes PostgreSQL,
+Python/FastAPI and Axum services, authentication and deployment. This audit checks each of its
+requirements against the code as of `main` b504517 and classifies it:
+
+- **Done**: the behaviour exists and is tested (file named).
+- **Partial**: some of it exists; what is missing is said.
+- **Missing**: nothing yet.
+- **Conflicts**: contradicts an accepted ADR; ADR-0036 says what we do instead.
+- **Not applicable**: the requirement assumes something the app does not have.
+
+ADR-0036 records which parts are adopted and the order. The spec is a source of UX ideas, not a
+contract: where it and an ADR disagree, the ADR wins until a new ADR changes it.
+
+## Architecture (spec §3, §16, §20)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Canonical investigation data, one source of truth | Done, differently | Case folders of JSON (`crates/ct-service/src/cases.rs`, ADR-0013); trace results as the engine returned them; chain data in the SQLite cache (`ct-store`). |
+| PostgreSQL, migrations | Conflicts | ADR-0001/0004/0013: no server, disposable cache, cases as files. Case files carry `format` and `version`, which serve as the migration mechanism. |
+| Python/FastAPI, Axum services, SSE | Conflicts | ADR-0010: one `AppService`, two front doors (Tauri `invoke` and `chaintrail serve`); progress is the `trace_progress` event. |
+| Authentication, permissions, deployment | Not applicable | Single-user desktop app; `serve` is localhost with a per-run token (ADR-0010). |
+| Zustand / TanStack Query | Not applicable | Plain React state and `api/client.ts`; adding a state library needs a demonstrated need (the spec itself says so). |
+| No arbitrary wallet ceiling; subgraph loading | Conflicts in scale | ADR-0004: traces fetch on demand, so a case holds traces, not an indexed chain. Budgets (hops, addresses, history) are visible and partial results flagged (`partialNotes`). |
+| Benchmarks at 100k wallets / 1M records | Not applicable | Nothing in the app holds that many; the existing check is a 1,663-address trace under 0.5 s per interaction (ROADMAP Phase 3, `e2e/graph.e2e.mjs`). |
+| Exact amounts, network-qualified identities | Done | `u128` base units, decimal strings in views, BigInt in the UI (`lib/format.ts`); every view carries its `chain`. |
+| Provenance of every record | Done | `TraceData` (app version, source, cache use, chain tip, label digests) on every trace (ADR-0013); evidence recordings (`evidence.rs`, ADR-0016). |
+
+## Navigation (spec §4)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Consistent primary navigation | Partial | Top bar nav: Trace, Cases, Labels, Settings (`App.tsx`). No left nav; fine for four sections. |
+| Persistent top bar with current investigation | Partial | Current case named in the top bar (`App.tsx`, `lib/cases.ts`); no save status, no task indicator, no help. |
+| Breadcrumbs | Partial | "Back to the case" and "Case: …" links on saved traces (`CaseTraceView.tsx`); no general breadcrumb. |
+| App-level back/forward preserving state | Done | Hash routes (`lib/route.ts`); the trace board keeps its view state in the history entry (`TraceBoard.tsx` `ViewState`); Back reuses the trace (6 most recent kept in memory). |
+| Global search (address, tx) with network | Partial | "Look up" resolves an address or tx id to its chain (`resolve` in `ct-service/src/lib.rs`), accepts explorer links. Not Ctrl+K; does not search cases, notes, titles; no recent searches. |
+| Same string on two networks kept apart | Done | `resolve` returns the chain; EVM addresses show "other EVM chains" links (`components/account.tsx`). |
+
+## Workspace (spec §5)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Five-region layout (top, left, canvas, right context, bottom activity) | Partial | Trace board: form, graph, leads, details panel (`TraceBoard.tsx`, `DetailsPanel.tsx`). No bottom activity strip; panels not resizable. |
+| Right panel by selected object | Done | Details panel for addresses, transactions, leads, groups, with claims and evidence (`DetailsPanel.tsx`). |
+| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: zoom/pan, dragged positions, scroll, the last trace opened in a case. |
+| Restore last workspace on reopen | Missing | Only the current case id is remembered (localStorage). |
+| Reset view without deleting data | Done | "Lay out again" button (`TraceBoard.tsx`). |
+| Layout preferences remembered | Partial | Legend open/closed only (`Legend.tsx`, localStorage). |
+
+## Investigation memory (spec §6)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Notebook per investigation | Partial | Case notes, a note per saved trace, notes on addresses and transactions, with a conflict check (`cases.rs` `Annotation`, `CaseNotes.tsx`). Plain text; no links to objects, no author/history. |
+| Structured findings (observation vs assessment, confidence, limitations, links) | Missing | Nothing. Must follow ADR-0005: an assessment is never shown as a fact. |
+| Bookmarks | Missing | |
+| Saved named workspace states | Partial | Each saved trace keeps its own screen state; no named states. |
+| Activity history | Missing | Case has `created_at`/`updated_at` and trace `saved_at` only. |
+| Resume investigation | Missing | Case page lists traces and notes; no "where was I". |
+| Side-by-side comparison | Missing | |
+
+## Information design and help (spec §7)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Plain language first, detail on request | Done | `describeClaim` headline + evidence list; `<details>` for limits and method text in trace forms; route timeline collapsed past 6 steps. |
+| Technical level (provider, fetch time, rule ids) | Partial | Data record shown on saved traces and in exports; rule names in claims; no single "technical" toggle. |
+| Glossary and tooltips | Partial | Tooltips on transfer kinds, allocation rules, legend; no central glossary page. |
+| "Why am I seeing this?" | Partial | Every lead and claim shows its basis and evidence (`DetailsPanel.tsx` `ClaimBlock`); not phrased as the spec's five questions (what, why, records, rule, what it does not establish). |
+
+## Guided workflow (spec §8)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Start from address or tx, network detected | Done | `resolve`; trace forms per chain. |
+| Direction (incoming/outgoing) | Done | Forward and backward traces. "Both" is two traces. |
+| Scope: depth, limits, thresholds, asset | Done | Hops, address budget, history limit, minimum, token, allocation rule (`lib/accountForm.ts`, `TraceView.tsx`) with explanations. Date range: missing (as-of block exists). |
+| Review step | Missing | Non-default limits are listed on the result; no review before start. |
+| Progress, stop, partial results | Done | Live progress against the budget, Stop, partial flagged on screen and in exports. |
+| Background tasks surviving navigation | Conflicts with current behaviour | Leaving the trace page stops the trace on purpose (`TraceView.tsx` "Leaving the page stops a running trace"). A task strip needs the trace registry to outlive the page; possible, but a change. |
+| Expand a node (continue) | Done | Continue a trace from a lead with its traced share (ROADMAP Phase 3). |
+| Limits visible, nothing silently omitted | Done | Hidden small flows noted with amounts; budget leads; "not followed" reasons. |
+
+## Visual analysis (spec §9, §11)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| 2D graph: directed, labelled, deterministic, keyboard, export | Done | Cytoscape, left to right by time, stable layout, PNG export, keyboard (`GraphCanvas.tsx`, ADR-0011). |
+| Path isolation, highlight | Done | Selected lead's path highlighted. |
+| 3D Explore | Missing; not adopted | ADR-0036. |
+| Flow trace (ordered steps of a path) | Partial | `RouteTimeline` in the details panel (`DetailsPanel.tsx`); no full-width flow view. |
+| Timeline / playback | Missing | |
+| Shared selection between views | Not applicable yet | One view. |
+| Observed vs inferred styles, not colour alone | Done | Shapes, borders, dashed outline for inferred (`Legend.tsx`, `bits.tsx` `Basis`). |
+| Cross-chain relationship classes | Partial | Bridge records as facts with the destination from labels; arrivals and finalizations (ADR-0025–0033); shown on leads (`lib/bridge.ts`). No distinct graph edge style for a cross-chain candidate. |
+
+## Intelligence (spec §12)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Risk scores | Not adopted | No calibrated data (error rates are being measured, ADR-0035); sanctions exposure and labelled exposure are shown as facts about labels. |
+| Relationship discovery | Partial | Heuristics: CoinJoin, change, services, clusters (`ct-heuristics`), each with evidence and confidence. |
+| AI assistant | Not adopted | Needs a paid API or a heavy local model (ADR-0001). |
+
+## Evidence and reports (spec §13, §14)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Evidence records with provenance | Done | Evidence recordings per trace, kept in the case (`*.evidence.json`), "Verify facts" against independent sources (ADR-0016). |
+| Hash of preserved material, no false verification claim | Done | Label pack SHA3-256; verification states proved/agreed/not verified/wrong. |
+| Finding-to-evidence links | Missing | Needs findings first. |
+| Completeness checker before a report | Partial | Partial traces and "Do not rely on this trace" carried into every export; no pre-report check across a case. |
+| PDF report, JSON | Done | ADR-0014 (`lib/report.ts`, `lib/pdf.ts`); JSON, CSV, PNG exports. |
+| Section selection, HTML, DOCX | Missing | DOCX not adopted. |
+
+## Background, recovery, undo (spec §15, §19)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Task manager | Missing | One trace per page with progress and Stop. |
+| Crash safety of user work | Done | Atomic writes with sync and `case.json.bak` (`fsutil.rs`, `cases.rs`). |
+| Undo for notes and edits | Missing | Conflict check only. |
+| Confirm destructive actions | Done | Case delete asks and suggests export (`CaseView.tsx`). |
+| Clear errors with what to do | Done | `ErrorBox` and service error kinds (`ct-service/src/error.rs`). |
+
+## Accessibility (spec §17, §18)
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Keyboard, focus, contrast | Done | Third/fifth UI audits (ROADMAP Phase 3); e2e checks. |
+| Reduced motion | Partial | Graph animations honour `prefers-reduced-motion` (`GraphCanvas.tsx`); not checked app-wide. |
+| Standard / advanced mode | Missing | |
+| Shortcut help | Missing | |
+| Dark navy forensic theme | Not adopted for now | Current light theme is contrast-audited; a dark theme is a later option, not a redesign. |
+
+## Summary
+
+The app already meets the spec's hardest requirements, the ones about accuracy: facts, inferences
+and labels kept apart, provenance on every trace, independent verification, partial results
+flagged, exact amounts. What it lacks is the **memory around the traces**: resume, structured
+findings, bookmarks, activity, search across a case, and a few views (flow, completeness check).
+Those fit the existing case files without any architectural change. The spec's server stack,
+scale targets, 3D view, risk scores and assistant conflict with ADR-0001/0004 or with the
+accuracy rules and are not adopted (ADR-0036).
