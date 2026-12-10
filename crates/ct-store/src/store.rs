@@ -143,6 +143,13 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
     // 15: and deposits into Wormhole's token bridge (ADR-0033).
     "DELETE FROM acct_tx WHERE chain LIKE 'ethereum%';",
+    // 16: Tron system contracts recorded without a result (before the virtual machine, October
+    // 2018, and from two block producers in June 2019) were read as failed, without their TRX
+    // transfers. Cached failed Tron transactions and every cached TRX history and recent page
+    // may lack them.
+    "DELETE FROM acct_tx WHERE chain LIKE 'tron%' AND json LIKE '%\"success\":false%';
+    DELETE FROM acct_history WHERE chain LIKE 'tron%' AND asset = '';
+    DELETE FROM acct_recent WHERE chain LIKE 'tron%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
@@ -779,8 +786,53 @@ mod tests {
     }
 
     #[test]
-    fn version_10_drops_what_was_read_from_alchemy() {
+    fn version_16_drops_tron_rows_read_as_failed() {
         let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..15] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 15).unwrap();
+        let tron = "tron@api.trongrid.io";
+        for (hash, json) in [("f", r#"{"success":false}"#), ("s", r#"{"success":true}"#)] {
+            conn.execute(
+                "INSERT INTO acct_tx (chain, hash, json, fetched_at) VALUES (?1, ?2, ?3, 1)",
+                (tron, hash, json),
+            )
+            .unwrap();
+        }
+        for asset in ["", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"] {
+            conn.execute(
+                "INSERT INTO acct_history (chain, address, asset, cursor, json, final, fetched_at)
+                 VALUES (?1, 'T', ?2, '', '{}', 1, 1)",
+                (tron, asset),
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO acct_recent (chain, address, cursor, json, fetched_at)
+             VALUES (?1, 'T', '', '{}', 1)",
+            [tron],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let rows = |sql: &str| -> Vec<String> {
+            let mut st = conn.prepare(sql).unwrap();
+            st.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(rows("SELECT hash FROM acct_tx"), vec!["s"]);
+        assert_eq!(
+            rows("SELECT asset FROM acct_history"),
+            vec!["TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"]
+        );
+        assert!(rows("SELECT address FROM acct_recent").is_empty());
+    }
+
+    #[test]
+    fn version_10_drops_what_was_read_from_alchemy() {
+        let conn = Connection::open_in_memory().unwrap();
         for sql in &MIGRATIONS[..9] {
             conn.execute_batch(sql).unwrap();
         }
@@ -810,7 +862,10 @@ mod tests {
             )
             .unwrap();
         }
-        migrate(&mut conn).unwrap();
+        // Up to 15 (16 drops Tron's TRX rows).
+        for sql in &MIGRATIONS[9..15] {
+            conn.execute_batch(sql).unwrap();
+        }
         for table in ["acct_tx", "acct_history", "acct_recent"] {
             let left: Vec<String> = conn
                 .prepare(&format!("SELECT chain FROM {table}"))
@@ -825,7 +880,7 @@ mod tests {
 
     #[test]
     fn version_4_drops_every_cached_ethereum_row() {
-        let mut conn = Connection::open_in_memory().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
         for sql in &MIGRATIONS[..4] {
             conn.execute_batch(sql).unwrap();
         }
@@ -853,7 +908,10 @@ mod tests {
             )
             .unwrap();
         }
-        migrate(&mut conn).unwrap();
+        // Up to 15 (16 drops Tron's TRX rows).
+        for sql in &MIGRATIONS[4..15] {
+            conn.execute_batch(sql).unwrap();
+        }
         for table in ["acct_tx", "acct_summary", "acct_history", "acct_recent"] {
             let chains: Vec<String> = conn
                 .prepare(&format!("SELECT chain FROM {table}"))

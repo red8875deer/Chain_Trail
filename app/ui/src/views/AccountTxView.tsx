@@ -96,7 +96,9 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                 <div className="fact">
                   <dt>Result</dt>
                   <dd>
-                    {tx.success ? (
+                    {!tx.block ? (
+                      <span className="muted">Not known yet: not in a block</span>
+                    ) : tx.success ? (
                       <span className="status-ok">Succeeded</span>
                     ) : (
                       <span className="status-failed">Failed</span>
@@ -106,8 +108,14 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                 <div className="fact">
                   <dt>Fee</dt>
                   <dd>
-                    <Amount units={tx.fee} asset={tx.fee_asset} />
-                    <span className="muted small"> paid by the sender</span>
+                    {tx.block ? (
+                      <>
+                        <Amount units={tx.fee} asset={tx.fee_asset} />
+                        <span className="muted small"> paid by the sender</span>
+                      </>
+                    ) : (
+                      <span className="muted">None yet: a fee is paid only once the transaction is in a block</span>
+                    )}
                   </dd>
                 </div>
                 <div className="fact">
@@ -129,10 +137,17 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                   </dd>
                 </div>
               </dl>
-              {!tx.success && (
+              {!tx.block ? (
                 <p className="callout small" role="note">
-                  This transaction failed: it paid its fee but moved no value. There is nothing to trace in it.
+                  This transaction is not in a block yet: it has moved nothing so far and may never be included. A
+                  trace can start from it once it is confirmed.
                 </p>
+              ) : (
+                !tx.success && (
+                  <p className="callout small" role="note">
+                    This transaction failed: it paid its fee but moved no value. There is nothing to trace in it.
+                  </p>
+                )
               )}
             </section>
             <div className="io">
@@ -171,7 +186,9 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                       ? tx.internal_unlisted
                         ? "None listed."
                         : "This transaction moved no value."
-                      : "None: the transaction failed."
+                      : tx.block
+                        ? "None: the transaction failed."
+                        : "None yet: the transaction is not in a block."
                     : `${tx.transfers.length} in this transaction, in order`}
                 </span>
               </div>
