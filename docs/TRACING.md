@@ -485,6 +485,10 @@ coins' hop; backward the branch's), its block time and a note (for an ordinary t
 the channel close, else the verdict's note, else its shape when it has one). Edges that agree
 on transaction, from and to (coin and address), hop and mixing are one edge: their amounts
 add, in the order first made, with the first's role, peel flag, note and time.
+A "change" edge's role also carries `evidence`, what picked the output: the signals of §3.2
+that voted for it or, in a CoinJoin, how the change was matched by amount (§3.3). Like the
+other evidence texts it is an explanation, not a rule (the app's "Why am I seeing this?"
+shows it); a report saved before it was recorded has none.
 
 **Small branches.** Forward, one per coin taken from the queue at step 1: the coin, its
 address, amount, hop and mixing. Backward, one per traced output of a branch at step 1: the

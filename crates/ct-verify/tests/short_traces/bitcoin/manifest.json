@@ -12,7 +12,7 @@
       "direction": "forward",
       "block": 404270,
       "as_of": 408590,
-      "sha256": "f32a0eae8be5ccd4a8ccfc691176e40ae4b7549522758e0bcb633da8f642a27b",
+      "sha256": "1daddd0a765e91eda0f203be939709f58c1cdfa8628f5b53eced5b807978b56d",
       "check_secs": 92.4
     },
     {
@@ -120,7 +120,7 @@
       "direction": "forward",
       "block": 969563,
       "as_of": 973883,
-      "sha256": "148a772e11e7227ef0489af59ccc185ba8827996e999219cefcbe9690c995796",
+      "sha256": "74c38f8ef379499a65e0983817dc6f9751d3e1c4eda8039c49c5ef09ffb0353c",
       "check_secs": 83.6
     },
     {
@@ -174,7 +174,7 @@
       "direction": "forward",
       "block": 775570,
       "as_of": 779890,
-      "sha256": "571b14f5c5da7fd4e40948c9164d2b42333763dc1ee028fd88ee05e5f3aeecd9",
+      "sha256": "71827cff2dcd4a2d51690e0771069ba602965af5ca28b96a48a9aa93551536e1",
       "check_secs": 29.7
     },
     {
@@ -237,7 +237,7 @@
       "direction": "forward",
       "block": 631336,
       "as_of": 635656,
-      "sha256": "b5190bbae8696141ac6a31a29cb5a3bc2cb9522e60ad951521d3f1b4f9edb79b",
+      "sha256": "72c1e7680525c244ff47f0de03138fccbe83d9c38eccc8a263d56828dc7d71f4",
       "check_secs": 137.6
     },
     {
@@ -255,7 +255,7 @@
       "direction": "forward",
       "block": 631336,
       "as_of": 635656,
-      "sha256": "567b7784cc2c0abb8321bf43167f288f13e41157d72095584863f96a712667fb",
+      "sha256": "fdb3fc9de0118dc6f2361baf0994b673bac78e2d29da5673bd889c406c9a7c0b",
       "check_secs": 7.2
     },
     {
@@ -309,7 +309,7 @@
       "direction": "forward",
       "block": 609468,
       "as_of": 613788,
-      "sha256": "f422f4f45ed3487719bc4cc5539c6bba31b18e80ccba7ad2039d1b7099e9b0fc",
+      "sha256": "b0cf4e657eb3361f9de56779b21a6a44c49c7a14eda50158aed1500ca7c1ecce",
       "check_secs": 37.5
     },
     {
@@ -327,7 +327,7 @@
       "direction": "forward",
       "block": 609468,
       "as_of": 613788,
-      "sha256": "ce6bcd2415b69f498253c83397a9e7f63a09fe7339627009a1a88a1b81cf1a3a",
+      "sha256": "b2c46b3cfe6d035669adb5d1292c22de891c908a6e6af4fb252d90273c70c6cb",
       "check_secs": 90.3
     },
     {
@@ -345,7 +345,7 @@
       "direction": "forward",
       "block": 609468,
       "as_of": 613788,
-      "sha256": "95fe31b7716216aa9f2a3cd8bcd7aa0dd0e85d11dbb23a134a288078357631f1",
+      "sha256": "ea1c457b304b5b5bcbef1de8c9233403368ecac0a9b408001b712bfd47bf6509",
       "check_secs": 17.9
     },
     {
@@ -408,7 +408,7 @@
       "direction": "forward",
       "block": 506989,
       "as_of": 511309,
-      "sha256": "62c84c3a9a97ea634374782b12048313ff82dd9ca3e8690122ca3dabcdb3d69b",
+      "sha256": "35e5cacd59db5ef3b4cd0b2f3e5bcd677b8a76c2b832f3e01fc83b67cab67005",
       "check_secs": 82.9
     },
     {
@@ -426,7 +426,7 @@
       "direction": "forward",
       "block": 506989,
       "as_of": 511309,
-      "sha256": "fe3e07036f2a156fa45650099b97bed6c7cd66edb9e28882391a212e7f918fd1",
+      "sha256": "6b3dac4210fb588e2b859bc30f0229de92ebbb262a582bd744faf99c4c7b0474",
       "check_secs": 120.9
     },
     {
@@ -444,7 +444,7 @@
       "direction": "forward",
       "block": 506989,
       "as_of": 511309,
-      "sha256": "12df1a8cc3f36d11e4afcebe68fba5bc7e9b0394a52bf445dc689c94650bc271",
+      "sha256": "a9d35200e03b6261186b9802fa980c1fdd78fdb2e6468414c2da605970aaf4d6",
       "check_secs": 41.3
     },
     {
@@ -462,7 +462,7 @@
       "direction": "forward",
       "block": 388838,
       "as_of": 393158,
-      "sha256": "15c27ba5338b1f957235ad91c61065a1ad3a55eda1bc8f7a7db3340bad18052b",
+      "sha256": "c9fd86b068d530f4d01654c0b5dfcd2cc89d1df3c5e216f9e39880592caa4aad",
       "check_secs": 6.9
     },
     {
@@ -480,7 +480,7 @@
       "direction": "forward",
       "block": 388838,
       "as_of": 393158,
-      "sha256": "145d26187318eb72c98a9140c11d753caed6b405a009fcaca4b2afaba626bd0d",
+      "sha256": "cfaca0e8f8d2dba475e6463cbcaba0a62d548e67802c74aea183106c53d1355b",
       "check_secs": 5.9
     },
     {
@@ -498,7 +498,7 @@
       "direction": "forward",
       "block": 388838,
       "as_of": 393158,
-      "sha256": "fcc630a754814433826a630e9f09261d210c5bfd7ce024b711cf4c39763347c7",
+      "sha256": "767af4ba760e6c1ac1e0d848c4b5ab972f9b535254e3171c9679ee15d15ddc92",
       "check_secs": 11.4
     },
     {
@@ -552,7 +552,7 @@
       "direction": "forward",
       "block": 927495,
       "as_of": 931815,
-      "sha256": "5d86b467b5fd7563d856ac3e687b944ccb5c704ffbc4ec1247aa8efa337111b6",
+      "sha256": "91d98e66cc817d30fbe5c605917b27f3bba357b07b415705569b9fc6d8481617",
       "check_secs": 26.2
     },
     {
@@ -597,7 +597,7 @@
       "direction": "forward",
       "block": 427588,
       "as_of": 431908,
-      "sha256": "04a2d192450b0ba108cd60980316b253a3bbc996c9a03d17cac8279a80ca390b",
+      "sha256": "adec533e87614a44916df264dad67027e0fc115fcea0d1b66697de98cf28f52a",
       "check_secs": 57.2
     },
     {
@@ -615,7 +615,7 @@
       "direction": "forward",
       "block": 427588,
       "as_of": 431908,
-      "sha256": "bc090b63c7598049f9bda38c471de3c5b971629de0e48d76accab38351a43cfc",
+      "sha256": "4a0647aee93ad270679f03c4fb468a5b374604988be7254cadb5a79ff68fd5f5",
       "check_secs": 29.7
     },
     {
@@ -633,7 +633,7 @@
       "direction": "forward",
       "block": 427588,
       "as_of": 431908,
-      "sha256": "6ef87b86a8bbc378e48a68d637f0d7d8928606f330438d35f9ec5f782f1a28da",
+      "sha256": "8406be2e0aa867663cbae0262143097f6a31c76658f383e7b4c0a4db8061c1e6",
       "check_secs": 31.9
     },
     {
@@ -732,7 +732,7 @@
       "direction": "forward",
       "block": 893642,
       "as_of": 897962,
-      "sha256": "c656db51897c5df4538137b8b15745d85b243cc4e952978af0d58729254a228f",
+      "sha256": "5e4488962120b01d9353d00bb6fc02963d75b721ffa3e232689ee267e8060367",
       "check_secs": 107.4
     },
     {
@@ -786,7 +786,7 @@
       "direction": "forward",
       "block": 436890,
       "as_of": 441210,
-      "sha256": "a3a4b36f486f2f03cb4484c69d1400245c596224b22af98a817f98acc2944a67",
+      "sha256": "15b71bcb0855e2bc6c63f6a2d67ef6871d6c969364b41356a1ae510ac322a0c3",
       "check_secs": 45.3
     },
     {
@@ -804,7 +804,7 @@
       "direction": "forward",
       "block": 436890,
       "as_of": 441210,
-      "sha256": "ebb4e90b2920d891a884463e19a76527902ba56df54dad9c5c06053133cdc835",
+      "sha256": "31741fad47eb2cb162401b78c35ca50eb09727953a5a231346901c6f69f53c58",
       "check_secs": 9.0
     },
     {
@@ -822,7 +822,7 @@
       "direction": "forward",
       "block": 436890,
       "as_of": 441210,
-      "sha256": "22da6d0badbfca84fa3f273ad0ad01844c4da59bfa9a5ba394d205534c701e26",
+      "sha256": "fd678b5cc1b6b1744237947a4d3f5057513f0a6d5235dbabbbf19af890846004",
       "check_secs": 13.7
     },
     {
@@ -894,7 +894,7 @@
       "direction": "forward",
       "block": 843070,
       "as_of": 847390,
-      "sha256": "6575abf914bb695342be61d363dc9328d29089f9117c712f0a55d861d350af6e",
+      "sha256": "71d9f4a1e70bf4d408a87b6cc83779408500bbbcbdfdd4ee807d2c7d177afe9f",
       "check_secs": 183.5
     },
     {
@@ -912,7 +912,7 @@
       "direction": "forward",
       "block": 672733,
       "as_of": 677053,
-      "sha256": "ae166865acb9c9e288ea26918cf53f0284dda16f878ba3ec679b2a80a2db5596",
+      "sha256": "5a7714d3e324015043a137c7e08d9705e168575378aad8ef62b0a4b22354cb14",
       "check_secs": 73.1
     },
     {
@@ -930,7 +930,7 @@
       "direction": "forward",
       "block": 672733,
       "as_of": 677053,
-      "sha256": "2443ffe01090825d455e8927d7462af4766ef6632aae19551abdde18055f117f",
+      "sha256": "353e5c0dfaeda5a7bc3abb2fd48837f1090ebf05d2ea7628d7995495ff92489e",
       "check_secs": 9.8
     },
     {
@@ -948,7 +948,7 @@
       "direction": "forward",
       "block": 672733,
       "as_of": 677053,
-      "sha256": "508c4257bc9c2cdabbf41fb05b5307be9fb91b552f3a2cabae6bc749019208b7",
+      "sha256": "a46c70cf35a9f29ca192e07efd3789a0c8557bfbca655b9c459fc6f575a645ff",
       "check_secs": 39.5
     },
     {
@@ -984,7 +984,7 @@
       "direction": "forward",
       "block": 324333,
       "as_of": 328653,
-      "sha256": "7bbc586fb9b2b7b879d9b7f34dff815f217e4ba861181aaf45e4be553464025d",
+      "sha256": "edc1fbb8094911de4e9bbd384a17d3f5806b754c40b2d00a174ccad6cce30597",
       "check_secs": 91.3
     },
     {
@@ -1002,7 +1002,7 @@
       "direction": "forward",
       "block": 324333,
       "as_of": 328653,
-      "sha256": "e58e74f581bc25c34eb26a3fe75bc3b723177cc8ac084840874f05f922e7fcfe",
+      "sha256": "391f58554387595a5bfaec81f4ecdc2b9cd612f72cb47c8f8ce3a4b7c86d8acb",
       "check_secs": 7.3
     },
     {
@@ -1020,7 +1020,7 @@
       "direction": "forward",
       "block": 656519,
       "as_of": 660839,
-      "sha256": "92562dc1aff45d999912a7b129e29ce6fffee41f316fd23d58ada1e88c3ef2d0",
+      "sha256": "e1e11f764b820ef72bf749d17e0090166beb54f6d98de3f2b44ee621e35749e0",
       "check_secs": 168.7
     },
     {
@@ -1038,7 +1038,7 @@
       "direction": "forward",
       "block": 656519,
       "as_of": 660839,
-      "sha256": "56a194c8c1add83b9858f030386289232837a4db287c6fb99e5b31123a80ccfd",
+      "sha256": "ccc39789f27066d000b5b5502a2fa661b089c71c9aca2da6cbfd344eadc9c8fd",
       "check_secs": 85.7
     },
     {
@@ -1065,7 +1065,7 @@
       "direction": "forward",
       "block": 473316,
       "as_of": 477636,
-      "sha256": "2550306394845009aae0fbfe6f50eb05ff59a776bf1c278cdbb4979ce7adae4d",
+      "sha256": "c775164d8825b5a2394349193600342744630017031698721b5bf8a2d70048cf",
       "check_secs": 31.6
     },
     {
@@ -1083,7 +1083,7 @@
       "direction": "forward",
       "block": 473316,
       "as_of": 477636,
-      "sha256": "7dceb64ec8130b4b24f0d72859eb38f38e94fd798d2409f211c1f9331b027dd3",
+      "sha256": "81cce2b84fd4a5e3832063040c86bc04e86448cbcf0747ae48f7ec3051018962",
       "check_secs": 8.6
     },
     {
@@ -1101,7 +1101,7 @@
       "direction": "forward",
       "block": 866353,
       "as_of": 870673,
-      "sha256": "f79cc125b5808aed1b3b02bff154c325a8a35f69ed2b2450dc882be0a49d4c5c",
+      "sha256": "34b428851a4d4f845f53adfd572ae2d72a4773a820719e7eb37ec4ff850c6506",
       "check_secs": 64.3
     },
     {
@@ -1137,7 +1137,7 @@
       "direction": "forward",
       "block": 866353,
       "as_of": 870673,
-      "sha256": "bcbea49e3f9c8a8e2a1ea4ad4e68d78c6d3ed66b7bbd9a4eda2c44b831a3e84a",
+      "sha256": "8375fcd9096a2bc8769fc95b22be523698c35eb064bcadcd02504e7692d26c49",
       "check_secs": 13.9
     },
     {
@@ -1155,7 +1155,7 @@
       "direction": "forward",
       "block": 376063,
       "as_of": 380383,
-      "sha256": "de1700edb1a573e38ccd842adc04148e945fa20ad92fc5dfeafe6d0af4fb1530",
+      "sha256": "dff655f8b2373111035f5c5fc53a3f3f2a24f7e031ab97c4ca8bce7c20c10e4d",
       "check_secs": 15.1
     },
     {
@@ -1173,7 +1173,7 @@
       "direction": "forward",
       "block": 376063,
       "as_of": 380383,
-      "sha256": "ae2bd1aa6dbd3714d6f6ae47f3fd838538f9e7bf27b235bd092c594be88713e5",
+      "sha256": "11cf4ce2773ead693e577c039d233d9268be347bda2fb50231f9f56f361e6222",
       "check_secs": 43.7
     },
     {
@@ -1209,7 +1209,7 @@
       "direction": "forward",
       "block": 793606,
       "as_of": 797926,
-      "sha256": "e346144cc416cfa24cf5e548388868a1edc4e031f8da9bb6f39bf630860f62c8",
+      "sha256": "383ea3aa04574dba37478d5c1ab20a051f922c71e2c35684f5b3fa486c3b0cad",
       "check_secs": 18.6
     },
     {
@@ -1227,7 +1227,7 @@
       "direction": "forward",
       "block": 855297,
       "as_of": 859617,
-      "sha256": "759c9abfa97cc1e52ef5006eb5a10e0998ed8b7b00e7e4fe94266b685f96dcde",
+      "sha256": "429bf92164117b21871a0363bbbaba850925ac3008811403ac26d149a8684b8c",
       "check_secs": 10.1
     },
     {
@@ -1308,7 +1308,7 @@
       "direction": "forward",
       "block": 495786,
       "as_of": 500106,
-      "sha256": "1dcf85d2964d09876c86bcdb8d9204fca34d0c8a0c332cb76bc6e2811bd2aea3",
+      "sha256": "9b9495f2357843c5d69ea4c18cf7d0069e253c0f92447c1c06fe3e1328118f4b",
       "check_secs": 5.2
     },
     {
@@ -1353,7 +1353,7 @@
       "direction": "forward",
       "block": 354223,
       "as_of": 358543,
-      "sha256": "d0b3273172c5b726f52a1114e752a01eea0b4b500602ab203ae954e5cac9efdc",
+      "sha256": "66c560c79d3652caf99b51c17751a82cefd6e3eacca40a62badc71187e01114d",
       "check_secs": 123.9
     }
   ],
@@ -2496,6 +2496,246 @@
       "commit": "4e3efbc1fe9a",
       "date": "2026-12-10",
       "why": "E1 (573f89d): backward, the pro-rata split over a transaction's inputs is made once per transaction, not once per traced output (TRACING.md §5); the old split lost up to 1 sat per extra output to fees"
+    },
+    {
+      "id": "001-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "013-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "019-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "026-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "028-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "034-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "036-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "038-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "045-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "047-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "049-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "051-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "053-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "055-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "061-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "066-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "068-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "070-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "081-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "087-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "089-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "091-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "099-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "101-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "103-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "105-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "109-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "111-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "113-plain-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "115-peel-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "118-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "120-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "122-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "126-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "128-consolidation-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "130-batch-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "134-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "136-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "145-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
+    },
+    {
+      "id": "150-equal-forward",
+      "commit": "17aa9ea1c347",
+      "date": "2026-12-10",
+      "why": "23298f6: a change edge now records what picked the output (the signals that voted, or the CoinJoin amount match; ADR-0036 stage 4a); nothing else in the report changed"
     }
   ]
 }

@@ -168,6 +168,12 @@ under Consequences.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
+- **Refreshed for ADR-0036 stage 4a** (2026-12-10): Bitcoin 40 and the scenarios 4, every
+  forward trace with a change edge. The edge now records what picked the output (the signals
+  that voted, or the CoinJoin amount match), which TRACING.md §2 "Flows" calls an explanation,
+  not a rule. Each new report was compared with the one it replaced: the same recording, seed
+  and settings, and the same report but for that text on 153 edges (and the 0 now written for
+  `start_input_checks_failed`, which the earlier files left out and the reader takes as 0).
 - **Reference implementations.** A first pair was rejected as the reference because its authors
   had read the engine and its code followed the engine's; it still found six engine bugs, fixed
   first (Bitcoin: a backward split made per output instead of per transaction, a CoinJoin's
