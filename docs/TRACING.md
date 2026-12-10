@@ -1059,7 +1059,8 @@ user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
   a path (the transactions from the seed to it, none repeated in a row), a mixing point (a
   transaction, or none; §6), its transfer's own amount, and whether the transaction lookup
   numbered it (the seed transfers) or a history did (all others). Its **route** is its hop
-  count, path, transaction, other side and time; a lead that takes one's route takes all five.
+  count, path, transaction, other side and time; a lead that takes one's route takes all five
+  (except an ended key's lead, whose time is set apart: rule 9).
   It never carries more than its transfer: when made, its amount is cut to the transfer's
   amount and its `certain` part to its amount (this changes nothing unless the same funds
   reached it twice, below).
@@ -1237,7 +1238,10 @@ less the seed equivalent of everything that reached it, if above 0. Its route is
 one with the fewest hops (of equal ones the first in key order forward, in target order
 backward), but its time is the earliest of them all; its mixing point is the first one's that
 has one. Its hop-limit lead, if any, is emptied into it. Traced funds that reach it later are
-added on its next step: the lead is recomputed the same way (route unchanged; mixing point §6).
+added on its next step: the lead is recomputed the same way, its hop count, path, transaction
+and other side unchanged, but its time again the earliest of all the traced amounts that
+reached it, the later ones included (a traced amount that reached it later can be from an
+earlier block, and the lead's time is then that block's); mixing point §6.
 Leads (with the report's kind): "Not followed: budget used up", "Not followed: data error (…)",
 "Not followed: hop limit reached" (`unexplored`, stop `budget`, `error`, `hop_limit`; claims
 §6); "Likely service (busy wallet)" (`endpoint`, category unidentified service, an inference,

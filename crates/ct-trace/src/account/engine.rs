@@ -927,13 +927,18 @@ impl<'a> AccountTracer<'a> {
         // Sent on or held beyond what reached it: the key's part of `over_allocated`.
         let surplus = (sent.1 + rest.1).saturating_sub(items.iter().map(|c| c.equiv).sum());
         let terminal = st.terminal.clone();
+        // The lead's time: the earliest of every traced amount that reached the key (the
+        // route's own time may be later).
+        let first_time = items.iter().filter_map(|c| c.time).min();
         self.set_over(key, surplus);
         if let Some(term) = terminal {
-            // More funds reached a key that already ended: its lead takes them.
+            // More funds reached a key that already ended: its lead takes them. Its route
+            // stays; its time is again the earliest, which funds reaching it now can move back.
             let lead = &mut self.leads[term.lead];
             lead.amount = amount;
             lead.seed_equivalent = equiv;
             lead.certain = certain;
+            lead.first_time = first_time;
             self.note_mixing(term.lead, mixed_in);
             return;
         }
@@ -986,7 +991,7 @@ impl<'a> AccountTracer<'a> {
             amount,
             seed_equivalent: equiv,
             certain,
-            first_time: items.iter().filter_map(|c| c.time).min(),
+            first_time,
             hops: main.hop,
             confidence,
             claim,
