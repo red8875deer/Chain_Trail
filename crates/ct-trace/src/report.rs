@@ -205,6 +205,13 @@ pub struct TraceStats {
     /// already made were used there).
     #[serde(default)]
     pub address_checks_skipped: u32,
+    /// Transactions at the start whose inputs could not all be read to check them (their
+    /// age, whether they came out of CoinJoins, who funded them): a data source error, or past
+    /// the allowance for transactions read only to look at. Nothing at the start is a service
+    /// stop, so it is followed anyway, and its edges' note says what could not be checked.
+    /// Elsewhere such a failure stops the branch ("not followed"), so it is not counted here.
+    #[serde(default)]
+    pub start_input_checks_failed: u32,
     /// Transactions fetched to follow peel chains along their change: outside the
     /// transaction budget (up to `MAX_CHAIN_TXS`), included in `txs_examined`.
     #[serde(default)]
