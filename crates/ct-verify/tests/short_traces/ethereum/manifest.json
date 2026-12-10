@@ -12,7 +12,7 @@
       "direction": "backward",
       "block": 7961973,
       "as_of": 8177973,
-      "sha256": "8211efe3a07e31b6579e2a4b578f937561d4a99a68ca3dfca4fde3400176f567",
+      "sha256": "8a8087db37e8de75d1492766354111db9b1112fb456bc1c0a2ff24f3b5066d63",
       "check_secs": 18.8
     },
     {
@@ -129,7 +129,7 @@
       "direction": "forward",
       "block": 9147649,
       "as_of": 9363649,
-      "sha256": "037224512a1fcf486d3e7aa2ed859dd82a31fdc06bd5df1e0766c333e394c771",
+      "sha256": "5563be5b3362984a61e92d6c54474ea448adbef2cbcf094ed0fa11640b0f45c8",
       "check_secs": 150.9
     },
     {
@@ -192,7 +192,7 @@
       "direction": "forward",
       "block": 11289052,
       "as_of": 11505052,
-      "sha256": "515a0f76d819132be649f98e70d36d06285fc727759d618073dc5dc57066c613",
+      "sha256": "737352205888668cb6f2076c741a5dc69073acc5d72c888cea33a4f6ba6aedef",
       "check_secs": 28.1
     },
     {
@@ -219,7 +219,7 @@
       "direction": "forward",
       "block": 20930643,
       "as_of": 21146643,
-      "sha256": "f7058da9115136783e2c8b8a120be736f852736aea49910d7074175e525086df",
+      "sha256": "ec3b14db3e4393c1ab04df0bf735f076f576a1b9713738be130dd0ca79dbd3ed",
       "check_secs": 61.2
     },
     {
@@ -255,7 +255,7 @@
       "direction": "forward",
       "block": 6828723,
       "as_of": 7044723,
-      "sha256": "d0350901c63b4bbe226c2b4991026f5b7e5e3d220f9fbfd0469440978890159e",
+      "sha256": "b820aeed5f1f9df3c4a599d7f1b7843b25ff901fa33132dbdb3980a3c273bba6",
       "check_secs": 74.0
     },
     {
@@ -300,7 +300,7 @@
       "direction": "forward",
       "block": 12522703,
       "as_of": 12738703,
-      "sha256": "c85c162742d559d5c9d060bf87f2e7f9f80deef431527b38d9e7c096ba5cd16b",
+      "sha256": "2b1a7f459d2360c285536dad0b8f2a8959651af191f7342b6b4168a29c305ea3",
       "check_secs": 17.7
     },
     {
@@ -318,7 +318,7 @@
       "direction": "forward",
       "block": 20885401,
       "as_of": 21101401,
-      "sha256": "b88f992378b4f53bb9503c919cf4de6f61e8dd73d32f2d7c5085677837be31e9",
+      "sha256": "4c42282f07d05afab8bc0f74353e77f3d25af6687439c06c59ee5aedf481802f",
       "check_secs": 13.0
     },
     {
@@ -927,5 +927,55 @@
     "a5b1bf3076bd",
     "4a97d161ee00",
     "6340f393e8a1"
+  ],
+  "refreshed": [
+    {
+      "id": "028-ether-forward",
+      "commit": "f774ccca25f8",
+      "date": "2026-12-10",
+      "why": "3ce65bf: an amount not all certain is an allocation, never a fact: the hop-limit lead's 0.001 ether that FIFO allocated to fees was a fact; it and the flows now carry the payment's own transaction as the mixing point (TRACING.md §6)"
+    },
+    {
+      "id": "001-ether-backward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "014-token-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "021-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "024-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "028-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "033-token-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    },
+    {
+      "id": "035-ether-forward",
+      "commit": "a42e8ea6672f",
+      "date": "2026-12-10",
+      "why": "a42e8ea: allocation evidence names the mixing point without 'in or after' (TRACING.md §6); evidence text only"
+    }
   ]
 }
