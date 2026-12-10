@@ -391,9 +391,11 @@ async fn update_ofac(service: State<'_, AppService>, req: Empty) -> Res<OfacUpda
 // Case files (ADR-0013). Run on the blocking pool, so reading and writing a large saved
 // trace (or waiting for another window's lock) never holds up the window or other commands.
 use ct_service::cases::{
-    CaseAddTraceRequest, CaseAnnotateRequest, CaseCreateRequest, CaseExport, CaseFile,
-    CaseIdRequest, CaseImportRequest, CaseListView, CaseTraceRequest, CaseTraceView,
-    CaseUpdateRequest, CaseUpdateTraceRequest, CaseWorkspace, CaseWorkspaceRequest,
+    CaseActivityRequest, CaseActivityView, CaseAddTraceRequest, CaseAnnotateRequest,
+    CaseBookmarkIdRequest, CaseBookmarkRequest, CaseCreateRequest, CaseExport, CaseFile,
+    CaseFindingIdRequest, CaseFindingRequest, CaseIdRequest, CaseImportRequest, CaseListView,
+    CaseLogRequest, CaseTraceRequest, CaseTraceView, CaseUpdateRequest, CaseUpdateTraceRequest,
+    CaseWorkspace, CaseWorkspaceRequest,
 };
 
 #[tauri::command]
@@ -448,6 +450,36 @@ async fn case_set_workspace(
     req: CaseWorkspaceRequest,
 ) -> Res<CaseWorkspace> {
     blocking(app, move |s| s.case_set_workspace(req)).await
+}
+
+#[tauri::command]
+async fn case_save_finding(app: tauri::AppHandle, req: CaseFindingRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_save_finding(req)).await
+}
+
+#[tauri::command]
+async fn case_remove_finding(app: tauri::AppHandle, req: CaseFindingIdRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_remove_finding(req)).await
+}
+
+#[tauri::command]
+async fn case_add_bookmark(app: tauri::AppHandle, req: CaseBookmarkRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_add_bookmark(req)).await
+}
+
+#[tauri::command]
+async fn case_remove_bookmark(app: tauri::AppHandle, req: CaseBookmarkIdRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_remove_bookmark(req)).await
+}
+
+#[tauri::command]
+async fn case_activity(app: tauri::AppHandle, req: CaseActivityRequest) -> Res<CaseActivityView> {
+    blocking(app, move |s| s.case_activity(req)).await
+}
+
+#[tauri::command]
+async fn case_log(app: tauri::AppHandle, req: CaseLogRequest) -> Res<()> {
+    blocking(app, move |s| s.case_log(req)).await
 }
 
 #[tauri::command]
@@ -621,6 +653,12 @@ fn main() {
             case_trace,
             case_update_trace,
             case_remove_trace,
+            case_save_finding,
+            case_remove_finding,
+            case_add_bookmark,
+            case_remove_bookmark,
+            case_activity,
+            case_log,
             case_workspace,
             case_set_workspace,
             case_annotate,

@@ -361,9 +361,10 @@ async fn export_and_import() {
     assert_eq!(imported.notes, "notes");
     assert_eq!(imported.created_at, c.created_at);
     assert_eq!(imported.traces.len(), 1);
-    assert_eq!(imported.traces[0].id, "t1", "renumbered from t2");
+    assert_eq!(imported.traces[0].id, "t2", "trace ids are kept");
+    assert_eq!(imported.next_trace, 3, "t1 is never reused");
     assert_eq!(imported.annotations[0].note, "seed");
-    let t = other.trace(&imported.id, "t1").unwrap();
+    let t = other.trace(&imported.id, "t2").unwrap();
     assert_eq!(t.view, view);
     assert_eq!(t.request, request);
     // Importing twice gives two cases (never replaces one).
@@ -375,7 +376,7 @@ async fn export_and_import() {
     let (_d3, empty) = store();
     assert!(empty.import(json!({ "format": "something" })).is_err());
     let mut newer = bundle.clone();
-    newer["version"] = json!(FORMAT_VERSION + 1);
+    newer["version"] = json!(CASE_VERSION + 1);
     let e = empty.import(newer).unwrap_err();
     assert!(e.message.contains("newer version"), "{}", e.message);
     let mut damaged = bundle.clone();
@@ -402,7 +403,7 @@ fn damaged_and_newer_cases_are_reported_not_hidden() {
     std::fs::write(s.dir().join(&bad.id).join("case.json"), b"{ not json").unwrap();
     let path = s.dir().join(&newer.id).join("case.json");
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    v["version"] = json!(FORMAT_VERSION + 1);
+    v["version"] = json!(CASE_VERSION + 1);
     std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
     let list = s.list();
     assert_eq!(list.cases.len(), 1);
@@ -562,4 +563,412 @@ async fn workspace_remembers_the_trace_left_open() {
         s.workspace("2026-01-01-ffffff").unwrap_err().kind,
         ErrorKind::NotFound
     );
+}
+
+fn finding_req(id: &str, finding: Option<&str>, records: Vec<RecordRef>) -> CaseFindingRequest {
+    CaseFindingRequest {
+        id: id.into(),
+        finding: finding.map(Into::into),
+        previous_updated_at: None,
+        title: "Possible common control".into(),
+        observation: "Three wallets pay the same deposit address.".into(),
+        records,
+        assessment: "They may belong to one operator.".into(),
+        confidence: Some(FindingConfidence::Moderate),
+        limitations: "A shared deposit address does not show common ownership.".into(),
+        questions: "Ask the exchange.".into(),
+    }
+}
+
+fn kinds(s: &CaseStore, id: &str) -> Vec<ActivityKind> {
+    s.activity(CaseActivityRequest {
+        id: id.into(),
+        subject: None,
+        limit: Some(500),
+        skip: None,
+    })
+    .unwrap()
+    .entries
+    .iter()
+    .rev()
+    .map(|e| e.kind)
+    .collect()
+}
+
+#[tokio::test]
+async fn findings_keep_observation_and_assessment_apart_and_their_history() {
+    let (_d, s) = store();
+    let c = create(&s, "Case");
+    let (request, view) = btc_trace().await;
+    add(&s, &c.id, &request, &view).unwrap();
+    add(&s, &c.id, &request, &view).unwrap();
+
+    let records = vec![
+        RecordRef::Address {
+            chain: Chain::Bitcoin,
+            address: addr(2).to_string(),
+        },
+        RecordRef::Transaction {
+            chain: Chain::Bitcoin,
+            txid: txid(1).to_uppercase(),
+        },
+        RecordRef::Lead {
+            trace: "t1".into(),
+            lead: 0,
+        },
+        RecordRef::Trace { trace: "t2".into() },
+    ];
+    let case = s
+        .save_finding(finding_req(&c.id, None, records.clone()))
+        .unwrap();
+    let f = &case.findings[0];
+    assert_eq!(f.id, "f1");
+    assert_eq!(case.version, CASE_VERSION);
+    assert_eq!(
+        f.records[1],
+        RecordRef::Transaction {
+            chain: Chain::Bitcoin,
+            txid: txid(1)
+        },
+        "normalised as trace reports write it"
+    );
+    assert_eq!(f.observation, "Three wallets pay the same deposit address.");
+    assert_eq!(f.assessment, "They may belong to one operator.");
+    assert_eq!(f.confidence, Some(FindingConfidence::Moderate));
+
+    // Records that do not exist, or are not records, are refused.
+    let bad = |r: RecordRef| {
+        s.save_finding(finding_req(&c.id, None, vec![r]))
+            .unwrap_err()
+            .kind
+    };
+    assert_eq!(
+        bad(RecordRef::Trace { trace: "t9".into() }),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        bad(RecordRef::Lead {
+            trace: "t1".into(),
+            lead: 10_000
+        }),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        bad(RecordRef::Finding {
+            finding: "f1".into()
+        }),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        bad(RecordRef::Address {
+            chain: Chain::Bitcoin,
+            address: "not an address".into()
+        }),
+        ErrorKind::InvalidInput
+    );
+    let mut untitled = finding_req(&c.id, None, vec![]);
+    untitled.title = "  ".into();
+    assert!(s.save_finding(untitled).is_err());
+
+    // A change made from an older copy is refused; one from the current copy is kept, with
+    // the version it replaced in the log.
+    let mut stale = finding_req(&c.id, Some("f1"), records.clone());
+    stale.previous_updated_at = Some(f.updated_at + 99);
+    stale.assessment = "Changed".into();
+    assert_eq!(s.save_finding(stale).unwrap_err().kind, ErrorKind::Conflict);
+    let mut edit = finding_req(&c.id, Some("f1"), records.clone());
+    edit.previous_updated_at = Some(f.updated_at);
+    edit.assessment = "They probably belong to one operator.".into();
+    edit.confidence = None;
+    let case = s.save_finding(edit).unwrap();
+    assert!(case.findings[0].updated_at > f.updated_at);
+    let history = s
+        .activity(CaseActivityRequest {
+            id: c.id.clone(),
+            subject: Some("finding:f1".into()),
+            limit: None,
+            skip: None,
+        })
+        .unwrap();
+    assert_eq!(history.total, 2);
+    assert_eq!(history.entries[0].kind, ActivityKind::FindingChanged);
+    let before: Finding =
+        serde_json::from_value(history.entries[0].previous.clone().unwrap()).unwrap();
+    assert_eq!(before.assessment, "They may belong to one operator.");
+    assert_eq!(before.confidence, Some(FindingConfidence::Moderate));
+
+    // A saved trace removed: the finding keeps its reference (shown as gone), and can still be
+    // edited with it; a new reference to it is refused.
+    s.remove_trace(&c.id, "t2").unwrap();
+    let case = s.get(&c.id).unwrap();
+    assert!(
+        case.findings[0]
+            .records
+            .contains(&RecordRef::Trace { trace: "t2".into() })
+    );
+    let mut keep = finding_req(&c.id, Some("f1"), records.clone());
+    keep.title = "Renamed".into();
+    assert!(s.save_finding(keep).is_ok());
+    assert_eq!(
+        s.save_finding(finding_req(
+            &c.id,
+            None,
+            vec![RecordRef::Trace { trace: "t2".into() }]
+        ))
+        .unwrap_err()
+        .kind,
+        ErrorKind::NotFound
+    );
+
+    // Bookmarks: on a finding and an address; the same thing twice is refused.
+    let bm = |name: &str, target: RecordRef| {
+        s.add_bookmark(CaseBookmarkRequest {
+            id: c.id.clone(),
+            name: name.into(),
+            target,
+            note: String::new(),
+        })
+    };
+    bm(
+        "The finding",
+        RecordRef::Finding {
+            finding: "f1".into(),
+        },
+    )
+    .unwrap();
+    let case = bm(
+        "Deposit address",
+        RecordRef::Address {
+            chain: Chain::Bitcoin,
+            address: addr(3).to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(case.bookmarks.len(), 2);
+    assert_eq!(case.bookmarks[1].id, "b2");
+    assert!(
+        bm(
+            "Again",
+            RecordRef::Address {
+                chain: Chain::Bitcoin,
+                address: addr(3).to_string()
+            }
+        )
+        .is_err()
+    );
+    s.remove_bookmark(CaseBookmarkIdRequest {
+        id: c.id.clone(),
+        bookmark: "b2".into(),
+    })
+    .unwrap();
+
+    // Removing the finding keeps its last version in the log; ids are never reused.
+    s.remove_finding(CaseFindingIdRequest {
+        id: c.id.clone(),
+        finding: "f1".into(),
+    })
+    .unwrap();
+    let case = s.save_finding(finding_req(&c.id, None, vec![])).unwrap();
+    assert_eq!(case.findings[0].id, "f2");
+    assert_eq!(
+        case.bookmarks[0].target,
+        RecordRef::Finding {
+            finding: "f1".into()
+        },
+        "a bookmark on a removed finding stays, shown as gone"
+    );
+
+    assert_eq!(
+        kinds(&s, &c.id),
+        vec![
+            ActivityKind::CaseCreated,
+            ActivityKind::TraceSaved,
+            ActivityKind::TraceSaved,
+            ActivityKind::FindingAdded,
+            ActivityKind::FindingChanged,
+            ActivityKind::TraceRemoved,
+            ActivityKind::FindingChanged,
+            ActivityKind::BookmarkAdded,
+            ActivityKind::BookmarkAdded,
+            ActivityKind::BookmarkRemoved,
+            ActivityKind::FindingRemoved,
+            ActivityKind::FindingAdded,
+        ]
+    );
+    // Without a subject, earlier versions are not sent, only whether there is one.
+    let all = s
+        .activity(CaseActivityRequest {
+            id: c.id.clone(),
+            subject: None,
+            limit: Some(3),
+            skip: Some(1),
+        })
+        .unwrap();
+    assert_eq!(all.entries.len(), 3);
+    assert_eq!(all.total, 12);
+    assert_eq!(all.entries[0].kind, ActivityKind::FindingRemoved);
+    assert!(all.entries[0].restorable && all.entries[0].previous.is_none());
+}
+
+#[test]
+fn notes_keep_their_earlier_versions_and_the_ui_logs_only_reports() {
+    let (_d, s) = store();
+    let c = create(&s, "Case");
+    let notes = |text: &str| {
+        s.update(CaseUpdateRequest {
+            id: c.id.clone(),
+            title: None,
+            notes: Some(text.into()),
+            previous_notes: None,
+        })
+        .unwrap()
+    };
+    notes("first");
+    notes("second");
+    notes("second"); // unchanged: not logged
+    let h = s
+        .activity(CaseActivityRequest {
+            id: c.id.clone(),
+            subject: Some("notes".into()),
+            limit: None,
+            skip: None,
+        })
+        .unwrap();
+    assert_eq!(h.total, 2);
+    assert_eq!(h.entries[0].previous, Some(json!("first")));
+    assert_eq!(h.entries[1].previous, Some(json!("")));
+
+    let note = |text: &str| {
+        s.annotate(CaseAnnotateRequest {
+            id: c.id.clone(),
+            chain: Chain::Bitcoin,
+            target: AnnotationTarget::Address,
+            item: addr(1).to_string(),
+            note: text.into(),
+            previous: None,
+        })
+        .unwrap()
+    };
+    note("victim");
+    note("victim's wallet");
+    note("");
+    let subject = format!("note:bitcoin:address:{}", addr(1));
+    let h = s
+        .activity(CaseActivityRequest {
+            id: c.id.clone(),
+            subject: Some(subject),
+            limit: None,
+            skip: None,
+        })
+        .unwrap();
+    let k: Vec<_> = h.entries.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        k,
+        vec![
+            ActivityKind::NoteRemoved,
+            ActivityKind::NoteChanged,
+            ActivityKind::NoteWritten
+        ]
+    );
+    assert_eq!(h.entries[0].previous, Some(json!("victim's wallet")));
+
+    // The UI logs a report it saved; it cannot write other kinds of entry.
+    s.log(CaseLogRequest {
+        id: c.id.clone(),
+        kind: ActivityKind::ReportMade,
+        text: "Case report saved (PDF)".into(),
+    })
+    .unwrap();
+    assert!(
+        s.log(CaseLogRequest {
+            id: c.id.clone(),
+            kind: ActivityKind::TraceSaved,
+            text: "x".into(),
+        })
+        .is_err()
+    );
+
+    // A damaged line is counted, never hides the rest.
+    let path = s.dir().join(&c.id).join("activity.jsonl");
+    let mut text = std::fs::read(&path).unwrap();
+    text.extend_from_slice(b"{ cut by a power lo");
+    std::fs::write(&path, text).unwrap();
+    let all = s
+        .activity(CaseActivityRequest {
+            id: c.id.clone(),
+            subject: None,
+            limit: None,
+            skip: None,
+        })
+        .unwrap();
+    assert_eq!(all.damaged, 1);
+    assert_eq!(all.entries[0].kind, ActivityKind::ReportMade);
+}
+
+#[tokio::test]
+async fn findings_and_bookmarks_travel_with_an_export() {
+    let (_d, s) = store();
+    let c = create(&s, "Case");
+    let (request, view) = btc_trace().await;
+    add(&s, &c.id, &request, &view).unwrap();
+    add(&s, &c.id, &request, &view).unwrap();
+    s.save_finding(finding_req(
+        &c.id,
+        None,
+        vec![RecordRef::Lead {
+            trace: "t2".into(),
+            lead: 0,
+        }],
+    ))
+    .unwrap();
+    s.add_bookmark(CaseBookmarkRequest {
+        id: c.id.clone(),
+        name: "Lead".into(),
+        target: RecordRef::Lead {
+            trace: "t2".into(),
+            lead: 0,
+        },
+        note: "look again".into(),
+    })
+    .unwrap();
+    s.remove_trace(&c.id, "t1").unwrap();
+    let bundle = serde_json::to_value(s.export(&c.id).unwrap()).unwrap();
+    assert_eq!(bundle["version"], json!(CASE_VERSION));
+
+    let (_d2, other) = store();
+    let imported = other.import(bundle.clone()).unwrap();
+    assert_eq!(imported.findings, s.get(&c.id).unwrap().findings);
+    assert_eq!(imported.bookmarks, s.get(&c.id).unwrap().bookmarks);
+    assert_eq!((imported.next_finding, imported.next_bookmark), (2, 2));
+    assert_eq!(
+        kinds(&other, &imported.id),
+        vec![ActivityKind::CaseImported]
+    );
+
+    // A finding resting on another finding, or a malformed address, is refused.
+    let mut bad = bundle.clone();
+    bad["case"]["findings"][0]["records"] = json!([{ "kind": "finding", "finding": "f1" }]);
+    assert!(other.import(bad).is_err());
+    let mut bad = bundle;
+    bad["case"]["bookmarks"][0]["target"] =
+        json!({ "kind": "address", "chain": "bitcoin", "address": "nope" });
+    assert!(other.import(bad).is_err());
+}
+
+#[test]
+fn version_1_cases_open_and_are_written_as_version_2() {
+    let (_d, s) = store();
+    let c = create(&s, "Old");
+    let path = s.dir().join(&c.id).join("case.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for k in ["findings", "bookmarks", "next_finding", "next_bookmark"] {
+        v.as_object_mut().unwrap().remove(k);
+    }
+    v["version"] = json!(1);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let old = s.get(&c.id).unwrap();
+    assert!(old.findings.is_empty() && old.next_finding == 1);
+    let case = s.save_finding(finding_req(&c.id, None, vec![])).unwrap();
+    assert_eq!(case.version, 2);
+    assert_eq!(case.findings[0].id, "f1");
 }
