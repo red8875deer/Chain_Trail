@@ -27,8 +27,10 @@
 //! `CT_REF_CASES=<n>` sets the number of synthetic graphs (default [`DEFAULT_CASES`]; a tenth
 //! as many graphs of 18-decimal tokens with amounts past 2^64 are added);
 //! `CT_REF_SHOW=<n>` (`w<n>` a wide graph, `f<n>` a fixed case) with
-//! `--ignored show_synthetic_case` prints one case in full (`CT_REF_MUTATION=<part of a
-//! mutation's name>`: against the mutated reference).
+//! `show_synthetic_case -- --nocapture` prints one case in full (`CT_REF_MUTATION=<part of a
+//! mutation's name>`: against the mutated reference). That tool and `search_rare_rules` do
+//! nothing unless their variable is set; they are not `#[ignore]`d, because an ignored test
+//! here is a live check the accuracy gate runs (its jobs take them by name).
 
 mod short;
 
@@ -540,9 +542,9 @@ fn named_case() -> Option<generator::Case> {
     v.parse().ok().map(generator::generate)
 }
 
-/// Prints one synthetic case in full (graph, settings, both reports).
+/// Prints one synthetic case in full (graph, settings, both reports); nothing without
+/// `CT_REF_SHOW`.
 #[tokio::test]
-#[ignore]
 async fn show_synthetic_case() {
     let Some(c) = named_case() else {
         return;
@@ -594,14 +596,15 @@ async fn show_synthetic_case() {
 
 /// Lists, for each rarely reached rule, the first synthetic graphs that reach it (by the
 /// reference alone): `CT_REF_SEARCH=<n> [CT_REF_SEARCH_FROM=<first>] [CT_REF_SEARCH_WIDE=1]
-/// [CT_REF_SEARCH_VARY=1] … --ignored search_rare_rules`.
+/// [CT_REF_SEARCH_VARY=1] … search_rare_rules -- --nocapture`; nothing without `CT_REF_SEARCH`.
 #[tokio::test]
-#[ignore]
 async fn search_rare_rules() {
-    let n: u64 = std::env::var("CT_REF_SEARCH")
+    let Some(n) = std::env::var("CT_REF_SEARCH")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(2_000);
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return;
+    };
     let from: u64 = std::env::var("CT_REF_SEARCH_FROM")
         .ok()
         .and_then(|v| v.parse().ok())

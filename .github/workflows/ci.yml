@@ -24,6 +24,20 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # The accuracy gate runs the ignored tests by name, in jobs per chain: an ignored test
+      # named for no chain would fail the gate, so catch it here.
+      - name: Each ignored test belongs to a chain's job in the accuracy gate
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p ct-verify -- --ignored --list 2>/dev/null | grep ': test$' | sed 's/: test$//' > live.txt
+          cat live.txt
+          [ -s live.txt ] || { echo "::error::no live checks found"; exit 1; }
+          if grep -vE '(^|::)(bitcoin|ethereum|tron)_' live.txt; then
+            echo "::error::the live checks above belong to no job: name them bitcoin_, ethereum_ or tron_ (or add a job)"
+            exit 1
+          fi
 
   licences:
     name: dependency licences (ADR-0007)

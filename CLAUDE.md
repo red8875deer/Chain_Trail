@@ -13,8 +13,8 @@ next session can continue without re-deriving context.
 - `docs/decisions/0015-accuracy-standard.md` – facts verified independently, release gate; no
   release without it (test builds come from `.github/workflows/test-build.yml` on every push to main)
 - `docs/decisions/0034-release-pipeline.md` – how to release: run `accuracy-gate.yml` (Actions tab, keys as
-  repository secrets, one job per chain, up to ~3 h) on the commit, then `release.yml`, which refuses a commit
-  without CI and the gate
+  repository secrets; Ethereum and Tron in parallel jobs, Bitcoin in parts one after another, ~7 h) on the
+  commit, then `release.yml`, which refuses a commit without CI and the gate
 - `docs/decisions/0035-short-traces-and-error-rates.md` – the short-trace set (sampled seeds, admission, the
   reference implementation) and the measured error rates; their rules are fixed: change them only with a new
   version of the set
@@ -118,7 +118,7 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's m
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
-CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 <bitcoin_|ethereum_|tron_>   # accuracy gate for one chain: golden recordings + short-trace set checked live (Ethereum needs the keys; the gate runs the three in parallel jobs)
+CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 <bitcoin_|ethereum_|tron_>   # accuracy gate for one chain: golden recordings + short-trace set checked live (Ethereum needs the keys; `CT_SHORT_PART=k/n` checks every n-th short trace from the k-th: the gate runs Bitcoin in parts, one after another, never two clients of blockstream.info at once)
 cargo test -p ct-verify --test short_traces   # the short-trace set offline: every recording replays to its live report (CI)
 cargo test -p ct-verify --test reference_btc --test reference_account   # stored reports and generated graphs equal the blind references; every mutation caught (CI; larger runs: CT_REFERENCE_CASES=N for Bitcoin, CT_REF_CASES=N for accounts)
 cargo run -p ct-verify --example short_traces -- refresh <set> "<commit>: <why>"   # after an engine fix changes reports: replay offline, store the new reports, recordings kept, listed in the manifest (ADR-0035 A.13)
