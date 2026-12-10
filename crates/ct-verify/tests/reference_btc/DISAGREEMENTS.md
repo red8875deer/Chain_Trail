@@ -68,6 +68,28 @@ whatever their length or characters; an item of another length there does not st
 match. With that reading, `d1_case(64)` is a mutual channel close like `d1_case(66)`. No
 engine change, no short-trace report changed.
 
+## D2. A whole-transaction start with nothing outside OP_RETURN
+
+- **Status:** OPEN (raised by a reviewer who read the engine, after the round-1 re-run; for the
+  blind builder to re-read §2 "The start" and re-run).
+- **Case:** a coinbase (block 98) pays 1,000,000 sats to address A; transaction T (block 100)
+  spends it alone and pays 990,000 sats to an OP_RETURN and 10,000 sats in fees, nothing else.
+  From the whole transaction T: backward, 990,000 sats traced, `seed_outputs` empty, one lead
+  "Newly mined coins (block 98)" of 990,000 sats, a fact; forward, refused under the default
+  minimum, and under a minimum of 0 a report of 0 sats with no leads, flows or small branches.
+- **TRACING.md §2 now says:** "A whole transaction none of whose outputs outside OP_RETURN holds
+  more than 0 sats (a burn, say: all its value paid to an OP_RETURN) has no seed outputs, so
+  `seed_outputs` is empty and no listed output carries the amount (what is left has no first
+  output to go to). Forward, its amount is 0. Backward, its amount is still the sum of all its
+  outputs (the OP_RETURNs' values), and the transaction is traced back with that amount like any
+  whole transaction (a burn is traced back to the coins that paid for it). An amount of 0
+  (forward always, backward when every output holds 0 sats) is refused under the default
+  minimum, which is never under 1 sat, and under any minimum above 0 (a minimum larger than the
+  traced amount), as is every continuation share (0, or more than the amount); under a minimum
+  of 0 it is traced: forward nothing is queued, so the report has no leads, flows or small
+  branches and `txs_examined` is 1 (the seed transaction); backward the transaction is the one
+  branch, of 0 sats, taken by the rules below like any other."
+
 ## Interpretations
 
 Places where TRACING.md left a choice; the reference takes the reading given. Those marked

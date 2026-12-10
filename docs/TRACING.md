@@ -232,6 +232,18 @@ a payment, the txid for a whole transaction); `seed_amount`, the amount traced; 
   when the settings name the mixing an earlier trace found (`mixed_in`), or else when it
   follows less than the whole amount (mixed in the seed transaction). `seed_outputs` lists
   each with its value, its block time and its traced part.
+- A whole transaction none of whose outputs outside OP_RETURN holds more than 0 sats (a burn,
+  say: all its value paid to an OP_RETURN) has no seed outputs, so `seed_outputs` is empty and
+  no listed output carries the amount (what is left has no first output to go to). Forward,
+  its amount is 0. Backward, its amount is still the sum of all its outputs (the OP_RETURNs'
+  values), and the transaction is traced back with that amount like any whole transaction (a
+  burn is traced back to the coins that paid for it). An amount of 0 (forward always, backward
+  when every output holds 0 sats) is refused under the default minimum, which is never under
+  1 sat, and under any minimum above 0 (a minimum larger than the traced amount), as is every
+  continuation share (0, or more than the amount); under a minimum of 0 it is traced: forward
+  nothing is queued, so the report has no leads, flows or small branches and `txs_examined` is
+  1 (the seed transaction); backward the transaction is the one branch, of 0 sats, taken by
+  the rules below like any other.
 - Start addresses: from one output or a payment, the seed outputs' addresses; from a whole
   transaction, its input addresses.
 - Forward, every seed output is a coin of its own: hop 0, counted hops 0, path [seed
@@ -572,7 +584,9 @@ off-chain, so the balances its close pays are not the coins that went in: from t
 amounts are allocations (Medium) and the edge says why. Other 2-of-2 wallets exist, so this
 is a likelihood, not a fact; funding outputs are only recognised when they are spent.
 Exactly: the input's witness script, as the data source prints it, is seven items separated
-by spaces,
+by runs of whitespace (one or more whitespace characters in a row, as Unicode counts them:
+spaces, tabs, line breaks and the like, make one separator; whitespace at the start or the end
+is ignored, so no item is ever empty),
 `OP_PUSHNUM_2 OP_PUSHBYTES_33 ‹key› OP_PUSHBYTES_33 ‹key› OP_PUSHNUM_2 OP_CHECKMULTISIG`:
 the first, second, fourth, sixth and seventh items are exactly those words, and the two ‹key›
 items (the third and the fifth) are not examined at all, whatever their length or characters.
