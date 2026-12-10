@@ -1534,17 +1534,19 @@ pub fn d2_case(direction: Direction, min_amount: Option<u64>, zero: bool) -> Cas
     case
 }
 
-/// DISAGREEMENTS.md D3: S (confirmed) pays X; U1 (not confirmed) spends X and pays Y; U2 (not
-/// confirmed) spends Y and pays Z, unspent. Forward from S:0: Z is "Funds at rest
-/// (unconfirmed)" on the path S, U1, U2.
-pub fn d3_case() -> Case {
+/// DISAGREEMENTS.md D3: S (confirmed, block 199) pays X; U1 (not confirmed) spends X and pays
+/// Y; U2 (not confirmed) spends Y and pays Z, unspent. Forward from S:0: Z is "Funds at rest
+/// (unconfirmed)" on the path S, U1, U2, and its evidence names U1 and U2 (§2 "Two passes at
+/// the end"). `u1_confirmed`: U1 is in block 200, so U2, the coin's own transaction, is the
+/// first not confirmed and is named once.
+pub fn d3_case(u1_confirmed: bool) -> Case {
     let mut w = World::new(3);
     let (_, x) = fed(&mut w, 5_000_000, 200);
     let (y, z) = (w.addr(), w.addr());
     let (_, yo) = w.make(
         std::slice::from_ref(&x),
         vec![out(&y, 4_990_000)],
-        None,
+        u1_confirmed.then_some(200),
         |_| {},
     );
     w.make(&yo, vec![out(&z, 4_980_000)], None, |_| {});
@@ -1553,6 +1555,10 @@ pub fn d3_case() -> Case {
         vout: x.vout,
     };
     let mut case = fixed(&mut w, "d3", s, config(Direction::Forward));
-    case.name = "d3-at-rest-behind-two-unconfirmed".into();
+    case.name = if u1_confirmed {
+        "d3-at-rest-unconfirmed-first".into()
+    } else {
+        "d3-at-rest-behind-two-unconfirmed".into()
+    };
     case
 }

@@ -64,6 +64,11 @@ impl std::fmt::Display for Refused {
 pub const NOTE: &str = "\u{1}a note";
 /// A flow whose note TRACING.md does not describe: not compared.
 pub const NOTE_ANY: &str = "\u{1}not compared";
+/// After a txid in a lead's evidence: a naming TRACING.md counts (§2 "Two passes at the end":
+/// an unconfirmed coin's own transaction, the first not confirmed, is named "once"). The
+/// reference writes the txid so marked once per naming; the comparison counts how often the
+/// engine's evidence text holds the txid.
+pub const COUNTED: &str = " \u{1}counted";
 
 /// `MAX_CHAIN_TXS` (§3.4).
 const MAX_CHAIN_TXS: u32 = 250;
@@ -980,7 +985,10 @@ impl St<'_> {
         // inference's evidence here holds only the transactions TRACING.md says it names: the
         // mixing transaction (§6, "whose evidence names the transaction"; an inference "adds
         // that evidence") and the first unconfirmed transaction on the path ("the first such
-        // on the path is named"). The comparison checks the engine's evidence names them.
+        // on the path is named"); for funds at rest in an unconfirmed coin also the coin's own
+        // transaction ("the evidence names that earlier one as well as the coin's own"), and,
+        // when that is the first not confirmed, exactly once ("names it, once"). The
+        // comparison checks the engine's evidence names them (and counts the counted one).
         let unconfirmed: HashSet<String> = self
             .fetched
             .iter()
@@ -997,8 +1005,57 @@ impl St<'_> {
                     l.claim = inference("allocation.pro_rata", Confidence::Medium);
                 }
             }
-            if let Some(first) = l.path.iter().find(|t| unconfirmed.contains(*t)) {
-                names.push(first.clone());
+            // Funds at rest in an unconfirmed coin: the coin's own transaction, which §2 puts on
+            // its path, last.
+            let own = match (&l.kind, &l.txid) {
+                (LeadKind::AtRest, Some(t)) if unconfirmed.contains(t) => {
+                    assert_eq!(
+                        l.path.last(),
+                        Some(t),
+                        "reference: an unconfirmed coin's path does not end in its transaction"
+                    );
+                    Some(t.clone())
+                }
+                _ => None,
+            };
+            let on_path: Vec<String> = l
+                .path
+                .iter()
+                .filter(|t| unconfirmed.contains(*t))
+                .cloned()
+                .collect();
+            if let Some(first) = on_path.first().cloned() {
+                if on_path.len() >= 2 {
+                    self.hit("lead behind two unconfirmed transactions");
+                }
+                let mut named = if self.m.unconf_every {
+                    on_path.clone()
+                } else if self.m.unconf_last {
+                    on_path[on_path.len() - 1..].to_vec()
+                } else {
+                    vec![first.clone()]
+                };
+                if let Some(own) = own {
+                    named.retain(|t| *t != own);
+                    if first == own {
+                        self.hit("at rest unconfirmed: its own transaction the first unconfirmed");
+                        if l.mixed_in.as_ref() == Some(&own) {
+                            // §6 names it too, as the mixing transaction: the count is not
+                            // the text's.
+                            self.hit("at rest unconfirmed, mixed in its own transaction");
+                            named.push(own);
+                        } else {
+                            named.push(format!("{own}{COUNTED}"));
+                            if self.m.own_twice {
+                                named.push(format!("{own}{COUNTED}"));
+                            }
+                        }
+                    } else {
+                        self.hit("at rest unconfirmed behind an earlier unconfirmed transaction");
+                        named.push(own);
+                    }
+                }
+                names.extend(named);
                 self.hit("lead through an unconfirmed transaction");
                 l.claim = match l.claim {
                     Claim::Fact => inference("unconfirmed", Confidence::Medium),

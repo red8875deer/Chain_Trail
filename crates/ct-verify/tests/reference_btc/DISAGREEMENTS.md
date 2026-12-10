@@ -49,6 +49,23 @@ refused by both (as-of 155, minimum 69, no seed output 25, share 15), none diffe
 graphs: 9,200 compared, 800 refused by both, none differ; every mutation is still caught.
 Nothing is OPEN.
 
+Follow-up round 2 (the reference updated to §2 "Two passes at the end" as it reads after D3).
+For funds at rest in an unconfirmed coin the reference now requires the coin's own
+transaction in the evidence as well as an earlier unconfirmed one, and, when the coin's own
+is the first not confirmed, exactly once (interpretation 25; counted only where the text
+fixes the count). `d3_smallest_case` runs the D3 graph and the same graph with U1 confirmed;
+the coverage the test asserts gained "lead behind two unconfirmed transactions", "at rest
+unconfirmed: its own transaction the first unconfirmed" and "at rest unconfirmed behind an
+earlier unconfirmed transaction" (each at least 5 times in the default run) and the reading
+"at rest unconfirmed, mixed in its own transaction"; three mutations were added: "last
+unconfirmed transaction on the path named", "every unconfirmed transaction on the path
+named" and "unconfirmed coin's own transaction named twice". The `(D3 only)` marking is
+gone. Re-run: 161 of 161 recordings compared (`bitcoin` 150, `bitcoin-scenarios` 11), no
+difference; synthetic, default 3,200 graphs: 2,936 compared, 264 refused by both (as-of 155,
+minimum 69, no seed output 25, share 15), none differ; 10,000 graphs: 9,200 compared, 800
+refused by both, none differ. Each of the 47 mutations is caught by a difference (the three
+new ones in 18, 21 and 12 synthetic cases). Nothing is OPEN.
+
 ## D1. A 2-of-2 witness script whose key is not 33 bytes is a channel close to the engine
 
 - **Status:** RESOLVED (adjudicated in round 1: DOC GAP). The reference now follows §3.3 as
@@ -135,8 +152,10 @@ engine change, no short-trace report changed.
 
 - **Status:** RESOLVED (adjudicated in follow-up round 1: ENGINE BUG; the engine now names
   the first unconfirmed transaction on the path for these leads too, and the smallest case
-  agrees).
-- **Smallest case:** `boundaries::d3_case()`, run by the test `d3_smallest_case`
+  agrees). The reference follows §2 as changed (follow-up round 2): such a lead's evidence
+  must name U1 and U2; with U1 confirmed, U2 exactly once. `d3_smallest_case` checks both
+  graphs, the reference's names on its own and the engine against it; both agree.
+- **Smallest case:** `boundaries::d3_case(false)`, run by the test `d3_smallest_case`
   (`cargo test -p ct-verify --test reference_btc d3_smallest_case`). Transaction S (block 199)
   pays one output X, 5,000,000 sats, to a fresh address; U1, not confirmed, spends X alone and
   pays Y 4,990,000 sats; U2, not confirmed, spends Y alone and pays Z 4,980,000 sats,
@@ -296,8 +315,18 @@ and each is reached at least once; "agrees" means no compared case differs on it
 25. **Evidence** (TRACING.md gives no Bitcoin evidence text): a lead's inference must name, in
     its evidence, the mixing transaction (§6: "whose evidence names the transaction"; an
     inference "adds that evidence") and the first unconfirmed transaction on its path (§2 "Two
-    passes at the end"); a name is a txid found in the evidence text. Evidence saying "the
-    mixing happened on another route" names no transaction the text fixes, so it is not
-    compared. Agrees (it differed only as D3, now resolved).
+    passes at the end"); a name is a txid found in the evidence text (its strings taken
+    together). Funds at rest in an unconfirmed coin (an `at_rest` lead whose coin's
+    transaction is not confirmed) must name the coin's own transaction too (§2: "the evidence
+    names that earlier one as well as the coin's own"); when the coin's own is the first not
+    confirmed, the text says the evidence "names it, once", read as: its txid occurs exactly
+    once in the evidence text. The count is compared only there, and not when the lead is mixed
+    in that same transaction (§6 then names it as the mixing transaction as well, and the text
+    does not say whether that is a second naming; key "at rest unconfirmed, mixed in its own
+    transaction"). Evidence that names more than these is not a difference (the text does not
+    say the evidence names nothing else), so a reference requiring fewer names would not be
+    noticed: the mutations here each require a name or a count the engine must not give.
+    Evidence saying "the mixing happened on another route" names no transaction the text
+    fixes, so it is not compared. Agrees (it differed only as D3, now resolved).
 26. **"Trace stopped by you"** (§2): the in-memory and replay providers used here cannot cancel
     a trace, so a stop by the user is not compared; nothing is read into it.

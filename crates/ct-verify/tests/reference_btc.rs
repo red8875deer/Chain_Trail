@@ -200,26 +200,6 @@ fn refusal_difference(engine: &ProviderError, ours: &Refused) -> Option<String> 
     }
 }
 
-/// DISAGREEMENTS.md D3 (OPEN): a difference only in the transactions named in the evidence of
-/// a lead "Funds at rest (unconfirmed)".
-fn d3_only(d: &[String], engine: &TraceReport) -> bool {
-    d.iter().all(|line| {
-        let Some(rest) = line.strip_prefix(".leads[") else {
-            return false;
-        };
-        let Some((i, field)) = rest.split_once(']') else {
-            return false;
-        };
-        field.starts_with(".evidence names")
-            && i.parse::<usize>().is_ok_and(|i| {
-                engine
-                    .leads
-                    .get(i)
-                    .is_some_and(|l| l.title == "Funds at rest (unconfirmed)")
-            })
-    })
-}
-
 struct Recorded {
     chain: &'static str,
     id: String,
@@ -462,6 +442,9 @@ const RULES: &[&str] = &[
     "at rest unconfirmed",
     "unconfirmed spend followed",
     "lead through an unconfirmed transaction",
+    "lead behind two unconfirmed transactions",
+    "at rest unconfirmed: its own transaction the first unconfirmed",
+    "at rest unconfirmed behind an earlier unconfirmed transaction",
     "spending transaction already fetched",
     "branch transaction already fetched",
     "sampled transaction fetched again",
@@ -582,6 +565,9 @@ const RULES: &[&str] = &[
 /// Rules the default run must reach at least [`OFTEN`] times: the boundaries (each counts the
 /// cases where it decided) and rules a single graph used to reach.
 const OFTEN_RULES: &[&str] = &[
+    "lead behind two unconfirmed transactions",
+    "at rest unconfirmed: its own transaction the first unconfirmed",
+    "at rest unconfirmed behind an earlier unconfirmed transaction",
     "CoinJoin change of 0 sats queued",
     "CoinJoin change: a later part",
     "Tx0 premix address shared with another output",
@@ -639,6 +625,7 @@ const INTERPRETED: &[&str] = &[
     "seed output with a part of 0",
     "first seed output's part above its value",
     "unconfirmed route lowers an inference",
+    "at rest unconfirmed, mixed in its own transaction",
     "spent without its transaction, after the as-of block",
     "small part to an address whose check failed",
     "backward CoinJoin at a whole-transaction seed",
@@ -654,7 +641,7 @@ fn synthetic_graphs_match_the_reference() {
     let corpus = synthetic();
     let mut cov = Coverage::new();
     let mut failures = Vec::new();
-    let (mut compared, mut refused, mut d3) = (0, 0, 0);
+    let (mut compared, mut refused) = (0, 0);
     let mut refused_by: BTreeMap<String, u32> = BTreeMap::new();
     for (i, s) in corpus.iter().enumerate() {
         let (ours, c) = reference_on(&s.case, &Muts::NONE);
@@ -671,13 +658,10 @@ fn synthetic_graphs_match_the_reference() {
                 compared += 1;
                 let d = compare::differences(e, o);
                 if !d.is_empty() {
-                    let only = d3_only(&d, e);
-                    d3 += only as u32;
                     failures.push(format!(
-                        "case {i} ({}): {} differences{}; readings used: {read:?}\n{}",
+                        "case {i} ({}): {} differences; readings used: {read:?}\n{}",
                         s.case.name,
                         d.len(),
-                        if only { " (D3 only)" } else { "" },
                         show(&d, 10)
                     ));
                 }
@@ -708,7 +692,7 @@ fn synthetic_graphs_match_the_reference() {
         .collect();
     eprintln!(
         "synthetic: {} cases, {compared} compared, {refused} refused by both ({refused_by:?}), \
-         {} differ ({d3} of them only as D3)",
+         {} differ",
         corpus.len(),
         failures.len()
     );
@@ -727,8 +711,7 @@ fn synthetic_graphs_match_the_reference() {
         .map(|r| (*r, cov.get(r).copied().unwrap_or(0)))
         .filter(|(_, n)| *n < OFTEN)
         .collect();
-    let mut first: Vec<String> = failures.iter().take(15).cloned().collect();
-    first.sort_by_key(|f| f.contains("(D3 only)"));
+    let first: Vec<String> = failures.iter().take(15).cloned().collect();
     assert!(
         failures.is_empty(),
         "{} of {} cases differ:\n{}",
@@ -845,36 +828,70 @@ fn d2_whole_transaction_burning_everything() {
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
 
-/// DISAGREEMENTS.md D3 (OPEN) at its smallest: funds at rest in a transaction not confirmed,
-/// reached through an earlier transaction not confirmed. §2 "Two passes at the end" names the
-/// first unconfirmed transaction on the path in the lead's evidence.
+/// DISAGREEMENTS.md D3 at its smallest (RESOLVED, engine fixed): funds at rest in a
+/// transaction not confirmed. §2 "Two passes at the end": reached through an earlier
+/// transaction not confirmed (U1), the lead's evidence names U1 as well as the coin's own
+/// transaction (U2); with U1 confirmed, U2 is the first not confirmed and is named once. The
+/// reference must require that (checked here on its own) and the engine give the same.
 #[test]
 fn d3_smallest_case() {
+    use ct_core::Claim;
+    use reference::COUNTED;
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let case = generator::boundaries::d3_case();
-    let engine = rt.block_on(engine_on(&case)).expect("the engine traces it");
-    let (ours, _) = reference_on(&case, &Muts::NONE);
-    let ours = ours.expect("the reference traces it");
-    let d = compare::differences(&engine, &ours);
-    let said: Vec<String> = engine
-        .leads
-        .iter()
-        .map(|l| match &l.claim {
-            ct_core::Claim::Inference { evidence, .. } => {
-                format!("{} ({:?}): {evidence:?}", l.title, l.txid)
+    let mut out = Vec::new();
+    for u1_confirmed in [false, true] {
+        let case = generator::boundaries::d3_case(u1_confirmed);
+        let engine = rt.block_on(engine_on(&case)).expect("the engine traces it");
+        let (ours, _) = reference_on(&case, &Muts::NONE);
+        let ours = ours.expect("the reference traces it");
+        let at_rest = ours
+            .leads
+            .iter()
+            .find(|l| l.title == "Funds at rest (unconfirmed)")
+            .expect("funds at rest in Z");
+        let [_, u1, u2] = at_rest.path.as_slice() else {
+            panic!("{}: path {:?}, not S, U1, U2", case.name, at_rest.path);
+        };
+        let want = if u1_confirmed {
+            vec![format!("{u2}{COUNTED}")]
+        } else {
+            vec![u1.clone(), u2.clone()]
+        };
+        match &at_rest.claim {
+            Claim::Inference {
+                heuristic,
+                confidence,
+                evidence,
+            } => {
+                assert_eq!(heuristic, "unconfirmed", "{}", case.name);
+                assert_eq!(*confidence, ct_core::Confidence::Medium, "{}", case.name);
+                assert_eq!(evidence, &want, "{}: the names §2 requires", case.name);
             }
-            _ => format!("{} ({:?}): a fact", l.title, l.txid),
-        })
-        .collect();
-    assert!(
-        d.is_empty(),
-        "{}:\n{}\nthe engine's leads:\n{}",
-        case.name,
-        show(&d, 10),
-        said.join("\n")
-    );
+            c => panic!("{}: {c:?}, not a Medium inference", case.name),
+        }
+        let d = compare::differences(&engine, &ours);
+        if !d.is_empty() {
+            let said: Vec<String> = engine
+                .leads
+                .iter()
+                .map(|l| match &l.claim {
+                    Claim::Inference { evidence, .. } => {
+                        format!("{} ({:?}): {evidence:?}", l.title, l.txid)
+                    }
+                    _ => format!("{} ({:?}): a fact", l.title, l.txid),
+                })
+                .collect();
+            out.push(format!(
+                "{}:\n{}\nthe engine's leads:\n{}",
+                case.name,
+                show(&d, 10),
+                said.join("\n")
+            ));
+        }
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
 }
 
 /// For one mutation: synthetic cases caught by a difference, synthetic cases only failing,

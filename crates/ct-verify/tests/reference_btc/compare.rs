@@ -5,7 +5,8 @@
 //! note is (an ordinary transaction's edges: "the channel close, else the verdict's note, else
 //! its shape when it has one", none otherwise), and that a lead's evidence names the
 //! transactions §2 and §6 say it names (the mixing transaction; the first unconfirmed one on
-//! its path). Leads, flows and small branches have an order TRACING.md fixes (largest first,
+//! its path; for funds at rest in an unconfirmed coin also the coin's own, exactly once when
+//! it is the first). Leads, flows and small branches have an order TRACING.md fixes (largest first,
 //! then fewer hops, then as made; flows as they arise), so they are compared as lists, each
 //! engine entry against the reference's entry at the same place.
 
@@ -13,7 +14,7 @@ use ct_core::Claim;
 use ct_trace::{Flow, Lead, SmallBranch, TraceReport};
 use serde_json::{Value, json};
 
-use super::reference::NOTE_ANY;
+use super::reference::{COUNTED, NOTE_ANY};
 
 fn claim(c: &Claim) -> Value {
     match c {
@@ -30,18 +31,27 @@ fn claim(c: &Claim) -> Value {
 }
 
 /// A lead; `rule` is the reference's lead at the same place, whose evidence lists the
-/// transactions the evidence must name.
+/// transactions the evidence must name, once per naming; a txid marked [`COUNTED`] must be
+/// named exactly as many times as the reference lists it (counted in the evidence text).
 pub fn lead(l: &Lead, rule: Option<&Lead>) -> Value {
     let evidence = |c: &Claim| match c {
-        Claim::Inference { evidence, .. } => evidence.clone(),
-        Claim::Fact | Claim::Attribution { .. } => Vec::new(),
+        Claim::Inference { evidence, .. } => evidence.join("\n"),
+        Claim::Fact | Claim::Attribution { .. } => String::new(),
     };
-    let named: Vec<String> = rule
-        .map(|r| evidence(&r.claim))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| evidence(&l.claim).iter().any(|e| e.contains(name.as_str())))
-        .collect();
+    let text = evidence(&l.claim);
+    let named: Vec<String> = match rule.map(|r| &r.claim) {
+        Some(Claim::Inference { evidence, .. }) => evidence
+            .iter()
+            .filter_map(|name| match name.strip_suffix(COUNTED) {
+                Some(txid) => {
+                    let n = text.matches(txid).count();
+                    (n > 0).then(|| format!("{txid} named {n} time(s)"))
+                }
+                None => text.contains(name.as_str()).then(|| name.clone()),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     json!({
         "kind": l.kind,
         "title": l.title,

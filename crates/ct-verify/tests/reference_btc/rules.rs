@@ -117,6 +117,15 @@ mutations! {
     samourai_le => "Tx0 High at the shutdown time",
     /// §2 the start: a burn traced back with the seed outputs' amount (0), not all outputs'.
     burn_zero => "burn traced back with amount 0",
+    /// §2 "Two passes at the end": the last transaction not confirmed on the path named, not
+    /// the first.
+    unconf_last => "last unconfirmed transaction on the path named",
+    /// §2 "Two passes at the end": every transaction not confirmed on the path named, not only
+    /// the first (and, for an unconfirmed coin, its own).
+    unconf_every => "every unconfirmed transaction on the path named",
+    /// §2 "Two passes at the end": an unconfirmed coin's own transaction, the first not
+    /// confirmed, named again by the pass (twice, not once).
+    own_twice => "unconfirmed coin's own transaction named twice",
 }
 
 /// §3.3 "Exact rules": the outputs that are not OP_RETURN, in output order.
