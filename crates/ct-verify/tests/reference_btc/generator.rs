@@ -6,7 +6,9 @@
 //! closes, OP_RETURN outputs, inconsistent and unconfirmed transactions), with random
 //! settings (hops, budgets, minimum, address checks, stop level, as of a block, peel-chain
 //! allowance, continuations). Odd data (missing transactions or spends, a spend without its
-//! transaction, failing address checks) is served the way a replay serves a recording.
+//! transaction, failing address checks) is served the way a replay serves a recording. One case
+//! in each turn of [`KINDS`] comes from each mode of `boundaries.rs`, which puts one rule's
+//! boundary where it decides.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -15,6 +17,9 @@ use ct_core::{
 };
 use ct_trace::testing::Recording;
 use ct_trace::{Direction, Seed, TraceConfig};
+
+#[path = "boundaries.rs"]
+pub mod boundaries;
 
 /// Spends as the in-memory provider derives them: the transaction whose input spends each
 /// output, if any (the generator never spends an output twice).
@@ -1086,9 +1091,11 @@ impl World {
         } else {
             format!("{MULTISIG} {k1} OP_PUSHBYTES_33 {k2} OP_PUSHNUM_2 OP_CHECKMULTISIG")
         };
-        // "Seven items separated by spaces": now and then two spaces between two of them.
+        // "Separated by runs of whitespace": now and then two spaces, or a tab, a line break
+        // or other Unicode whitespace, between two items.
         let ws = if self.rng.chance(16) {
-            ws.replacen(" OP_PUSHNUM_2", "  OP_PUSHNUM_2", 1)
+            let sep = self.rng.pick(&["  ", "\t", "\n", " \u{a0}"]);
+            ws.replacen(" OP_PUSHNUM_2", &format!("{sep}OP_PUSHNUM_2"), 1)
         } else {
             ws
         };
@@ -1574,8 +1581,8 @@ fn peel_chain(w: &mut World, n: usize) -> Vec<String> {
     ids
 }
 
-/// The kinds of case, in turn.
-const KINDS: usize = 20;
+/// The kinds of case, in turn: 20 of random worlds and scenarios, then the boundary modes.
+const KINDS: usize = 20 + boundaries::MODES;
 
 pub fn case(i: usize, base: u64) -> Case {
     let mut w = World::new(base.wrapping_mul(0x1000_0000_01b3).wrapping_add(i as u64));
@@ -2175,6 +2182,8 @@ pub fn case(i: usize, base: u64) -> Case {
             case.config.mixed_in = None;
             case
         }
+        // A rule's boundary where it decides (`boundaries.rs`).
+        k if k >= 20 => boundaries::case(k - 20, i / KINDS, &mut w),
         // Odd data: spends missing, short, or spent without the spending transaction.
         _ => {
             let fwd = w.rng.chance(60);

@@ -4,7 +4,17 @@
 //! comparison notices a reference with one documented rule turned around.
 //!
 //! The reference (`reference_btc/`) is written from `docs/TRACING.md` alone; where the text left
-//! something open, `reference_btc/DISAGREEMENTS.md` says which reading it took.
+//! something open, `reference_btc/DISAGREEMENTS.md` says which reading it took. How independent
+//! it is: it shares with the engine only the data and report types and `ct-core`'s `UtxoTx`
+//! helpers (`is_coinbase`, `total_in`, `total_out`), which the engine uses too; and TRACING.md's
+//! exact rules were themselves written from the engine, so the reference is exactly as
+//! independent of the engine as the document is. A rule the document copied wrongly from the
+//! engine's code is copied into both; the comparison finds where the two read the text
+//! differently, or where the text and the engine part.
+//!
+//! When both refuse a trace, the rule that refused is compared: TRACING.md gives no refusal
+//! texts, so the engine's refusal is read by the word its message uses for the rule
+//! ([`engine_refusal`]).
 //!
 //! `CT_REFERENCE_CASES=<n>` raises the number of synthetic cases (default below).
 
@@ -23,10 +33,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use ct_core::{Address, AddressSummary, OutputSpend, UtxoTx};
+use ct_providers::ProviderError;
 use ct_trace::testing::Recording;
-use ct_trace::{Seed, TraceConfig, TraceReport};
+use ct_trace::{Direction, LeadKind, Seed, TraceConfig, TraceReport};
 
-use reference::{Coverage, Data};
+use reference::{Coverage, Data, Refusal, Refused};
 use rules::Muts;
 
 /// A recording as the replay serves it: anything it lacks is "not found", and counted.
@@ -137,20 +148,80 @@ fn reference_on_recording(
     config: &TraceConfig,
     recording: &Recording,
     m: &Muts,
-) -> (Result<TraceReport, String>, Coverage) {
+) -> (Result<TraceReport, Refused>, Coverage) {
     let data = RecordingData::new(recording);
     let (r, cov) = reference::trace(seed, config, &data, m);
     let misses = data.misses.into_inner();
     match r {
         Ok(_) if !misses.is_empty() => (
-            Err(format!("asked for what the recording lacks: {misses:?}")),
+            Err(Refused {
+                kinds: Vec::new(),
+                text: format!("asked for what the recording lacks: {misses:?}"),
+            }),
             cov,
         ),
         r => (r, cov),
     }
 }
 
+/// The rule an engine refusal names. TRACING.md gives no refusal texts; the rules are told
+/// apart by the word the message uses for each (the minimum, the share, the output of the seed
+/// or an address the transaction does not pay, the block of an as-of trace). Any other error is
+/// the data source's, reading the seed transaction.
+fn engine_refusal(e: &ProviderError) -> Option<Refusal> {
+    match e {
+        ProviderError::InvalidInput(m) => {
+            let m = m.to_lowercase();
+            if m.contains("minimum") {
+                Some(Refusal::Minimum)
+            } else if m.contains("share") {
+                Some(Refusal::Share)
+            } else if m.contains("output") || m.contains("address") || m.contains("not pay") {
+                Some(Refusal::NoSeedOutput)
+            } else if m.contains("block") || m.contains("confirmed") {
+                Some(Refusal::AsOf)
+            } else {
+                None
+            }
+        }
+        _ => Some(Refusal::SeedUnreadable),
+    }
+}
+
+/// When both refuse: `None` if the engine's refusal is one of the rules that refuse the trace
+/// by the reference, else what differs.
+fn refusal_difference(engine: &ProviderError, ours: &Refused) -> Option<String> {
+    match engine_refusal(engine) {
+        Some(k) if ours.kinds.contains(&k) => None,
+        k => Some(format!(
+            "both refused, the engine by {k:?} ({engine}), the reference by {:?}",
+            ours.kinds
+        )),
+    }
+}
+
+/// DISAGREEMENTS.md D3 (OPEN): a difference only in the transactions named in the evidence of
+/// a lead "Funds at rest (unconfirmed)".
+fn d3_only(d: &[String], engine: &TraceReport) -> bool {
+    d.iter().all(|line| {
+        let Some(rest) = line.strip_prefix(".leads[") else {
+            return false;
+        };
+        let Some((i, field)) = rest.split_once(']') else {
+            return false;
+        };
+        field.starts_with(".evidence names")
+            && i.parse::<usize>().is_ok_and(|i| {
+                engine
+                    .leads
+                    .get(i)
+                    .is_some_and(|l| l.title == "Funds at rest (unconfirmed)")
+            })
+    })
+}
+
 struct Recorded {
+    chain: &'static str,
     id: String,
     seed: Seed,
     config: TraceConfig,
@@ -158,12 +229,13 @@ struct Recorded {
     report: TraceReport,
 }
 
-fn recordings() -> (Vec<Recorded>, usize) {
+/// The recordings of both sets, and how many each set's manifest lists.
+fn recordings() -> (Vec<Recorded>, BTreeMap<&'static str, usize>) {
     let mut out = Vec::new();
-    let mut listed = 0;
+    let mut listed = BTreeMap::new();
     for chain in ["bitcoin", "bitcoin-scenarios"] {
         let m = short::load_manifest(chain).expect("a manifest");
-        listed += m.traces.len();
+        listed.insert(chain, m.traces.len());
         for e in &m.traces {
             match short::read_trace(chain, e).expect("a readable recording") {
                 short::Trace::Bitcoin {
@@ -172,6 +244,7 @@ fn recordings() -> (Vec<Recorded>, usize) {
                     recording,
                     report,
                 } => out.push(Recorded {
+                    chain,
                     id: format!("{chain}/{}", e.id),
                     seed,
                     config,
@@ -194,18 +267,22 @@ fn show(diffs: &[String], max: usize) -> String {
 }
 
 /// Every recording of the Bitcoin sets: the reference's report equals the engine's (the
-/// stored one, which `short_traces.rs` proves the engine replays to).
+/// stored one, which `short_traces.rs` proves the engine replays to). Each set lists at least
+/// one recording, and every one listed is compared.
 #[test]
 fn every_bitcoin_recording_matches_the_reference() {
-    let (recs, listed) = recordings();
+    let (recs, listed_per_set) = recordings();
+    let listed: usize = listed_per_set.values().sum();
     let mut failures = Vec::new();
     let mut compared = 0;
+    let mut compared_per_set: BTreeMap<&str, usize> = BTreeMap::new();
     for r in &recs {
         let (ours, _) = reference_on_recording(&r.seed, &r.config, &r.recording, &Muts::NONE);
         match ours {
             Err(e) => failures.push(format!("{}: refused by the reference: {e}", r.id)),
             Ok(ours) => {
                 compared += 1;
+                *compared_per_set.entry(r.chain).or_default() += 1;
                 let d = compare::differences(&r.report, &ours);
                 if !d.is_empty() {
                     failures.push(format!(
@@ -219,7 +296,8 @@ fn every_bitcoin_recording_matches_the_reference() {
         }
     }
     eprintln!(
-        "recordings: {} listed, {} read, {} compared, {} differ or refused",
+        "recordings: {} listed ({listed_per_set:?}), {} read, {} compared ({compared_per_set:?}), \
+         {} differ or refused",
         listed,
         recs.len(),
         compared,
@@ -231,6 +309,14 @@ fn every_bitcoin_recording_matches_the_reference() {
         "a recording the manifests list was not read"
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for (set, n) in &listed_per_set {
+        assert!(*n >= 1, "the {set} set lists no recording");
+        assert_eq!(
+            compared_per_set.get(set).copied().unwrap_or(0),
+            *n,
+            "fewer {set} recordings compared than listed"
+        );
+    }
     assert_eq!(compared, listed, "fewer recordings compared than listed");
 }
 
@@ -238,7 +324,7 @@ fn every_bitcoin_recording_matches_the_reference() {
 
 /// The generator's fixed seed, and how many cases a default run makes.
 const SYNTHETIC_SEED: u64 = 0x5eed_0a8e;
-const SYNTHETIC_CASES: usize = 2_400;
+const SYNTHETIC_CASES: usize = 3_200;
 
 fn synthetic_count() -> usize {
     std::env::var("CT_REFERENCE_CASES")
@@ -247,10 +333,10 @@ fn synthetic_count() -> usize {
         .unwrap_or(SYNTHETIC_CASES)
 }
 
-async fn engine_on(case: &generator::Case) -> Result<TraceReport, String> {
+async fn engine_on(case: &generator::Case) -> Result<TraceReport, ProviderError> {
     use ct_trace::testing::{MemoryBitcoin, Replay};
     use ct_trace::{NoLabels, trace_bitcoin};
-    let r = match &case.replay {
+    match &case.replay {
         Some(rec) => {
             let p = Replay::new(rec.clone());
             trace_bitcoin(
@@ -279,13 +365,12 @@ async fn engine_on(case: &generator::Case) -> Result<TraceReport, String> {
             )
             .await
         }
-    };
-    r.map_err(|e| e.to_string())
+    }
 }
 
 /// The reference on a synthetic case. Missing data is part of a case here (it makes data
 /// errors), so it is not a refusal.
-fn reference_on(case: &generator::Case, m: &Muts) -> (Result<TraceReport, String>, Coverage) {
+fn reference_on(case: &generator::Case, m: &Muts) -> (Result<TraceReport, Refused>, Coverage) {
     match &case.replay {
         Some(rec) => reference::trace(&case.seed, &case.config, &RecordingData::new(rec), m),
         None => reference::trace(
@@ -303,7 +388,7 @@ fn reference_on(case: &generator::Case, m: &Muts) -> (Result<TraceReport, String
 
 struct Synthetic {
     case: generator::Case,
-    engine: Result<TraceReport, String>,
+    engine: Result<TraceReport, ProviderError>,
 }
 
 /// The synthetic corpus with the engine's report on each, made once per test run.
@@ -453,7 +538,99 @@ const RULES: &[&str] = &[
     "held part queued again (backward)",
     "lead takes a shorter route",
     "CoinJoin change: a later part",
+    "refused: an amount of 0",
+    "whole transaction without seed outputs (forward)",
+    "whole transaction without seed outputs (backward)",
+    "a burn traced back",
+    "whole transaction: a 0-sat output left out",
+    "part exactly at a default minimum of 0.1%",
+    "post-mix: at least two read decided",
+    "post-mix: a Tx0 sample decided",
+    "post-mix: exactly 60% decided",
+    "dormancy: an age of 90 days decided",
+    "dormancy: an age rounded down to 90 days decided",
+    "dormancy: exactly half decided",
+    "regathering: the consolidation's own address decided",
+    "regathering: at least 3 against 4 decided",
+    "regathering: at least 3 against 2 decided",
+    "WabiSabi: 25 input addresses decided",
+    "WabiSabi: exactly 90% distinct decided",
+    "Whirlpool: distinct outputs decided",
+    "chip split: one other output decided",
+    "chip split: under a tenth decided",
+    "generic: 6 inputs per equal output decided",
+    "batch payout: fewer inputs decided",
+    "Tx0: the Samourai shutdown time decided",
+    "CoinJoin change: an output another input also matches decided",
+    "change guess: a Tx0 meeting a CoinJoin rule decided",
+    "change guess: an input of unknown script type decided",
+    "change guess: 3 trailing zeros as round decided",
+    "change guess: 3 trailing zeros as not round decided",
+    "change guess: an output equal to the smallest input decided",
+    "peel step: exactly 5 times decided",
+    "channel close: item 1 decided",
+    "channel close: item 2 decided",
+    "channel close: item 4 decided",
+    "channel close: item 6 decided",
+    "channel close: item 7 decided",
+    "channel close: the locktime without the sequence decided",
+    "channel close: the sequence without the locktime decided",
+    "channel close: whitespace other than spaces decided",
+    "mining payout: exactly 50% decided",
 ];
+
+/// Rules the default run must reach at least [`OFTEN`] times: the boundaries (each counts the
+/// cases where it decided) and rules a single graph used to reach.
+const OFTEN_RULES: &[&str] = &[
+    "CoinJoin change of 0 sats queued",
+    "CoinJoin change: a later part",
+    "Tx0 premix address shared with another output",
+    "budget used up: known endpoint",
+    "refused: no such output",
+    "refused: no output to the address",
+    "refused: an amount of 0",
+    "whole transaction without seed outputs (forward)",
+    "whole transaction without seed outputs (backward)",
+    "a burn traced back",
+    "whole transaction: a 0-sat output left out",
+    "part exactly at a default minimum of 0.1%",
+    "post-mix: at least two read decided",
+    "post-mix: a Tx0 sample decided",
+    "post-mix: exactly 60% decided",
+    "dormancy: an age of 90 days decided",
+    "dormancy: an age rounded down to 90 days decided",
+    "dormancy: exactly half decided",
+    "regathering: the consolidation's own address decided",
+    "regathering: at least 3 against 4 decided",
+    "regathering: at least 3 against 2 decided",
+    "WabiSabi: 25 input addresses decided",
+    "WabiSabi: exactly 90% distinct decided",
+    "Whirlpool: distinct outputs decided",
+    "chip split: one other output decided",
+    "chip split: under a tenth decided",
+    "generic: 6 inputs per equal output decided",
+    "batch payout: fewer inputs decided",
+    "Tx0: the Samourai shutdown time decided",
+    "CoinJoin change: an output another input also matches decided",
+    "change guess: a Tx0 meeting a CoinJoin rule decided",
+    "change guess: an input of unknown script type decided",
+    "change guess: 3 trailing zeros as round decided",
+    "change guess: 3 trailing zeros as not round decided",
+    "change guess: an output equal to the smallest input decided",
+    "peel step: exactly 5 times decided",
+    "channel close: item 1 decided",
+    "channel close: item 2 decided",
+    "channel close: item 4 decided",
+    "channel close: item 6 decided",
+    "channel close: item 7 decided",
+    "channel close: the locktime without the sequence decided",
+    "channel close: the sequence without the locktime decided",
+    "channel close: whitespace other than spaces decided",
+    "mining payout: exactly 50% decided",
+];
+
+/// How often the default run reaches each of [`OFTEN_RULES`] at least.
+const OFTEN: u32 = 5;
 
 /// Places where the reference relies on a reading of TRACING.md (DISAGREEMENTS.md,
 /// "Interpretations"): each is exercised at least once, and a differing case names those it hit.
@@ -466,9 +643,10 @@ const INTERPRETED: &[&str] = &[
     "small part to an address whose check failed",
     "backward CoinJoin at a whole-transaction seed",
     "sample failure then another rule tried",
-    "witness script items separated by several spaces",
     "Tx0 premix address shared with another output",
     "budget decided with a failed fetch not counted",
+    "refused: no such output",
+    "refused: no output to the address",
 ];
 
 #[test]
@@ -476,7 +654,8 @@ fn synthetic_graphs_match_the_reference() {
     let corpus = synthetic();
     let mut cov = Coverage::new();
     let mut failures = Vec::new();
-    let (mut compared, mut refused) = (0, 0);
+    let (mut compared, mut refused, mut d3) = (0, 0, 0);
+    let mut refused_by: BTreeMap<String, u32> = BTreeMap::new();
     for (i, s) in corpus.iter().enumerate() {
         let (ours, c) = reference_on(&s.case, &Muts::NONE);
         let read: Vec<&str> = INTERPRETED
@@ -492,15 +671,26 @@ fn synthetic_graphs_match_the_reference() {
                 compared += 1;
                 let d = compare::differences(e, o);
                 if !d.is_empty() {
+                    let only = d3_only(&d, e);
+                    d3 += only as u32;
                     failures.push(format!(
-                        "case {i} ({}): {} differences; readings used: {read:?}\n{}",
+                        "case {i} ({}): {} differences{}; readings used: {read:?}\n{}",
                         s.case.name,
                         d.len(),
+                        if only { " (D3 only)" } else { "" },
                         show(&d, 10)
                     ));
                 }
             }
-            (Err(_), Err(_)) => refused += 1,
+            (Err(e), Err(o)) => {
+                refused += 1;
+                *refused_by
+                    .entry(format!("{:?}", engine_refusal(e)))
+                    .or_default() += 1;
+                if let Some(d) = refusal_difference(e, o) {
+                    failures.push(format!("case {i} ({}): {d}", s.case.name));
+                }
+            }
             (Ok(_), Err(e)) => failures.push(format!(
                 "case {i} ({}): the reference refused ({e}), the engine traced",
                 s.case.name
@@ -517,7 +707,8 @@ fn synthetic_graphs_match_the_reference() {
         .filter(|r| !cov.contains_key(**r))
         .collect();
     eprintln!(
-        "synthetic: {} cases, {compared} compared, {refused} refused by both, {} differ",
+        "synthetic: {} cases, {compared} compared, {refused} refused by both ({refused_by:?}), \
+         {} differ ({d3} of them only as D3)",
         corpus.len(),
         failures.len()
     );
@@ -531,7 +722,13 @@ fn synthetic_graphs_match_the_reference() {
     if !missing.is_empty() {
         eprintln!("rules never reached: {missing:?}");
     }
-    let first: Vec<String> = failures.iter().take(15).cloned().collect();
+    let rare: Vec<(&str, u32)> = OFTEN_RULES
+        .iter()
+        .map(|r| (*r, cov.get(r).copied().unwrap_or(0)))
+        .filter(|(_, n)| *n < OFTEN)
+        .collect();
+    let mut first: Vec<String> = failures.iter().take(15).cloned().collect();
+    first.sort_by_key(|f| f.contains("(D3 only)"));
     assert!(
         failures.is_empty(),
         "{} of {} cases differ:\n{}",
@@ -540,6 +737,12 @@ fn synthetic_graphs_match_the_reference() {
         first.join("\n")
     );
     assert!(missing.is_empty(), "rules never reached: {missing:?}");
+    if corpus.len() >= SYNTHETIC_CASES {
+        assert!(
+            rare.is_empty(),
+            "rules reached fewer than {OFTEN} times: {rare:?}"
+        );
+    }
 }
 
 /// DISAGREEMENTS.md D1 at its smallest (RESOLVED, doc gap): §3.3 does not examine the two key
@@ -562,6 +765,116 @@ fn d1_smallest_case() {
         }
     }
     assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// DISAGREEMENTS.md D2 (resolved, §2 "The start"): a whole transaction that pays all its value
+/// to an OP_RETURN has no seed outputs. Forward its amount is 0: refused under the default
+/// minimum (a minimum above the amount), traced under a minimum of 0 with nothing queued.
+/// Backward it is traced back with the sum of its outputs (990,000 sats) to the coinbase; when
+/// every output holds 0 sats the amount is 0 and the default minimum refuses it too. The
+/// reference must give what §2 says (checked here on its own) and the engine the same.
+#[test]
+fn d2_whole_transaction_burning_everything() {
+    use generator::boundaries::d2_case;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut out = Vec::new();
+    for direction in [Direction::Forward, Direction::Backward] {
+        for min in [None, Some(0)] {
+            for zero in [false, true] {
+                let case = d2_case(direction, min, zero);
+                let engine = rt.block_on(engine_on(&case));
+                let (ours, _) = reference_on(&case, &Muts::NONE);
+                let refused = min.is_none() && (direction == Direction::Forward || zero);
+                match (&engine, &ours) {
+                    (Err(e), Err(o)) => {
+                        assert!(refused, "{}: both refused ({o}), §2 traces it", case.name);
+                        assert!(
+                            o.kinds.contains(&Refusal::Minimum),
+                            "{}: refused, not for the minimum: {o}",
+                            case.name
+                        );
+                        if let Some(d) = refusal_difference(e, o) {
+                            out.push(format!("{}: {d}", case.name));
+                        }
+                    }
+                    (Ok(e), Ok(o)) => {
+                        assert!(!refused, "{}: traced, §2 refuses it", case.name);
+                        assert!(o.seed_outputs.is_empty(), "{}", case.name);
+                        if direction == Direction::Forward {
+                            assert_eq!(o.seed_amount, 0, "{}", case.name);
+                            assert!(
+                                o.leads.is_empty()
+                                    && o.flows.is_empty()
+                                    && o.small_branches.is_empty(),
+                                "{}: forward with nothing queued",
+                                case.name
+                            );
+                            assert_eq!(o.stats.txs_examined, 1, "{}", case.name);
+                        } else {
+                            let amount = if zero { 0 } else { 990_000 };
+                            assert_eq!(o.seed_amount, amount, "{}", case.name);
+                            if !zero {
+                                assert!(
+                                    o.leads.iter().any(|l| l.kind == LeadKind::Mined
+                                        && l.title == "Newly mined coins (block 98)"
+                                        && l.amount == amount),
+                                    "{}: no mined lead of {amount} sats",
+                                    case.name
+                                );
+                            }
+                        }
+                        let d = compare::differences(e, o);
+                        if !d.is_empty() {
+                            out.push(format!("{}:\n{}", case.name, show(&d, 10)));
+                        }
+                    }
+                    (Ok(_), Err(o)) => out.push(format!(
+                        "{}: the reference refused ({o}), the engine traced",
+                        case.name
+                    )),
+                    (Err(e), Ok(_)) => out.push(format!(
+                        "{}: the engine refused ({e}), the reference traced",
+                        case.name
+                    )),
+                }
+            }
+        }
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// DISAGREEMENTS.md D3 (OPEN) at its smallest: funds at rest in a transaction not confirmed,
+/// reached through an earlier transaction not confirmed. §2 "Two passes at the end" names the
+/// first unconfirmed transaction on the path in the lead's evidence.
+#[test]
+fn d3_smallest_case() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let case = generator::boundaries::d3_case();
+    let engine = rt.block_on(engine_on(&case)).expect("the engine traces it");
+    let (ours, _) = reference_on(&case, &Muts::NONE);
+    let ours = ours.expect("the reference traces it");
+    let d = compare::differences(&engine, &ours);
+    let said: Vec<String> = engine
+        .leads
+        .iter()
+        .map(|l| match &l.claim {
+            ct_core::Claim::Inference { evidence, .. } => {
+                format!("{} ({:?}): {evidence:?}", l.title, l.txid)
+            }
+            _ => format!("{} ({:?}): a fact", l.title, l.txid),
+        })
+        .collect();
+    assert!(
+        d.is_empty(),
+        "{}:\n{}\nthe engine's leads:\n{}",
+        case.name,
+        show(&d, 10),
+        said.join("\n")
+    );
 }
 
 /// For one mutation: synthetic cases caught by a difference, synthetic cases only failing,
@@ -717,13 +1030,20 @@ fn dump_a_synthetic_case() {
             );
         }
     }
-    for (name, r) in [("engine", &engine), ("reference", &ours)] {
-        match r {
-            Ok(r) => eprintln!(
-                "{name}: {}",
-                serde_json::to_string_pretty(&compare::view(r)).unwrap()
-            ),
-            Err(e) => eprintln!("{name}: refused: {e}"),
+    let show_one = |name: &str, r: Result<&TraceReport, String>| match r {
+        Ok(r) => eprintln!(
+            "{name}: {}",
+            serde_json::to_string_pretty(&compare::view(r)).unwrap()
+        ),
+        Err(e) => eprintln!("{name}: refused: {e}"),
+    };
+    show_one("engine", engine.as_ref().map_err(|e| format!("{e:?}")));
+    if let Ok(r) = &engine {
+        for (i, l) in r.leads.iter().enumerate() {
+            if let ct_core::Claim::Inference { evidence, .. } = &l.claim {
+                eprintln!("engine lead {i} evidence: {evidence:?}");
+            }
         }
     }
+    show_one("reference", ours.as_ref().map_err(|e| e.to_string()));
 }

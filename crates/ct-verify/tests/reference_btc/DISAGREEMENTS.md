@@ -3,7 +3,8 @@
 The reference (`reference.rs`, `rules.rs`) computes a Bitcoin report from `docs/TRACING.md`
 alone (ADR-0035 A.8); `../reference_btc.rs` compares it with the engine's report, exactly, on
 every recording of the `bitcoin` and `bitcoin-scenarios` sets and on the synthetic graphs of
-`generator.rs`. Each disagreement below is OPEN until an adjudicator, who may read the engine,
+`generator.rs` (with the boundary modes of `boundaries.rs`). Each disagreement below is OPEN
+until an adjudicator, who may read the engine,
 adds an "Adjudication": ENGINE BUG (engine fixed), DOC GAP (TRACING.md changed) or REFERENCE BUG
 (the sentence misread).
 
@@ -20,6 +21,27 @@ and 40,000 graphs (`CT_REFERENCE_CASES`), no difference. The generator now also 
 channel closes a key item of 64 or 68 hex characters or of other characters (`OP_0`, `zz`), and
 two spaces between two items now and then. Every mutation is caught by a difference. Nothing
 is OPEN.
+
+Round 2 (the review after round 1). The reference now follows §2 "The start" as it reads
+after D2 and §3.3's witness items as "separated by runs of whitespace" (Unicode whitespace,
+none at the ends); 12 boundary modes (`boundaries.rs`, one case in 32 each) put every rule
+boundary the review named exactly at, just under and just over the value, each with a
+mutation in `rules.rs` and a "… decided" coverage key counting the cases where the boundary
+changed the outcome (`RULES`; the rarer ones must be reached at least 5 times, `OFTEN_RULES`).
+Newly compared: whether an edge has a note where §2 "Flows" says what the note is, the
+transactions a lead's evidence must name (§2 "Two passes at the end", §6), and, when both
+refuse, the rule that refused; each recording set must list at least one recording and
+every listed one is compared. Results: 161 of 161 recordings compared (`bitcoin` 150,
+`bitcoin-scenarios` 11), no difference. Synthetic, default 3,200 graphs: 2,936 compared, 264
+refused by both (every one for a rule the reference refuses it by: as-of 155, minimum 69, no
+seed output 25, share 15), 14 differ, every one only as D3 (cases 577, 867, 896, 900, 964,
+1315, 1569, 1604, 1731, 2209, 2240, 2916, 3012, 3171). 10,000 graphs: 9,200 compared, 800
+refused by both, 33 differ, every one only as D3. Each of the 44 mutations is caught by a
+difference (the test prints the counts); "default minimum one sat higher" mostly by the
+report's `min_amount` itself, while a part exactly at a default minimum of 100,000 sats
+(100,000,000 traced; key "part exactly at a default minimum of 0.1%") is what "<= for < at the
+minimum" turns around. D2 is resolved (the reference follows §2 as
+changed; `d2_whole_transaction_burning_everything` passes). OPEN: D3.
 
 ## D1. A 2-of-2 witness script whose key is not 33 bytes is a channel close to the engine
 
@@ -70,8 +92,21 @@ engine change, no short-trace report changed.
 
 ## D2. A whole-transaction start with nothing outside OP_RETURN
 
-- **Status:** OPEN (raised by a reviewer who read the engine, after the round-1 re-run; for the
-  blind builder to re-read §2 "The start" and re-run).
+- **Status:** RESOLVED (DOC GAP: §2 "The start" changed, quoted below; no engine change). The
+  reference used to refuse such a start ("no seed output"); it now follows the text: no seed
+  outputs, forward an amount of 0 (refused under the default minimum or any minimum above 0,
+  under a minimum of 0 traced with nothing queued and `txs_examined` 1), backward the sum of
+  all outputs traced back like any whole transaction. Re-run: the fixed test
+  `d2_whole_transaction_burning_everything` (both directions, the default minimum and a
+  minimum of 0, with 990,000 sats or 0 sats paid to the OP_RETURN) agrees in all 8 settings,
+  refusing the same 3 for the same rule (the minimum); the start mode of `boundaries.rs`
+  draws such burns both ways (two OP_RETURNs and a 0-sat output, every output 0 sats, a
+  coinbase with nothing outside OP_RETURN) under minimums of 0, 1 and the default, and a
+  whole transaction with a 0-sat output among others: every one agrees. Coverage keys "whole
+  transaction without seed outputs (forward)" / "(backward)", "a burn traced back", "whole
+  transaction: a 0-sat output left out"; mutations "whole transaction with 0-sat seed outputs"
+  and "burn traced back with amount 0" are caught.
+- **Raised by** a reviewer who read the engine, after the round-1 re-run.
 - **Case:** a coinbase (block 98) pays 1,000,000 sats to address A; transaction T (block 100)
   spends it alone and pays 990,000 sats to an OP_RETURN and 10,000 sats in fees, nothing else.
   From the whole transaction T: backward, 990,000 sats traced, `seed_outputs` empty, one lead
@@ -90,19 +125,56 @@ engine change, no short-trace report changed.
   branches and `txs_examined` is 1 (the seed transaction); backward the transaction is the one
   branch, of 0 sats, taken by the rules below like any other."
 
+## D3. Funds at rest in an unconfirmed coin, reached through an earlier unconfirmed transaction
+
+- **Status:** OPEN.
+- **Smallest case:** `boundaries::d3_case()`, run by the test `d3_smallest_case`
+  (`cargo test -p ct-verify --test reference_btc d3_smallest_case`). Transaction S (block 199)
+  pays one output X, 5,000,000 sats, to a fresh address; U1, not confirmed, spends X alone and
+  pays Y 4,990,000 sats; U2, not confirmed, spends Y alone and pays Z 4,980,000 sats,
+  unspent. Forward from the output S:0, `max_hops` 4, `max_txs` 50, minimum 1 sat, address
+  checks off, stop level Medium, no as-of. (U1 is
+  `19e2e66cb454334395759d13eaac4a2c6aa7327ddf84a4225f8af098a602d17e`, U2
+  `1f28bb92486b699f69e9e80e69bf1d7175ea1486cca841383eae5328abcb9c93`.)
+- **TRACING.md, §2 "Two passes at the end":** "A lead whose path holds a transaction the
+  trace fetched to follow funds (not one only sampled) that is not confirmed (the first such
+  on the path is named): a fact becomes a Medium inference ("unconfirmed"), an inference is at
+  most Medium, a label's title says "(reached through an unconfirmed transaction)"; the
+  lead's confidence is at most Medium." And §2 (the rules of the trace): "Any lead whose route
+  passes through an unconfirmed transaction is at most Medium and says so (in its evidence, or
+  for a label in its title: "reached through an unconfirmed transaction")."
+- **Reference expects:** the lead "Funds at rest (unconfirmed)" at Z (U2:0, 4,980,000 sats, a
+  Medium inference) is a lead whose path holds U1, the first transaction not confirmed on it,
+  so its evidence names U1.
+- **Engine gives:** the same lead, every compared field equal, but its evidence is only
+  "transaction U2 is not confirmed yet: it can still be replaced or dropped, so the funds may
+  not end up here": U1 is not named. (Leads of other kinds behind U1 do name it: "transaction
+  U1 on the route is not confirmed yet".)
+- **Where:** in the synthetic run only leads "Funds at rest (unconfirmed)" behind an earlier
+  unconfirmed transaction differ, and only in the names their evidence must hold (a mixed one
+  names the mixing transaction and misses the unconfirmed one): 14 of the default 3,200 cases,
+  33 of 10,000 (the test marks such a case "(D3 only)"). No recording has such a lead.
+- **Possible readings:** the pass names the first unconfirmed transaction on every lead's path,
+  this one included (the reference); or a lead already Medium for its own unconfirmed coin,
+  saying so in its evidence, is left as it is (the engine). The text does not except it, and
+  it does not say whether the coin's own transaction counts as on its path; either way U1 is
+  on it and comes first.
+
 ## Interpretations
 
 Places where TRACING.md left a choice; the reference takes the reading given. Those marked
 with a coverage key are counted in the synthetic run (`INTERPRETED` in `../reference_btc.rs`)
 and each is reached at least once; "agrees" means no compared case differs on it.
 
-1. **Channel-close items** (§3.3, "Lightning channels", "seven items separated by spaces"):
-   one or more spaces separate two items, so an item is never empty and two spaces in a row
-   are one separator (the data source prints one). The two ‹key› items are not examined (the
-   text now says so; D1, resolved), which the synthetic run reaches under the rule key
-   "channel-close key item not 66 hex characters". Key: "witness script items separated by
-   several spaces". Agrees; the reading is tested, not idle: splitting at every single space
-   (two spaces making an empty item) makes 5 of the default 2,400 synthetic cases differ.
+1. **Channel-close items** (§3.3, "Lightning channels"): no longer a reading. The text now says
+   the items are "separated by runs of whitespace (one or more whitespace characters in a
+   row, as Unicode counts them … make one separator; whitespace at the start or the end is
+   ignored, so no item is ever empty)"; the reference splits with Rust's `split_whitespace`
+   (Unicode White_Space). The boundary modes give closes items separated by tabs, line
+   breaks, `\r\n`, U+00A0, U+2003, U+3000, U+0085 and U+2028, and whitespace at either end:
+   rule key "channel close: whitespace other than spaces decided", mutation "witness items
+   split at spaces only" (caught). The two ‹key› items are not examined (D1, resolved); rule
+   key "channel-close key item not 66 hex characters". Agrees.
 2. **Busy-address counts** (§3.3a table, "Busy address: transactions and spent outputs"): the
    address summary's `tx_count` and `spent_outputs` as given; its unconfirmed counts are not
    added. Exercised with 999 or 9,999 transactions plus 10 unconfirmed ones. Agrees.
@@ -173,3 +245,31 @@ and each is reached at least once; "agrees" means no compared case differs on it
 21. **High Tx0 lead** (§2 "Flows": "A High Tx0's premix parts, if more than 0, then give one
     payment edge"): the lead, like the edge, is made only when the premix parts add up to more
     than 0. Agrees.
+22. **Which rule refused** (TRACING.md gives no refusal texts): when both refuse, the engine's
+    refusal is read by the word its message uses: "minimum" the minimum, "share" the
+    continuation share, "output", "address" or "not pay" a seed output that is not there,
+    "block" or "confirmed" the as-of block; any error other than invalid input is the data
+    source's (the seed transaction could not be read). The reference lists every rule that
+    refuses the start (several can at once: an unpaid address under a minimum, say), and the
+    engine's must be among them. Agrees in every refused case (the engine names one rule).
+23. **A seed output that is not there** (§2 "The start" names the seed outputs of an output, an
+    address or a whole transaction, but not what a seed naming an output the transaction does
+    not have, or an address it does not pay, gives): refused, as there is nothing to trace.
+    Keys: "refused: no such output", "refused: no output to the address". Agrees (both refuse,
+    the engine with "transaction … does not pay …" or a message naming the output).
+24. **Edge notes** (§2 "Flows": an ordinary transaction's edge carries "the channel close, else
+    the verdict's note, else its shape when it has one"): only whether a note is there is
+    compared, and only for the edges of a transaction followed as an ordinary one: a note for
+    a channel close or a transaction with a shape (§3.3a; whatever its verdict, as the verdict's
+    note or the shape is then there), none for a transaction of the ordinary kind (§3.3). Not
+    compared: a Tx0 or a CoinJoin followed as an ordinary transaction (the text gives it no
+    shape or verdict to note), and the edges of CoinJoins, Tx0 premixes, services and mining
+    payouts (the text does not say what their note is). Agrees.
+25. **Evidence** (TRACING.md gives no Bitcoin evidence text): a lead's inference must name, in
+    its evidence, the mixing transaction (§6: "whose evidence names the transaction"; an
+    inference "adds that evidence") and the first unconfirmed transaction on its path (§2 "Two
+    passes at the end"); a name is a txid found in the evidence text. Evidence saying "the
+    mixing happened on another route" names no transaction the text fixes, so it is not
+    compared. Differs only as D3.
+26. **"Trace stopped by you"** (§2): the in-memory and replay providers used here cannot cancel
+    a trace, so a stop by the user is not compared; nothing is read into it.

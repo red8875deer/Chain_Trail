@@ -1,12 +1,19 @@
 //! The exact comparison of the engine's report with the reference's (ADR-0035 A.8): every
-//! field TRACING.md makes a rule, no tolerance. Evidence and edge notes are explanations, not
-//! rules (§2 "Exact rules"), so they are left out. Leads, flows and small branches have an
-//! order TRACING.md fixes (largest first, then fewer hops, then as made; flows as they arise),
-//! so they are compared as lists.
+//! field TRACING.md makes a rule, no tolerance. Evidence texts and edge notes are explanations,
+//! not rules (§2 "Exact rules"), and TRACING.md gives none of their texts for Bitcoin, so only
+//! what it says of them is compared: whether an edge has a note where §2 "Flows" says what the
+//! note is (an ordinary transaction's edges: "the channel close, else the verdict's note, else
+//! its shape when it has one", none otherwise), and that a lead's evidence names the
+//! transactions §2 and §6 say it names (the mixing transaction; the first unconfirmed one on
+//! its path). Leads, flows and small branches have an order TRACING.md fixes (largest first,
+//! then fewer hops, then as made; flows as they arise), so they are compared as lists, each
+//! engine entry against the reference's entry at the same place.
 
 use ct_core::Claim;
 use ct_trace::{Flow, Lead, SmallBranch, TraceReport};
 use serde_json::{Value, json};
+
+use super::reference::NOTE_ANY;
 
 fn claim(c: &Claim) -> Value {
     match c {
@@ -22,7 +29,19 @@ fn claim(c: &Claim) -> Value {
     }
 }
 
-pub fn lead(l: &Lead) -> Value {
+/// A lead; `rule` is the reference's lead at the same place, whose evidence lists the
+/// transactions the evidence must name.
+pub fn lead(l: &Lead, rule: Option<&Lead>) -> Value {
+    let evidence = |c: &Claim| match c {
+        Claim::Inference { evidence, .. } => evidence.clone(),
+        Claim::Fact | Claim::Attribution { .. } => Vec::new(),
+    };
+    let named: Vec<String> = rule
+        .map(|r| evidence(&r.claim))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| evidence(&l.claim).iter().any(|e| e.contains(name.as_str())))
+        .collect();
     json!({
         "kind": l.kind,
         "title": l.title,
@@ -37,11 +56,18 @@ pub fn lead(l: &Lead) -> Value {
         "hops": l.hops,
         "confidence": l.confidence,
         "claim": claim(&l.claim),
+        "evidence names": named,
         "path": l.path,
     })
 }
 
-pub fn flow(f: &Flow) -> Value {
+/// A flow; `rule` is the reference's flow at the same place, which says whether its note is
+/// compared.
+pub fn flow(f: &Flow, rule: Option<&Flow>) -> Value {
+    let note = match rule.and_then(|r| r.note.as_deref()) {
+        Some(NOTE_ANY) => json!("not compared"),
+        _ => json!(f.note.is_some()),
+    };
     json!({
         "txid": f.txid,
         "hop": f.hop,
@@ -54,6 +80,7 @@ pub fn flow(f: &Flow) -> Value {
         "amount": f.amount,
         "role": f.role,
         "peel": f.peel,
+        "note": note,
     })
 }
 
@@ -70,6 +97,12 @@ pub fn small(s: &SmallBranch) -> Value {
 
 /// The report as the fields compared.
 pub fn view(r: &TraceReport) -> Value {
+    view_against(r, r)
+}
+
+/// The report as the fields compared, the notes and evidence as `reference` says to compare
+/// them.
+fn view_against(r: &TraceReport, reference: &TraceReport) -> Value {
     json!({
         "direction": r.direction,
         "seed": r.seed,
@@ -95,8 +128,12 @@ pub fn view(r: &TraceReport) -> Value {
             "chain_txs": r.stats.chain_txs,
         },
         "balances": r.accounted() == r.seed_amount,
-        "leads": r.leads.iter().map(lead).collect::<Vec<_>>(),
-        "flows": r.flows.iter().map(flow).collect::<Vec<_>>(),
+        "leads": r.leads.iter().enumerate()
+            .map(|(i, l)| lead(l, reference.leads.get(i)))
+            .collect::<Vec<_>>(),
+        "flows": r.flows.iter().enumerate()
+            .map(|(i, f)| flow(f, reference.flows.get(i)))
+            .collect::<Vec<_>>(),
         "small_branches": r.small_branches.iter().map(small).collect::<Vec<_>>(),
     })
 }
@@ -104,7 +141,12 @@ pub fn view(r: &TraceReport) -> Value {
 /// Every difference (engine vs. reference), as `path: engine … reference …` lines.
 pub fn differences(engine: &TraceReport, reference: &TraceReport) -> Vec<String> {
     let mut out = Vec::new();
-    diff(&view(engine), &view(reference), String::new(), &mut out);
+    diff(
+        &view_against(engine, reference),
+        &view(reference),
+        String::new(),
+        &mut out,
+    );
     out
 }
 

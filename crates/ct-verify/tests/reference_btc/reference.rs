@@ -15,6 +15,9 @@ use ct_trace::{
 
 use super::rules::{self, Kind, Muts, Shape};
 
+/// A boundary's coverage key and the mutation that turns it around.
+type Alt = (&'static str, fn(&mut Muts));
+
 /// What the trace reads. Each answer is the data, or the data source's error message as the
 /// trace would give it.
 pub trait Data {
@@ -27,6 +30,41 @@ pub trait Data {
 /// How often each rule was reached (the synthetic corpus asserts every one is).
 pub type Coverage = BTreeMap<&'static str, u32>;
 
+/// Why a trace is refused: the rule of §2 that refuses it. TRACING.md gives no refusal texts,
+/// so only the rule is compared, and when several refuse the same trace it does not say which
+/// is reported: every rule that applies is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The seed transaction could not be read (the data source's error).
+    SeedUnreadable,
+    /// "As of a block, the seed transaction must be confirmed at or below it."
+    AsOf,
+    /// The chosen output does not exist, or no output pays the address.
+    NoSeedOutput,
+    /// "A continuation follows `seed_share` sats (0, or more than the amount, is refused)".
+    Share,
+    /// "A minimum larger than the traced amount ... is refused".
+    Minimum,
+}
+
+#[derive(Debug, Clone)]
+pub struct Refused {
+    pub kinds: Vec<Refusal>,
+    pub text: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {:?}", self.text, self.kinds)
+    }
+}
+
+/// A flow note the comparison checks is there (§2 "Flows": an ordinary transaction's edges
+/// carry "the channel close, else the verdict's note, else its shape"); the text is not given.
+pub const NOTE: &str = "\u{1}a note";
+/// A flow whose note TRACING.md does not describe: not compared.
+pub const NOTE_ANY: &str = "\u{1}not compared";
+
 /// `MAX_CHAIN_TXS` (§3.4).
 const MAX_CHAIN_TXS: u32 = 250;
 /// `SMALL_BRANCHES_LISTED` (§2 "Small branches").
@@ -37,12 +75,13 @@ const BUDGET_PARTS_LISTED: u32 = 200;
 const DORMANT_AFTER_DAYS: u64 = 90;
 
 /// §2 "How tracing proceeds": the default minimum.
-pub fn default_min(traced: u64) -> u64 {
-    if traced < 100_000 {
+pub fn default_min(traced: u64, m: &Muts) -> u64 {
+    let min = if traced < 100_000 {
         (traced / 100).max(1)
     } else {
         (traced / 1_000).max(1_000)
-    }
+    };
+    min + u64::from(m.default_min_up)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +192,8 @@ struct St<'a> {
     cov: Coverage,
     dir: Direction,
     min: u64,
+    /// The minimum is the default one (none given).
+    default_min: bool,
     max_hops: u32,
     max_txs: u32,
     max_chain: u32,
@@ -193,7 +234,7 @@ struct St<'a> {
     bq: Vec<Branch>,
     fheld: Vec<Coin>,
     bheld: Vec<Branch>,
-    leads: Vec<(Lead, Option<String>)>,
+    leads: Vec<Lead>,
     lead_index: HashMap<String, usize>,
     flows: Vec<Flow>,
     flow_index: HashMap<String, usize>,
@@ -209,13 +250,14 @@ pub fn trace(
     cfg: &TraceConfig,
     data: &dyn Data,
     m: &Muts,
-) -> (Result<TraceReport, String>, Coverage) {
+) -> (Result<TraceReport, Refused>, Coverage) {
     let mut st = St {
         data,
         m,
         cov: Coverage::new(),
         dir: cfg.direction,
         min: 0,
+        default_min: cfg.min_amount.is_none(),
         max_hops: cfg.max_hops,
         max_txs: cfg.max_txs,
         max_chain: cfg.max_chain_steps.unwrap_or(MAX_CHAIN_TXS),
@@ -272,7 +314,10 @@ impl St<'_> {
     // ---- limits ----
 
     /// §2 step 1: "under the minimum".
-    fn small_amount(&self, amount: u64) -> bool {
+    fn small_amount(&mut self, amount: u64) -> bool {
+        if amount == self.min && self.default_min && self.min >= 100_000 {
+            self.hit("part exactly at a default minimum of 0.1%");
+        }
         if self.m.min_le {
             amount <= self.min
         } else {
@@ -470,10 +515,10 @@ impl St<'_> {
         let hops = (p.path.len() - 1) as u32;
         if let Some(&i) = self.lead_index.get(&key) {
             self.hit("lead parts merged");
-            if hops < self.leads[i].0.hops {
+            if hops < self.leads[i].hops {
                 self.hit("lead takes a shorter route");
             }
-            let (l, _) = &mut self.leads[i];
+            let l = &mut self.leads[i];
             l.amount += p.amount;
             if hops < l.hops {
                 l.hops = hops;
@@ -490,27 +535,23 @@ impl St<'_> {
             };
             return;
         }
-        let order_key = None;
         self.lead_index.insert(key, self.leads.len());
-        self.leads.push((
-            Lead {
-                kind: p.kind,
-                title: p.title,
-                category: p.category,
-                address: p.address,
-                via: p.via,
-                txid: Some(p.txid),
-                vout: p.vout,
-                mixed_in: p.mixed,
-                amount: p.amount,
-                first_time: p.time,
-                hops,
-                confidence: p.claim.confidence(),
-                claim: p.claim,
-                path: p.path,
-            },
-            order_key,
-        ));
+        self.leads.push(Lead {
+            kind: p.kind,
+            title: p.title,
+            category: p.category,
+            address: p.address,
+            via: p.via,
+            txid: Some(p.txid),
+            vout: p.vout,
+            mixed_in: p.mixed,
+            amount: p.amount,
+            first_time: p.time,
+            hops,
+            confidence: p.claim.confidence(),
+            claim: p.claim,
+            path: p.path,
+        });
     }
 
     fn at_lead(
@@ -597,6 +638,7 @@ impl St<'_> {
         amount: u64,
         role: FlowRole,
         peel: bool,
+        note: Option<&str>,
     ) {
         let key = format!(
             "{txid}|{:?}|{}|{:?}|{}|{hop}|{:?}",
@@ -624,7 +666,7 @@ impl St<'_> {
             amount,
             role,
             peel,
-            note: None,
+            note: note.map(str::to_string),
         });
     }
 
@@ -683,22 +725,23 @@ impl St<'_> {
 
     // ---- the run ----
 
-    fn run(&mut self, seed: &Seed, cfg: &TraceConfig) -> Result<TraceReport, String> {
+    fn run(&mut self, seed: &Seed, cfg: &TraceConfig) -> Result<TraceReport, Refused> {
         let seed_txid = match seed {
             Seed::Output { txid, .. } | Seed::Payment { txid, .. } | Seed::Tx { txid } => {
                 txid.clone()
             }
         };
         self.seed_txid = seed_txid.clone();
-        let stx = self
-            .data
-            .tx(&seed_txid)
-            .map_err(|e| format!("the seed transaction: {e}"))?;
+        let stx = self.data.tx(&seed_txid).map_err(|e| Refused {
+            kinds: vec![Refusal::SeedUnreadable],
+            text: format!("the seed transaction: {e}"),
+        })?;
+        let mut refused = Vec::new();
         if let Some(h) = self.as_of
             && !stx.block.as_ref().is_some_and(|b| b.height <= h)
         {
             self.hit("refused: seed not confirmed as of the block");
-            return Err(format!("the seed is not confirmed at or below block {h}"));
+            refused.push(Refusal::AsOf);
         }
         let whole = matches!(seed, Seed::Tx { .. });
         let outs: Vec<ct_core::TxOutput> = match seed {
@@ -714,40 +757,84 @@ impl St<'_> {
                 .filter(|o| o.address.as_ref() == Some(address))
                 .cloned()
                 .collect(),
+            // "every output that is not an OP_RETURN and holds more than 0 sats"
             Seed::Tx { .. } => stx
                 .outputs
                 .iter()
-                .filter(|o| o.script_type != ct_core::ScriptType::OpReturn && o.value > 0)
+                .filter(|o| {
+                    o.script_type != ct_core::ScriptType::OpReturn
+                        && (o.value > 0 || self.m.whole_zero)
+                })
                 .cloned()
                 .collect(),
         };
-        if outs.is_empty() {
-            return Err("no seed output".into());
+        if whole
+            && stx
+                .outputs
+                .iter()
+                .any(|o| o.script_type != ct_core::ScriptType::OpReturn && o.value == 0)
+        {
+            self.hit("whole transaction: a 0-sat output left out");
         }
-        let amount: u64 = if whole && self.dir == Direction::Backward {
-            stx.total_out()
-        } else {
-            outs.iter().map(|o| o.value).sum()
-        };
-        let traced = match cfg.seed_share {
+        // The chosen output, or an output paying the address, must exist: TRACING.md names
+        // no seed without one but the whole transaction (DISAGREEMENTS.md, Interpretations).
+        match seed {
+            Seed::Output { .. } if outs.is_empty() => {
+                self.hit("refused: no such output");
+                refused.push(Refusal::NoSeedOutput);
+            }
+            Seed::Payment { .. } if outs.is_empty() => {
+                self.hit("refused: no output to the address");
+                refused.push(Refusal::NoSeedOutput);
+            }
+            _ => {}
+        }
+        // "Backward from a whole transaction: the sum of all its outputs (an OP_RETURN's value
+        // included)"; a burn "is traced back with that amount like any whole transaction".
+        let amount: u64 =
+            if whole && self.dir == Direction::Backward && !(self.m.burn_zero && outs.is_empty()) {
+                stx.total_out()
+            } else {
+                outs.iter().map(|o| o.value).sum()
+            };
+        let share_bad = match cfg.seed_share {
             Some(0) => {
                 self.hit("refused: share 0");
-                return Err("a share of 0".into());
+                true
             }
             Some(s) if s > amount => {
                 self.hit("refused: share over the amount");
-                return Err("a share larger than the start".into());
+                true
             }
-            Some(s) => {
-                self.hit("continuation share");
-                s
-            }
-            None => amount,
+            _ => false,
         };
-        self.min = cfg.min_amount.unwrap_or_else(|| default_min(traced));
-        if self.min > traced {
+        if share_bad {
+            refused.push(Refusal::Share);
+        }
+        let traced = cfg.seed_share.unwrap_or(amount);
+        self.min = cfg
+            .min_amount
+            .unwrap_or_else(|| default_min(traced, self.m));
+        // With a share refused the traced amount is not settled: the minimum refuses too when
+        // it is larger than the seed's amount.
+        let min_of_amount = cfg
+            .min_amount
+            .unwrap_or_else(|| default_min(amount, self.m));
+        if self.min > traced || (share_bad && min_of_amount > amount) {
             self.hit("refused: minimum over the amount");
-            return Err("a minimum larger than the traced amount".into());
+            if amount == 0 {
+                self.hit("refused: an amount of 0");
+            }
+            refused.push(Refusal::Minimum);
+        }
+        if !refused.is_empty() {
+            return Err(Refused {
+                kinds: refused,
+                text: "refused".into(),
+            });
+        }
+        if cfg.seed_share.is_some() {
+            self.hit("continuation share");
         }
         if whole
             && self.dir == Direction::Backward
@@ -758,16 +845,31 @@ impl St<'_> {
         {
             self.hit("whole transaction back with an OP_RETURN value");
         }
+        if whole && outs.is_empty() {
+            // §2 "The start": no seed outputs; forward the amount is 0, backward all outputs'.
+            self.hit(match self.dir {
+                Direction::Forward => "whole transaction without seed outputs (forward)",
+                Direction::Backward => "whole transaction without seed outputs (backward)",
+            });
+            if traced > 0 {
+                self.hit("a burn traced back");
+            }
+        }
         let mut parts: Vec<u64> = outs
             .iter()
             .map(|o| (o.value as u128 * traced as u128 / amount.max(1) as u128) as u64)
             .collect();
         let left = traced - parts.iter().sum::<u64>();
-        parts[0] += left;
+        // "what that leaves goes to the first" (with no seed output, it has nowhere to go).
+        if let Some(first) = parts.first_mut() {
+            *first += left;
+        }
         if parts.contains(&0) {
             self.hit("seed output with a part of 0");
         }
-        if parts[0] > outs[0].value {
+        if let (Some(p), Some(o)) = (parts.first(), outs.first())
+            && *p > o.value
+        {
             self.hit("first seed output's part above its value");
         }
         self.start_mixed = cfg.mixed_in.clone().or_else(|| {
@@ -874,7 +976,11 @@ impl St<'_> {
         traced: u64,
         seed_outputs: Vec<SeedOutput>,
     ) -> TraceReport {
-        // Claims: mixing, then the two passes at the end (§2 "Two passes at the end", §6).
+        // Claims: mixing, then the two passes at the end (§2 "Two passes at the end", §6). An
+        // inference's evidence here holds only the transactions TRACING.md says it names: the
+        // mixing transaction (§6, "whose evidence names the transaction"; an inference "adds
+        // that evidence") and the first unconfirmed transaction on the path ("the first such
+        // on the path is named"). The comparison checks the engine's evidence names them.
         let unconfirmed: HashSet<String> = self
             .fetched
             .iter()
@@ -882,12 +988,17 @@ impl St<'_> {
             .map(|(id, _)| id.clone())
             .collect();
         let mut leads: Vec<Lead> = Vec::new();
-        for (mut l, _) in std::mem::take(&mut self.leads) {
-            if l.mixed_in.is_some() && l.claim.is_fact() {
-                self.hit("fact made an allocation by mixing");
-                l.claim = inference("allocation.pro_rata", Confidence::Medium);
+        for mut l in std::mem::take(&mut self.leads) {
+            let mut names: Vec<String> = Vec::new();
+            if let Some(m) = &l.mixed_in {
+                names.push(m.clone());
+                if l.claim.is_fact() {
+                    self.hit("fact made an allocation by mixing");
+                    l.claim = inference("allocation.pro_rata", Confidence::Medium);
+                }
             }
-            if l.path.iter().any(|t| unconfirmed.contains(t)) {
+            if let Some(first) = l.path.iter().find(|t| unconfirmed.contains(*t)) {
+                names.push(first.clone());
                 self.hit("lead through an unconfirmed transaction");
                 l.claim = match l.claim {
                     Claim::Fact => inference("unconfirmed", Confidence::Medium),
@@ -907,6 +1018,9 @@ impl St<'_> {
                     }
                     other => other,
                 };
+            }
+            if let Claim::Inference { evidence, .. } = &mut l.claim {
+                *evidence = names;
             }
             l.confidence = l.claim.confidence();
             leads.push(l);
@@ -1257,6 +1371,7 @@ impl St<'_> {
             );
             return;
         }
+        self.boundaries(&tx);
         let kind = rules::kind(&tx, self.m);
         match kind {
             Kind::CoinJoin(cj) => self.fwd_coinjoin(c, &at, &tx, cj),
@@ -1264,16 +1379,16 @@ impl St<'_> {
                 if self.fwd_service(&c, &at, &tx, sh, exempt) {
                     return;
                 }
-                self.fwd_ordinary(c, &at, &tx, None);
+                self.fwd_ordinary(c, &at, &tx, kind);
             }
             Kind::Tx0(t) => {
                 self.hit(if t.high { "Tx0 High" } else { "Tx0 Medium" });
                 if rules::coinjoin(&tx, self.m).is_some() {
                     self.hit("Tx0 that also meets a CoinJoin rule");
                 }
-                self.fwd_ordinary(c, &at, &tx, t.high.then_some(t));
+                self.fwd_ordinary(c, &at, &tx, kind);
             }
-            Kind::Mined | Kind::Ordinary => self.fwd_ordinary(c, &at, &tx, None),
+            Kind::Mined | Kind::Ordinary => self.fwd_ordinary(c, &at, &tx, kind),
         }
     }
 
@@ -1293,7 +1408,7 @@ impl St<'_> {
             .inputs
             .iter()
             .position(|i| i.prev_txid.as_deref() == Some(&c.txid) && i.prev_vout == c.vout);
-        let pairs = rules::coinjoin_change(tx, &cj);
+        let pairs = rules::coinjoin_change(tx, &cj, self.m);
         let mut rest = c.amount;
         if let Some(i) = input
             && let Some(p) = pairs[i]
@@ -1332,6 +1447,7 @@ impl St<'_> {
                     confidence: Confidence::High,
                 },
                 false,
+                Some(NOTE_ANY),
             );
             self.arrive_coin(Coin {
                 txid: s.clone(),
@@ -1352,6 +1468,7 @@ impl St<'_> {
                 rest,
                 FlowRole::Payment,
                 false,
+                Some(NOTE_ANY),
             );
             self.hit("lead CoinJoin (forward)");
             let mut path = c.route.path.clone();
@@ -1374,20 +1491,28 @@ impl St<'_> {
     }
 
     /// The one-owner rules (§3.3a) on a consolidation or service spend at or above the stop
-    /// level: whether one holds, and the first sample that could not be read.
+    /// level: whether one holds, and the first sample that could not be read. Where a rule's
+    /// boundary decides (the rule read one step the other way would decide otherwise), its
+    /// coverage key is counted.
     fn one_owner(&mut self, tx: &UtxoTx) -> (bool, Option<Fail>) {
+        let m = *self.m;
         let samples = rules::samples(tx);
         let mut first: Option<Fail> = None;
         // Post-mix.
         if rules::postmix_applies(tx) {
             self.hit("post-mix rule tried");
-            let (mut read, mut cjs) = (0usize, 0usize);
+            let (mut read, mut cjs, mut tx0s) = (0usize, 0usize, 0usize);
             for s in &samples {
                 match self.sample(s) {
                     Ok(t) => {
                         read += 1;
-                        if matches!(rules::kind(&t, self.m), Kind::CoinJoin(_)) {
-                            cjs += 1;
+                        match rules::kind(&t, &m) {
+                            // "of any kind" by §3.3's kind of a transaction
+                            Kind::CoinJoin(_) => cjs += 1,
+                            // "a Whirlpool Tx0 does not count, even one that also meets a
+                            // CoinJoin kind's rule"
+                            Kind::Tx0(_) if rules::coinjoin(&t, &m).is_some() => tx0s += 1,
+                            _ => {}
                         }
                     }
                     Err(f) => {
@@ -1395,7 +1520,26 @@ impl St<'_> {
                     }
                 }
             }
-            if read >= 2 && cjs * 10 >= read * 6 {
+            let holds = |one: bool, tx0: bool, gt: bool| {
+                let c = cjs + if tx0 { tx0s } else { 0 };
+                read >= if one { 1 } else { 2 }
+                    && if gt {
+                        c * 10 > read * 6
+                    } else {
+                        c * 10 >= read * 6
+                    }
+            };
+            let real = holds(m.postmix_one, m.postmix_tx0, m.postmix_gt);
+            if holds(!m.postmix_one, m.postmix_tx0, m.postmix_gt) != real {
+                self.hit("post-mix: at least two read decided");
+            }
+            if holds(m.postmix_one, !m.postmix_tx0, m.postmix_gt) != real {
+                self.hit("post-mix: a Tx0 sample decided");
+            }
+            if holds(m.postmix_one, m.postmix_tx0, !m.postmix_gt) != real {
+                self.hit("post-mix: exactly 60% decided");
+            }
+            if real {
                 self.hit("post-mix rule holds");
                 return (true, first);
             }
@@ -1407,12 +1551,13 @@ impl St<'_> {
                 self.hit("sample failure then another rule tried");
             }
             let time = b.time;
-            let mut ages = Vec::new();
+            // Each sample read and confirmed gives an age, here in seconds (never below 0).
+            let mut ages: Vec<u64> = Vec::new();
             for s in &samples {
                 match self.sample(s) {
                     Ok(t) => {
                         if let Some(sb) = &t.block {
-                            ages.push(time.saturating_sub(sb.time) / 86_400);
+                            ages.push(time.saturating_sub(sb.time));
                         }
                     }
                     Err(f) => {
@@ -1420,8 +1565,38 @@ impl St<'_> {
                     }
                 }
             }
-            let dormant = ages.iter().filter(|&&a| a > DORMANT_AFTER_DAYS).count();
-            if !ages.is_empty() && dormant * 2 > ages.len() {
+            let holds = |ge: bool, seconds: bool, half: bool| {
+                let limit = DORMANT_AFTER_DAYS;
+                let dormant = ages
+                    .iter()
+                    .filter(|&&a| {
+                        // "in whole days rounded down ... more than 90 days"
+                        let (age, limit) = if seconds {
+                            (a, limit * 86_400)
+                        } else {
+                            (a / 86_400, limit)
+                        };
+                        if ge { age >= limit } else { age > limit }
+                    })
+                    .count();
+                !ages.is_empty()
+                    && if half {
+                        dormant * 2 >= ages.len()
+                    } else {
+                        dormant * 2 > ages.len()
+                    }
+            };
+            let real = holds(m.dormant_ge, m.dormant_seconds, m.dormant_half);
+            if holds(!m.dormant_ge, m.dormant_seconds, m.dormant_half) != real {
+                self.hit("dormancy: an age of 90 days decided");
+            }
+            if holds(m.dormant_ge, !m.dormant_seconds, m.dormant_half) != real {
+                self.hit("dormancy: an age rounded down to 90 days decided");
+            }
+            if holds(m.dormant_ge, m.dormant_seconds, !m.dormant_half) != real {
+                self.hit("dormancy: exactly half decided");
+            }
+            if real {
                 self.hit("dormancy rule holds");
                 return (true, first);
             }
@@ -1437,19 +1612,21 @@ impl St<'_> {
                 .iter()
                 .filter_map(|i| i.address.as_ref())
                 .collect();
+            // How many sampled transactions each address funds: its own addresses left out
+            // ("not input addresses of the consolidation itself"), and kept.
             let mut funded: BTreeMap<Address, usize> = BTreeMap::new();
+            let mut funded_own: BTreeMap<Address, usize> = BTreeMap::new();
             let mut all = true;
             for s in &samples {
                 match self.sample(s) {
                     Ok(t) => {
-                        let funders: HashSet<&Address> = t
-                            .inputs
-                            .iter()
-                            .filter_map(|i| i.address.as_ref())
-                            .filter(|a| !own.contains(a))
-                            .collect();
+                        let funders: HashSet<&Address> =
+                            t.inputs.iter().filter_map(|i| i.address.as_ref()).collect();
                         for a in funders {
-                            *funded.entry(a.clone()).or_default() += 1;
+                            *funded_own.entry(a.clone()).or_default() += 1;
+                            if !own.contains(a) {
+                                *funded.entry(a.clone()).or_default() += 1;
+                            }
                         }
                     }
                     Err(f) => {
@@ -1459,8 +1636,32 @@ impl St<'_> {
                     }
                 }
             }
-            let best = funded.values().copied().max().unwrap_or(0);
-            if all && best >= 3 && best * 10 >= samples.len() * 6 {
+            let n = samples.len();
+            let best = |map: &BTreeMap<Address, usize>| map.values().copied().max().unwrap_or(0);
+            let holds = |own: bool, least: usize| {
+                let b = best(if own { &funded_own } else { &funded });
+                all && b >= least && b * 10 >= n * 6
+            };
+            let least = |four: bool, two: bool| {
+                if four {
+                    4
+                } else if two {
+                    2
+                } else {
+                    3
+                }
+            };
+            let real = holds(m.regather_own, least(m.regather_four, m.regather_two));
+            if holds(!m.regather_own, least(m.regather_four, m.regather_two)) != real {
+                self.hit("regathering: the consolidation's own address decided");
+            }
+            if holds(m.regather_own, least(!m.regather_four, m.regather_two)) != real {
+                self.hit("regathering: at least 3 against 4 decided");
+            }
+            if holds(m.regather_own, least(m.regather_four, !m.regather_two)) != real {
+                self.hit("regathering: at least 3 against 2 decided");
+            }
+            if real {
                 self.hit("regathering rule holds");
                 return (true, first);
             }
@@ -1563,21 +1764,113 @@ impl St<'_> {
             || self.clean_through.contains(p)
     }
 
-    /// Counts the variants of a rule's input the text leaves to interpretation.
-    fn note_variants(&mut self, tx: &UtxoTx) {
-        if tx.inputs.len() == 1
-            && let Some(ws) = &tx.inputs[0].witness_script
-        {
-            let items = rules::script_items(ws);
-            let key = |s: &str| s.len() == 66 && s.bytes().all(|b| b.is_ascii_hexdigit());
-            if rules::channel_close(tx) && !(key(items[2]) && key(items[4])) {
-                self.hit("channel-close key item not 66 hex characters");
-            }
-            if ws.contains("  ") && rules::channel_close(tx) {
-                self.hit("witness script items separated by several spaces");
+    /// Counts the boundaries of the pure rules (§3) that decide this transaction: the rule
+    /// read one step the other way (each boundary's mutation) would decide otherwise. Also the
+    /// variants of a rule's input the text names.
+    fn boundaries(&mut self, tx: &UtxoTx) {
+        let m = *self.m;
+        let alt = |f: fn(&mut Muts)| {
+            let mut a = m;
+            f(&mut a);
+            a
+        };
+        let kind_of = |mm: &Muts| format!("{:?}", rules::kind(tx, mm));
+        let real_kind = kind_of(&m);
+        let kinds: [Alt; 8] = [
+            ("WabiSabi: 25 input addresses decided", |a| {
+                a.wabisabi_addrs ^= true
+            }),
+            ("WabiSabi: exactly 90% distinct decided", |a| {
+                a.wabisabi_distinct ^= true
+            }),
+            ("Whirlpool: distinct outputs decided", |a| {
+                a.whirlpool_places ^= true
+            }),
+            ("chip split: one other output decided", |a| {
+                a.chip_others ^= true
+            }),
+            ("chip split: under a tenth decided", |a| {
+                a.chip_tenth ^= true
+            }),
+            ("generic: 6 inputs per equal output decided", |a| {
+                a.generic_per_input ^= true
+            }),
+            ("batch payout: fewer inputs decided", |a| a.batch_le ^= true),
+            ("Tx0: the Samourai shutdown time decided", |a| {
+                a.samourai_le ^= true
+            }),
+        ];
+        for (key, f) in kinds {
+            if kind_of(&alt(f)) != real_kind {
+                self.hit(key);
             }
         }
-        if let Some(t) = rules::tx0(tx) {
+        if let Kind::CoinJoin(cj) = rules::kind(tx, &m) {
+            let other = alt(|a| a.cj_change_single ^= true);
+            if rules::coinjoin_change(tx, &cj, &m) != rules::coinjoin_change(tx, &cj, &other) {
+                self.hit("CoinJoin change: an output another input also matches decided");
+            }
+        }
+        let real_change = rules::change(tx, &m);
+        let changes: [Alt; 5] = [
+            ("change guess: a Tx0 meeting a CoinJoin rule decided", |a| {
+                a.change_tx0 ^= true
+            }),
+            (
+                "change guess: an input of unknown script type decided",
+                |a| a.script_unknown ^= true,
+            ),
+            ("change guess: 3 trailing zeros as round decided", |a| {
+                a.round_three ^= true
+            }),
+            ("change guess: 3 trailing zeros as not round decided", |a| {
+                a.not_round_three ^= true
+            }),
+            (
+                "change guess: an output equal to the smallest input decided",
+                |a| a.optimal_le ^= true,
+            ),
+        ];
+        for (key, f) in changes {
+            if rules::change(tx, &alt(f)) != real_change {
+                self.hit(key);
+            }
+        }
+        if rules::peel_step(tx, &alt(|a| a.peel_ratio ^= true)) != rules::peel_step(tx, &m) {
+            self.hit("peel step: exactly 5 times decided");
+        }
+        let real_close = rules::channel_close(tx, &m);
+        let closes: [Alt; 8] = [
+            ("channel close: item 1 decided", |a| a.close_word1 ^= true),
+            ("channel close: item 2 decided", |a| a.close_word2 ^= true),
+            ("channel close: item 4 decided", |a| a.close_word4 ^= true),
+            ("channel close: item 6 decided", |a| a.close_word6 ^= true),
+            ("channel close: item 7 decided", |a| a.close_word7 ^= true),
+            (
+                "channel close: the locktime without the sequence decided",
+                |a| a.force_lock ^= true,
+            ),
+            (
+                "channel close: the sequence without the locktime decided",
+                |a| a.force_seq ^= true,
+            ),
+            ("channel close: whitespace other than spaces decided", |a| {
+                a.close_spaces ^= true
+            }),
+        ];
+        for (key, f) in closes {
+            if rules::channel_close(tx, &alt(f)) != real_close {
+                self.hit(key);
+            }
+        }
+        if real_close && let Some(ws) = &tx.inputs[0].witness_script {
+            let items = rules::script_items(ws, &m);
+            let key = |s: &str| s.len() == 66 && s.bytes().all(|b| b.is_ascii_hexdigit());
+            if !(key(items[2]) && key(items[4])) {
+                self.hit("channel-close key item not 66 hex characters");
+            }
+        }
+        if let Some(t) = rules::tx0(tx, &m) {
             let premix: HashSet<&Address> = tx
                 .outputs
                 .iter()
@@ -1592,11 +1885,30 @@ impl St<'_> {
         }
     }
 
+    /// The note of an ordinary transaction's edges (§2 "Flows": "the channel close, else the
+    /// verdict's note, else its shape when it has one"): one for a channel close or a shape
+    /// followed (a verdict or one-owner rule's note, or the shape), none for a transaction of
+    /// the ordinary kind (§3.3), not compared for a Tx0 (the text gives it no shape or verdict).
+    fn ordinary_note(&self, tx: &UtxoTx, kind: Kind) -> Option<&'static str> {
+        if rules::channel_close(tx, self.m) {
+            return Some(NOTE);
+        }
+        match kind {
+            Kind::Shape(_) => Some(NOTE),
+            Kind::Ordinary => None,
+            Kind::Tx0(_) | Kind::Mined | Kind::CoinJoin(_) => Some(NOTE_ANY),
+        }
+    }
+
     /// Step 11.
-    fn fwd_ordinary(&mut self, c: Coin, at: &At, tx: &UtxoTx, high_tx0: Option<rules::Tx0>) {
+    fn fwd_ordinary(&mut self, c: Coin, at: &At, tx: &UtxoTx, kind: Kind) {
         let s = tx.txid.clone();
-        self.note_variants(tx);
-        let close = rules::channel_close(tx);
+        let high_tx0 = match kind {
+            Kind::Tx0(t) if t.high => Some(t),
+            _ => None,
+        };
+        let note = self.ordinary_note(tx, kind);
+        let close = rules::channel_close(tx, self.m);
         if close {
             self.hit("channel close (forward)");
         }
@@ -1662,13 +1974,11 @@ impl St<'_> {
                 continue;
             }
             let pos = tx.outputs.iter().position(|x| x.index == o.index).unwrap();
-            let is_change = change.is_some_and(|(p, _)| p == pos);
             let on_chain = peel == Some(pos);
             let role = match change {
                 Some((p, level)) if p == pos => FlowRole::Change { confidence: level },
                 _ => FlowRole::Payment,
             };
-            let _ = is_change;
             if on_chain {
                 self.hit("peel change queued on the chain");
             }
@@ -1681,6 +1991,7 @@ impl St<'_> {
                 inc,
                 role,
                 peel.is_some(),
+                note,
             );
             let counted = c.route.counted + if on_chain { 0 } else { 1 };
             self.arrive_coin(Coin {
@@ -1705,6 +2016,7 @@ impl St<'_> {
                 premix,
                 FlowRole::Payment,
                 false,
+                Some(NOTE_ANY),
             );
             let mut path = c.route.path.clone();
             path.push(s.clone());
@@ -1905,7 +2217,9 @@ impl St<'_> {
             }
             return;
         }
-        match rules::kind(&tx, self.m) {
+        self.boundaries(&tx);
+        let kind = rules::kind(&tx, self.m);
+        match kind {
             // 5. Newly mined.
             Kind::Mined => {
                 self.hit("lead newly mined");
@@ -1926,7 +2240,7 @@ impl St<'_> {
             Kind::CoinJoin(cj) => self.bwd_coinjoin(b, &tx, cj),
             Kind::Shape(sh) => {
                 if !self.bwd_service(&b, &tx, sh) {
-                    self.bwd_ordinary(b, &tx);
+                    self.bwd_ordinary(b, &tx, kind);
                 }
             }
             Kind::Tx0(t) => {
@@ -1935,9 +2249,9 @@ impl St<'_> {
                 } else {
                     "Tx0 Medium (backward, ordinary)"
                 });
-                self.bwd_ordinary(b, &tx);
+                self.bwd_ordinary(b, &tx, kind);
             }
-            Kind::Ordinary => self.bwd_ordinary(b, &tx),
+            Kind::Ordinary => self.bwd_ordinary(b, &tx, kind),
         }
     }
 
@@ -2018,7 +2332,7 @@ impl St<'_> {
         let s = tx.txid.clone();
         let time = tx.block.as_ref().map(|t| t.time);
         let hop = b.route.hops();
-        let pairs = rules::coinjoin_change(tx, &cj);
+        let pairs = rules::coinjoin_change(tx, &cj, self.m);
         let mut others: Vec<&Out> = Vec::new();
         for o in &b.outs {
             let input = o.vout.and_then(|v| {
@@ -2042,6 +2356,7 @@ impl St<'_> {
                 o.amount,
                 FlowRole::Source,
                 false,
+                Some(NOTE_ANY),
             );
             let at = self.input_at(&b, &inp, mixed.clone(), time);
             if self.bwd_input(&inp, o.amount, &at) {
@@ -2072,6 +2387,7 @@ impl St<'_> {
                         o.amount,
                         FlowRole::Source,
                         false,
+                        Some(NOTE_ANY),
                     );
                 }
             }
@@ -2123,7 +2439,15 @@ impl St<'_> {
             .map(|i| i.value as u128)
             .sum();
         let pct = covered * 100 / tx.total_in().max(1) as u128;
-        Some(if pct >= 50 {
+        if (pct > 50) != (pct >= 50) {
+            self.hit("mining payout: exactly 50% decided");
+        }
+        let high = if self.m.mining_gt {
+            pct > 50
+        } else {
+            pct >= 50
+        };
+        Some(if high {
             self.hit("mining payout High");
             Confidence::High
         } else {
@@ -2184,6 +2508,7 @@ impl St<'_> {
                     o.amount,
                     FlowRole::Source,
                     false,
+                    Some(NOTE_ANY),
                 );
             }
         }
@@ -2227,12 +2552,12 @@ impl St<'_> {
     }
 
     /// Step 8.
-    fn bwd_ordinary(&mut self, b: Branch, tx: &UtxoTx) {
+    fn bwd_ordinary(&mut self, b: Branch, tx: &UtxoTx, kind: Kind) {
         let s = tx.txid.clone();
         let time = tx.block.as_ref().map(|t| t.time);
         let hop = b.route.hops();
-        self.note_variants(tx);
-        let close = rules::channel_close(tx);
+        let note = self.ordinary_note(tx, kind);
+        let close = rules::channel_close(tx, self.m);
         if close {
             self.hit("channel close (backward)");
         }
@@ -2289,6 +2614,7 @@ impl St<'_> {
                     inc,
                     FlowRole::Source,
                     peel_back,
+                    note,
                 );
             }
         }
