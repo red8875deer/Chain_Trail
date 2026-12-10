@@ -83,8 +83,9 @@ pub struct Retired {
     pub date: String,
 }
 
-/// One trace of the set.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One trace of the set. Written with its `kind` first; read field by field after it (see
+/// the `Deserialize` impl).
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // read one at a time
 pub enum Trace {
@@ -100,6 +101,80 @@ pub enum Trace {
         recording: AccountRecording,
         report: AccountTraceReport,
     },
+}
+
+/// Read with `kind` first, each later field as its own type: serde's buffer for tagged enums
+/// (what the derived impl uses) cannot hold the u128 numbers reports carry.
+impl<'de> Deserialize<'de> for Trace {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+
+        struct V;
+
+        fn take<T, E: Error>(x: Option<T>, field: &'static str) -> Result<T, E> {
+            x.ok_or_else(|| E::missing_field(field))
+        }
+
+        impl<'de> Visitor<'de> for V {
+            type Value = Trace;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a short trace, its kind first")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Trace, A::Error> {
+                if m.next_key::<String>()?.as_deref() != Some("kind") {
+                    return Err(A::Error::custom("a short trace must give its kind first"));
+                }
+                match m.next_value::<String>()?.as_str() {
+                    "bitcoin" => {
+                        let (mut seed, mut config, mut recording, mut report) =
+                            (None, None, None, None);
+                        while let Some(k) = m.next_key::<String>()? {
+                            match k.as_str() {
+                                "seed" => seed = Some(m.next_value::<Seed>()?),
+                                "config" => config = Some(m.next_value::<TraceConfig>()?),
+                                "recording" => recording = Some(m.next_value::<Recording>()?),
+                                "report" => report = Some(m.next_value::<TraceReport>()?),
+                                other => return Err(A::Error::unknown_field(other, FIELDS)),
+                            }
+                        }
+                        Ok(Trace::Bitcoin {
+                            seed: take(seed, "seed")?,
+                            config: take(config, "config")?,
+                            recording: take(recording, "recording")?,
+                            report: take(report, "report")?,
+                        })
+                    }
+                    "account" => {
+                        let (mut seed, mut config, mut recording, mut report) =
+                            (None, None, None, None);
+                        while let Some(k) = m.next_key::<String>()? {
+                            match k.as_str() {
+                                "seed" => seed = Some(m.next_value::<AccountSeed>()?),
+                                "config" => config = Some(m.next_value::<AccountTraceConfig>()?),
+                                "recording" => {
+                                    recording = Some(m.next_value::<AccountRecording>()?)
+                                }
+                                "report" => report = Some(m.next_value::<AccountTraceReport>()?),
+                                other => return Err(A::Error::unknown_field(other, FIELDS)),
+                            }
+                        }
+                        Ok(Trace::Account {
+                            seed: take(seed, "seed")?,
+                            config: take(config, "config")?,
+                            recording: take(recording, "recording")?,
+                            report: take(report, "report")?,
+                        })
+                    }
+                    other => Err(A::Error::unknown_variant(other, &["bitcoin", "account"])),
+                }
+            }
+        }
+
+        const FIELDS: &[&str] = &["kind", "seed", "config", "recording", "report"];
+        d.deserialize_map(V)
+    }
 }
 
 pub fn manifest_path(chain: &str) -> PathBuf {

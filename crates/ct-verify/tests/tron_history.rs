@@ -17,7 +17,7 @@ use ct_core::{AccountSummary, Address, Chain};
 use ct_providers::Transport;
 use ct_trace::account::testing::AccountRecording;
 use ct_verify::account::tron::{TronNode, Tronscan};
-use ct_verify::account::{Activity, FactSource, verify_account_recording};
+use ct_verify::account::{Activity, FactSource, ListedFee, Span, verify_account_recording};
 use ct_verify::{Severity, Verification};
 
 mod common;
@@ -192,5 +192,29 @@ async fn a_busy_wallet_band_the_counts_do_not_support_is_not_verified() {
         v.findings[0].detail.contains("busy wallet, Medium"),
         "{:#?}",
         v.findings
+    );
+}
+
+#[tokio::test]
+async fn older_rows_take_their_fee_from_the_node() {
+    // Tronscan's rows of 2021 and before carry a fee's parts but not its total: the fee is
+    // the node's (here energy burned for a USDT payment; the node leaves zero fees out).
+    const PAYER: &str = "TXLJetYFzdaeVs9pEUnVysUxtHpq9HVz45";
+    const PAYMENT: &str = "21f7ea0a5d9f149d6ba510e3429a4cb684db71faca98ae5e5bf972e6228c6316";
+    let s = scan(Fixtures::open("tron_hist_old_fees"));
+    let span = Span {
+        from_block: 29_525_131,
+        to_block: 29_525_131,
+        from_time: None,
+        to_time: None,
+    };
+    let h = s.history(PAYER, None, span).await.unwrap();
+    assert_eq!(
+        h.fees,
+        vec![ListedFee {
+            tx_hash: PAYMENT.into(),
+            block: 29_525_131,
+            amount: 2_048_340,
+        }]
     );
 }

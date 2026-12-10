@@ -35,6 +35,22 @@ const TRONSCAN_REACH: usize = 10_000;
 /// so a block time a little off cannot cut a span short.
 const WINDOW_MARGIN_S: u64 = 60;
 
+/// The fee a transaction paid (sun, every part), from a node's transaction info, which leaves
+/// a zero fee out.
+async fn node_fee(transport: &dyn Transport, source: &str, node: &str, hash: &str) -> Result<u128> {
+    let url = format!("{node}/wallet/gettransactioninfobyid?value={hash}");
+    let body = transport.get_text(source, &url).await?;
+    let info: Value =
+        serde_json::from_str(&body).map_err(|e| bad(source, format!("{hash} info: {e}")))?;
+    if info["id"].as_str() != Some(hash) {
+        return Err(bad(source, format!("{hash}: not in the node's answer")));
+    }
+    match &info["fee"] {
+        Value::Null => Ok(0),
+        f => u128_of(f).ok_or_else(|| bad(source, format!("{hash}: no fee"))),
+    }
+}
+
 /// A block's timestamp (Unix ms) from a node's header-only block view.
 async fn block_time_ms(
     transport: &dyn Transport,
@@ -762,8 +778,12 @@ impl Tronscan {
                 .ok_or_else(|| bad(name, format!("{hash}: no sender")))?;
             // The fee is the sender's, paid whether or not the transaction succeeded.
             if owner == address {
-                let fee = u128_of(&r["cost"]["fee"])
-                    .ok_or_else(|| bad(name, format!("{hash}: no fee")))?;
+                let fee = match u128_of(&r["cost"]["fee"]) {
+                    Some(fee) => fee,
+                    // Older rows (2021 and before) carry the parts of the fee but not
+                    // their total, which also holds fees no part names (a new account's).
+                    None => node_fee(self.transport.as_ref(), name, node, hash).await?,
+                };
                 if fee > 0 {
                     fees.push(ListedFee {
                         tx_hash: hash.to_string(),
