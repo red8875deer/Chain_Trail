@@ -686,6 +686,16 @@ async fn coinjoin_change_matched_by_amount_is_followed() {
     assert_eq!(mixer.amount, E - 400);
     // Amounts after the CoinJoin rest on the change match: not on-chain facts.
     assert_eq!(change.mixed_in.as_deref(), Some(txid(2).as_str()));
+    // The change flow says how it was matched.
+    let flow = r
+        .flows
+        .iter()
+        .find(|f| f.to == Some(addr(70)))
+        .expect("change flow");
+    let FlowRole::Change { evidence, .. } = &flow.role else {
+        panic!("{flow:?}")
+    };
+    assert!(evidence[0].contains("matched by amount"), "{evidence:?}");
 }
 
 #[tokio::test]
@@ -1062,6 +1072,13 @@ async fn peel_chain_is_followed_along_change() {
         .collect();
     assert_eq!(change_flows.len(), 2);
     assert!(change_flows.iter().all(|f| f.peel));
+    // Each change flow says which signals picked it ("Why am I seeing this?", ADR-0036).
+    for f in &change_flows {
+        let FlowRole::Change { evidence, .. } = &f.role else {
+            unreachable!()
+        };
+        assert!(!evidence.is_empty(), "{f:?}");
+    }
     // Peeled payments and the remaining balance are all leads.
     assert_eq!(r.leads.len(), 3);
 }

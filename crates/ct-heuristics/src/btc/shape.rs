@@ -29,6 +29,10 @@ pub const SPEND_INPUTS_PER_RECIPIENT: usize = 5;
 pub const BATCH_SERVICE_OUTPUTS: usize = 50;
 /// Distinct output addresses for a batch payout to be High.
 pub const BATCH_HIGH_OUTPUTS: usize = 100;
+/// A peel step has at most this many inputs (and two outputs).
+pub const PEEL_MAX_INPUTS: usize = 2;
+/// A peel step's change is at least this many times its payment.
+pub const PEEL_CHANGE_MULTIPLE: u64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case")]
@@ -163,7 +167,7 @@ pub fn is_peel_step(tx: &UtxoTx, change: Option<&ChangeGuess>) -> bool {
         return false;
     };
     let outputs: Vec<_> = spendable_outputs(tx).collect();
-    if tx.inputs.len() > 2 || outputs.len() != 2 {
+    if tx.inputs.len() > PEEL_MAX_INPUTS || outputs.len() != 2 {
         return false;
     }
     let (Some(c), Some(p)) = (
@@ -172,7 +176,7 @@ pub fn is_peel_step(tx: &UtxoTx, change: Option<&ChangeGuess>) -> bool {
     ) else {
         return false;
     };
-    c.value >= p.value.saturating_mul(5)
+    c.value >= p.value.saturating_mul(PEEL_CHANGE_MULTIPLE)
 }
 
 #[cfg(test)]

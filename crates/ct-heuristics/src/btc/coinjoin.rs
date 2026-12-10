@@ -55,10 +55,22 @@ pub const GENERIC_MAX_INPUTS_PER_EQUAL: usize = 6;
 /// Chip split: at least this many equal chips.
 pub const CHIP_MIN_COUNT: usize = 5;
 
+/// Generic CoinJoin: at least this many equal outputs.
+pub const GENERIC_MIN_EQUAL: usize = 3;
+/// Generic CoinJoin: High with at least this many equal outputs (Medium below).
+pub const GENERIC_HIGH_EQUAL: usize = 5;
+/// Whirlpool-style rounds: inputs (and as many equal outputs), at least and at most.
+pub const WHIRLPOOL_MIN_INPUTS: usize = 5;
+pub const WHIRLPOOL_MAX_INPUTS: usize = 8;
+/// Equal outputs must go to separate addresses: at least this share (%) distinct.
+pub const SEPARATE_OWNERS_PCT: usize = 90;
+
 /// Minimum inputs and outputs for a WabiSabi round.
-const WABISABI_MIN_IO: usize = 50;
+pub const WABISABI_MIN_IO: usize = 50;
 /// Share of outputs that must use standard denominations for a WabiSabi round.
-const WABISABI_MIN_STD_SHARE: f64 = 0.5;
+pub const WABISABI_MIN_STD_SHARE: f64 = 0.5;
+/// Smallest standard denomination (sats).
+pub const STANDARD_MIN_SATS: u64 = 5_000;
 
 pub fn detect_coinjoin(tx: &UtxoTx) -> Option<CoinJoinInfo> {
     if tx.is_coinbase() || tx.inputs.len() < 2 {
@@ -104,10 +116,11 @@ pub fn detect_coinjoin(tx: &UtxoTx) -> Option<CoinJoinInfo> {
         .collect::<HashSet<_>>()
         .len();
     let distinct_out = spendable_outputs(tx).map(key).collect::<HashSet<_>>().len();
-    let separate_owners = |distinct: usize, count: usize| distinct * 10 >= count * 9;
+    let separate_owners =
+        |distinct: usize, count: usize| distinct * 100 >= count * SEPARATE_OWNERS_PCT;
 
     // Whirlpool: N inputs, N outputs, all outputs identical, N in 5..=8.
-    if (5..=8).contains(&n_in)
+    if (WHIRLPOOL_MIN_INPUTS..=WHIRLPOOL_MAX_INPUTS).contains(&n_in)
         && n_in == n_out
         && equal_count == n_out
         && distinct_inputs >= 2
@@ -191,16 +204,16 @@ pub fn detect_coinjoin(tx: &UtxoTx) -> Option<CoinJoinInfo> {
         l
     };
     let repeated: usize = levels.iter().map(|(_, n)| n).sum();
-    if equal_count >= 3
+    if equal_count >= GENERIC_MIN_EQUAL
         && n_in >= equal_count
         && n_in <= GENERIC_MAX_INPUTS_PER_EQUAL * equal_count
         && distinct_inputs >= 2
         && n_out <= 2 * repeated + 1
         && equal_value > 0
-        && distinct_equal >= 3
+        && distinct_equal >= GENERIC_MIN_EQUAL
         && separate_owners(distinct_equal, equal_count)
     {
-        let confidence = if equal_count >= 5 {
+        let confidence = if equal_count >= GENERIC_HIGH_EQUAL {
             Confidence::High
         } else {
             Confidence::Medium
@@ -247,8 +260,10 @@ pub struct ChangePair {
     pub delta: i64,
 }
 
-/// Change outputs may differ from v − e by at most this share of e (fees), or 10,000 sats.
+/// Change outputs may differ from v − e by at most this share of e (fees), or
+/// `CHANGE_MATCH_MIN_SATS`, whichever is larger.
 pub const CHANGE_MATCH_TOLERANCE_PCT: u64 = 1;
+pub const CHANGE_MATCH_MIN_SATS: u64 = 10_000;
 
 pub fn change_pairs(tx: &UtxoTx, info: &CoinJoinInfo) -> Vec<ChangePair> {
     if info.kind != CoinJoinKind::Generic {
@@ -264,7 +279,7 @@ pub fn change_pairs(tx: &UtxoTx, info: &CoinJoinInfo) -> Vec<ChangePair> {
         return Vec::new();
     }
     let e = info.equal_value;
-    let tol = (e * CHANGE_MATCH_TOLERANCE_PCT / 100).max(10_000) as i64;
+    let tol = (e * CHANGE_MATCH_TOLERANCE_PCT / 100).max(CHANGE_MATCH_MIN_SATS) as i64;
     let candidates: Vec<_> = outputs.iter().filter(|o| counts[&o.value] == 1).collect();
     let mut pairs: Vec<ChangePair> = Vec::new();
     for (k, input) in tx.inputs.iter().enumerate() {
@@ -316,15 +331,15 @@ pub struct Tx0Info {
 }
 
 /// Premix outputs are at most this much above the pool amount (fee allowance).
-const TX0_MAX_PREMIX_OVER_POOL_PCT: u64 = 5;
+pub const TX0_MAX_PREMIX_OVER_POOL_PCT: u64 = 5;
 /// Outputs besides premix and OP_RETURN (coordinator fee, change).
-const TX0_MAX_OTHER_OUTPUTS: usize = 3;
+pub const TX0_MAX_OTHER_OUTPUTS: usize = 3;
 /// The Samourai coordinator's fee: 5% of the pool amount (half with a discount code).
 /// Without an output of that value the Tx0 reading is Medium.
-const TX0_FEE_DIVISORS: [u64; 2] = [20, 40];
+pub const TX0_FEE_DIVISORS: [u64; 2] = [20, 40];
 /// 24 April 2024, when the Samourai coordinator was shut down: a Tx0-like transaction
 /// after that is Medium (another coordinator, or not a Tx0 at all).
-const TX0_COORDINATOR_END: u64 = 1_713_916_800;
+pub const TX0_COORDINATOR_END: u64 = 1_713_916_800;
 
 pub fn detect_whirlpool_tx0(tx: &UtxoTx) -> Option<Tx0Info> {
     if tx.is_coinbase() || tx.inputs.is_empty() {
@@ -410,7 +425,7 @@ pub fn detect_whirlpool_tx0(tx: &UtxoTx) -> Option<Tx0Info> {
 /// WabiSabi standard denominations: 2^n, 3^n, 2·3^n, 10^n, 2·10^n, 5·10^n sats, from
 /// 5,000 sats upwards.
 pub fn is_standard_denomination(v: u64) -> bool {
-    if v < 5_000 {
+    if v < STANDARD_MIN_SATS {
         return false;
     }
     let power_of = |mut x: u64, base: u64| {

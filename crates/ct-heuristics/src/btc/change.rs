@@ -15,19 +15,19 @@ use super::coinjoin::detect_coinjoin;
 use super::spendable_outputs;
 
 /// Output goes back to an address that funded the transaction.
-const W_ADDRESS_REUSE: f64 = 0.95;
+pub const W_ADDRESS_REUSE: f64 = 0.95;
 /// Only one output has the same script type as all inputs.
-const W_SCRIPT_TYPE: f64 = 0.70;
+pub const W_SCRIPT_TYPE: f64 = 0.70;
 /// The other outputs are round amounts; this one is not.
-const W_ROUND_PAYMENT: f64 = 0.65;
+pub const W_ROUND_PAYMENT: f64 = 0.65;
 /// Only this output is smaller than every input (a wallet that needed all inputs would
 /// leave change smaller than the smallest input).
-const W_OPTIMAL_CHANGE: f64 = 0.55;
+pub const W_OPTIMAL_CHANGE: f64 = 0.55;
 
 /// Amounts with at least this many trailing decimal zeros (in sats) count as round.
-const ROUND_MIN_ZEROS: u32 = 4;
+pub const ROUND_MIN_ZEROS: u32 = 4;
 /// Amounts with at most this many trailing zeros count as not round.
-const NOT_ROUND_MAX_ZEROS: u32 = 2;
+pub const NOT_ROUND_MAX_ZEROS: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChangeGuess {

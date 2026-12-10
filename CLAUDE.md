@@ -52,7 +52,9 @@ Rough guide (name the current models in chat; no model IDs in the repository):
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders); `account/unlisted.rs`
   places ether Arbitrum/OP Mainnet histories do not list by the balance at blocks (ADR-0026 point 9; balances
-  recorded in `AccountRecording::balances`, checked by the verifier on Infura)
+  recorded in `AccountRecording::balances`, checked by the verifier on Infura); `rules.rs` is the list of rules
+  behind every verdict, thresholds from the constants (ADR-0036 stage 4; UI `components/Why.tsx`,
+  `lib/rules.ts`, generated `lib/rules.json`)
 - `crates/ct-verify` – independent fact checker (ADR-0015): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
   (`account/`; Ethereum's second source is Infura with the user's free key, `account/eth.rs` +
@@ -109,6 +111,7 @@ cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | la
 #   (prints the clone commands for missing sources; --check-chain needs network; add
 #   --eth-rpc URL and --rpc CHAIN=URL where publicnode is not reachable, and --only ID,ID to check just new packs)
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
+CT_UPDATE_RULES=1 cargo test -p ct-trace rules   # regenerate app/ui/src/lib/rules.json from ct_trace::rules
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 CT_RECORD_FIXTURES=1 CT_ALCHEMY_KEY=… cargo test -p ct-providers alchemy   # record the reader's fixtures (filed without keys)
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
@@ -130,7 +133,9 @@ Linux GUI testing: `xvfb-run` + `import -window root` screenshots; Playwright is
 - Small commits; update ROADMAP checkboxes in the same commit as the feature.
 - Trace engine invariant: leads + fees + below-threshold = seed amount (tests assert it).
 - Heuristic thresholds/weights live as named constants next to their tests; change them
-  together with `docs/TRACING.md`.
+  together with `docs/TRACING.md`. `ct_trace::rules` (the UI's "Why am I seeing this?") is written
+  from those constants: a new heuristic id needs a rule there (a test fails without one), and after any
+  change to it or to a constant it prints, regenerate `app/ui/src/lib/rules.json`.
 - Dependency licences: see ADR-0007 (no copyleft without a decision).
 - UI: amounts are integer base units (sats; wei/sun/token units as decimal strings), formatted with the
   BigInt helpers in `app/ui/src/lib/format.ts` (`formatUnits`); never present an inference or label as a

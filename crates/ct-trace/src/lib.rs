@@ -10,6 +10,7 @@ pub mod btc;
 pub mod graph;
 pub mod labels;
 pub mod report;
+pub mod rules;
 pub mod testing;
 
 pub use btc::{Seed, trace_bitcoin};

@@ -134,7 +134,14 @@ pub struct Lead {
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum FlowRole {
     /// Believed to stay with the same owner (change output).
-    Change { confidence: Confidence },
+    Change {
+        confidence: Confidence,
+        /// What picked this output: the change signals that voted for it (`TRACING.md`
+        /// §3.2), or how a CoinJoin participant's change was matched by amount (§3.3).
+        /// Empty in traces saved before it was recorded.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<String>,
+    },
     /// Went to another party, as far as we can tell.
     Payment,
     /// Backward step: an input that funded the transaction.

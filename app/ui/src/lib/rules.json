@@ -1,0 +1,258 @@
+{
+  "note": "Generated from crates/ct-trace/src/rules.rs; do not edit. Regenerate with CT_UPDATE_RULES=1 cargo test -p ct-trace rules",
+  "rules": [
+    {
+      "chains": [
+        "bitcoin",
+        "account"
+      ],
+      "detects": "Read directly from the blockchain: the transactions, their amounts and the addresses they paid. An amount is a fact only while the traced funds were never mixed with other funds on the way.",
+      "id": "fact",
+      "limits": "Who controls an address: that is never on the chain, so a fact about funds is not a fact about people.",
+      "name": "On-chain fact",
+      "section": "6",
+      "thresholds": [
+        "\"Verify facts\" checks them against independent sources: for Bitcoin the transaction's own hash, its Merkle proof and its block's proof of work; for Ethereum, its rollups and Tron a second data source."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin",
+        "account"
+      ],
+      "detects": "The address is listed in a label pack (a sanctions list, a published dataset, or your own labels) as a named service's or person's.",
+      "id": "label",
+      "limits": "That the named party controls the address: a label is its source's claim, as of its date, and a lead to follow up.",
+      "name": "Address label",
+      "section": "2",
+      "thresholds": [
+        "It ends the trace when its category is an endpoint (an exchange, mixer, bridge or other service) and its confidence is at least the trace's stop level (Medium unless the trace set another).",
+        "Perpetrators' wallets (ransomware, hack, scam, terrorist financing) and individuals' wallets are followed through, as is the address a trace starts at (on Ethereum, its rollups and Tron unless it is a contract); sanctioned entities stop the trace, sanctioned individuals do not.",
+        "When several labels exist, the strongest wins; at equal confidence a sanctions label comes first, then your own."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "Which output of a payment went back to the sender (its change), so the trace stays with the same owner.",
+      "id": "change",
+      "limits": "That the output is the sender's: the signals are common wallet habits, which a wallet that avoids them, or a payment that happens to look like change, defeats. Nor who owns either output.",
+      "name": "Change detection",
+      "section": "3.2",
+      "thresholds": [
+        "Address reuse (weight 0.95): exactly one output pays an input address.",
+        "Script type (0.70): all inputs share a script type and exactly one output has it.",
+        "Round payment (0.65): the other outputs are round amounts (at least 4 trailing zeros in sats) and this one is not (at most 2).",
+        "Optimal change (0.55): exactly one output is smaller than every input (two or more inputs).",
+        "Signals for the same output add up (one minus the product of their misses); a signal for another output cancels (best × (1 − runner-up)), so conflicting signals end up Low.",
+        "Score 0.85 or more: High; 0.60 or more: Medium, followed as the same owner; lower: Low, not followed as change.",
+        "In an equal-output CoinJoin with a single equal amount: an input's change is the one output within 1% of that amount (or 10,000 sats, if that is more) of the input's value minus the amount, when no other input matches it too (High)."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "A large amount repeatedly splitting off a smaller payment and moving the rest on as change.",
+      "id": "peel",
+      "limits": "Who received the payments peeled off (the same owner can be among them); each step rests on change detection.",
+      "name": "Peel chain",
+      "section": "3.4",
+      "thresholds": [
+        "A step has at most 2 inputs and two outputs, its change found with at least Medium confidence and at least 5 times the payment.",
+        "Steps along the change do not count toward the hop limit and are read outside the transaction budget, up to 250 per trace."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "Many people's coins combined into outputs of equal value, so that outputs cannot be linked to inputs. The trace stops there, as at a mixer.",
+      "id": "coinjoin",
+      "limits": "That the transaction has a CoinJoin's pattern (strong evidence, not proof); not who took part, and not which output is whose.",
+      "name": "CoinJoin detection",
+      "section": "3.3",
+      "thresholds": [
+        "Whirlpool-style: 5 to 8 inputs and as many outputs, all equal: High.",
+        "WabiSabi (Wasabi 2.x): at least 50 inputs and outputs, at least 50% of the outputs standard denominations (2ⁿ, 3ⁿ, 2·3ⁿ, 10ⁿ, 2·10ⁿ or 5·10ⁿ sats, from 5,000 sats): High.",
+        "Equal outputs (JoinMarket, Wasabi 1.x): at least 3 equal outputs, at least as many inputs but at most 6 per equal output, inputs from two or more addresses, at most one change per mixed output: Medium, High with 5 or more equal outputs.",
+        "Chip split (ChipMixer-style): at least 5 outputs of one value 2ᵏ × 0.001 BTC and at most one small remainder, inputs from two or more addresses: Medium.",
+        "In every kind the equal outputs go to separate addresses (at least 90% distinct). Batch payouts and consolidations are not CoinJoins. A labelled mixer address in the transaction names it."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "One wallet preparing coins for Whirlpool mixes (a Tx0). Forward, its premix outputs are one mixer lead; its change and fee are followed as usual.",
+      "id": "coinjoin.whirlpool_tx0",
+      "limits": "That a wallet prepared coins for Whirlpool, not that they were mixed (a mix is recognised at the mix itself), nor whose wallet it is.",
+      "name": "Whirlpool Tx0",
+      "section": "3.3",
+      "thresholds": [
+        "Two or more equal premix outputs to separate addresses, each above a pool amount (0.001, 0.01, 0.05, 0.5 BTC) by at most 5% and never exactly it; one OP_RETURN; at most 3 other outputs (coordinator fee, change).",
+        "High only when an output equals the coordinator's fee for the pool (5% of the pool, or 2.5% with a discount code) and it was confirmed before 2024-04-24, when the Samourai coordinator was shut down; otherwise Medium, and followed like any transaction."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "An address that receives and spends constantly, as an exchange's or another service's hot wallet does. The trace stops there.",
+      "id": "service.busy_address",
+      "limits": "That it is a custodial service, or which one: being busy is a sign, not proof. The counts cover the address's whole history to date, not only up to the traced transfer, so an address that became busy later is over-reported.",
+      "name": "Busy address",
+      "section": "3.3a",
+      "thresholds": [
+        "At least 1,000 transactions and 100 spent outputs: Medium; at least 10,000 and 1,000: High.",
+        "Addresses that only receive (donation addresses, dust targets) are not services.",
+        "Addresses are checked up to 3 per transaction of the trace's budget; past that only labels are used, and the report says how many were skipped."
+      ]
+    },
+    {
+      "chains": [
+        "account"
+      ],
+      "detects": "An address with a very long history, as an exchange's or another service's hot wallet has. The trace stops there.",
+      "id": "service.busy_wallet",
+      "limits": "That it is a custodial service, or which one: being busy is a sign, not proof. The counts cover the address's whole history to date, not only up to the traced transfer, so an address that became busy later is over-reported.",
+      "name": "Busy wallet",
+      "section": "4",
+      "thresholds": [
+        "At least 1,000 transactions or token transfers (whichever is larger): Medium; at least 10,000: High.",
+        "Or more movements of the asset than the trace's history limit (2,000 unless the trace set another): Medium.",
+        "Some sources count only so far: such a count is a lower bound, and the evidence says \"at least\". A wallet labelled as a perpetrator's or a person's, and the address a trace starts at, are not stopped by the activity count."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "A transaction shaped like a service's: many deposit addresses swept together (a consolidation), or one wallet paying many people at once (a batch payout). The trace stops there unless the rules below make it the owner's own.",
+      "id": "service.tx_shape",
+      "limits": "That the transaction looks like a service's, not which service, nor that it is one: a large owner, or a launderer paying many mules, can look the same.",
+      "name": "Transaction shape",
+      "section": "3.3a",
+      "thresholds": [
+        "Consolidation (at most two recipients): 20 or more distinct input addresses is Low (noted, followed), 50 or more Medium (stops). With more recipients, the same when there are at least 5 input addresses per recipient.",
+        "Batch payout (many distinct output addresses, fewer inputs): 20 or more is Low, 50 or more Medium, 100 or more High.",
+        "Not a service, followed: a consolidation most of whose 5 largest inputs had been unspent for over 90 days (an owner moving old coins).",
+        "Not a service: a consolidation of 5 or more inputs, at least 80% of them standard CoinJoin amounts and at least 60% of the sampled ones made by CoinJoins (one user merging mixed coins).",
+        "Not a service: a consolidation paying a chosen amount (exactly one of its two outputs is a multiple of 0.01 BTC) whose sampled inputs were mostly funded by one address (at least 3, and 60%, of them): one owner regathering coins.",
+        "Not a service: at least half of the input addresses carry a perpetrator's or a sanctioned person's label (that wallet's own transaction)."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "Traced back, a batch payout funded by newly mined coins: a mining pool paying its miners.",
+      "id": "service.mining_payout",
+      "limits": "Which pool, unless a label names it, or which miner's share the traced funds were.",
+      "name": "Mining pool payout",
+      "section": "3.3",
+      "thresholds": [
+        "Its sampled inputs (up to 5, the largest) are all newly mined (coinbase) outputs: High when they hold at least 50% of the input value, otherwise Medium."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "A service found by its transaction's shape, named from a label on another address of the same wallet.",
+      "id": "label.same_wallet",
+      "limits": "That the named service owns the wallet: inputs spent together usually, not always, share a wallet, and a label is its source's claim.",
+      "name": "Named from the same wallet",
+      "section": "2",
+      "thresholds": [
+        "The label is on an input of the same transaction (inputs spent together usually belong to one wallet) or, for a consolidation, on the address that received the swept funds (then at most Medium).",
+        "Confidence: the lower of the shape's and the label's."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin"
+      ],
+      "detects": "A transaction on the route is not in a block yet.",
+      "id": "unconfirmed",
+      "limits": "That the transaction will be confirmed as it stands: it can still be replaced or dropped, and the amounts and where they went with it.",
+      "name": "Unconfirmed transaction",
+      "section": "2",
+      "thresholds": [
+        "Funds at rest in it are Medium, not a fact; any lead whose route passes through it is at most Medium."
+      ]
+    },
+    {
+      "chains": [
+        "bitcoin",
+        "account"
+      ],
+      "detects": "The traced funds were mixed with other funds at an address or in a transaction. From there on, which payments carried them is decided by the trace's allocation rule.",
+      "id": "allocation",
+      "limits": "Which coins or units went where after mixing: the chain cannot tell. Another rule can give other amounts, and Poison overstates on purpose.",
+      "name": "Allocation after mixing",
+      "section": "5",
+      "thresholds": [
+        "Pro-rata (the default): each payment carries a proportional share. FIFO: first in, first out. LIFO: last in, first out. LIBR: the lowest intermediate balance rule. Poison: every payment counts as wholly traced (an upper bound).",
+        "Bitcoin traces use pro-rata; Ethereum, its rollups and Tron can use any of the five.",
+        "On Ethereum, its rollups and Tron, whatever the rule, the part the other funds could not have covered is traced funds: it is shown as \"at least\"."
+      ]
+    },
+    {
+      "chains": [
+        "account"
+      ],
+      "detects": "Traced funds sent to a contract while the same transaction paid the sender another asset: a swap. The trace continues in the asset received.",
+      "id": "swap",
+      "limits": "That the address received another asset in the same transaction, not that those units are the traced funds: amounts after a swap are allocations.",
+      "name": "Swap",
+      "section": "4.3",
+      "thresholds": [
+        "The traced share of what was sent is applied to what came back (an allocation, Medium).",
+        "A swap that pays a different address (swap and send) ends at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH contract."
+      ]
+    },
+    {
+      "chains": [
+        "account"
+      ],
+      "detects": "An address that forwards everything it receives to one service wallet, as a customer's deposit address at an exchange does. The trace stops there.",
+      "id": "account.deposit_address",
+      "limits": "That the address behaves like a deposit address, not whose account it is: the service can be asked who it belongs to.",
+      "name": "Deposit address",
+      "section": "4.1",
+      "thresholds": [
+        "Every payment it made in the asset went to one wallet and left at most 1% of the payment behind, and it received from at least one other address.",
+        "The wallet it pays is a custodial service by label (exchange, token issuer, swap service, payment processor, wallet service, gambling, darknet market, sanctioned, unidentified service), or busy and not a contract. Always paying a DEX pool, bridge, DeFi protocol or mixer is swapping or bridging, not depositing.",
+        "Medium; High with 3 or more sweeps from 2 or more senders, or, for a token, when the address's first native coin (to pay the fee) came from the collecting wallet itself (gas funding). Named from the collecting wallet's label when it has one; the confidence is then the lower of the two."
+      ]
+    },
+    {
+      "chains": [
+        "account"
+      ],
+      "detects": "The address holds contract code: funds sent to it are pooled with other users' funds, so the trace stops there.",
+      "id": "account.contract",
+      "limits": "Who runs the contract (a verified contract name is a fact about its code, not its operator), or which of its later payments carried the funds.",
+      "name": "Sent to a contract",
+      "section": "4",
+      "thresholds": [
+        "Whether an address holds code is read from the chain. Smart-contract wallets that hold their owners' funds like a plain address (Safe multisigs: on Ethereum by their code, on Tron by their contract name) are followed instead."
+      ]
+    },
+    {
+      "chains": [
+        "account"
+      ],
+      "detects": "Traced back, the address paid out more than its history shows it received, or the payment itself is not in its history: where those funds came from is not shown as a transfer.",
+      "id": "account.unexplained_credit",
+      "limits": "Where the credit came from: it is not in the history.",
+      "name": "Credit without a transfer",
+      "section": "4",
+      "thresholds": [
+        "Medium. Staking withdrawals, rewards and some bridge or contract credits do not appear as transfers in an address's history."
+      ]
+    }
+  ]
+}

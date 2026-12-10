@@ -15,13 +15,18 @@ pub enum Confidence {
     Certain,
 }
 
+/// Lowest heuristic score that is High (`docs/TRACING.md` §3.2).
+pub const HIGH_SCORE: f64 = 0.85;
+/// Lowest heuristic score that is Medium, the lowest level followed automatically.
+pub const MEDIUM_SCORE: f64 = 0.6;
+
 impl Confidence {
     /// Map a heuristic score in `[0, 1]` to a level. `Certain` is reserved for facts and is
     /// never produced from a score.
     pub fn from_score(score: f64) -> Confidence {
-        if score >= 0.85 {
+        if score >= HIGH_SCORE {
             Confidence::High
-        } else if score >= 0.6 {
+        } else if score >= MEDIUM_SCORE {
             Confidence::Medium
         } else {
             Confidence::Low

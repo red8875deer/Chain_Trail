@@ -2,6 +2,9 @@
 
 What the engine does, how it decides, and how it reports uncertainty.
 This document is the reference; code comments link back to the section that justifies them.
+The app's "Why am I seeing this?" shows the same rules from `ct_trace::rules`, which names the
+section of this document for each and prints the thresholds from the code's constants: a rule
+changed here is changed there too (tests check the ids and the sections, not the wording).
 
 ## 1. What a trace produces
 
