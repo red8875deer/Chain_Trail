@@ -304,6 +304,7 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     group: "trace",
     short: "The check that a trace adds up: leads, fees and small branches together equal the traced amount.",
     long: [
+      "On Bitcoin, shares of mixed funds are rounded down, and the few satoshis rounding leaves are counted with fees.",
       "Under the Poison rule the lead amounts are upper bounds and can add up to more than the traced amount; the accounting then counts the share of the traced amount each lead stands for.",
     ],
     see: ["traced-amount", "small-branches", "allocation"],
