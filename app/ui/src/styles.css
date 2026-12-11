@@ -781,6 +781,7 @@ table.ledger tr.clickable:hover td {
 .canvas-wrap {
   position: relative;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--paper);
@@ -2373,6 +2374,10 @@ h1.mono {
   flex: none;
   display: flex;
   gap: 2px;
+  /* Five tabs in a narrow board: they scroll sideways rather than widen the page. */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
   padding: 6px 12px 0;
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
