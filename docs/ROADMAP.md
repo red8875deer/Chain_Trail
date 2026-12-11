@@ -461,6 +461,8 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       once, resizable and remembered; the Standard level does not offer it.
 - [x] Views by level (ADR-0041 point 10): the Standard level shows only Story and River; Graph, Route and
       Timeline at Advanced, a choice made there kept for when Advanced is on again.
+- [x] Graph arrows: slim open heads in ink, a little wider than the line (`arrowWidth` in `lib/graph.ts`), so
+      thick lines no longer get large heads; cross-chain links keep their filled or hollow markers.
 
 ## Later
 - Watchlists and alerts when traced funds move

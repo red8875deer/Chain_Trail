@@ -111,6 +111,18 @@ export function nodeSize(equiv: bigint, seedAmount: bigint): number {
   return Math.round(24 + 34 * Math.sqrt(sizeShare(equiv, seedAmount)));
 }
 
+/** The arrowhead's width in pixels for a line `width` thick: a little wider than the line, so a
+ * thick line gets a slim head and not a large one (the owner's choice, ADR-0041). */
+export function arrowWidth(width: number): number {
+  return 1.6 * width + 9;
+}
+
+/** The "arrow-scale" that draws `arrowWidth(width)`: Cytoscape sizes heads from the line's width
+ * (about 0.3 × max((width × 13.37)^0.9, 29) pixels at scale 1). */
+export function arrowScale(width: number): number {
+  return Math.round((arrowWidth(width) / 0.3 / Math.max(Math.pow(width * 13.37, 0.9), 29)) * 1000) / 1000;
+}
+
 export function edgeWidth(equiv: bigint, seedAmount: bigint): number {
   return Math.round((1.25 + 9 * Math.sqrt(sizeShare(equiv, seedAmount))) * 10) / 10;
 }
@@ -586,6 +598,7 @@ export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
             : undefined,
         // Keep the amount clear of the line and its arrow, however thick the line is.
         labelDy: -Math.round(6 + 1.6 * width),
+        arrowScale: arrowScale(width),
         weight: 1 + Math.round(bp / 100),
         // For ordering only (largest flows are routed first): never shown.
         amount: Number(m.equiv),
@@ -768,10 +781,12 @@ export function graphStyle(p: Palette, still = false): StylesheetJsonBlock[] {
         "line-color": p.trail,
         // Arrows mid-edge: they never hide under a node's label or pile up where many
         // edges meet, and the flow direction (left to right) stays clear.
+        // Slim open heads in ink, so the direction reads against the line's own colour.
         "target-arrow-shape": "none",
-        "mid-target-arrow-shape": "triangle",
-        "mid-target-arrow-color": p.trail,
-        "arrow-scale": 0.9,
+        "mid-target-arrow-shape": "vee",
+        "mid-target-arrow-color": p.ink,
+        "target-arrow-color": p.ink,
+        "arrow-scale": "data(arrowScale)" as never,
         "curve-style": "bezier",
         "control-point-step-size": 36,
         opacity: 0.8,
@@ -805,8 +820,7 @@ export function graphStyle(p: Palette, still = false): StylesheetJsonBlock[] {
         "curve-style": "taxi",
         "taxi-direction": "horizontal",
         "taxi-turn-min-distance": 4,
-        "target-arrow-shape": "triangle",
-        "target-arrow-color": p.trail,
+        "target-arrow-shape": "vee",
         "mid-target-arrow-shape": "none",
       },
     },
@@ -825,7 +839,9 @@ export function graphStyle(p: Palette, still = false): StylesheetJsonBlock[] {
     // A cross-chain link: dash-dot, with a marker for how far it is known (filled arrow:
     // arrived; hollow arrow: recorded only; bar: not delivered; hollow circle: not known) and
     // the same in words on the line.
-    { selector: "edge.bridge", style: { "line-style": "dashed", "line-dash-pattern": [12, 4, 2, 4], "arrow-scale": 1.3 } },
+    // Its markers keep their full shapes (filled or hollow), a little larger than the slim heads.
+    { selector: "edge.bridge", style: { "line-style": "dashed", "line-dash-pattern": [12, 4, 2, 4], "mid-target-arrow-shape": "triangle" } },
+    { selector: "edge.bridge.fan-in, edge.bridge.fan-out", style: { "mid-target-arrow-shape": "none", "target-arrow-shape": "triangle" } },
     {
       selector: "edge.cross-recorded, edge.cross-not_known, edge.cross-mixed",
       style: { "mid-target-arrow-fill": "hollow", "target-arrow-fill": "hollow" },
@@ -862,8 +878,6 @@ export function graphStyle(p: Palette, still = false): StylesheetJsonBlock[] {
       selector: "edge.path",
       style: {
         "line-color": p.amber,
-        "mid-target-arrow-color": p.amber,
-        "target-arrow-color": p.amber,
         opacity: 1,
         "z-index": 10,
       },
