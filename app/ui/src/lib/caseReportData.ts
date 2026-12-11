@@ -78,7 +78,7 @@ export function caseReportDoc(file: CaseFile, data: CaseReportData, sections?: R
 }
 
 /** A file name from words: "chaintrail-case-exchange-hack-2026-….pdf". */
-export function reportFileName(parts: string[], extension: "pdf" | "html"): string {
+export function reportFileName(parts: string[], extension: "pdf" | "html" | "xlsx"): string {
   return `${parts
     .join("-")
     .replace(/[^0-9A-Za-z._-]+/g, "-")
@@ -92,7 +92,7 @@ export const LOG_TEXT_MAX = 200;
 
 /** What the activity log says of a case report that was saved: its format, and the parts left
  * out, by name where the entry has room for the names and by their number where it has not. */
-export function reportLogText(format: "PDF" | "HTML", sections?: ReadonlySet<ReportSection>): string {
+export function reportLogText(format: "PDF" | "HTML" | "Excel", sections?: ReadonlySet<ReportSection>): string {
   const left = sections ? REPORT_SECTIONS.filter((s) => !sections.has(s.id)).map((s) => s.name) : [];
   if (left.length === 0) return `Case report saved (${format})`;
   const named = `Case report saved (${format}; left out: ${left.join(", ")})`;

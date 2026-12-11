@@ -71,7 +71,7 @@ export function partialNotes(view: AnyTrace): string[] {
   return notes;
 }
 
-function baseName(t: Trace): string {
+export function baseName(t: Trace): string {
   const parts = t.seed.split(/[^0-9a-zA-Z]+/).filter(Boolean);
   const seed = [parts[0]?.slice(0, 16), ...parts.slice(1).map((p) => p.slice(0, 12))].filter(Boolean).join("-");
   return t.chain === "bitcoin" ? `chaintrail-${t.direction}-${seed}` : `chaintrail-${t.chain}-${t.direction}-${seed}`;
@@ -113,7 +113,7 @@ export interface Provenance {
   notes: string[];
 }
 
-async function status(): Promise<StatusView | null> {
+export async function status(): Promise<StatusView | null> {
   try {
     return await call("status", {});
   } catch {
@@ -237,7 +237,9 @@ function bridgeCell(exits: MBridgeExit[] | undefined): string {
     .join(" | ");
 }
 
-export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
+/** The leads as a table (the CSV's and the Excel export's "Leads" sheet): its header and rows,
+ * every amount an exact plain decimal string. */
+export function leadsTable(view: AnyTrace, meta?: Provenance): { header: string[]; rows: (string | number)[][] } {
   const t = toTrace(view);
   const account = t.chain !== "bitcoin";
   const header = [
@@ -358,6 +360,11 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
         "a branch already followed got slightly less on a later replay of its address: counted twice above, taken off here",
       ),
     );
+  return { header, rows };
+}
+
+export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
+  const { header, rows } = leadsTable(view, meta);
   return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 

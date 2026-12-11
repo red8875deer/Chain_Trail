@@ -237,8 +237,9 @@ Dates are not committed; quality is.
   - [ ] Arrivals of those deposits: Scroll, Linea, Starknet, Ronin and the ZKsync chains as account
         chains; Arbitrum
         retryable tickets followed to their redemption
-- [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV done, ADR-0014;
-      XLSX open)
+- [x] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence (PDF and CSV, ADR-0014; Excel
+      workbook of a trace or a case: the report, then leads, transfers, small branches and labels as tables,
+      amounts as exact text, ADR-0037)
 - [x] Case reproducibility (pinned block heights and label version): every trace records the chain tip when it
       finished and the label data used (SHA3-256 of each pack file and of all of them), in saved traces and
       every export; a saved trace runs again *as of* its recorded tip ("Run again as of block N", CLI

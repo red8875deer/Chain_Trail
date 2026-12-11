@@ -71,4 +71,4 @@ browser download).
   every script would make the app much larger; the case file keeps the exact text.
 - The report is text and tables, not the graph: the graph's PNG export stays the picture of
   it (the report lists every lead and path in full, which the picture cannot).
-- XLSX export (Phase 5) is not part of this decision; the CSV covers spreadsheets today.
+- XLSX export (Phase 5) is not part of this decision; see ADR-0037.
