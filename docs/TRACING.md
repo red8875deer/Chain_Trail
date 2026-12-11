@@ -1082,18 +1082,18 @@ Mainnet and Base traces, with labels off or on, and with address checks off (the
 set's settings, ADR-0035 A.3: labels off) or on. With address checks on they also cover what the
 checks decide: contracts, smart-contract wallets, busy addresses by their activity counts,
 deposit addresses with gas funding (§4.1), and swaps, wrapping and unwrapping ether included
-(§4.3), forward and backward (rules 13 to 18; with address checks off no address has facts,
-except those read to place unlisted ether, rule 13 e, so no swap is recognised and none of rules
-13 to 17 ends a key unless such a read gave facts). With labels on they cover labelled endpoints,
+(§4.3), forward and backward (rules 13 to 18; with address checks off no address has facts for
+them, so no swap is recognised and none of rules 13 to 17 ends a key). With labels on they cover
+labelled endpoints,
 addresses followed through and the labels seen (rules 19 to 22), and forward the bridge exits
 with the records matched to them (rules 23 and 24, §4.4); not the arrivals, which are read after
 the trace (rule 25). On the rollups they cover the deposits brought from Ethereum and ether a
 source does not list, placed by the address's balance (rules 26 to 29, ADR-0026, §8). A
 reference implementation should refuse, not guess, a trace outside them: a trace stopped by its
-user; a trace with labels on when it cannot be sure it has the label index the trace used (the
-recording does not hold it, rule 19); and a trace whose recording lacks a read these rules make
-(a history page, a transaction lookup, a bridge exit's transaction, an address's facts, the first
-page of a native history for gas funding, a balance at a block): failed reads are not recorded,
+user; a trace with labels on whose recording was made before labels were kept (it has no
+`labels`, rule 19); and a trace whose recording lacks a read these rules make (a history page, a
+transaction lookup, a bridge exit's transaction, an address's facts, the first page of a native
+history for gas funding, a balance at a block, a label lookup): failed reads are not recorded,
 so with every read present the reference may take it that no read failed. The allocation rules'
 arithmetic is §5.1; which amounts are facts is §6.
 
@@ -1261,8 +1261,11 @@ incoming transfer of its own transaction after the movements that order the same
 order (Terms) moves the traced part of an inflow right after the last movement of an earlier
 transaction of its route, where that is later. Each piece of other unlisted ether that the step's
 placement gave (rule 28) is an incoming transfer of other funds after every movement of its last
-block (rule 29). The inflow's whole seed equivalent is shared over where it went (rule 7), also
-when it is more than its amount.
+block (rule 29); and at a key whose history lists unlisted ether, a traced inflow missing from
+the history (rule 27) is a whole transfer that arrived unlisted, so the rest of that transfer
+beyond the traced amount is an incoming transfer of other funds at the inflow's own position,
+right after it (it is not moved by route order). The inflow's whole seed equivalent is shared
+over where it went (rule 7), also when it is more than its amount.
 
 **6. Hop limit (forward).** Traced inflows that reached a key `max-hops` transfers after the seed
 are not followed. A key keeps one lead "Not followed: hop limit reached" holding exactly its
@@ -1454,9 +1457,8 @@ trace's block), and whether each count is only a lower bound. Facts are per addr
 most once in a trace: the first read's answer is kept and used at every later check of that
 address, by every key. A read is made only while fewer reads than the **check budget** have been
 made: `max-addresses` × 4, at least 20 (`ACCOUNT_CHECKS_PER_ADDRESS`). Each read adds 1 to the
-report's `addresses_checked`, except the placement read (e). Once the budget is spent, an address
-not read yet has no facts and is not read later either; with address checks off no address has
-facts; in both cases except an address that (e) read. Every check that needs
+report's `addresses_checked`. Once the budget is spent, an address not read yet has no facts and
+is not read later either; with address checks off no address has facts. Every check that needs
 facts passes when there are none: the address is not a contract, not busy by its counts, not a
 service wallet (rule 15), and a payment to it is not a swap. Facts are read at five moments, in
 the order the trace comes to them:
@@ -1473,10 +1475,12 @@ the order the trace comes to them:
   neither a DEX nor a DeFi protocol (rule 21).
 - (d) backward, at a key's first step that ends it at a label that stops as a DEX or DeFi
   protocol (rule 20), its address, for the swap-key test (rule 17).
-- (e) at a placement of unlisted ether (rule 27), the key's address. This read is made whether
-  address checks are on or off and whatever the budget, and does not count in
-  `addresses_checked`; its answer is kept like any other, so every later check of that address,
-  at (a) to (d), uses it, also with address checks off or the budget spent.
+- (e) at a placement of unlisted ether (rule 27), the key's address, for placing only: it uses
+  the facts (a) to (d) read, if they did; else it reads the address once for placing, whether
+  address checks are on or off and whatever the budget, without counting in
+  `addresses_checked`. What (e) reads is kept apart: no check at (a) to (d) ever uses it (with
+  address checks off, nothing it reads ends a key or names a swap), and a later check of the
+  address reads it as if (e) had not.
 Backward only (a), (d) and (e) read. An address already read (at any moment, for any key) is not read again
 and does not count again. A failed read (which a reference never meets, see the first paragraph)
 counts and is kept like any other: at (b) the candidate is then not a service wallet; at (c) the
@@ -1640,8 +1644,8 @@ The test takes the key's traced outflows in target order; for each:
    "*S* came out of a swap: traced back through the *G* given for it" (*S* the symbol of the
    key's asset, *G* of *g*'s), mixing point the traced outflow's or, if it has none, this
    transaction, swap marker *g*'s recipient (named by its label's title when it has a label,
-   rule 19, with labels on; else from its facts if they were read before, at any moment, (e)
-   included; else unnamed). Then a traced outflow of *R*'s key in *g*'s asset (a key not yet reached takes
+   rule 19, with labels on; else from its facts if a check read them before, at (a) to (d),
+   never (e); else unnamed). Then a traced outflow of *R*'s key in *g*'s asset (a key not yet reached takes
    *g*'s asset and is placed last in the order of keys, rule 3):
    position from the lookup, other side *g*'s recipient, time *g*'s, that amount, its share,
    `certain` 0, the traced outflow's hop and path unchanged, that mixing point, transfer amount
@@ -1673,9 +1677,12 @@ reads the lookup.
 returns at most one label: the address, an **entity** (a name; may be empty), a **category**, a
 **note** (or none) and a claim, which is an attribution: a **source** (the id of the pack it came
 from), a confidence, an **as of** date (the pack's, or none) and a **url** (where it can be
-checked). These rules take the index as data; the recording does not hold it (it keeps neither
-the labels looked up nor which packs were loaded; a case file keeps only the index's digest), so a
-reference must be given the same index and refuses a trace when it cannot be sure it has it.
+checked). These rules take the answers as data: the recording keeps every address the trace
+looked up and its answer, a label or none (`labels`, keyed by address), and a reference reads
+them from there, never from the packs. An address looked up that the recording has no answer for
+is a missing read. A recording made before labels were kept has no `labels`: the reference
+refuses it with labels on (the app's replay then asks the label index it is given). How the
+app's index answers, below, says where the recorded answers came from.
 - The built-in index is every pack in `data/labels/*.toml`, loaded in file-name order (byte
   order). A pack has a `[pack]` table (`id`, `source`, `category`, `confidence`, optional `as_of`)
   and `[[group]]` tables (`entity`, optional `category`, `confidence`, `source` and `note`, and
@@ -1703,9 +1710,8 @@ reference must be given the same index and refuses a trace when it cannot be sur
   category is not an endpoint or it is a sanctioned person's, and its confidence is at least the
   stop confidence. A label below the stop confidence does neither.
 - A label's **title** is "*entity* (*category*)", or "*category*" when the entity is empty. Its
-  **evidence** is "labelled *entity* by *source*", then " (as of *as of*)" when it has a date,
-  then ": *url*" when it has a url (with an empty entity the text has two spaces after
-  "labelled").
+  **evidence** is "labelled *entity* by *source*" ("labelled by *source*" when the entity is
+  empty), then " (as of *as of*)" when it has a date, then ": *url*" when it has a url.
 
 **20. Labels at a key's first step** (rule 4 step 2a, rule 10 step 2a), after the zero-address
 test and before the facts of rule 14. Forward the seed address is **exempt**; backward no
@@ -1723,7 +1729,9 @@ address is.
    one (a trace started at a bridge contract ends at the bridge, rule 23), else as "Sent to a
    contract"; its step 3 (busy by counts) is skipped also at an address followed through.
    Without facts (address checks off, or the check budget spent) the start label is never used:
-   the seed address is then followed like a plain address whatever its label.
+   the seed address is then followed like a plain address whatever its label (kept as it is: a
+   trace started at a labelled bridge or other stopping contract with checks off follows the
+   contract, and usually ends at the history limit, rule 4 step 4).
 An address followed through is followed whatever its activity: a busy history (rule 4 step 4,
 rule 10 step 4) ends its key "Not followed: data error (the address has more than N movements of
 *symbol*; raise the history limit)" as at the seed address forward, never as a busy wallet. Its
@@ -1767,10 +1775,14 @@ lead's address and *X* its asset (token contract).
    asset (same token contract): each seed transfer whose share is above 0 (rule 1), in seed
    order, as (seed transaction, its sender, its transfer amount, its share). Then each flow of
    the report, in report order, whose recipient is *B*, whose asset is *X* and whose amount is
-   above 0: it joins the entry already listed with the same transaction, sender and transfer
-   amount (the entry's traced part grows by the flow's amount, a plain sum, not cut to the
-   transfer), else it is listed last as (its transaction, its sender, its transfer amount, its
-   amount).
+   above 0. Each entry is one transfer: a seed transfer is numbered by the lookup, a flow's
+   transfer as rule 7 (or rule 16) numbered it (a payment by the sender's history, a swap's by
+   the lookup). A flow joins the entry already listed that is the same transfer: same
+   transaction and sender, and the same index when both are numbered alike, or the same
+   transfer amount when one is numbered by the lookup and the other by a history (§4, "Same
+   transfer, two sources"). Its traced part then grows by the flow's amount (the sum stops at
+   2¹²⁸ − 1). Else it is listed last as (its transaction, its sender, its transfer amount, its
+   amount). Two transfers are never one entry, whatever their amounts.
 2. Each entry is one exit: its transaction, sender, *B* as bridge, the lead's asset, its traced
    part, its transfer amount, the outcome of rule 24 for it (from that transaction's lookup), and
    no arrival (rule 25).
@@ -1794,9 +1806,11 @@ decoder); these rules take the records as given. One exit is matched: sender *F*
 asset *X*, transfer amount *k*. All numbers in texts are in decimal digits.
 
 Terms of this rule:
-- An address's **bridge label** is its label (rule 19) when the category is bridge and the
-  entity is not empty, whatever its confidence. *N* is the entity of *B*'s bridge label; an
-  address is **of the bridge** when its bridge label's entity is *N*.
+- An address's **bridge label** is its label (rule 19) when the category is bridge, the entity
+  is not empty, and its confidence is at least the trace's stop confidence (as the lead's label
+  must be to stop). *N* is the entity of *B*'s bridge label; an address is **of the bridge**
+  when its bridge label's entity is *N* (a weaker label of the same entity, or one without an
+  entity, never makes an address of the bridge).
 - *R* is the records whose contract is of the bridge and whose relay is none or of the bridge,
   in record order.
 - A record **covers** an amount *a* when its amount plus its stated fee (0 if none) is *a* (a sum
@@ -1815,7 +1829,10 @@ Terms of this rule:
 The first step that gives an outcome ends the rule; "not recorded: …" gives that reason.
 1. The chain is not Ethereum, Arbitrum One, OP Mainnet or Base: not recorded: "bridge records are
    not read on *chain*" (*chain* "Tron").
-2. *B* has no bridge label: not recorded: "*B* is not a labelled bridge".
+2. *B* has no bridge label: not recorded: when *B*'s label is of category bridge with an empty
+   entity, "*B*'s bridge label names no bridge (its entity is empty): which contracts are the
+   same bridge, and so which records are its, is not known"; else "*B* is not a labelled
+   bridge".
 3. The lookup has no records: not recorded: "the transaction was read without its deposit
    records (read again to see them)".
 4. *M* is the records of *R* in asset *X* that cover *k* and name *F*, in record order.
@@ -2029,15 +2046,19 @@ a run of blocks (first and last), whether more ether reached the address than th
 (in) or more left (out), and how much. A history keeps the pieces of every page read, in page
 order and within a page in its order, less those whose first block is after the as-of block (a
 later last block is cut by rule 28). A traced inflow is **missing** from the history when the
-history has no incoming transfer of its transaction (from anyone). A native-coin key whose
+history has no incoming transfer of its transaction from its sender (its other side) of its
+transfer's amount; placing then counts that transfer's whole amount, whatever share of it is
+traced. Placing counts the same traced inflows as the replay: those below the hop limit (an
+inflow at the limit is other funds in the replay, rule 5, so its ether is placed like any other
+untraced inflow). A native-coin key whose
 history has pieces is **placed** at every work step that reaches rule 4 step 4b or rule 10 step
 4b; a token key, or one without pieces, never is.
 1. The address's facts are read first (rule 13 e). If they say it holds contract code (a
    smart-contract wallet too), or the read failed, its pieces are not placed, since its ether can
    also leave unlisted. Each piece, in the key's order, is **explained** when it is in and its
-   amount equals the sum (a plain sum) of the amounts of the key's traced inflows (those at the
-   hop limit included) that are missing from the history and in a block from its first to its
-   last (backward a key has no traced inflows: the sum is 0); the first piece not explained ends
+   amount equals the sum (stopping at 2¹²⁸ − 1) of the transfer amounts of the key's traced
+   inflows below the hop limit that are missing from the history and in a block from its first
+   to its last (backward a key has no traced inflows: the sum is 0); the first piece not explained ends
    the key "Not followed: *text*, so when it moved is unknown" (rule 29, the piece as the key
    holds it, its last block not cut to the as-of block); with every piece explained the step
    goes on with no placed pieces.
@@ -2051,16 +2072,18 @@ makes the placement fail as **too many**.
 - The **listed movements** are the history's movements (rule 2) with their block: an incoming
   transfer adds its amount, an outgoing transfer or a fee takes its amount. The **markers** are
   the blocks of the outgoing transfers and fees; backward, unless the rule is pro rata or poison,
-  also of the incoming transfers; forward, also of every traced inflow of the key (those at the
-  hop limit included), each of which counts its amount as **missing** when it is missing from
-  the history (rule 27), else 0. Markers are sorted, each block once.
+  also of the incoming transfers; forward, also of every traced inflow of the key below the hop
+  limit, each of which counts its transfer's amount as **missing** when it is missing from the
+  history (rule 27), else 0. Markers are sorted, each block once.
 - The unlisted amount of blocks *a* to *b* is the balance after *b*, less the balance after
   *a* − 1, less the sum of the listed movements in *a* to *b* (the balance after *a* − 1 is read
-  before the one after *b*).
+  before the one after *b*). This arithmetic is signed; amounts and balances past 2¹²⁷ − 1 count
+  as 2¹²⁷ − 1, and the sums and differences stop at ±(2¹²⁷ − 1), never wrap.
 - A work list holds runs (*a*, *b*, *P*), started with the key's pieces in order, each its own
-  *P*; the first is taken first. Taking (*a*, *b*, *P*): *b* is cut to the as-of block, and if
-  *a* > *b* the run is dropped. *d* is the unlisted amount of *a* to *b* (a read that fails or is
-  too many makes the placement fail, naming *P*). *d* = 0: the run is dropped. Else *p* is the
+  *P*, the **piece being placed**; the first is taken first. Taking (*a*, *b*, *P*): *b* is cut
+  to the as-of block, and if *a* > *b* the run is dropped. *d* is the unlisted amount of *a* to *b*
+  (a read that fails or is too many makes the placement fail, naming *P*, whose amount is known,
+  and the run *a* to *b* being read, whose amount is not). *d* = 0: the run is dropped. Else *p* is the
   piece (*a*, *b*, in when *d* > 0 else out, |*d*|). An out piece makes the placement fail as
   **left**, naming *p*. When the missing amounts of the traced inflows in blocks *a* to *b* add up
   to *p*'s amount, *p* is **kept** (it is those inflows, already added where they arrived, rule
@@ -2075,9 +2098,11 @@ makes the placement fail as **too many**.
   `unlisted_placed` (once per address). A placement that fails ends the key "Not followed:
   *text*" (rule 29) followed by: same block ", in a block where the address also moved ether or
   traced funds reached it: their order within the block is unknown"; left ", so when it moved is
-  unknown"; too many ", and placing it would take more than 200 balance reads"; a failed read ",
-  and its balance could not be read to place it (*error*)" (a reference never meets it: the
-  recording lacks the balance). The key's pieces are then unchanged; the balances read stay read.
+  unknown" (both with *p* as the piece); too many ", and placing it in *run* would take more than
+  200 balance reads"; a failed read ", and its balance could not be read to place it in *run*
+  (*error*)" (both with *P* as the piece; *run* "block *a*" or "blocks *a* to *b*", the run being
+  read; a reference never meets a failed read: the recording lacks the balance). The key's pieces
+  are then unchanged; the balances read stay read.
 
 **29. Placed ether in the replay, and its texts.** The *text* of a piece is "*amount* *symbol*
 more reached this address" (in) or "*amount* *symbol* more left this address" (out), then " in
@@ -2085,7 +2110,8 @@ block *a*" when its first and last block are one, else " in blocks *a* to *b*", 
 listed transfers show (its balance says so); *source* does not list ether moved by contracts".
 *amount* is in the key's asset's decimals, with a decimal point only when needed and no trailing
 zeros (1500000000000000000 wei of ETH is "1.5"); *source* is the name of the trace's data source
-(`AccountProvider::name`, the recording's `tx_source`). A lead whose title is "Not followed: …"
+(`AccountProvider::name`: in a recording its `tx_source`, so a replay names the source the live
+trace named; a recording without `tx_source` names "replay"). A lead whose title is "Not followed: …"
 from rules 27 to 29 has kind `unexplored` with stop `unlisted` and, as its detail, the title
 after "Not followed: "; it is made by rule 9 (ending a key) or below, and its claims are §6's for
 leads not followed.
@@ -2095,19 +2121,22 @@ leads not followed.
 - **Backward** (rule 10 step 5): each other piece is a source. Sources are numbered: the
   history's incoming transfers in history order, then the other pieces in order of their last
   block (of equal ones, the order kept); this numbering is "source order" and "first"/"latest" in
-  §5.1. In the replay a piece comes after every movement of the history in a block up to its last
+  §5.1 (this numbering, not the replay's order, decides pro rata's remainder and those ties; it
+  is kept as it is). In the replay a piece comes after every movement of the history in a block up to its last
   block and before the movements of later blocks; pieces between the same two movements come in
   numbering order. Route order (Terms) moves only the history's incoming transfers. A piece's part
   of a traced outflow is computed as any source's (weights, `certain`, mixing point). If its seed
   equivalent is below the minimum branch it is added to below-threshold, and no small branch is
   listed. Otherwise it is a lead at this key: "Not followed: *text*, so who paid it is unknown",
-  with the part's amount, seed equivalent, `certain` and mixing point, and the traced outflow's
-  hop count (not plus 1), path, transaction, other side and time. A key has one such lead per
-  title: a later part with the same title (the same piece, of any traced outflow, at any step)
-  joins it: amounts, seed equivalents and `certain` parts add up (plain sums); the hop count
-  becomes the lower; the time the earlier; it takes the part's mixing point if it had none (its
-  claim then becomes the allocation inference of §6); its path, transaction and other side stay
-  the first's.
+  with the part's amount, seed equivalent, `certain` and mixing point; a source one hop back, as a
+  source flow is: hop count the traced outflow's plus 1, its path (no transaction added: who paid
+  is not listed), transaction, other side and time the traced outflow's. A key has one such lead
+  per title: a later part with the same title (the same piece, of any traced outflow, at any
+  step) joins it: amounts, seed equivalents and `certain` parts add up (each sum stops at
+  2¹²⁸ − 1); when the part's hop count is lower, the lead takes the part's hop count, path,
+  transaction and other side (of equal ones the first stays); its time becomes the earlier; it
+  takes the part's mixing point if it had none (its claim then becomes the allocation inference
+  of §6).
 
 ## 5. Allocation in mixed wallets
 
@@ -2187,8 +2216,10 @@ or outflow's amount, seed equivalent and `certain` ("Reaching a key again"), an 
 amount *A* and equivalent *E* (rule 7), what a replay leaves held, its seed equivalent and a
 key's part of `over_allocated` (rules 7 and 8), the sums of a hop-limit lead (rules 6 and 10)
 and of an ending lead with what was sent on, traced back and held there (rule 9), what the
-sources funded of an outflow (rule 10), a swap's sent and received sums (rules 16 and 17); and
-rule 15's balance, which instead makes the key no deposit address. Where *W* stopped there, Split's and Apportion's rounded parts are cut, first
+sources funded of an outflow (rule 10), a swap's sent and received sums (rules 16 and 17), a
+bridge exit's traced part (rule 23), the missing amounts placing compares (rules 27 and 28) and a
+merged unlisted-source lead's sums (rule 29); and rule 15's balance, which instead makes the key
+no deposit address. Placing's signed balance arithmetic (rule 28) stops at ±(2¹²⁷ − 1). Where *W* stopped there, Split's and Apportion's rounded parts are cut, first
 to last, so that together they are at most *A* (each part at most what is left of *A* after the
 parts before it), and only what is then left is handed out as the remainder. Below 2¹²⁸ nothing
 changes.
