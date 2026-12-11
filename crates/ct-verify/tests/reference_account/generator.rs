@@ -96,6 +96,9 @@ pub struct Case {
     pub multi: bool,
     /// Labels on (§4.5 rules 19 to 24): each address's label; `None`: labels off.
     pub labels: Option<BTreeMap<Address, Label>>,
+    /// A rollup source (rules 26 to 29): native histories leave out internal transfers and
+    /// list them as unlisted ether; the reference gets balances.
+    pub unlisted: bool,
 }
 
 /// The labels a case gives the engine (rule 19: at most one label an address).
@@ -209,6 +212,10 @@ impl AccountProvider for CaseProvider {
     ) -> Result<HistoryPage, ProviderError> {
         self.inner.recent(address, cursor).await
     }
+
+    async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
+        self.inner.balance_at(address, block).await
+    }
 }
 
 impl Case {
@@ -241,8 +248,11 @@ impl Case {
 
     fn memory(&self) -> MemoryAccount {
         let mut p = MemoryAccount::new(self.txs.clone()).with_page(self.page);
-        if self.chain == Chain::Tron {
-            p = p.with_chain(Chain::Tron);
+        if self.chain != Chain::Ethereum {
+            p = p.with_chain(self.chain);
+        }
+        if self.unlisted {
+            p = p.without_internal();
         }
         if self.strip_positions {
             p = p.without_history_tx_index();
@@ -307,8 +317,29 @@ impl Case {
                     .collect(),
             );
         }
+        d.source = Some(p.name().to_string());
+        if self.unlisted {
+            // Rule 28: balances after every block near a movement, the as-of block and the
+            // last block (the runs placing reads start and end there).
+            let mut blocks: BTreeSet<u64> = BTreeSet::new();
+            for t in &self.txs {
+                if let Some(b) = &t.block {
+                    blocks.extend([b.height.saturating_sub(1), b.height, b.height + 1]);
+                }
+            }
+            if let Some(h) = self.config.as_of_height {
+                blocks.extend([h.saturating_sub(1), h, h + 1]);
+            }
+            for a in &addrs {
+                for &blk in &blocks {
+                    if let Ok(v) = p.balance_at(a, blk).await {
+                        d.balances.insert(format!("{a}|{blk}"), v.to_string());
+                    }
+                }
+            }
+        }
         for a in addrs {
-            if self.config.check_addresses {
+            if self.config.check_addresses || self.unlisted {
                 match p.account(&a).await {
                     Ok(s) => {
                         d.accounts.insert(a.to_string(), s);
@@ -616,6 +647,7 @@ fn d1_case() -> Case {
         token_positions_stripped: false,
         multi: false,
         labels: None,
+        unlisted: false,
     }
 }
 
@@ -670,6 +702,7 @@ fn hop_lead_emptied_case() -> Case {
         token_positions_stripped: false,
         multi: false,
         labels: None,
+        unlisted: false,
     }
 }
 
@@ -709,6 +742,7 @@ fn fixed(name: &str, b: Builder, seed_tx: String, to: Address, config: AccountTr
         token_positions_stripped: false,
         multi: false,
         labels: None,
+        unlisted: false,
     }
 }
 
@@ -1556,6 +1590,7 @@ fn generate_in(n: u64, wide: bool) -> Case {
         token_positions_stripped: false,
         multi: false,
         labels: None,
+        unlisted: false,
     }
 }
 
@@ -2355,6 +2390,7 @@ pub fn generate_checked(n: u64) -> Case {
         token_positions_stripped: chain == Chain::Ethereum,
         multi: true,
         labels,
+        unlisted: false,
     }
 }
 
@@ -2460,6 +2496,7 @@ fn checked_fixed(
         token_positions_stripped: chain == Chain::Ethereum,
         multi: true,
         labels: None,
+        unlisted: false,
     }
 }
 
@@ -2504,6 +2541,17 @@ pub fn checked_fixed_cases() -> Vec<Case> {
         deposit_case(DepositKind::GasAfterAsOf),
         deposit_case(DepositKind::LabelledLower),
         bridge_join_case(),
+        unlisted_budget_case(99),
+        unlisted_budget_case(100),
+        unlisted_hop_limit_case(2),
+        unlisted_hop_limit_case(3),
+        unlisted_backward_case(AllocationRule::ProRata, Some(1)),
+        unlisted_backward_case(AllocationRule::Fifo, Some(1)),
+        unlisted_backward_case(AllocationRule::ProRata, Some(3_000_000_000_000_000_000)),
+        unlisted_hop_limit_contract_case(),
+        unlisted_merge_case(),
+        generate_rollup(6367),
+        generate_rollup(7640),
         swap_small_case(),
         check_budget_case(),
         renamed_swap_case(),
@@ -3712,5 +3760,666 @@ pub fn generate_bridge(n: u64) -> Case {
     );
     case.name = case.name.replace("fixed checked: ", "");
     case.labels = Some(labels);
+    case
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rollup graphs (§4.5 rules 26 to 29): a source that lists no ether moved by contracts.
+// ---------------------------------------------------------------------------------------------
+
+/// A rollup graph: ether moved by contracts (internal transfers) left out of native histories
+/// and listed as unlisted ether, placed by the address's balance; swaps paying ether back,
+/// OP Stack deposits credited from the zero address, forward and backward.
+pub fn generate_rollup(n: u64) -> Case {
+    let mut rng = Rng::new(n + 13 + (1 << 47));
+    let chain = rng.pick(&[Chain::Arbitrum, Chain::Optimism, Chain::Base]);
+    let assets = Assets::new(chain);
+    let (eth, tok) = (assets.native.clone(), assets.tok.clone());
+    let a = |x: u64| address(chain, x);
+    let z = zero(chain);
+    let f0 = a(0xF0);
+    let users: Vec<Address> = (0..rng.range(3, 5)).map(|i| a(0x100 + i)).collect();
+    let (router, payer, vault) = (a(DEX1), a(0xC2), a(0xC3));
+    let mut motifs: Vec<String> = Vec::new();
+    let mut b = Multi::new(chain, 500 + rng.below(20));
+    let unit: u128 = 1_000_000_000_000_000;
+    let mut eth_seeds: Vec<(String, Address)> = Vec::new();
+    let mut tok_seeds: Vec<(String, Address)> = Vec::new();
+    let mut outs: Vec<(String, Address)> = Vec::new();
+    // Funding: from f0, or on OP Mainnet and Base also deposits minted from the zero address.
+    let deposits = chain != Chain::Arbitrum && rng.chance(50);
+    for x in users.iter().chain([&router, &payer, &vault, &f0]) {
+        let from = if deposits && rng.chance(50) {
+            motifs.push("deposit_from_zero".into());
+            z.clone()
+        } else {
+            f0.clone()
+        };
+        let amt = rng.range(50, 400) as u128 * unit + rng.below(1_000) as u128;
+        let h = b.tx(
+            &mut rng,
+            &from,
+            &[(from.clone(), x.clone(), eth.clone(), amt)],
+            0,
+        );
+        if users.contains(x) {
+            eth_seeds.push((h, x.clone()));
+        }
+        if x == &router || users.contains(x) {
+            let t = rng.range(10, 90) as u128 * 1_000_000;
+            let h = b.tx(&mut rng, &f0, &[(f0.clone(), x.clone(), tok.clone(), t)], 0);
+            if users.contains(x) {
+                tok_seeds.push((h, x.clone()));
+            }
+        }
+        if rng.chance(30) {
+            b.new_block(&mut rng);
+        }
+    }
+    let fee = |rng: &mut Rng| -> u128 {
+        if rng.chance(50) {
+            0
+        } else {
+            rng.range(1, 50) as u128 * 1_000_000_000_000
+        }
+    };
+    for _ in 0..rng.range(6, 16) {
+        if rng.chance(70) {
+            b.new_block(&mut rng);
+        }
+        let x = rng.pick(&users);
+        let y = rng.pick(&users);
+        let bal = b.balance(&x, &eth);
+        match rng.below(10) {
+            // A plain payment.
+            0..=2 if bal > 4 * unit => {
+                let amt = bal / rng.range(2, 6) as u128 + rng.below(1_009) as u128;
+                let f = fee(&mut rng);
+                let h = b.tx(&mut rng, &x, &[(x.clone(), y.clone(), eth.clone(), amt)], f);
+                outs.push((h, y.clone()));
+            }
+            // Ether from a contract (internal: not listed at either side).
+            3 | 4 => {
+                motifs.push("internal_in".into());
+                let cb = b.balance(&payer, &eth);
+                let amt = (cb / rng.range(4, 12) as u128).max(1) + rng.below(977) as u128;
+                b.tx(
+                    &mut rng,
+                    &x,
+                    &[
+                        (x.clone(), payer.clone(), eth.clone(), 1),
+                        (payer.clone(), y.clone(), eth.clone(), amt),
+                    ],
+                    0,
+                );
+            }
+            // A swap of the token for ether paid back by the router (internal).
+            5 | 6 if b.balance(&x, &tok) > 10 => {
+                motifs.push("swap_for_ether".into());
+                let t = b.balance(&x, &tok) / rng.range(1, 3) as u128;
+                let rb = b.balance(&router, &eth);
+                let e = (rb / rng.range(4, 12) as u128).max(1);
+                b.tx(
+                    &mut rng,
+                    &x,
+                    &[
+                        (x.clone(), router.clone(), tok.clone(), t),
+                        (router.clone(), x.clone(), eth.clone(), e),
+                    ],
+                    0,
+                );
+            }
+            // A payment and ether from a contract in the same block.
+            7 if bal > 4 * unit => {
+                motifs.push("same_block".into());
+                let amt = bal / 3;
+                let h = b.tx(&mut rng, &x, &[(x.clone(), y.clone(), eth.clone(), amt)], 0);
+                outs.push((h, y.clone()));
+                let cb = b.balance(&payer, &eth);
+                b.tx(
+                    &mut rng,
+                    &y,
+                    &[
+                        (y.clone(), payer.clone(), eth.clone(), 1),
+                        (payer.clone(), x.clone(), eth.clone(), (cb / 9).max(1)),
+                    ],
+                    0,
+                );
+            }
+            // Ether leaving an address without a transaction of its own (it holds code the
+            // facts do not show): an out piece.
+            8 if rng.chance(40) && bal > 4 * unit => {
+                motifs.push("internal_out".into());
+                b.tx(
+                    &mut rng,
+                    &f0,
+                    &[
+                        (f0.clone(), payer.clone(), eth.clone(), 1),
+                        (x.clone(), y.clone(), eth.clone(), bal / 5),
+                    ],
+                    0,
+                );
+            }
+            // A payment to a contract that also receives ether from another contract (not
+            // listed): rule 27 step 1.
+            8 if rng.chance(50) && bal > 4 * unit => {
+                motifs.push("contract_key".into());
+                let amt = bal / rng.range(3, 7) as u128 + rng.below(997) as u128;
+                let h = b.tx(
+                    &mut rng,
+                    &x,
+                    &[(x.clone(), vault.clone(), eth.clone(), amt)],
+                    0,
+                );
+                outs.push((h, vault.clone()));
+                if rng.chance(70) {
+                    let cb = b.balance(&payer, &eth);
+                    b.tx(
+                        &mut rng,
+                        &y,
+                        &[
+                            (y.clone(), payer.clone(), eth.clone(), 1),
+                            (payer.clone(), vault.clone(), eth.clone(), (cb / 7).max(1)),
+                        ],
+                        0,
+                    );
+                }
+                if rng.chance(50) {
+                    let vb = b.balance(&vault, &eth);
+                    b.tx(
+                        &mut rng,
+                        &vault,
+                        &[(vault.clone(), y.clone(), eth.clone(), vb / 2)],
+                        0,
+                    );
+                }
+            }
+            // Two payments to one address in one transaction (backward: one piece's parts in
+            // two traced outflows, merged).
+            9 if rng.chance(50) && bal > 4 * unit => {
+                motifs.push("two_payments".into());
+                let a1 = bal / rng.range(3, 7) as u128 + rng.below(991) as u128;
+                let a2 = bal / rng.range(5, 11) as u128 + rng.below(983) as u128;
+                let h = b.tx(
+                    &mut rng,
+                    &x,
+                    &[
+                        (x.clone(), y.clone(), eth.clone(), a1),
+                        (x.clone(), y.clone(), eth.clone(), a2),
+                    ],
+                    0,
+                );
+                outs.push((h, y.clone()));
+            }
+            // A token payment.
+            _ if b.balance(&x, &tok) > 4 => {
+                let t = b.balance(&x, &tok) / 2;
+                let h = b.tx(&mut rng, &x, &[(x.clone(), y.clone(), tok.clone(), t)], 0);
+                let _ = h;
+            }
+            _ => {}
+        }
+    }
+    let forward = rng.chance(55);
+    let (seed_tx, to, token) = if forward {
+        if rng.chance(35) && !tok_seeds.is_empty() {
+            let (h, t) = rng.pick(&tok_seeds);
+            (h, t, tok.contract.clone())
+        } else {
+            let (h, t) = rng.pick(&eth_seeds);
+            (h, t, None)
+        }
+    } else if !outs.is_empty() && rng.chance(85) {
+        let (h, t) = rng.pick(&outs);
+        (h, t, None)
+    } else {
+        let (h, t) = rng.pick(&eth_seeds);
+        (h, t, None)
+    };
+    let blocks: Vec<u64> = b
+        .txs
+        .iter()
+        .filter_map(|t| t.block.as_ref().map(|x| x.height))
+        .collect();
+    let seed_block = b
+        .txs
+        .iter()
+        .find(|t| t.hash == seed_tx)
+        .and_then(|t| t.block.as_ref().map(|x| x.height))
+        .unwrap_or(0);
+    let later: Vec<u64> = blocks
+        .iter()
+        .copied()
+        .filter(|&h| h >= seed_block)
+        .collect();
+    let rule = rng.pick(&[
+        AllocationRule::ProRata,
+        AllocationRule::Fifo,
+        AllocationRule::Lifo,
+        AllocationRule::Libr,
+        AllocationRule::Poison,
+    ]);
+    let config = AccountTraceConfig {
+        direction: if forward {
+            Direction::Forward
+        } else {
+            Direction::Backward
+        },
+        max_hops: rng.range(1, 5) as u32,
+        max_addresses: rng.range(2, 9) as u32,
+        max_history: rng.range(30, 120) as u32,
+        min_amount: if rng.chance(60) { Some(1) } else { None },
+        rule,
+        check_addresses: rng.chance(50),
+        as_of_height: rng.chance(25).then(|| rng.pick(&later)),
+        ..AccountTraceConfig::default()
+    };
+    let mut facts = BTreeMap::new();
+    for c in [&router, &payer, &vault] {
+        facts.insert(
+            c.clone(),
+            FactPatch {
+                contract: true,
+                name: Some("Router".into()),
+                ..Default::default()
+            },
+        );
+    }
+    motifs.sort();
+    motifs.dedup();
+    let mut case = checked_fixed(
+        &format!(
+            "rollup #{n} ({chain:?} {:?} {rule:?}; {})",
+            config.direction,
+            motifs.join(",")
+        ),
+        b,
+        seed_tx,
+        to,
+        token,
+        config,
+        facts,
+    );
+    case.name = case.name.replace("fixed checked: ", "");
+    case.token_positions_stripped = false;
+    case.unlisted = true;
+    case
+}
+
+/// Rule 28: placing by balance with `pairs` blocks in which U receives ether from a contract
+/// (not listed), each followed by a block in which U pays out: placing splits down to each
+/// block; with many pairs it needs more than 200 balance reads.
+pub fn unlisted_budget_case(pairs: u64) -> Case {
+    let chain = Chain::Arbitrum;
+    let assets = Assets::new(chain);
+    let eth = assets.native.clone();
+    let mut rng = Rng::new(71 + pairs);
+    let a = |n| address(chain, n);
+    let (f0, u, c, y) = (a(0xF0), a(0x100), a(0xC2), a(0x200));
+    let unit: u128 = 1_000_000_000_000_000;
+    let mut b = Multi::new(chain, 1_000);
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), c.clone(), eth.clone(), 10_000 * unit)],
+        0,
+    );
+    b.block += 1;
+    let seed = b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), u.clone(), eth.clone(), 1_000 * unit)],
+        0,
+    );
+    for _ in 0..pairs {
+        b.block += 1;
+        {
+            b.tx(
+                &mut rng,
+                &y,
+                &[
+                    (y.clone(), c.clone(), eth.clone(), 1),
+                    (c.clone(), u.clone(), eth.clone(), unit),
+                ],
+                0,
+            );
+            b.block += 1;
+        }
+        b.tx(
+            &mut rng,
+            &u,
+            &[(u.clone(), y.clone(), eth.clone(), unit / 2)],
+            0,
+        );
+    }
+    let mut case = checked_fixed(
+        "rule 28, placing by balance block by block",
+        b,
+        seed,
+        u,
+        None,
+        AccountTraceConfig {
+            max_history: 2_000,
+            check_addresses: false,
+            ..checked_config(Direction::Forward, AllocationRule::Fifo, 2)
+        },
+        BTreeMap::new(),
+    );
+    case.name = format!("{} ({pairs} pairs)", case.name);
+    case.unlisted = true;
+    case.token_positions_stripped = false;
+    case
+}
+
+/// Rule 27: a key reached by the seed (below the hop limit) and by ether a swap paid back at the
+/// hop limit, which its history does not list (the DEX pays it as a contract): the inflow at the
+/// limit is other funds, so its ether is placed as other ether.
+pub fn unlisted_hop_limit_case(max_hops: u32) -> Case {
+    unlisted_swap_return(max_hops)
+}
+
+/// Rule 27 step 1: X, a Safe (a contract wallet: its pieces not placed), swaps the seed's TOK for
+/// ether the DEX pays as a contract (not listed): that traced inflow explains X's piece.
+pub fn unlisted_hop_limit_contract_case() -> Case {
+    let chain = Chain::Base;
+    let assets = Assets::new(chain);
+    let (eth, tok) = (assets.native.clone(), assets.tok.clone());
+    let mut rng = Rng::new(151);
+    let a = |n| address(chain, n);
+    let (f0, x, y, dex) = (a(0xF0), a(0x100), a(0x200), a(DEX1));
+    let unit: u128 = 1_000_000_000_000_000_000;
+    let mut b = Multi::new(chain, 6_000);
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), dex.clone(), eth.clone(), 50 * unit)],
+        0,
+    );
+    b.block += 2;
+    let seed = b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), x.clone(), tok.clone(), 400_000_000)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[
+            (x.clone(), dex.clone(), tok.clone(), 400_000_000),
+            (dex.clone(), x.clone(), eth.clone(), 3 * unit + 5),
+        ],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), y.clone(), eth.clone(), 2 * unit + 3)],
+        0,
+    );
+    let mut facts = dex_facts(chain, Some("Router"));
+    facts.insert(
+        x.clone(),
+        FactPatch {
+            contract: true,
+            name: Some("SafeProxy".into()),
+            code_hash: Some(SAFE_PROXY_CODE_HASHES[0].to_string()),
+            ..Default::default()
+        },
+    );
+    let mut case = checked_fixed(
+        "rule 27 step 1, a Safe's piece explained by a swap's return",
+        b,
+        seed,
+        x,
+        tok.contract.clone(),
+        checked_config(Direction::Forward, AllocationRule::Fifo, 3),
+        facts,
+    );
+    case.unlisted = true;
+    case.token_positions_stripped = false;
+    case
+}
+
+fn unlisted_swap_return(max_hops: u32) -> Case {
+    let chain = Chain::Optimism;
+    let assets = Assets::new(chain);
+    let (eth, tok) = (assets.native.clone(), assets.tok.clone());
+    let mut rng = Rng::new(97 + max_hops as u64);
+    let a = |n| address(chain, n);
+    let (f0, x, y, dex) = (a(0xF0), a(0x100), a(0x200), a(DEX1));
+    let unit: u128 = 1_000_000_000_000_000_000;
+    let mut b = Multi::new(chain, 3_000);
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), dex.clone(), eth.clone(), 50 * unit)],
+        0,
+    );
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), dex.clone(), tok.clone(), 5_000_000_000)],
+        0,
+    );
+    b.block += 2;
+    let seed = b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), x.clone(), eth.clone(), 10 * unit + 7)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[
+            (x.clone(), dex.clone(), eth.clone(), 4 * unit),
+            (dex.clone(), x.clone(), tok.clone(), 400_000_000),
+        ],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[
+            (x.clone(), dex.clone(), tok.clone(), 400_000_000),
+            (dex.clone(), x.clone(), eth.clone(), 3 * unit + 5),
+        ],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), y.clone(), eth.clone(), 5 * unit)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), y.clone(), eth.clone(), 2 * unit + 3)],
+        0,
+    );
+    let mut case = checked_fixed(
+        &format!("rule 27, a missing swap return at the hop limit ({max_hops} hops)"),
+        b,
+        seed,
+        x,
+        None,
+        checked_config(Direction::Forward, AllocationRule::Lifo, max_hops),
+        dex_facts(chain, Some("Router")),
+    );
+    case.unlisted = true;
+    case.token_positions_stripped = false;
+    case
+}
+
+/// Rule 29 backward: X got 4 ETH (listed) and as much from a contract (not listed), then paid Y
+/// an odd amount; pro rata's remainder between the equal parts goes by source order (listed
+/// transfers first).
+pub fn unlisted_backward_case(rule: AllocationRule, min_amount: Option<u128>) -> Case {
+    let chain = Chain::Base;
+    let eth = Assets::new(chain).native.clone();
+    let mut rng = Rng::new(113);
+    let a = |n| address(chain, n);
+    let (f0, x, y, c, q) = (a(0xF0), a(0x100), a(0x200), a(0xC2), a(0x300));
+    let unit: u128 = 1_000_000_000_000_000_000;
+    let mut b = Multi::new(chain, 4_000);
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), c.clone(), eth.clone(), 50 * unit)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), x.clone(), eth.clone(), 4 * unit + 1)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &q,
+        &[
+            (q.clone(), c.clone(), eth.clone(), 1),
+            (c.clone(), x.clone(), eth.clone(), 4 * unit + 1),
+        ],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), q.clone(), eth.clone(), unit + 4)],
+        0,
+    );
+    b.block += 2;
+    let seed = b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), y.clone(), eth.clone(), 5 * unit + 3)],
+        0,
+    );
+    let mut facts = BTreeMap::new();
+    facts.insert(
+        c.clone(),
+        FactPatch {
+            contract: true,
+            ..Default::default()
+        },
+    );
+    let mut case = checked_fixed(
+        &format!("rule 29, backward unlisted sources ({rule:?}, minimum {min_amount:?})"),
+        b,
+        seed,
+        y,
+        None,
+        AccountTraceConfig {
+            min_amount,
+            ..checked_config(Direction::Backward, rule, 3)
+        },
+        facts,
+    );
+    case.unlisted = true;
+    case.token_positions_stripped = false;
+    case
+}
+
+/// Rule 29 backward: one unlisted piece of X's in two traced outflows, the one with more hops
+/// first (X paid W, which paid Z, then X paid Z; the seed is Z's payment): the lead joins them and
+/// takes the fewer hops.
+pub fn unlisted_merge_case() -> Case {
+    let chain = Chain::Arbitrum;
+    let eth = Assets::new(chain).native.clone();
+    let mut rng = Rng::new(131);
+    let a = |n| address(chain, n);
+    let (f0, x, w, z, y, c, q) = (
+        a(0xF0),
+        a(0x100),
+        a(0x200),
+        a(0x300),
+        a(0x400),
+        a(0xC2),
+        a(0x500),
+    );
+    let unit: u128 = 1_000_000_000_000_000_000;
+    let mut b = Multi::new(chain, 5_000);
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), c.clone(), eth.clone(), 50 * unit)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), x.clone(), eth.clone(), 4 * unit + 1)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &q,
+        &[
+            (q.clone(), c.clone(), eth.clone(), 1),
+            (c.clone(), x.clone(), eth.clone(), 4 * unit + 3),
+        ],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), w.clone(), eth.clone(), 3 * unit + 7)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &w,
+        &[(w.clone(), z.clone(), eth.clone(), 3 * unit + 7)],
+        0,
+    );
+    b.block += 2;
+    b.tx(
+        &mut rng,
+        &x,
+        &[(x.clone(), z.clone(), eth.clone(), 2 * unit + 9)],
+        0,
+    );
+    b.block += 2;
+    let seed = b.tx(
+        &mut rng,
+        &z,
+        &[(z.clone(), y.clone(), eth.clone(), 5 * unit + 16)],
+        0,
+    );
+    let mut facts = BTreeMap::new();
+    facts.insert(
+        c,
+        FactPatch {
+            contract: true,
+            ..Default::default()
+        },
+    );
+    let mut case = checked_fixed(
+        "rule 29, one unlisted piece's parts joined in one lead",
+        b,
+        seed,
+        y,
+        None,
+        checked_config(Direction::Backward, AllocationRule::ProRata, 4),
+        facts,
+    );
+    case.unlisted = true;
+    case.token_positions_stripped = false;
     case
 }

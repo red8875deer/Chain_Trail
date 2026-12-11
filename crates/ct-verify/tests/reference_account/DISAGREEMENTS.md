@@ -145,6 +145,34 @@ graphs (`CT_REF_CASES=30000`) has 46,766 the same, 2,274 refused by both, none d
 reference cannot run. Every rule in `RULES` is reached and every mutation is caught. No
 disagreement was found (no D6); interpretations 39 to 48 record the readings taken.
 
+Round 7: the rollups and unlisted ether (TRACING.md c560b63: §4.5 rules 26 to 29). The reference
+now traces Arbitrum One, OP Mainnet and Base as Ethereum, ends a backward native key at OP
+Mainnet's or Base's zero address "Brought from Ethereum" (rule 26), reads the pieces of unlisted
+ether from native history pages, finds traced inflows missing from the history, leaves a
+contract's (or a failed read's) pieces unplaced and ends the key at the first piece they do not
+explain (rule 27), places the rest by the recorded balances with the markers, the split at the
+middle marker and the 200-read budget per address (rule 28), and uses the other pieces in both
+replays: forward as other funds after their last block's movements with a missing, unmatched
+inflow's rest after it; backward as sources numbered after the listed ones, leads "Not followed:
+…, so who paid it is unknown" joined per title, or below-threshold (rule 29), with the
+recording's source name in the texts. `generator.rs` adds rollup graphs (`generate_rollup`, one
+per four generated graphs: OP Stack deposits from the zero address, ether from contracts that no
+history lists, swaps paid back in ether, payments and contract ether in one block, ether leaving
+without a listed transfer, a contract key, two payments in one transaction, as-of cuts, small
+hop limits, forward and backward under every rule) and 11 fixed cases (the budget at exactly 200
+reads and one past it, a missing swap return at the hop limit and below it, a Safe's piece
+explained by a swap's return, backward sources under pro rata's remainder, FIFO and the minimum,
+one piece's parts joined with the fewer hops, and rollup graphs #6367 and #7640, whose leads
+join); 12 mutations were added (68 in all). One reference error was found and fixed from the
+text before any comparison was kept: the runs a split makes carry the piece *p* just computed,
+not the piece being placed (rule 28: "(*a*, *m* − 1, *p*) …"); the fixed case past 200 reads
+showed it, and the mutation "a too-many failure names the listed piece" now pins it. Result: the
+80 listed recordings agree; the default run (9,475 graphs) has 8,948 the same, 527 refused by
+both, none differ, none the reference cannot run; the run of 56,551 graphs (`CT_REF_CASES=30000`)
+has 53,615 the same, 2,936 refused by both, none differ, none the reference cannot run. Every
+rule in `RULES` is reached and every mutation is caught. No disagreement was found (no D6);
+interpretations 49 to 57 record the readings taken.
+
 ## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
 **Smallest case** (fixed case "fixed D1", `generator.rs` `d1_case`; Ethereum token, 6
@@ -651,10 +679,45 @@ Round 6 (labels and bridges, TRACING.md e99a6bd and c560b63):
 46. **Rule 24d step 13, *o***: *F*'s ether payments to *T* whose split wraps *w* (a payment of
     exactly the message fee is not split, step 7).
 47. **What the graphs do not reach**: the `internal_unlisted` reasons (24a step 2, 24c step 2,
-    24d step 3: lookups of Arbitrum One and OP Mainnet, refused with the rollups), 24d steps 10
+    24d step 3: lookups of Arbitrum One and OP Mainnet; until round 7 refused with the rollups,
+    since then not met, as the rollup graphs have no bridge), 24d steps 10
     to 13's reasons (not among, the fee itself, no record, mixed, own count) and 24c step 4's
     reason more than once; they are written from the text and not decided by a comparison.
-48. **The rollups and unlisted ether** (rules 26 to 29): not in the reference yet; a trace on
-    Arbitrum One, OP Mainnet or Base, a lookup with `internal_unlisted` at the seed, or a
-    history page that lists unlisted ether is refused (out of scope), never guessed.
+48. **The rollups and unlisted ether** (rules 26 to 29): in round 6 refused; since round 7
+    implemented (interpretations 49 to 57). Only Bitcoin is still refused as a chain.
+
+Round 7 (the rollups and unlisted ether, TRACING.md c560b63):
+
+49. **Rule 26's zero address**: only a backward native-coin key at the zero address on OP
+    Mainnet or Base ends "Brought from Ethereum: ETH credited by a deposit through the {chain}
+    portal" (kind mined, a fact); Arbitrum One and tokens keep "Newly issued" (mutation "OP Stack
+    deposits shown as newly issued").
+50. **A missing inflow's rest** (rule 5 with rule 29): only a traced inflow below the hop limit
+    that is missing from the history and that the matching passes leave unmatched adds its rest
+    as an other-funds inflow right after it (mutation "a missing inflow's rest left out").
+51. **Backward numbering** (rule 29): the history's incoming transfers in history order, then the
+    other pieces sorted by last block (stable). In the replay a piece comes after every movement
+    of blocks up to its last block; pieces between the same two movements in numbering order
+    (mutation "unlisted sources numbered first", decided by pro rata's remainder between equal
+    parts in a fixed case).
+52. **Forward insertion** (rule 29): a slot that route order (Terms) anchors to a movement counts
+    at that movement's block when the reference finds the last slot of the piece's last block.
+53. **Where a forward piece sits inside its last block is not observable**: a run kept as other
+    ether has no marker, so neither an outgoing transfer or fee nor a traced inflow below the hop
+    limit lies in its blocks; what else is there (listed incoming transfers, inflows at the hop
+    limit) is other funds as well. A mutation that put the piece before its block's movements was
+    never caught and was dropped for that reason.
+54. **The facts placing uses** (rule 27 step 1, rule 13 e): the facts rule 13 already read, else
+    one read of the address's facts that counts in no budget and in no `addresses_checked`; the
+    synthetic data record every address's facts in rollup graphs. A Safe is a contract here (its
+    pieces are not placed), as rule 27 says ("a smart-contract wallet too").
+55. **The pieces a reference can be given**: the testing provider lists one piece per native
+    history (from block 0 to the graph's last block) on the last page, so rule 27's "less those
+    whose first block is after the as-of block" (`unlisted.piece_after_as_of`) is written from
+    the text and not decided by a comparison; the as-of cut of a later last block (rule 28) is.
+56. **The source name** (rule 29): the recording's `tx_source`, else "replay"; synthetic graphs
+    record the testing provider's name, "memory", which the engine names too.
+57. **Balances the data lack** (rule 28): a balance the recording does not hold is a missing
+    read (a refusal of its own), never a failed read; the synthetic data record each address's
+    balance after every transaction's block, the blocks either side and the as-of block.
 

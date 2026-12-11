@@ -7,7 +7,8 @@
 //! address checks off or on (§4.5 rules 13 to 18: contracts, contract wallets, busy addresses
 //! by their counts, deposit addresses with gas funding, swaps and WETH both ways); labels on or
 //! off (rules 19 to 22, the recorded answers) and forward bridge exits (rules 23 and 24, 24a to
-//! 24e; rule 25: no arrival); the rollups and unlisted ether (rules 26 to 29) are refused, and a read the recording lacks is a refusal of its own
+//! 24e; rule 25: no arrival); the rollups (rule 26) and unlisted ether placed by balance
+//! (rules 27 to 29, the recorded `balances`); a read the recording lacks is a refusal of its own
 //! (`Refusal::Missing`). It imports from `ct-trace` only the seed, settings, recording and
 //! report types, and calls no engine function.
 //!
@@ -44,6 +45,10 @@ pub struct Data {
     /// §4.5 rule 19: every address the trace looked up in its label index and the answer;
     /// `None` with labels off (every lookup then answers none).
     pub labels: Option<BTreeMap<String, Option<Label>>>,
+    /// §4.5 rule 28: native balances after a block, keyed `address|block` (decimal).
+    pub balances: BTreeMap<String, String>,
+    /// Rule 29: the source's name (`tx_source`; none: "replay").
+    pub source: Option<String>,
 }
 
 impl Data {
@@ -55,6 +60,8 @@ impl Data {
             accounts: r.accounts.clone(),
             failing: BTreeMap::new(),
             labels: r.labels.clone(),
+            balances: r.balances.clone(),
+            source: r.tx_source.clone(),
         }
     }
 }
@@ -198,8 +205,7 @@ pub struct RStats {
     pub budget_exhausted: bool,
     /// Rules 16 and 17 (0 with address checks off: no swap is recognised).
     pub swaps: u32,
-    /// Outside the exact rules (the rollups, §4.5's first paragraph): 0 in every trace they
-    /// cover.
+    /// Rule 28: addresses whose first placement gave other ether.
     pub unlisted_placed: u32,
     /// Rule 13 (0 with address checks off).
     pub addresses_checked: u32,
@@ -401,6 +407,30 @@ pub struct Mutations {
     pub wh_no_returned: bool,
     /// Rule 24c step 9: `others` counts every wrap.
     pub weth_others_all: bool,
+    /// Rule 26: OP Mainnet and Base's zero address as "Newly issued".
+    pub portal_as_issued: bool,
+    /// Rule 28: one balance read fewer.
+    pub balance_budget_off_by_one: bool,
+    /// Rule 27: inflows at the hop limit counted in placing.
+    pub unlisted_counts_hop_limit: bool,
+    /// Rule 27 step 1: a contract's pieces placed.
+    pub contract_placed: bool,
+    /// Rule 28: every incoming transfer a marker backward.
+    pub markers_all_incoming: bool,
+    /// Rule 28: traced inflows not markers.
+    pub markers_no_inflows: bool,
+    /// Rule 28: a run of the missing amounts never kept as theirs.
+    pub missing_never_keeps: bool,
+    /// Rule 28: the split at the first marker.
+    pub split_first_marker: bool,
+    /// Rule 5: a missing inflow's rest not added.
+    pub no_missing_rest: bool,
+    /// Rule 28: a failure names the listed piece, not the piece being split.
+    pub fail_names_listed_piece: bool,
+    /// Rule 29: backward pieces numbered before the history's incoming transfers.
+    pub pieces_numbered_first: bool,
+    /// Rule 29: unlisted-source leads never merged.
+    pub unlisted_not_merged: bool,
 }
 
 impl Mutations {
@@ -796,6 +826,90 @@ impl Mutations {
                 "a WETH wrap's others counting itself",
                 Mutations {
                     weth_others_all: true,
+                    ..base
+                },
+            ),
+            (
+                "OP Stack deposits shown as newly issued",
+                Mutations {
+                    portal_as_issued: true,
+                    ..base
+                },
+            ),
+            (
+                "199 balance reads",
+                Mutations {
+                    balance_budget_off_by_one: true,
+                    ..base
+                },
+            ),
+            (
+                "inflows at the hop limit counted in placing",
+                Mutations {
+                    unlisted_counts_hop_limit: true,
+                    ..base
+                },
+            ),
+            (
+                "a contract's unlisted ether placed",
+                Mutations {
+                    contract_placed: true,
+                    ..base
+                },
+            ),
+            (
+                "every incoming transfer a marker backward",
+                Mutations {
+                    markers_all_incoming: true,
+                    ..base
+                },
+            ),
+            (
+                "traced inflows not markers",
+                Mutations {
+                    markers_no_inflows: true,
+                    ..base
+                },
+            ),
+            (
+                "missing inflows never explain a run",
+                Mutations {
+                    missing_never_keeps: true,
+                    ..base
+                },
+            ),
+            (
+                "a run split at its first marker",
+                Mutations {
+                    split_first_marker: true,
+                    ..base
+                },
+            ),
+            (
+                "a missing inflow's rest left out",
+                Mutations {
+                    no_missing_rest: true,
+                    ..base
+                },
+            ),
+            (
+                "a too-many failure names the listed piece",
+                Mutations {
+                    fail_names_listed_piece: true,
+                    ..base
+                },
+            ),
+            (
+                "unlisted sources numbered first",
+                Mutations {
+                    pieces_numbered_first: true,
+                    ..base
+                },
+            ),
+            (
+                "unlisted-source leads not merged",
+                Mutations {
+                    unlisted_not_merged: true,
                     ..base
                 },
             ),
@@ -1291,7 +1405,7 @@ fn mv_order(chain: Chain, mv: &Mv) -> Order {
 }
 
 enum Read {
-    Ok(Vec<Mv>),
+    Ok(Vec<Mv>, Vec<Piece>),
     Busy,
     Failed(String),
 }
@@ -1346,6 +1460,8 @@ enum Ending {
     Checked(&'static str, Confidence, Vec<String>),
     /// Rules 20 and 21: an endpoint at a label (its title is the lead's), with its claim.
     Own(Own),
+    /// Rules 27 to 29: unlisted ether that cannot be placed (the detail).
+    Unlisted(String),
 }
 
 /// An endpoint's own claim, category and evidence (rules 14, 15, 20 and 21).
@@ -1374,6 +1490,11 @@ struct Key {
     pending: u128,
     traced: Vec<Traced>,
     hist: Option<Vec<Mv>>,
+    /// Rule 27: the history lists unlisted ether; the key's pieces (after its last
+    /// placement); the other pieces this step's placement gave (rule 28).
+    listed_pieces: bool,
+    pieces: Vec<Piece>,
+    other: Vec<Piece>,
     stepped: bool,
     ended: Option<(Ending, usize)>,
     rest: Option<usize>,
@@ -1485,6 +1606,14 @@ struct Trace<'a> {
     seen: Vec<RSeen>,
     /// Rule 23: each flow's numbering (its transfer's index, numbered by the lookup).
     flow_ids: Vec<(u32, bool)>,
+    /// Rule 28: balances read (kept for the trace), reads per address, addresses placed.
+    balances: BTreeMap<(Address, u64), u128>,
+    balance_reads: BTreeMap<Address, u32>,
+    placed: BTreeSet<Address>,
+    /// Rule 13 (e): facts read for placing only, kept apart.
+    place_facts: BTreeMap<Address, FactRead>,
+    /// Rule 29: the backward unlisted-source leads, by key and title.
+    unlisted_leads: BTreeMap<(usize, String), usize>,
 }
 
 /// A followed outflow's increase and route (rule 7), for the swap test (rule 16).
@@ -1519,6 +1648,68 @@ const ACCOUNT_CHECKS_AT_LEAST: u32 = 20;
 const SWEEP_LEFTOVER_PER_MILLE: u128 = 10;
 const DEPOSIT_HIGH_SWEEPS: u32 = 3;
 const DEPOSIT_HIGH_SENDERS: usize = 2;
+
+// ---------------------------------------------------------------------------------------------
+// Unlisted ether (§4.5 rules 27 to 29)
+// ---------------------------------------------------------------------------------------------
+
+/// Rule 29: an element of a backward replay: a history movement or a placed piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum El {
+    M(usize),
+    P(usize),
+}
+
+/// Rule 27: a piece of unlisted ether.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Piece {
+    a: u64,
+    b: u64,
+    inflow: bool,
+    amount: u128,
+}
+
+/// Rule 28: `MAX_BALANCE_READS`.
+const MAX_BALANCE_READS: u32 = 200;
+
+/// Rule 28: signed arithmetic stops at ±(2^127 − 1).
+const SMAX: i128 = i128::MAX;
+
+fn signed(v: u128) -> i128 {
+    i128::try_from(v).unwrap_or(SMAX)
+}
+
+fn s_add(a: i128, b: i128) -> i128 {
+    a.saturating_add(b).max(-SMAX)
+}
+
+fn s_sub(a: i128, b: i128) -> i128 {
+    a.saturating_sub(b).max(-SMAX)
+}
+
+/// Rule 29: an amount in the asset's decimals, a point only when needed, no trailing zeros.
+fn units(v: u128, decimals: u8) -> String {
+    let d = decimals as usize;
+    let s = v.to_string();
+    if d == 0 {
+        return s;
+    }
+    let s = format!("{s:0>width$}", width = d + 1);
+    let (int, frac) = s.split_at(s.len() - d);
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        int.to_string()
+    } else {
+        format!("{int}.{frac}")
+    }
+}
+
+/// Why a placement failed (rule 28).
+enum PlaceFail {
+    SameBlock(Piece),
+    Left(Piece),
+    TooMany(Piece, u64, u64),
+}
 
 // ---------------------------------------------------------------------------------------------
 // Bridges (§4.5 rules 23 to 25)
@@ -1763,16 +1954,13 @@ pub fn run(
 ) -> Result<RReport, Refusal> {
     // §4.5: the exact rules cover labels off, address checks off or on, on Ethereum and Tron.
     let chain = data.chain.unwrap_or(Chain::Ethereum);
-    if !matches!(chain, Chain::Ethereum | Chain::Tron) {
+    if chain == Chain::Bitcoin {
         return Err(Refusal::OutOfScope(format!("chain {chain:?}")));
     }
     let tx = data
         .txs
         .get(&seed.tx_hash)
         .ok_or_else(|| Refusal::Missing(format!("transaction {}", seed.tx_hash)))?;
-    if tx.internal_unlisted {
-        return Err(Refusal::OutOfScope("ether the source does not list".into()));
-    }
     ARITH.with(|c| c.set(ArithSeen::default()));
     MUTATIONS_NO_CUT.with(|c| c.set(m.sat_no_cut));
     // Rule 1: the seed, its conditions in rule 1's order: confirmed (in a block; as of a
@@ -1886,6 +2074,11 @@ pub fn run(
         seed_senders: seeds.iter().map(|t| t.from.clone()).collect(),
         seen: Vec::new(),
         flow_ids: Vec::new(),
+        balances: BTreeMap::new(),
+        balance_reads: BTreeMap::new(),
+        placed: BTreeSet::new(),
+        place_facts: BTreeMap::new(),
+        unlisted_leads: BTreeMap::new(),
     };
     hit(
         t.cov,
@@ -1983,7 +2176,7 @@ pub fn run(
             .fold(0u128, u128::saturating_add),
         budget_exhausted: t.budget_exhausted,
         swaps: t.swaps.len() as u32 + t.extra_swaps,
-        unlisted_placed: 0,
+        unlisted_placed: t.placed.len() as u32,
         addresses_checked: t.checks,
     };
     let mut leads = t.finish();
@@ -2050,6 +2243,9 @@ impl Trace<'_> {
             pending: 0,
             traced: Vec::new(),
             hist: None,
+            listed_pieces: false,
+            pieces: Vec::new(),
+            other: Vec::new(),
             stepped: false,
             ended: None,
             rest: None,
@@ -2214,7 +2410,19 @@ impl Trace<'_> {
                 );
             } else {
                 hit(self.cov, "zero.issued");
-                self.end(k, Ending::Zero, format!("Newly issued {sym}"), None);
+                let title = if matches!(self.chain, Chain::Optimism | Chain::Base)
+                    && self.keys[k].asset.contract.is_none()
+                    && !self.m.portal_as_issued
+                {
+                    hit(self.cov, "rollup.brought_from_ethereum");
+                    format!(
+                        "Brought from Ethereum: ETH credited by a deposit through the {} portal",
+                        chain_name(self.chain)
+                    )
+                } else {
+                    format!("Newly issued {sym}")
+                };
+                self.end(k, Ending::Zero, title, None);
             }
             return Ok(());
         }
@@ -2312,11 +2520,23 @@ impl Trace<'_> {
                     }
                     return Ok(());
                 }
-                Read::Ok(h) => self.keys[k].hist = Some(h),
+                Read::Ok(h, pieces) => {
+                    self.keys[k].hist = Some(h);
+                    if !pieces.is_empty() {
+                        hit(self.cov, "unlisted.history");
+                    }
+                    self.keys[k].listed_pieces = !pieces.is_empty();
+                    self.keys[k].pieces = pieces;
+                }
             }
         }
         // Step 4a: the deposit check (rule 15), forward, not at the seed address.
         if self.forward && self.keys[k].addr != self.seed_addr && self.deposit_check(k)? {
+            return Ok(());
+        }
+        // Step 4b: unlisted ether placed (rules 27 and 28), native-coin keys only.
+        self.keys[k].other.clear();
+        if self.keys[k].asset.contract.is_none() && self.keys[k].listed_pieces && self.place(k)? {
             return Ok(());
         }
         if self.forward {
@@ -2335,6 +2555,7 @@ impl Trace<'_> {
         let mut cursor: Option<String> = None;
         let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut kept: Vec<Mv> = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
         loop {
             let key = history_key(addr, token, cursor.as_deref());
             let page = self
@@ -2342,8 +2563,20 @@ impl Trace<'_> {
                 .history
                 .get(&key)
                 .ok_or_else(|| Refusal::Missing(format!("history page {key}")))?;
-            if !page.unlisted.is_empty() {
-                return Err(Refusal::OutOfScope("ether the source does not list".into()));
+            // Rule 27: the pieces of every page read, less those after the as-of block.
+            if token.is_none() {
+                for u in &page.unlisted {
+                    if self.after_as_of(u.from_block) {
+                        hit(self.cov, "unlisted.piece_after_as_of");
+                        continue;
+                    }
+                    pieces.push(Piece {
+                        a: u.from_block,
+                        b: u.to_block,
+                        inflow: u.inflow,
+                        amount: u.amount,
+                    });
+                }
             }
             let mut later = false;
             for x in &page.transfers {
@@ -2425,7 +2658,7 @@ impl Trace<'_> {
         let chain = self.chain;
         kept.sort_by_key(|mv| mv_order(chain, mv));
         self.history_coverage(&kept, token.is_some());
-        Ok(Read::Ok(kept))
+        Ok(Read::Ok(kept, pieces))
     }
 
     fn history_coverage(&mut self, h: &[Mv], token: bool) {
@@ -2889,9 +3122,6 @@ impl Trace<'_> {
             .get(hash)
             .cloned()
             .ok_or_else(|| Refusal::Missing(format!("transaction {hash}")))?;
-        if tx.internal_unlisted {
-            return Err(Refusal::OutOfScope("ether the source does not list".into()));
-        }
         if tx.block.is_none() {
             return Err(Refusal::OutOfScope(format!(
                 "a swap in a transaction in no block ({hash})"
@@ -3862,6 +4092,307 @@ impl Trace<'_> {
         Ok(Ok(()))
     }
 
+    // -- unlisted ether (rules 27 to 29) --
+
+    /// Rule 29: a piece's text.
+    fn piece_text(&self, k: usize, p: &Piece) -> String {
+        let a = &self.keys[k].asset;
+        let blocks = if p.a == p.b {
+            format!(" in block {}", p.a)
+        } else {
+            format!(" in blocks {} to {}", p.a, p.b)
+        };
+        format!(
+            "{} {} more {} this address{blocks} than its listed transfers show (its balance says so); {} does not list ether moved by contracts",
+            units(p.amount, a.decimals),
+            a.symbol,
+            if p.inflow { "reached" } else { "left" },
+            self.data.source.as_deref().unwrap_or("replay")
+        )
+    }
+
+    /// Rule 27: whether a traced inflow is missing from the history.
+    fn missing(hist: &[Mv], t: &Traced) -> bool {
+        !hist.iter().any(|m| {
+            m.kind == Kind::In
+                && m.tx == t.tx
+                && m.other.as_ref() == Some(&t.other)
+                && m.amount == t.transfer_amount
+        })
+    }
+
+    /// Rule 13 (e): the facts placing uses.
+    fn placing_facts(&mut self, a: &Address) -> Result<FactRead, Refusal> {
+        if let Some(f) = self.facts.get(a) {
+            hit(self.cov, "unlisted.facts_from_check");
+            return Ok(f.clone());
+        }
+        if let Some(f) = self.place_facts.get(a) {
+            return Ok(f.clone());
+        }
+        let f = match self.data.failing.get(a.as_str()) {
+            Some(msg) => FactRead::Failed(msg.clone()),
+            None => FactRead::Ok(
+                self.data
+                    .accounts
+                    .get(a.as_str())
+                    .cloned()
+                    .ok_or_else(|| Refusal::Missing(format!("the facts of {a} (placing)")))?,
+            ),
+        };
+        self.place_facts.insert(a.clone(), f.clone());
+        Ok(f)
+    }
+
+    /// Rule 28: a balance after a block (`None`: too many reads).
+    fn balance(&mut self, a: &Address, block: u64) -> Result<Option<u128>, Refusal> {
+        if let Some(v) = self.balances.get(&(a.clone(), block)) {
+            return Ok(Some(*v));
+        }
+        let max = MAX_BALANCE_READS - u32::from(self.m.balance_budget_off_by_one);
+        let reads = self.balance_reads.entry(a.clone()).or_default();
+        if *reads >= max {
+            return Ok(None);
+        }
+        *reads += 1;
+        let key = format!("{a}|{block}");
+        let v: u128 = self
+            .data
+            .balances
+            .get(&key)
+            .ok_or_else(|| Refusal::Missing(format!("balance {key}")))?
+            .parse()
+            .map_err(|_| Refusal::Missing(format!("balance {key} (not a number)")))?;
+        self.balances.insert((a.clone(), block), v);
+        Ok(Some(v))
+    }
+
+    /// Rules 27 and 28 at step 4b: whether the key ended.
+    fn place(&mut self, k: usize) -> Result<bool, Refusal> {
+        hit(self.cov, "unlisted.placing");
+        let addr = self.keys[k].addr.clone();
+        let hist = self.keys[k].hist.clone().expect("read");
+        let active: Vec<Traced> = if self.forward {
+            self.keys[k]
+                .traced
+                .iter()
+                .filter(|t| !self.at_limit(t.hop) || self.m.unlisted_counts_hop_limit)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if self.forward && self.keys[k].traced.iter().any(|t| self.at_limit(t.hop)) {
+            hit(self.cov, "unlisted.hop_limit_inflow");
+        }
+        let miss: Vec<(u64, u128)> = active
+            .iter()
+            .map(|t| {
+                let m = Self::missing(&hist, t);
+                (t.block, if m { t.transfer_amount } else { 0 })
+            })
+            .collect();
+        if miss.iter().any(|(_, m)| *m > 0) {
+            hit(self.cov, "unlisted.missing_inflow");
+        }
+        let missing_in = |a: u64, b: u64| -> u128 {
+            miss.iter()
+                .filter(|(blk, _)| *blk >= a && *blk <= b)
+                .map(|(_, m)| *m)
+                .fold(0u128, u128::saturating_add)
+        };
+        // Rule 27 step 1.
+        let f = self.placing_facts(&addr)?;
+        let unplaced = match &f {
+            FactRead::Ok(s) => s.is_contract && !self.m.contract_placed,
+            FactRead::Failed(_) => true,
+        };
+        if unplaced {
+            hit(self.cov, "unlisted.contract");
+            for p in self.keys[k].pieces.clone() {
+                let explained = p.inflow && p.amount == missing_in(p.a, p.b);
+                if !explained {
+                    hit(self.cov, "unlisted.contract_unexplained");
+                    let d = format!("{}, so when it moved is unknown", self.piece_text(k, &p));
+                    self.end(
+                        k,
+                        Ending::Unlisted(d.clone()),
+                        format!("Not followed: {d}"),
+                        None,
+                    );
+                    return Ok(true);
+                }
+                hit(self.cov, "unlisted.contract_explained");
+            }
+            return Ok(false);
+        }
+        // Rule 28.
+        let mut listed: Vec<(u64, i128)> = Vec::new();
+        let mut markers: Vec<u64> = Vec::new();
+        let with_in = !self.forward
+            && (!matches!(
+                self.cfg.rule,
+                AllocationRule::ProRata | AllocationRule::Poison
+            ) || self.m.markers_all_incoming);
+        for m in &hist {
+            match m.kind {
+                Kind::In => {
+                    listed.push((m.block, signed(m.amount)));
+                    if with_in {
+                        markers.push(m.block);
+                    }
+                }
+                Kind::Out | Kind::Fee => {
+                    listed.push((m.block, -signed(m.amount)));
+                    markers.push(m.block);
+                }
+            }
+        }
+        if !self.m.markers_no_inflows {
+            markers.extend(active.iter().map(|t| t.block));
+        }
+        markers.sort();
+        markers.dedup();
+        let mut work: VecDeque<(u64, u64, Piece)> = self.keys[k]
+            .pieces
+            .iter()
+            .map(|p| (p.a, p.b, p.clone()))
+            .collect();
+        let mut kept: Vec<(Piece, bool)> = Vec::new();
+        let mut fail: Option<PlaceFail> = None;
+        while let Some((a, b0, pp)) = work.pop_front() {
+            let b = match self.cfg.as_of_height {
+                Some(h) if h < b0 => {
+                    hit(self.cov, "unlisted.cut_as_of");
+                    h
+                }
+                _ => b0,
+            };
+            if a > b {
+                continue;
+            }
+            let before = if a == 0 {
+                Some(0)
+            } else {
+                self.balance(&addr, a - 1)?
+            };
+            let after = match before {
+                Some(_) => self.balance(&addr, b)?,
+                None => None,
+            };
+            let (Some(before), Some(after)) = (before, after) else {
+                hit(self.cov, "unlisted.too_many");
+                fail = Some(PlaceFail::TooMany(pp, a, b));
+                break;
+            };
+            let moved = listed
+                .iter()
+                .filter(|(blk, _)| *blk >= a && *blk <= b)
+                .fold(0i128, |acc, (_, v)| s_add(acc, *v));
+            let d = s_sub(s_sub(signed(after), signed(before)), moved);
+            if d == 0 {
+                hit(self.cov, "unlisted.run_zero");
+                continue;
+            }
+            let p = Piece {
+                a,
+                b,
+                inflow: d > 0,
+                amount: d.unsigned_abs(),
+            };
+            if !p.inflow {
+                hit(self.cov, "unlisted.left");
+                fail = Some(PlaceFail::Left(p));
+                break;
+            }
+            if missing_in(a, b) == p.amount && !self.m.missing_never_keeps {
+                hit(self.cov, "unlisted.kept_missing");
+                kept.push((p, false));
+                continue;
+            }
+            let mk: Vec<u64> = markers
+                .iter()
+                .copied()
+                .filter(|m| *m >= a && *m <= b)
+                .collect();
+            if mk.is_empty() {
+                hit(self.cov, "unlisted.other");
+                kept.push((p, true));
+                continue;
+            }
+            if a == b {
+                hit(self.cov, "unlisted.same_block");
+                fail = Some(PlaceFail::SameBlock(p));
+                break;
+            }
+            hit(self.cov, "unlisted.split");
+            let m = if self.m.split_first_marker {
+                mk[0]
+            } else {
+                mk[mk.len() / 2]
+            };
+            let p = if self.m.fail_names_listed_piece {
+                pp.clone()
+            } else {
+                p
+            };
+            let mut next: Vec<(u64, u64, Piece)> = Vec::new();
+            if m > a {
+                next.push((a, m - 1, p.clone()));
+            }
+            next.push((m, m, p.clone()));
+            if m < b {
+                next.push((m + 1, b, p.clone()));
+            }
+            for x in next.into_iter().rev() {
+                work.push_front(x);
+            }
+        }
+        if let Some(f) = fail {
+            let d = match f {
+                PlaceFail::SameBlock(p) => format!(
+                    "{}, in a block where the address also moved ether or traced funds reached it: their order within the block is unknown",
+                    self.piece_text(k, &p)
+                ),
+                PlaceFail::Left(p) => {
+                    format!("{}, so when it moved is unknown", self.piece_text(k, &p))
+                }
+                PlaceFail::TooMany(p, a, b) => {
+                    let run = if a == b {
+                        format!("block {a}")
+                    } else {
+                        format!("blocks {a} to {b}")
+                    };
+                    format!(
+                        "{}, and placing it in {run} would take more than 200 balance reads",
+                        self.piece_text(k, &p)
+                    )
+                }
+            };
+            self.end(
+                k,
+                Ending::Unlisted(d.clone()),
+                format!("Not followed: {d}"),
+                None,
+            );
+            return Ok(true);
+        }
+        let other: Vec<Piece> = kept
+            .iter()
+            .filter(|(_, o)| *o)
+            .map(|(p, _)| p.clone())
+            .collect();
+        if self.balance_reads.get(&addr) == Some(&MAX_BALANCE_READS) {
+            hit(self.cov, "unlisted.reads_at_max");
+        }
+        if !other.is_empty() && self.placed.insert(addr) {
+            hit(self.cov, "unlisted.placed");
+        }
+        self.keys[k].pieces = kept.into_iter().map(|(p, _)| p).collect();
+        self.keys[k].other = other;
+        Ok(false)
+    }
+
     /// Rule 22: a label added to the labels seen (the first at an address only).
     fn see(&mut self, l: &Label) -> Result<(), Refusal> {
         if self.seen.iter().any(|x| x.address == l.address) && !self.m.seen_twice {
@@ -4368,6 +4899,25 @@ impl Trace<'_> {
                 .iter()
                 .rposition(|s| s.order <= order)
                 .map_or(0, |p| p + 1);
+            // Rule 5: at a key whose history lists unlisted ether, the rest of a missing
+            // transfer arrived unlisted with it, right after it.
+            let rest = t.transfer_amount.saturating_sub(t.amount);
+            if self.keys[k].listed_pieces
+                && rest > 0
+                && Self::missing(&hist, t)
+                && !self.m.no_missing_rest
+            {
+                hit(self.cov, "unlisted.missing_rest");
+                slots.insert(
+                    pos,
+                    Slot {
+                        ev: Ev::In(None, rest),
+                        mv: None,
+                        traced: None,
+                        order: order.clone(),
+                    },
+                );
+            }
             slots.insert(
                 pos,
                 Slot {
@@ -4415,6 +4965,30 @@ impl Trace<'_> {
         }
         if anchor.iter().any(Option::is_some) {
             hit(self.cov, "route.order_forward");
+        }
+        // Rule 29: each other piece after every movement of its last block.
+        let other = self.keys[k].other.clone();
+        if !other.is_empty() {
+            hit(self.cov, "unlisted.forward_other");
+        }
+        for p in &other {
+            let eff = |si: usize| -> u64 {
+                match (anchor.get(si).copied().flatten(), slots[si].mv) {
+                    (Some(mi), _) | (None, Some(mi)) => hist[mi].block,
+                    _ => slots[si].order.0,
+                }
+            };
+            let pos = order
+                .iter()
+                .rposition(|&si| eff(si) <= p.b)
+                .map_or(0, |x| x + 1);
+            slots.push(Slot {
+                ev: Ev::In(None, p.amount),
+                mv: None,
+                traced: None,
+                order: (p.b, u32::MAX, u32::MAX, String::new(), u32::MAX),
+            });
+            order.insert(pos, slots.len() - 1);
         }
         let evs: Vec<Ev> = order.iter().map(|&si| slots[si].ev).collect();
         let ev_mv: Vec<Option<usize>> = order.iter().map(|&si| slots[si].mv).collect();
@@ -4832,23 +5406,57 @@ impl Trace<'_> {
         let chain = self.chain;
         let hist = self.keys[k].hist.clone().expect("read");
         self.renamed_coverage(k, &hist);
-        // Sources: every incoming transfer, numbered in history order.
+        // Sources: every incoming transfer, numbered in history order, then the other
+        // pieces of unlisted ether in order of their last block (rule 29).
+        let mut pieces = self.keys[k].other.clone();
+        pieces.sort_by_key(|p| p.b);
+        if !pieces.is_empty() {
+            hit(self.cov, "unlisted.backward_other");
+        }
+        let n_in = hist.iter().filter(|m| m.kind == Kind::In).count();
+        let first_piece = if self.m.pieces_numbered_first {
+            0
+        } else {
+            n_in
+        };
+        let first_in = if self.m.pieces_numbered_first {
+            pieces.len()
+        } else {
+            0
+        };
         let mut src_of: Vec<Option<usize>> = vec![None; hist.len()];
-        let mut n = 0;
+        let mut n = first_in;
         for (mi, mv) in hist.iter().enumerate() {
             if mv.kind == Kind::In {
                 src_of[mi] = Some(n);
                 n += 1;
             }
         }
-        let ev_of = |mi: usize| -> Ev {
-            match hist[mi].kind {
-                Kind::In => Ev::In(src_of[mi], hist[mi].amount),
-                _ => Ev::Out(hist[mi].amount),
+        let n = n_in + pieces.len();
+        let ev_of = |e: El| -> Ev {
+            match e {
+                El::P(pi) => Ev::In(Some(first_piece + pi), pieces[pi].amount),
+                El::M(mi) => match hist[mi].kind {
+                    Kind::In => Ev::In(src_of[mi], hist[mi].amount),
+                    _ => Ev::Out(hist[mi].amount),
+                },
             }
         };
-        let shared_order: Vec<usize> = (0..hist.len()).collect();
-        let shared_evs: Vec<Ev> = shared_order.iter().map(|&mi| ev_of(mi)).collect();
+        // A piece after every movement of its last block, before later blocks' movements.
+        let mut shared_order: Vec<El> = Vec::new();
+        let mut next_piece = 0;
+        for (mi, mv) in hist.iter().enumerate() {
+            while next_piece < pieces.len() && pieces[next_piece].b < mv.block {
+                shared_order.push(El::P(next_piece));
+                next_piece += 1;
+            }
+            shared_order.push(El::M(mi));
+        }
+        while next_piece < pieces.len() {
+            shared_order.push(El::P(next_piece));
+            next_piece += 1;
+        }
+        let shared_evs: Vec<Ev> = shared_order.iter().map(|&e| ev_of(e)).collect();
         let shared = allocate(self.cfg.rule, &shared_evs, n, self.m);
         if shared.poison_tie {
             hit(self.cov, "poison.equal_holdings");
@@ -4919,32 +5527,32 @@ impl Trace<'_> {
             let moved: Vec<usize> = (0..out_mi)
                 .filter(|&mi| hist[mi].kind == Kind::In && on_path.contains(&hist[mi].tx))
                 .collect();
-            let own_order: Vec<usize>;
+            let own_order: Vec<El>;
             let own_alloc;
-            let (ord, al): (&Vec<usize>, &Alloc) = if moved.is_empty() {
+            let (ord, al): (&Vec<El>, &Alloc) = if moved.is_empty() {
                 (&shared_order, &shared)
             } else {
                 hit(self.cov, "route.order_backward");
-                let mut o: Vec<usize> = Vec::new();
-                for mi in 0..hist.len() {
-                    if moved.contains(&mi) {
+                let mut o: Vec<El> = Vec::new();
+                for &e in &shared_order {
+                    if matches!(e, El::M(mi) if moved.contains(&mi)) {
                         continue;
                     }
-                    o.push(mi);
-                    if mi == out_mi {
-                        o.extend(moved.iter().copied());
+                    o.push(e);
+                    if e == El::M(out_mi) {
+                        o.extend(moved.iter().map(|&mi| El::M(mi)));
                     }
                 }
                 own_order = o;
-                let evs: Vec<Ev> = own_order.iter().map(|&mi| ev_of(mi)).collect();
+                let evs: Vec<Ev> = own_order.iter().map(|&e| ev_of(e)).collect();
                 own_alloc = allocate(self.cfg.rule, &evs, n, self.m);
                 if own_alloc.poison_tie {
                     hit(self.cov, "poison.equal_holdings");
                 }
                 (&own_order, &own_alloc)
             };
-            let evs: Vec<Ev> = ord.iter().map(|&mi| ev_of(mi)).collect();
-            let oe = ord.iter().position(|&mi| mi == out_mi).unwrap();
+            let evs: Vec<Ev> = ord.iter().map(|&e| ev_of(e)).collect();
+            let oe = ord.iter().position(|&e| e == El::M(out_mi)).unwrap();
             let src_parts = al.parts[oe].clone();
             let paid: u128 = src_parts.iter().copied().fold(0u128, u128::saturating_add);
             let credit = out.amount - paid;
@@ -4963,7 +5571,7 @@ impl Trace<'_> {
                 // least: the bound with only this source sure, in the same replay.
                 let sure: Vec<u128> = ord
                     .iter()
-                    .map(|&x| if x == mi { hist[x].amount } else { 0 })
+                    .map(|&x| if x == El::M(mi) { hist[mi].amount } else { 0 })
                     .collect();
                 let (bounds, _) = lower_bound(&evs, &sure, self.m);
                 let least = bounds[oe];
@@ -5044,6 +5652,36 @@ impl Trace<'_> {
                 }
             }
             let _ = chain;
+            // Rule 29: each other piece's part, as any source's.
+            for (pi, p) in pieces.iter().enumerate() {
+                let j = first_piece + pi;
+                let (aj, ej) = (pa[j], pe[j]);
+                if aj == 0 && ej == 0 {
+                    continue;
+                }
+                let sure: Vec<u128> = ord
+                    .iter()
+                    .map(|&x| if x == El::P(pi) { p.amount } else { 0 })
+                    .collect();
+                let (bounds, _) = lower_bound(&evs, &sure, self.m);
+                let cj = dc
+                    .saturating_add(bounds[oe])
+                    .saturating_sub(out.amount)
+                    .min(aj);
+                let mixed = t.mixed.clone().or_else(|| {
+                    (al.mixed[oe] || sources_paying > 1 || cj < aj).then(|| t.tx.clone())
+                });
+                if self.is_small(ej) {
+                    hit(self.cov, "unlisted.backward_small");
+                    self.below = self.below.saturating_add(ej);
+                    continue;
+                }
+                let title = format!(
+                    "Not followed: {}, so who paid it is unknown",
+                    self.piece_text(k, p)
+                );
+                self.unlisted_lead(k, title, &t, aj, ej, cj, mixed);
+            }
             let (an, en) = (pa[n], pe[n]);
             if an > 0 || en > 0 {
                 hit(self.cov, "credit.backward_part");
@@ -5052,6 +5690,68 @@ impl Trace<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Rule 29: a backward unlisted-source lead, merged per key and title.
+    #[allow(clippy::too_many_arguments)]
+    fn unlisted_lead(
+        &mut self,
+        k: usize,
+        title: String,
+        t: &Traced,
+        a: u128,
+        e: u128,
+        c: u128,
+        mixed: Option<String>,
+    ) {
+        let hop = t.hop + 1;
+        if let Some(&li) = self.unlisted_leads.get(&(k, title.clone()))
+            && !self.m.unlisted_not_merged
+        {
+            hit(self.cov, "unlisted.lead_merged");
+            let l = &mut self.leads[li];
+            l.amount = l.amount.saturating_add(a);
+            l.equiv = l.equiv.saturating_add(e);
+            l.certain = l.certain.saturating_add(c);
+            if hop < l.hops {
+                hit(self.cov, "unlisted.lead_fewer_hops");
+                l.hops = hop;
+                l.path = t.path.clone();
+                l.tx = Some(t.tx.clone());
+                l.via = Some(t.other.clone());
+            }
+            l.time = Some(l.time.map_or(t.time, |x| x.min(t.time)));
+            if l.mixed.is_none() {
+                l.mixed = mixed;
+            }
+            return;
+        }
+        hit(self.cov, "unlisted.lead");
+        let detail = title
+            .strip_prefix("Not followed: ")
+            .unwrap_or(&title)
+            .to_string();
+        let id = self.new_lead(LeadState {
+            class: Class::NotFollowed,
+            kind: LeadKind::Unexplored {
+                stop: StopReason::Unlisted(detail),
+            },
+            title: title.clone(),
+            address: self.keys[k].addr.clone(),
+            via: Some(t.other.clone()),
+            tx: Some(t.tx.clone()),
+            time: Some(t.time),
+            hops: hop,
+            path: t.path.clone(),
+            amount: a,
+            equiv: e,
+            certain: c,
+            mixed,
+            credit_evidence: None,
+            asset: self.keys[k].asset.clone(),
+            own: None,
+        });
+        self.unlisted_leads.insert((k, title), id);
     }
 
     fn credit_lead(&mut self, k: usize, t: &Traced, a: u128, e: u128, part: bool) {
@@ -5211,6 +5911,13 @@ impl Trace<'_> {
                 Class::NotFollowed,
                 LeadKind::Unexplored {
                     stop: StopReason::Error(error.unwrap_or_default()),
+                },
+                None,
+            ),
+            Ending::Unlisted(d) => (
+                Class::NotFollowed,
+                LeadKind::Unexplored {
+                    stop: StopReason::Unlisted(d),
                 },
                 None,
             ),

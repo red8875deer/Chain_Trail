@@ -229,6 +229,32 @@ const RULES: &[&str] = &[
     "wh.paired",
     "wh.two_contracts",
     "wh.weth_of_bridge",
+    "rollup.brought_from_ethereum",
+    "unlisted.backward_other",
+    "unlisted.backward_small",
+    "unlisted.contract",
+    "unlisted.contract_explained",
+    "unlisted.contract_unexplained",
+    "unlisted.cut_as_of",
+    "unlisted.facts_from_check",
+    "unlisted.forward_other",
+    "unlisted.history",
+    "unlisted.hop_limit_inflow",
+    "unlisted.kept_missing",
+    "unlisted.lead",
+    "unlisted.lead_fewer_hops",
+    "unlisted.lead_merged",
+    "unlisted.left",
+    "unlisted.missing_inflow",
+    "unlisted.missing_rest",
+    "unlisted.other",
+    "unlisted.placed",
+    "unlisted.placing",
+    "unlisted.reads_at_max",
+    "unlisted.run_zero",
+    "unlisted.same_block",
+    "unlisted.split",
+    "unlisted.too_many",
     "contract.other_code_hash",
     "contract.seed_forward",
     "contract.backward_swap_key",
@@ -385,6 +411,7 @@ fn synthetic_cases(n: u64) -> impl Iterator<Item = (generator::Case, bool)> {
         )
         .chain((0..checked_count(n)).map(|i| (generator::generate_checked(i), true)))
         .chain((0..n / BRIDGE_PER).map(|i| (generator::generate_bridge(i), true)))
+        .chain((0..n / ROLLUP_PER).map(|i| (generator::generate_rollup(i), true)))
 }
 
 /// Checked graphs (address checks on, several assets) per generated graph: one in
@@ -393,6 +420,9 @@ const CHECKED_PER: u64 = 3;
 
 /// Bridge graphs (labels on, transfers into a labelled bridge) per generated graph.
 const BRIDGE_PER: u64 = 5;
+
+/// Rollup graphs (rules 26 to 29: unlisted ether placed by balance) per generated graph.
+const ROLLUP_PER: u64 = 4;
 
 fn checked_count(n: u64) -> u64 {
     n / CHECKED_PER
@@ -687,9 +717,38 @@ async fn every_mutation_is_caught_by_a_difference() {
 }
 
 /// The synthetic case `CT_REF_SHOW` names: `<n>` a generated graph, `w<n>` a wide one, `c<n>`
-/// a checked one, `f<n>` fixed case n (counted from 0 in `generator::fixed_cases`).
+/// a checked one, `b<n>` a bridge graph, `r<n>` a rollup graph, `f<n>` fixed case n (counted
+/// from 0 in `generator::fixed_cases`); rule 28's budget case with `u<pairs>`, rule 27's hop-limit
+/// case with `h<hops>`, and `k0`..`k4` the other unlisted-ether fixed cases.
 fn named_case() -> Option<generator::Case> {
     let v = std::env::var("CT_REF_SHOW").ok()?;
+    if let Some(c) = v.strip_prefix('h') {
+        return c.parse().ok().map(generator::unlisted_hop_limit_case);
+    }
+    if let Some(c) = v.strip_prefix('k') {
+        return match c {
+            "0" => Some(generator::unlisted_backward_case(
+                ct_trace::account::AllocationRule::ProRata,
+                Some(1),
+            )),
+            "1" => Some(generator::unlisted_backward_case(
+                ct_trace::account::AllocationRule::Fifo,
+                Some(1),
+            )),
+            "2" => Some(generator::unlisted_backward_case(
+                ct_trace::account::AllocationRule::ProRata,
+                Some(3_000_000_000_000_000_000),
+            )),
+            "3" => Some(generator::unlisted_hop_limit_contract_case()),
+            _ => Some(generator::unlisted_merge_case()),
+        };
+    }
+    if let Some(c) = v.strip_prefix('u') {
+        return c.parse().ok().map(generator::unlisted_budget_case);
+    }
+    if let Some(c) = v.strip_prefix('r') {
+        return c.parse().ok().map(generator::generate_rollup);
+    }
     if let Some(c) = v.strip_prefix('b') {
         return c.parse().ok().map(generator::generate_bridge);
     }
@@ -843,5 +902,52 @@ async fn search_rare_rules() {
             v.len(),
             &v[..v.len().min(5)]
         );
+    }
+}
+
+/// Lists the rollup graphs (`generator::generate_rollup`) on which a mutation shows
+/// (`CT_REF_SEARCH_MUTATION=<part of its name>`) or that reach a rule (`CT_REF_SEARCH_RULE=<name>`):
+/// `CT_REF_SEARCH=<n> … search_mutation -- --nocapture`; nothing without them.
+#[tokio::test]
+async fn search_mutation() {
+    let Some(n) = std::env::var("CT_REF_SEARCH")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let rule = std::env::var("CT_REF_SEARCH_RULE").ok();
+    let mutation = std::env::var("CT_REF_SEARCH_MUTATION")
+        .ok()
+        .and_then(|part| {
+            Mutations::all()
+                .into_iter()
+                .find(|(name, _)| name.contains(part.as_str()))
+        });
+    if rule.is_none() && mutation.is_none() {
+        return;
+    }
+    let mut found = 0;
+    for i in 0..n {
+        let it = item(generator::generate_rollup(i), true).await;
+        let mut cov = Coverage::new();
+        if !matches!(
+            judge(&it, Mutations::default(), &mut cov),
+            Verdict::Same | Verdict::BothRefused
+        ) {
+            continue;
+        }
+        let hit = match (&rule, &mutation) {
+            (Some(r), _) => cov.get(r.as_str()).copied().unwrap_or(0) > 0,
+            (None, Some((_, m))) => matches!(judge(&it, *m, &mut cov), Verdict::Differ(_)),
+            (None, None) => false,
+        };
+        if hit {
+            println!("shows on r{i}");
+            found += 1;
+            if found == 5 {
+                break;
+            }
+        }
     }
 }
