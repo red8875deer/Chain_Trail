@@ -16,7 +16,8 @@ hold the words and the facts a plain account needs.
 
 ## Decision
 1. **A third view of the board, "Story".** Beside Graph and Route, sharing their selected lead.
-   It is shown first at the Standard level and the graph first at the Advanced level; a choice
+   It is shown first at the Standard level (and, by point 10, with only the river beside it) and
+   the graph first at the Advanced level; a choice
    made on a trace is kept with it as before (`ViewState.view`).
 2. **Written from the report only.** `lib/story.ts` turns the same records the other views use
    (`Trace`, `routeTable`, the lead's claim) into sentences. It works nothing out that the report
@@ -71,6 +72,12 @@ hold the words and the facts a plain account needs.
    not offer it. Taken from the design's dense board: its other parts already exist (the search
    and Ctrl+K, the details panel as inspector, findings as the evidence tray, the running-work
    strip, the dark palette); a minimap and drag-to-finding are left for later.
+10. **Two views at the Standard level (the owner's choice).** The Standard level shows only the
+    Story and River tabs; Graph, Route and Timeline are Advanced views (`levelViews` in
+    `lib/boardView.ts`). A view chosen at Advanced is kept and shown again when Advanced is
+    switched back on; meanwhile the story is shown (`shownView`). The story's "see every transfer
+    in the Route table" is offered only at Advanced. The graph stays loaded behind, so the
+    leads, the accounting and the graph are unchanged by the switch.
 
 ## Consequences
 - The newcomer's first screen is sentences with amounts rounded for reading and exact on hover;

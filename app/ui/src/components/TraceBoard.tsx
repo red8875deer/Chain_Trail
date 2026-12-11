@@ -33,7 +33,7 @@ import {
 } from "../lib/layout";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
-import { type BoardView, loadBoardView, openingView, parseBoardView, storeBoardView } from "../lib/boardView";
+import { type BoardView, levelViews, loadBoardView, openingView, parseBoardView, shownView, storeBoardView } from "../lib/boardView";
 import { loadLevel, useAdvanced } from "../lib/level";
 import { routeLines } from "../lib/routeTable";
 import { type Task, tasks } from "../lib/tasks";
@@ -70,8 +70,6 @@ export function savedViewState(): ViewState | null {
   return (history.state as { ui?: ViewState } | null)?.ui ?? null;
 }
 
-/** The board's views, in the order of their tabs. */
-const VIEWS: BoardView[] = ["story", "river", "graph", "route", "timeline"];
 
 /** Graphs with more addresses than this show "Arranging…" before a redraw. */
 const BIG_VIEW = 300;
@@ -305,10 +303,13 @@ function Board({
   // What is selected: a point or a line of the graph. A line chosen in the route table is
   // named by its own id even when the graph draws it combined with others.
   const [selection, setSelection] = useState<Selection>(null);
-  const [view, setView] = useState<BoardView>(initial.view);
+  // The view chosen, and the one shown: the Standard level has only the story and the river.
+  const [chosenView, setView] = useState<BoardView>(initial.view);
   const tabs = useId();
   const underId = useId();
   const advanced = useAdvanced();
+  const views = levelViews(advanced ? "advanced" : "standard");
+  const view = shownView(advanced ? "advanced" : "standard", chosenView);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [hideBp, setHideBp] = useState(initial.hideBp);
   // The slider moves freely; the graph follows once it settles (each change re-lays out).
@@ -356,12 +357,12 @@ function Board({
   // Keep what is on screen in this trace's history entry, for Back and Forward.
   useEffect(() => {
     const t = setTimeout(() => {
-      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded], view };
+      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded], view: chosenView };
       history.replaceState({ ...((history.state as object | null) ?? {}), ui }, "", window.location.href);
       onViewStateRef.current?.(ui);
     }, 300);
     return () => clearTimeout(t);
-  }, [selectedLead, hideBp, simplify, expanded, view]);
+  }, [selectedLead, hideBp, simplify, expanded, chosenView]);
 
   const partial = partialNotes(trace);
   const exporting = (p: Promise<string> | null) => {
@@ -495,16 +496,16 @@ function Board({
     storeBoardView(v);
   };
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const at = VIEWS.indexOf(view);
+    const at = views.indexOf(view);
     const next: BoardView | undefined =
       e.key === "ArrowRight"
-        ? VIEWS[(at + 1) % VIEWS.length]
+        ? views[(at + 1) % views.length]
         : e.key === "ArrowLeft"
-          ? VIEWS[(at + VIEWS.length - 1) % VIEWS.length]
+          ? views[(at + views.length - 1) % views.length]
           : e.key === "Home"
-            ? VIEWS[0]
+            ? views[0]
             : e.key === "End"
-              ? VIEWS[VIEWS.length - 1]
+              ? views[views.length - 1]
               : undefined;
     if (!next) return;
     e.preventDefault();
@@ -561,44 +562,48 @@ function Board({
           >
             River
           </button>
-          <button
-            type="button"
-            role="tab"
-            id={`${tabs}-graph`}
-            aria-selected={view === "graph"}
-            aria-controls={`${tabs}-graph-panel`}
-            tabIndex={view === "graph" ? 0 : -1}
-            onClick={() => showView("graph")}
-            onKeyDown={onTabKey}
-          >
-            Graph
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id={`${tabs}-route`}
-            aria-selected={view === "route"}
-            aria-controls={`${tabs}-route-panel`}
-            tabIndex={view === "route" ? 0 : -1}
-            title="The selected lead's route as a table: every transfer in order, with how each amount is known"
-            onClick={() => showView("route")}
-            onKeyDown={onTabKey}
-          >
-            Route
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id={`${tabs}-timeline`}
-            aria-selected={view === "timeline"}
-            aria-controls={`${tabs}-timeline-panel`}
-            tabIndex={view === "timeline" ? 0 : -1}
-            title="When the money moved on the selected lead's route: how long it sat at each point"
-            onClick={() => showView("timeline")}
-            onKeyDown={onTabKey}
-          >
-            Timeline
-          </button>
+          {advanced && (
+            <>
+            <button
+              type="button"
+              role="tab"
+              id={`${tabs}-graph`}
+              aria-selected={view === "graph"}
+              aria-controls={`${tabs}-graph-panel`}
+              tabIndex={view === "graph" ? 0 : -1}
+              onClick={() => showView("graph")}
+              onKeyDown={onTabKey}
+            >
+              Graph
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id={`${tabs}-route`}
+              aria-selected={view === "route"}
+              aria-controls={`${tabs}-route-panel`}
+              tabIndex={view === "route" ? 0 : -1}
+              title="The selected lead's route as a table: every transfer in order, with how each amount is known"
+              onClick={() => showView("route")}
+              onKeyDown={onTabKey}
+            >
+              Route
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id={`${tabs}-timeline`}
+              aria-selected={view === "timeline"}
+              aria-controls={`${tabs}-timeline-panel`}
+              tabIndex={view === "timeline" ? 0 : -1}
+              title="When the money moved on the selected lead's route: how long it sat at each point"
+              onClick={() => showView("timeline")}
+              onKeyDown={onTabKey}
+            >
+              Timeline
+            </button>
+            </>
+          )}
         </div>
         {partial.length > 0 && (
           <div className="partial-banner" role="alert">
@@ -668,7 +673,7 @@ function Board({
           </div>
           {view === "story" && (
             <div className="route-layer story-layer" role="tabpanel" id={`${tabs}-story-panel`} aria-labelledby={`${tabs}-story`} tabIndex={-1}>
-              <StoryView trace={trace} lead={selectedLead} onChooseLead={selectLead} onShowRoute={() => showView("route")} />
+              <StoryView trace={trace} lead={selectedLead} onChooseLead={selectLead} onShowRoute={advanced ? () => showView("route") : undefined} />
             </div>
           )}
           {view === "river" && (

@@ -19,7 +19,7 @@ import tronForward from "../../fixtures/synthetic-tron_trace_forward.json";
 import tronHamas from "../../fixtures/tron_trace_hamas.json";
 import tronSdny from "../../fixtures/tron_trace_sdny.json";
 import { type Trace, fromAccount, fromBtc } from "./model";
-import { parseBoardView } from "./boardView";
+import { levelViews, parseBoardView, shownView } from "./boardView";
 import { RIVER_MAX_PER_COLUMN, bandPath, riverLayout } from "./river";
 
 const btc = (v: unknown) => fromBtc(v as TraceView);
@@ -90,5 +90,13 @@ describe("board views", () => {
   it("keeps the river as a chosen view", () => {
     expect(parseBoardView("river")).toBe("river");
     expect(parseBoardView("sankey")).toBeNull();
+  });
+
+  it("shows only the story and the river at the Standard level, keeping an Advanced choice for later", () => {
+    expect(levelViews("standard")).toEqual(["story", "river"]);
+    expect(levelViews("advanced")).toEqual(["story", "river", "graph", "route", "timeline"]);
+    expect(shownView("standard", "graph")).toBe("story");
+    expect(shownView("standard", "river")).toBe("river");
+    expect(shownView("advanced", "graph")).toBe("graph");
   });
 });

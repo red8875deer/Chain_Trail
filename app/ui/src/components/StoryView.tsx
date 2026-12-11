@@ -71,7 +71,8 @@ export function StoryView({
   /** The lead whose route is told (null: the first of the short answer). */
   lead: number | null;
   onChooseLead: (lead: number) => void;
-  onShowRoute: () => void;
+  /** Absent at the Standard level, which has no Route tab. */
+  onShowRoute?: () => void;
 }) {
   const t = trace;
   const answerHead = useId();
@@ -162,9 +163,11 @@ export function StoryView({
                         {next.label}
                       </a>
                     )}
-                    <button type="button" className="btn" onClick={onShowRoute}>
-                      See every transfer in the Route table
-                    </button>
+                    {onShowRoute && (
+                      <button type="button" className="btn" onClick={onShowRoute}>
+                        See every transfer in the Route table
+                      </button>
+                    )}
                   </div>
                 </div>
               </li>

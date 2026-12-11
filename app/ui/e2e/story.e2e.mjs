@@ -91,32 +91,21 @@ try {
   const pane = await page.locator(".river-layer").boundingBox();
   check(box && pane && box.width <= pane.width + 1, "the river fits the width of its pane");
 
-  // ---- The timeline: when the money moved, one lane per point of the route ----------------------
-  await tab("Timeline").click();
-  await page.locator(".timeline-svg").waitFor();
-  check(/^On the way to .*: \d+ transfers? over /.test((await page.locator(".timeline-lead").textContent()) ?? ""), "the timeline says the route's transfers and how long they took");
-  check((await page.locator(".timeline-lane").count()) >= 3, "one lane per point of the route");
-  check((await page.locator(".timeline-gap-text").count()) >= 1, "a long wait is written on the axis");
-  const mark = page.locator(".timeline-mark").first();
-  await mark.focus();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(200);
-  check((await mark.getAttribute("aria-pressed")) === "true", "Enter on a transfer selects it");
-  check((await page.locator(".details").textContent())?.includes("Transfer") || (await page.locator(".details").count()) > 0, "the details panel shows the transfer");
-
-  // The tabs move with the arrow keys, and the choice is kept for the next trace.
+  // ---- The Standard level: only the story and the river (ADR-0041 point 10) ----------------------
+  check((await page.getByRole("tab").count()) === 2, "the Standard level shows two tabs, Story and River");
   await tab("Story").click();
+  check((await page.locator(".story-end .btn", { hasText: "Route table" }).count()) === 0, "the story offers no Route table at the Standard level");
   await page.keyboard.press("ArrowRight");
   check((await tab("River").getAttribute("aria-selected")) === "true", "ArrowRight moves from Story to River");
-  await page.keyboard.press("End");
-  check((await tab("Timeline").getAttribute("aria-selected")) === "true", "End moves to the last tab");
   await page.keyboard.press("Home");
   check((await tab("Story").getAttribute("aria-selected")) === "true", "Home moves back to the story");
-  await tab("Graph").click();
+  await page.keyboard.press("End");
+  check((await tab("River").getAttribute("aria-selected")) === "true", "End moves to the last tab");
   await page.goto(`${BASE}/?mock=1${trace(5)}`);
   await page.reload();
-  await tab("Graph").waitFor();
-  check((await tab("Graph").getAttribute("aria-selected")) === "true", "the view chosen last opens the next trace");
+  await tab("River").waitFor();
+  await page.waitForTimeout(300);
+  check((await tab("River").getAttribute("aria-selected")) === "true", "the view chosen last opens the next trace");
 
   // ---- The Advanced level opens on the graph ----------------------------------------------------
   const adv = await fresh();
@@ -125,6 +114,21 @@ try {
   await adv.getByRole("tab", { name: "Graph", exact: true }).waitFor();
   await adv.waitForTimeout(500);
   check((await adv.getByRole("tab", { name: "Graph", exact: true }).getAttribute("aria-selected")) === "true", "at the Advanced level a trace opens on the graph");
+  check((await adv.getByRole("tab").count()) === 5, "the Advanced level shows all five tabs");
+
+  // ---- The timeline: when the money moved, one lane per point of the route ----------------------
+  await adv.getByRole("tab", { name: "Timeline", exact: true }).click();
+  await adv.locator(".timeline-svg").waitFor();
+  check(/^On the way to .*: \d+ transfers? over /.test((await adv.locator(".timeline-lead").textContent()) ?? ""), "the timeline says the route's transfers and how long they took");
+  check((await adv.locator(".timeline-lane").count()) >= 3, "one lane per point of the route");
+  check((await adv.locator(".timeline-gap-text").count()) >= 1, "a long wait is written on the axis");
+  const mark = adv.locator(".timeline-mark").first();
+  await mark.focus();
+  await adv.keyboard.press("Enter");
+  await adv.waitForTimeout(200);
+  check((await mark.getAttribute("aria-pressed")) === "true", "Enter on a transfer selects it");
+  check((await adv.locator(".details h2").first().textContent()) === "Funds moved", "the details panel shows the transfer");
+  await adv.getByRole("tab", { name: "Graph", exact: true }).click();
 
   // ---- The investigator board: the timeline or the route table under the graph (Advanced) -------
   check((await page.locator(".canvas-tools select").count()) === 0, "at the Standard level nothing is offered under the graph");

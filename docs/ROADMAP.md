@@ -459,6 +459,8 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       on the axis, dates exact, no reading of the pace.
 - [x] Investigator board (ADR-0041 point 9, Advanced): the route table or the timeline under the graph, both at
       once, resizable and remembered; the Standard level does not offer it.
+- [x] Views by level (ADR-0041 point 10): the Standard level shows only Story and River; Graph, Route and
+      Timeline at Advanced, a choice made there kept for when Advanced is on again.
 
 ## Later
 - Watchlists and alerts when traced funds move
