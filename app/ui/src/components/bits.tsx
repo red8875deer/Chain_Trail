@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Claim, Confidence, EntityCategory, LabelView } from "../api/types";
 import { ApiError } from "../api/client";
 import { btcParts, shortId, unitsParts } from "../lib/format";
-import { href } from "../lib/route";
 import {
   CONFIDENCE_MEANING,
   CONFIDENCE_NAMES,
@@ -14,6 +13,8 @@ import {
   describeClaim,
 } from "../lib/meaning";
 import { Term } from "./Term";
+import { KeySetup } from "./KeySetup";
+import { isKeyRequired, onKeysChanged } from "../lib/keys";
 
 /** A BTC amount from sats; trailing zeros to 8 decimals shown faint. */
 export function Btc({ sats, unit = true, signed = false }: { sats: number; unit?: boolean; signed?: boolean }) {
@@ -181,17 +182,13 @@ export function friendlyError(message: string): string {
 
 export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null;
+  // A missing key is not a dead end: its setup is shown here, and the page carries on once the
+  // key is saved (ADR-0040; `useLoad` and the trace pages listen for it).
+  if (isKeyRequired(error)) return <KeySetup which="alchemy" />;
   const message = friendlyError(error instanceof ApiError || error instanceof Error ? error.message : String(error));
-  const keyRequired = error instanceof ApiError && error.kind === "key_required";
   return (
     <div className="error" role="alert">
       {message}
-      {keyRequired && (
-        <>
-          {" "}
-          <a href={href({ page: "settings" })}>Open Settings</a>
-        </>
-      )}
     </div>
   );
 }
@@ -204,6 +201,13 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     loading: true,
   });
   const seq = useRef(0);
+  // Bumped when a key is saved after this load stopped for one: it runs again (ADR-0040).
+  const [retry, setRetry] = useState(0);
+  const stoppedForKey = isKeyRequired(state.error);
+  useEffect(() => {
+    if (!stoppedForKey) return;
+    return onKeysChanged(() => setRetry((r) => r + 1));
+  }, [stoppedForKey]);
   useEffect(() => {
     const n = ++seq.current;
     setState({ data: null, error: null, loading: true });
@@ -212,7 +216,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
       (error) => n === seq.current && setState({ data: null, error, loading: false }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, retry]);
   return state;
 }
 

@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { call } from "../api/client";
 import type { SettingsView as Settings } from "../api/types";
 import { ErrorBox, Loading, useLoad } from "../components/bits";
+import { KeySteps } from "../components/KeySetup";
 
 type KeyCommand =
   | "settings_set_alchemy_key"
@@ -49,21 +50,7 @@ export function SettingsView() {
                 <strong>traces and lookups on these chains need your own key</strong> (one key serves all four).
                 Bitcoin and Tron need none.
               </p>
-              <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
-                <li>
-                  Create a free account at{" "}
-                  <a href="https://dashboard.alchemy.com/signup" target="_blank" rel="noreferrer noopener">
-                    dashboard.alchemy.com
-                  </a>{" "}
-                  (no card needed).
-                </li>
-                <li>
-                  Create an app with <strong>Ethereum Mainnet</strong> enabled (and <strong>Arbitrum</strong>,{" "}
-                  <strong>OP Mainnet</strong> and <strong>Base</strong> mainnets, to trace there) and open its{" "}
-                  <strong>API Key</strong>.
-                </li>
-                <li>Copy the key, paste it below and press Save. It is tried once before it is kept.</li>
-              </ol>
+              <KeySteps which="alchemy" />
             </>
           }
           privacy={
@@ -101,21 +88,7 @@ export function SettingsView() {
                 verified, never as passed. Infura needs a free API key. Without one, only a free public node checks
                 Ethereum facts, and it keeps about a week of receipts.
               </p>
-              <ol className="small" style={{ display: "grid", gap: 4, margin: 0, paddingLeft: 20, maxWidth: "75ch" }}>
-                <li>
-                  Create a free account at{" "}
-                  <a href="https://app.infura.io/register" target="_blank" rel="noreferrer noopener">
-                    app.infura.io
-                  </a>{" "}
-                  (no card needed).
-                </li>
-                <li>
-                  Open <strong>API Keys</strong>; the first key is made for you (it must allow{" "}
-                  <strong>Ethereum Mainnet</strong>, and to verify those traces <strong>Arbitrum</strong>,{" "}
-                  <strong>Optimism</strong> and <strong>Base</strong> mainnets).
-                </li>
-                <li>Copy the key (32 letters a-f and digits), paste it below and press Save. It is tried once before it is kept.</li>
-              </ol>
+              <KeySteps which="infura" />
             </>
           }
           privacy={

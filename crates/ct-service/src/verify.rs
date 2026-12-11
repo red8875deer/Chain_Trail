@@ -280,7 +280,7 @@ impl AppService {
         &self,
         req: SetAlchemyKeyRequest,
     ) -> Result<SettingsView> {
-        let key = req.key.trim();
+        let key = key_from_paste(&req.key, "alchemy.com", "/v2/");
         let mut s = self.settings.load();
         if key.is_empty() {
             s.alchemy_key = None;
@@ -314,7 +314,7 @@ impl AppService {
     /// Save the Infura key after Infura accepts it (an empty key removes it), as with
     /// Alchemy's.
     pub async fn settings_set_infura_key(&self, req: SetInfuraKeyRequest) -> Result<SettingsView> {
-        let key = req.key.trim();
+        let key = key_from_paste(&req.key, "infura.io", "/v3/");
         let mut s = self.settings.load();
         if key.is_empty() {
             s.infura_key = None;
@@ -348,6 +348,37 @@ impl AppService {
 enum TronKey {
     TronGrid,
     Tronscan,
+}
+
+/// The key in what was pasted (ADR-0040): the key itself, or the whole endpoint address the
+/// provider's dashboard shows beside it (`https://eth-mainnet.g.alchemy.com/v2/<key>`,
+/// `wss://mainnet.infura.io/ws/v3/<key>`), of which only the key is kept. Only an address on
+/// the provider's own `domain` with the key after `marker` is taken apart; anything else is
+/// kept as typed, so the key check refuses it with its own message.
+fn key_from_paste<'a>(pasted: &'a str, domain: &str, marker: &str) -> &'a str {
+    let t = pasted.trim();
+    let Some((scheme, rest)) = t.split_once("://") else {
+        return t;
+    };
+    if !["https", "http", "wss", "ws"].contains(&scheme.to_ascii_lowercase().as_str()) {
+        return t;
+    }
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.to_ascii_lowercase();
+    if host != domain && !host.ends_with(&format!(".{domain}")) {
+        return t;
+    }
+    // `path` has no leading slash: look for the marker without its first one.
+    let marker = &marker[1..];
+    let after = if let Some(p) = path.strip_prefix(marker) {
+        p
+    } else if let Some(at) = path.find(&format!("/{marker}")) {
+        &path[at + 1 + marker.len()..]
+    } else {
+        return t;
+    };
+    let key = after.split(['/', '?', '#']).next().unwrap_or("");
+    if key.is_empty() { t } else { key }
 }
 
 /// The last four characters of a key, as a reminder of which one is saved.
@@ -387,6 +418,33 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_pasted_endpoint_gives_its_key() {
+        let k = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gH";
+        let a = |p: &str| key_from_paste(p, "alchemy.com", "/v2/").to_string();
+        assert_eq!(a(k), k);
+        assert_eq!(a(&format!("  {k}\n")), k);
+        assert_eq!(a(&format!("https://eth-mainnet.g.alchemy.com/v2/{k}")), k);
+        assert_eq!(a(&format!("wss://base-mainnet.g.alchemy.com/v2/{k}/")), k);
+        assert_eq!(
+            a(&format!("HTTPS://ETH-MAINNET.G.ALCHEMY.COM/v2/{k}?x=1")),
+            k
+        );
+        // Not the provider's own host, or no key after the marker: kept as typed.
+        let other = format!("https://alchemy.com.example.org/v2/{k}");
+        assert_eq!(a(&other), other);
+        assert_eq!(
+            a("https://eth-mainnet.g.alchemy.com/v2/"),
+            "https://eth-mainnet.g.alchemy.com/v2/"
+        );
+        let i = "0123456789abcdef0123456789abcdef";
+        let f = |p: &str| key_from_paste(p, "infura.io", "/v3/").to_string();
+        assert_eq!(f(&format!("https://mainnet.infura.io/v3/{i}")), i);
+        assert_eq!(f(&format!("wss://mainnet.infura.io/ws/v3/{i}")), i);
+        assert_eq!(f(&format!("https://arbitrum-mainnet.infura.io/v3/{i}")), i);
+        assert_eq!(f(i), i);
     }
 
     async fn trace(s: &AppService) -> crate::views::TraceView {
