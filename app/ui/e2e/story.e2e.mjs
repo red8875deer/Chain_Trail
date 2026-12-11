@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// Browser checks of the story view (ADR-0037) in mock mode (no network): at the Standard level a
+// trace opens on the Story tab, which gives the short answer, the route to the chosen end step by
+// step with how each step is known, the end with what to do next, and what the trace does not
+// establish; the tabs move with the keyboard; the view chosen last opens the next trace; the
+// Advanced level opens on the graph; an exchange reached leads the short answer. Run after
+// `npm run build`:  node e2e/story.e2e.mjs
+
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = 4186;
+const BASE = `http://127.0.0.1:${PORT}`;
+const TXID = "fc78327d4e46dac01dc313067b1ac7f274cdb3a07ea9f28f6f71473145f1b264";
+const trace = (hops = 6) => `#/trace?txid=${TXID}&vout=1&dir=forward&hops=${hops}&run=1`;
+
+async function waitForServer() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(BASE)).ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("vite preview did not start");
+}
+
+const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
+  cwd: root,
+  stdio: "ignore",
+});
+const failures = [];
+const check = (ok, what) => {
+  if (!ok) failures.push(what);
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+};
+try {
+  await waitForServer();
+  const browser = await chromium.launch();
+  const errors = [];
+  const fresh = async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    return page;
+  };
+  const page = await fresh();
+  const tab = (name) => page.getByRole("tab", { name, exact: true });
+
+  // ---- A first visit: the story first, in plain words ------------------------------------------
+  await page.goto(`${BASE}/?mock=1${trace()}`);
+  await page.locator(".story-headline").waitFor();
+  check((await tab("Story").getAttribute("aria-selected")) === "true", "at the Standard level a trace opens on the Story tab");
+  check(/% was not followed to its end/.test(await page.locator(".story-headline").textContent()), "the short answer says where the funds went, with its share");
+  const steps = page.locator(".story-steps > li");
+  check((await steps.count()) >= 3, "the route to the chosen end is told step by step, with the end last");
+  check(/^63\.75 BTC moved from DarkSide/.test((await page.locator(".story-text").first().textContent()) ?? ""), "the first step names the amount and both ends in words");
+  check((await page.locator(".story-step .basis").first().textContent()) === "Share counted by the pro-rata rule", "each step says how its amount is known (here a share, not a fact)");
+  check((await page.locator(".story-unknown li").allTextContents()).some((t) => /same coins/.test(t)), "what the trace does not establish is listed beside it");
+  check((await page.locator(".story-end .btn.primary").textContent()) === "Trace onward from here", "the end offers what to do next");
+
+  // Choosing another end tells its route, and the results panel follows.
+  check((await page.locator(".story-outcome").first().getAttribute("aria-pressed")) === "true", "the end being told is marked in the short answer");
+  await page.locator(".lead").nth(1).click();
+  await page.waitForTimeout(300);
+  check(/^11\.25 BTC moved from DarkSide/.test((await page.locator(".story-text").first().textContent()) ?? ""), "choosing another lead in the results tells the route to it");
+
+  // The tabs move with the arrow keys, and the choice is kept for the next trace.
+  await tab("Story").focus();
+  await page.keyboard.press("ArrowRight");
+  check((await tab("Graph").getAttribute("aria-selected")) === "true", "ArrowRight moves from Story to Graph");
+  await page.keyboard.press("End");
+  check((await tab("Route").getAttribute("aria-selected")) === "true", "End moves to the last tab");
+  await page.keyboard.press("Home");
+  check((await tab("Story").getAttribute("aria-selected")) === "true", "Home moves back to the story");
+  await tab("Graph").click();
+  await page.goto(`${BASE}/?mock=1${trace(5)}`);
+  await page.reload();
+  await tab("Graph").waitFor();
+  check((await tab("Graph").getAttribute("aria-selected")) === "true", "the view chosen last opens the next trace");
+
+  // ---- The Advanced level opens on the graph ----------------------------------------------------
+  const adv = await fresh();
+  await adv.addInitScript(() => localStorage.setItem("chaintrail-level", "advanced"));
+  await adv.goto(`${BASE}/?mock=1${trace()}`);
+  await adv.getByRole("tab", { name: "Graph", exact: true }).waitFor();
+  await adv.waitForTimeout(500);
+  check((await adv.getByRole("tab", { name: "Graph", exact: true }).getAttribute("aria-selected")) === "true", "at the Advanced level a trace opens on the graph");
+
+  // ---- An account trace that reaches an exchange: the short answer leads with it ---------------
+  const acct = await fresh();
+  await acct.goto(`${BASE}/?mock=1#/`);
+  await acct.getByText("Tron: a USDT (TRC-20) payment followed onward").waitFor();
+  await acct.locator("a.example", { hasText: "Tron: a USDT (TRC-20) payment followed onward" }).click();
+  await acct.locator(".story-headline").waitFor();
+  check(/reached addresses labelled or detected as exchanges/.test(await acct.locator(".story-headline").textContent()), "an exchange reached is the headline, named as labelled or detected");
+
+  check(errors.length === 0, `no console errors${errors.length ? `: ${errors.slice(0, 2).join(" | ")}` : ""}`);
+  await browser.close();
+} finally {
+  server.kill();
+}
+if (failures.length) {
+  console.error(`\n${failures.length} problem(s):\n- ${failures.join("\n- ")}`);
+  process.exit(1);
+}
+console.log("\nStory checks passed.");

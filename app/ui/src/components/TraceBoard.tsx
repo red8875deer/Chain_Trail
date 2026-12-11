@@ -27,6 +27,8 @@ import {
 } from "../lib/layout";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
+import { type BoardView, loadBoardView, openingView, parseBoardView, storeBoardView } from "../lib/boardView";
+import { loadLevel } from "../lib/level";
 import { routeLines } from "../lib/routeTable";
 import { type Task, tasks } from "../lib/tasks";
 import { verdict } from "../lib/verification";
@@ -38,6 +40,7 @@ import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
 import { RouteView } from "./RouteView";
+import { StoryView } from "./StoryView";
 import { type Saveable, SaveToCase } from "./SaveToCase";
 import { Splitter } from "./Splitter";
 import { Glossed } from "./Term";
@@ -49,16 +52,18 @@ export interface ViewState {
   hideBp: number;
   simplify: boolean;
   expanded: string[];
-  /** The graph, or the selected lead's route as a table (absent in states kept before it existed: the graph). */
+  /** The story, the graph, or the selected lead's route as a table (absent in states kept before it existed: the graph). */
   view?: BoardView;
 }
 
-/** What the board's main area shows. */
-export type BoardView = "graph" | "route";
+export type { BoardView };
 
 export function savedViewState(): ViewState | null {
   return (history.state as { ui?: ViewState } | null)?.ui ?? null;
 }
+
+/** The board's views, in the order of their tabs. */
+const VIEWS: BoardView[] = ["story", "graph", "route"];
 
 /** Graphs with more addresses than this show "Arranging…" before a redraw. */
 const BIG_VIEW = 300;
@@ -192,7 +197,7 @@ function Board({
         simplify: restore.simplify,
         expanded: new Set(restore.expanded),
         lead: restore.lead !== null && restore.lead < trace.leads.length ? restore.lead : null,
-        view: restore.view === "route" ? ("route" as const) : ("graph" as const),
+        view: parseBoardView(restore.view) ?? ("graph" as const),
       };
     // Show the strongest result at once: the largest endpoint, else the largest branch.
     const first = trace.leads.findIndex((l) => l.kind.kind !== "unexplored");
@@ -201,7 +206,8 @@ function Board({
       simplify: true,
       expanded: new Set<string>(),
       lead: first >= 0 ? first : trace.leads.length > 0 ? 0 : null,
-      view: "graph" as const,
+      // The view chosen last, else the story at the Standard level and the graph at Advanced (ADR-0037).
+      view: openingView(loadLevel(), loadBoardView()),
     };
   }
   /** Where the last export went ("Saved to …"). */
@@ -464,11 +470,24 @@ function Board({
     // The point a cross-chain link leads to: its links.
     return new Set(trace.graph.edges.filter((e) => e.cross && e.target === selection.id).map((e) => e.id));
   }, [selection, display, trace]);
-  const showView = (v: BoardView) => setView(v);
+  const showView = (v: BoardView) => {
+    setView(v);
+    storeBoardView(v);
+  };
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const at = VIEWS.indexOf(view);
+    const next: BoardView | undefined =
+      e.key === "ArrowRight"
+        ? VIEWS[(at + 1) % VIEWS.length]
+        : e.key === "ArrowLeft"
+          ? VIEWS[(at + VIEWS.length - 1) % VIEWS.length]
+          : e.key === "Home"
+            ? VIEWS[0]
+            : e.key === "End"
+              ? VIEWS[VIEWS.length - 1]
+              : undefined;
+    if (!next) return;
     e.preventDefault();
-    const next: BoardView = view === "graph" ? "route" : "graph";
     showView(next);
     document.getElementById(`${tabs}-${next}`)?.focus();
   };
@@ -496,6 +515,19 @@ function Board({
     <div className={`board${sideHidden ? " side-hidden" : ""}`} style={boardStyle(layout)} ref={boardRef}>
       <div className="canvas-wrap">
         <div className="view-tabs" role="tablist" aria-label="How the trace is shown">
+          <button
+            type="button"
+            role="tab"
+            id={`${tabs}-story`}
+            aria-selected={view === "story"}
+            aria-controls={`${tabs}-story-panel`}
+            tabIndex={view === "story" ? 0 : -1}
+            title="The trace in plain words: where the funds ended up, and how they got there step by step"
+            onClick={() => showView("story")}
+            onKeyDown={onTabKey}
+          >
+            Story
+          </button>
           <button
             type="button"
             role="tab"
@@ -588,6 +620,11 @@ function Board({
             />
             <Legend trace={trace} />
           </div>
+          {view === "story" && (
+            <div className="route-layer story-layer" role="tabpanel" id={`${tabs}-story-panel`} aria-labelledby={`${tabs}-story`} tabIndex={-1}>
+              <StoryView trace={trace} lead={selectedLead} onChooseLead={selectLead} onShowRoute={() => showView("route")} />
+            </div>
+          )}
           {view === "route" && (
             <div className="route-layer" role="tabpanel" id={`${tabs}-route-panel`} aria-labelledby={`${tabs}-route`}>
               <RouteView
@@ -733,7 +770,7 @@ function Board({
               setSelectedLead(null);
               setDetailsFull(false);
               // Keep keyboard users in place: back to the graph (or the route table).
-              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : ".canvas")?.focus();
+              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : view === "story" ? ".story-layer" : ".canvas")?.focus();
             }}
           />
         </div>

@@ -1,0 +1,50 @@
+# 0037: The story view: a trace in plain words, first for newcomers
+
+**Status:** Proposed (2026-12-11)
+
+## Context
+The owner's goal (2026-12-11): anyone should be able to trace Bitcoin, Ethereum and Tron funds to
+the exchange they reach, without reading long ids and decimals or following explorers by hand.
+User friendliness and accuracy matter equally. Of the five design directions shown to the owner
+(money river, timeline, guided story, dense investigator board, 3D), the guided story was
+chosen as the first thing a newcomer sees.
+
+The trace board today opens on a graph, and the Route tab lists the selected lead's transfers as
+a table. Both are exact, but both expect the reader to know what a hop, a lead or an output is.
+"Why am I seeing this?" (ADR-0036 stage 4a), the glossary (4b) and the route table (4c) already
+hold the words and the facts a plain account needs.
+
+## Decision
+1. **A third view of the board, "Story".** Beside Graph and Route, sharing their selected lead.
+   It is shown first at the Standard level and the graph first at the Advanced level; a choice
+   made on a trace is kept with it as before (`ViewState.view`).
+2. **Written from the report only.** `lib/story.ts` turns the same records the other views use
+   (`Trace`, `routeTable`, the lead's claim) into sentences. It works nothing out that the report
+   does not say: amounts, times, roles and how each amount is known come from the route table
+   (`isAllocated`, `isCertain`); outcomes from the leads' kinds and labels. A pure function,
+   tested on the recorded traces.
+3. **The short answer first.** Where the traced funds ended up, largest share first, grouped by
+   what the end is: addresses labelled as an exchange or other service, a mixer, a sanctioned or
+   criminal address, funds still held, ends not followed further, fees and small branches. A
+   label is named as a label ("an address labelled Binance, an exchange"), never as an owner.
+   The shares add up to the traced amount, as the board's accounting does.
+4. **Then the route to the chosen end, step by step.** One step per transfer of the route table,
+   in the order the funds moved. Transfers that follow each other within an hour are told as one
+   step ("moved through 3 addresses in 34 minutes") with each transfer listed under it; a rest of
+   30 days or more (`LONG_GAP`, as the route table) is its own sentence. The hour is a way of
+   telling, not a heuristic: it decides no verdict and is stated in the step. Every step carries
+   how it is known: an on-chain fact, or the share counted under the allocation rule (not the same
+   coins), or a likely change output (inferred, with its confidence). The last step is the end:
+   its kind, what it means and what can be done next (the same explanation and "trace onward" as
+   the details panel).
+5. **What is known and what is not.** Beside the steps: the facts the route rests on, and what it
+   does not establish (who controls an unlabelled address; that amounts after mixing are the same
+   coins; what happened after an exchange deposit, which only the exchange's records show).
+6. **Out of scope here:** keyless first runs and error rates shown in the app (other work), the
+   money river and timeline views (later options), and any change to the engine or the report.
+
+## Consequences
+- The newcomer's first screen is sentences with amounts rounded for reading and exact on hover;
+  the exact figures stay in Route, details and reports.
+- A new kind of lead or role needs a sentence in `lib/story.ts`; its tests fail on an unknown one.
+- Browser checks cover the tab, the default per level and the shared selection.

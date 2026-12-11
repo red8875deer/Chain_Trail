@@ -9,6 +9,7 @@ import { Breadcrumbs, ErrorBox, Loading, useLoad } from "../components/bits";
 import { SavedTraceContext } from "../components/CaseMemory";
 import { CaseProvider, NoteEditor, caseChanged } from "../components/CaseNotes";
 import { TraceBoard, type ViewState, savedViewState } from "../components/TraceBoard";
+import { parseBoardView } from "../lib/boardView";
 import { CHAIN_NAMES } from "../lib/assets";
 import { rerunRoute, shortDigest } from "../lib/cases";
 import { formatInt, formatUtc } from "../lib/format";
@@ -26,8 +27,8 @@ function asViewState(v: unknown): ViewState | null {
     hideBp: s.hideBp,
     simplify: s.simplify,
     expanded: s.expanded.filter((x): x is string => typeof x === "string"),
-    // Only when it is the table: a state kept before the views existed stays as it was.
-    ...(s.view === "route" ? { view: "route" as const } : {}),
+    // Only when it says one: a state kept before the views existed opens on the graph, as it did.
+    ...(parseBoardView(s.view) ? { view: parseBoardView(s.view)! } : {}),
   };
 }
 

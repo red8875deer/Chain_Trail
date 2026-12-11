@@ -2946,3 +2946,225 @@ kbd {
 .shortcuts-open {
   white-space: nowrap;
 }
+
+/* ---- story view (ADR-0037) ------------------------------------------------------------------ */
+
+.story-layer {
+  container-type: inline-size;
+  background: var(--paper);
+}
+
+.story-layer:focus {
+  outline: none;
+}
+
+.story-view {
+  display: grid;
+  gap: 18px;
+  padding: 18px 20px 28px;
+  max-width: 1100px;
+}
+
+.story-kicker {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.story-answer {
+  display: grid;
+  gap: 10px;
+}
+
+.story-headline {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.25;
+  max-width: 40ch;
+}
+
+.story-outcomes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.story-outcome {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.story-outcome:hover {
+  border-color: var(--trail);
+}
+
+.story-outcome.on {
+  border: 2px solid var(--amber);
+  background: var(--amber-wash);
+  padding: 7px 11px;
+}
+
+li.story-outcome-rest {
+  cursor: default;
+  border-style: dashed;
+}
+
+.story-share {
+  font-weight: 700;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.story-outcome-text {
+  overflow-wrap: anywhere;
+}
+
+.story-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: 20px;
+  align-items: start;
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+}
+
+.story-route-main {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.story-steps {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+}
+
+.story-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+/* The line that joins the steps, behind their numbers. */
+.story-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 30px;
+  bottom: 0;
+  width: 2px;
+  background: var(--rule);
+}
+
+.story-num {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid var(--amber);
+  background: var(--surface);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.story-end .story-num {
+  background: var(--amber);
+  color: var(--surface);
+}
+
+.story-step-body {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.story-text {
+  overflow-wrap: anywhere;
+}
+
+.story-rest {
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.story-meta,
+.story-badges,
+.story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.story-transfers ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 2px;
+}
+
+.story-end-amount {
+  font-size: 1.1rem;
+}
+
+.story-knowledge {
+  display: grid;
+  gap: 12px;
+}
+
+.story-knowledge > div {
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.story-knowledge h3 {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+}
+
+.story-known h3 {
+  color: var(--ok);
+}
+
+.story-unknown h3::before {
+  content: "? ";
+  color: var(--amber);
+}
+
+.story-knowledge ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+
+/* A narrow board: what is known goes under the steps. */
+@container (max-width: 760px) {
+  .story-route {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
