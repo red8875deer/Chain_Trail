@@ -5,6 +5,7 @@ import forward from "../../fixtures/btc_trace_forward.json";
 import poison from "../../fixtures/synthetic-eth_trace_forward_poison.json";
 import exchange10 from "../../fixtures/eth_trace_exchange10.json";
 import hamas from "../../fixtures/tron_trace_hamas.json";
+import { PLAIN } from "./accuracy";
 import { amountBasis } from "./export";
 import { describeClaim } from "./meaning";
 import { toTrace } from "./model";
@@ -241,8 +242,8 @@ describe("a case report", () => {
     expect(s).toContain("Note on t1");
     expect(s).toContain("Trace t3: Trace t3");
     expect(s).toContain("could not be read");
-    // Every note is the investigator's; every trace, the notes and the method start on a new page.
-    expect(doc.blocks.filter((b) => b.kind === "pagebreak").length).toBe(5);
+    // Every note is the investigator's; every trace, the notes, the method and the accuracy part start on a new page.
+    expect(doc.blocks.filter((b) => b.kind === "pagebreak").length).toBe(6);
     for (const b of doc.blocks) if (b.kind === "note") expect(b.title.startsWith(INVESTIGATOR_NOTE)).toBe(true);
   });
 
@@ -401,6 +402,11 @@ describe("a case report's parts (ADR-0036 stage 5)", () => {
     labels: /^Labels seen on the way$/,
     item_notes: /^Notes$|^Notes on addresses and transactions$/,
     method: /^Method: /,
+    accuracy: new RegExp(
+      `^(How accurate the method is|How the facts are checked|How the inferences did where they were tested|${Object.values(PLAIN)
+        .map((p) => p.ask.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("|")})$`,
+    ),
     packs: /^Label packs used$/,
   };
 
@@ -418,7 +424,12 @@ describe("a case report's parts (ADR-0036 stage 5)", () => {
     expect(h.some((x) => OWN[id].test(x))).toBe(false);
     // Every other part is still there, in the same order (the method is the report's end, with a heading a rule).
     const all = headings(full.blocks);
-    expect(h).toEqual(id === "method" ? all.slice(0, all.findIndex((x) => OWN.method.test(x))) : all.filter((x) => !OWN[id].test(x)));
+    // The method's rule headings are rule names: it runs from its heading to the next part's.
+    const methodAt = all.findIndex((x) => OWN.method.test(x));
+    const afterMethod = all.findIndex((x, i) => i > methodAt && x === "How accurate the method is");
+    expect(h).toEqual(
+      id === "method" ? [...all.slice(0, methodAt), ...(afterMethod < 0 ? [] : all.slice(afterMethod))] : all.filter((x) => !OWN[id].test(x)),
+    );
     const said = doc.blocks.find((b) => b.kind === "text" && b.text.startsWith("Left out of this report"));
     expect(said).toMatchObject({ style: "bold", text: `Left out of this report by the investigator's choice: ${name}. ${ALWAYS_IN_REPORT}` });
     // Before anything of the case itself.
@@ -546,11 +557,21 @@ describe("a case report's parts (ADR-0036 stage 5)", () => {
     expect(text(full.blocks)).toContain("This report's own version could not be read");
   });
 
-  it("puts the method last, on a page of its own", () => {
-    // Last in the report, on a page of its own.
+  it("puts the method, then how accurate it is, last, each on a page of its own", () => {
     const at = full.blocks.findIndex((b) => b.kind === "heading" && b.text.startsWith("Method: "));
     expect(full.blocks[at - 1]).toEqual({ kind: "pagebreak" });
-    expect(full.blocks.slice(at).filter((b) => b.kind === "heading" && b.level === 1)).toHaveLength(1);
+    const ends = full.blocks.slice(at).filter((b): b is Extract<Block, { kind: "heading" }> => b.kind === "heading" && b.level === 1);
+    expect(ends.map((b) => b.text)).toEqual([expect.stringMatching(/^Method: /), "How accurate the method is"]);
+    const acc = full.blocks.findIndex((b) => b.kind === "heading" && b.text === "How accurate the method is");
+    expect(full.blocks[acc - 1]).toEqual({ kind: "pagebreak" });
+  });
+
+  it("says how the rules it used did where they were tested, and which were not measured", () => {
+    const s = text(full.blocks.slice(full.blocks.findIndex((b) => b.kind === "heading" && b.text === "How accurate the method is")));
+    expect(s).toContain("recorded traces were checked fact by fact");
+    expect(s).toContain("not the chance that a lead in your trace is right");
+    expect(s).toMatch(/No percentage yet|Wrong in |None of the rules this report used has a measured result yet/);
+    expect(s).toMatch(/Not measured: [^.]*Change detection/);
   });
 });
 

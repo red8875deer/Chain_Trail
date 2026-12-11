@@ -12,6 +12,7 @@
 // notice, its verification and its accounting are printed whatever is picked. The same blocks
 // are laid out as a PDF (`pdf.ts`) or written as an HTML file (`html.ts`).
 
+import { FACT_CHECKS, NOT_A_PROMISE, factCheckLine, itemsForRules, rateText } from "./accuracy";
 import { bridgeExitText, cap } from "./bridge";
 import type { Annotation, CaseFile, CaseTraceView, Verification } from "../api/types";
 import { CHAIN_NAMES } from "./assets";
@@ -53,7 +54,7 @@ export interface ReportDoc {
 }
 
 /** A part of a case report that the investigator can leave out. */
-export type ReportSection = "limits" | "notes" | "findings" | "leads" | "lead_details" | "labels" | "item_notes" | "method" | "packs";
+export type ReportSection = "limits" | "notes" | "findings" | "leads" | "lead_details" | "labels" | "item_notes" | "method" | "accuracy" | "packs";
 
 /** The parts, in the order the report has them, with what each holds. */
 export const REPORT_SECTIONS: { id: ReportSection; name: string; what: string }[] = [
@@ -76,6 +77,11 @@ export const REPORT_SECTIONS: { id: ReportSection; name: string; what: string }[
     id: "method",
     name: "Method",
     what: "The rules behind the verdicts in the report: how each decides and what it does not establish",
+  },
+  {
+    id: "accuracy",
+    name: "How accurate the method is",
+    what: "How the facts are checked, and how the rules this report used did where they were tested (counts from ChainTrail's own measurements)",
   },
   { id: "packs", name: "Label packs used", what: "Every label pack a trace was made with, by file and digest (runs to pages)" },
 ];
@@ -434,6 +440,10 @@ export function traceBlocks(view: AnyTrace, ctx: TraceContext = {}): Block[] {
   return out;
 }
 
+function withBreak(blocks: Block[]): Block[] {
+  return blocks.length > 0 ? [{ kind: "pagebreak" }, ...blocks] : [];
+}
+
 function footerText(title: string, generatedAt: Date): string {
   return `ChainTrail · ${title} · made ${formatUtc(generatedAt.getTime() / 1000)} · Leads are leads, not proof: inferences and labels are marked as such`;
 }
@@ -452,6 +462,7 @@ export function traceReport(view: AnyTrace, ctx: TraceContext = {}, generatedAt 
       { kind: "text", style: "small", text: `Made ${formatUtc(generatedAt.getTime() / 1000)}.` },
       ...READING_GUIDE.map((text): Block => ({ kind: "text", text, style: "small" })),
       ...traceBlocks(t, ctx),
+      ...withBreak(accuracyBlocks([{ id: "1", view }])),
     ],
   };
 }
@@ -590,6 +601,56 @@ export function methodBlocks(traces: { id: string; view: AnyTrace }[], appVersio
   return out;
 }
 
+/** How accurate the method is (ADR-0040): how ChainTrail's facts are checked, and for each rule
+ * these traces used, how it did where it was tested, or that it was not measured. Every count
+ * comes from the generated measurement files (lib/accuracy.ts); nothing is said about this
+ * report's own leads beyond what each lead states. */
+export function accuracyBlocks(traces: { id: string; view: AnyTrace }[]): Block[] {
+  const used = rulesUsed(traces).map((u) => u.rule);
+  if (used.length === 0) return [];
+  const items = itemsForRules(used.map((r) => r.id));
+  const measured = new Set(items.flatMap((x) => x.plain.rules));
+  // Facts are checked, not measured; every other rule used either has a test below or is named as untested.
+  const untested = used.filter((r) => r.id !== "fact" && !measured.has(r.id));
+  const total = FACT_CHECKS.reduce((a, x) => a + x.traces, 0);
+  const out: Block[] = [
+    { kind: "heading", level: 1, text: "How accurate the method is" },
+    { kind: "heading", level: 2, text: "How the facts are checked" },
+    {
+      kind: "text",
+      text: `On-chain facts are read from the blockchain. ChainTrail checks how it reads them: ${total} recorded traces were checked fact by fact against independent sources by a checker with its own request and reading code, and every release is checked again live and does not ship with a wrong fact. Whether the facts of each trace in this report were checked is stated under that trace.`,
+    },
+    { kind: "list", items: FACT_CHECKS.map(factCheckLine) },
+    { kind: "heading", level: 2, text: "How the inferences did where they were tested" },
+    { kind: "text", style: "small", text: NOT_A_PROMISE },
+  ];
+  if (items.length === 0) out.push({ kind: "text", text: "None of the rules this report used has a measured result yet." });
+  for (const x of items) {
+    out.push({ kind: "heading", level: 3, text: x.plain.ask });
+    out.push({
+      kind: "fields",
+      rows: [
+        { label: "Tested on", value: x.plain.cases },
+        { label: "Result", value: x.outcome },
+        { label: "If it gets this wrong", value: x.plain.ifWrong },
+        { label: "What the test does not show", value: x.plain.caveat },
+        { label: "Percentage", value: rateText(x.row) },
+      ],
+    });
+  }
+  if (untested.length > 0)
+    out.push({
+      kind: "text",
+      text: `Not measured: ${untested.map((r) => r.name).join(", ")}. No result is known for ${untested.length === 1 ? "this rule" : "these rules"} beyond what the Method part says ${untested.length === 1 ? "it does" : "they do"} not establish.`,
+    });
+  out.push({
+    kind: "text",
+    style: "small",
+    text: 'Every measurement, with its cases and sources, is in docs/TRACING.md of the ChainTrail source ("Measured error rates") and on the app\'s Accuracy page.',
+  });
+  return out;
+}
+
 export interface CaseReportOptions {
   /** The parts to print; absent: all of them. */
   sections?: ReadonlySet<ReportSection>;
@@ -696,6 +757,10 @@ export function caseReport(file: CaseFile, traces: CaseTraceView[], generatedAt 
       options.appVersion ?? null,
     );
     if (method.length > 0) blocks.push({ kind: "pagebreak" }, ...method);
+  }
+  if (has("accuracy")) {
+    const accuracy = accuracyBlocks(traces.filter((x) => file.traces.some((e) => e.id === x.entry.id)).map((x) => ({ id: x.entry.id, view: x.view })));
+    if (accuracy.length > 0) blocks.push({ kind: "pagebreak" }, ...accuracy);
   }
   return { title, footer: footerText(title, generatedAt), generatedAt, appVersion: options.appVersion ?? null, blocks };
 }

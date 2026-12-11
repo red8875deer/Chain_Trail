@@ -35,6 +35,6 @@ describe("a saved case report's name and log entry (ADR-0036 stage 5)", () => {
         else expect(text).toBe(`Case report saved (${format})`);
       }
     }
-    expect(reportLogText("PDF", new Set())).toBe("Case report saved (PDF; 9 of the 9 parts that can be left out were left out)");
+    expect(reportLogText("PDF", new Set())).toBe("Case report saved (PDF; 10 of the 10 parts that can be left out were left out)");
   });
 });

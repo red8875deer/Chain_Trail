@@ -10,6 +10,7 @@ import { type Reason, type Rule, type WhyRecord, rulesVersionNote, sectionText }
 import { StatusContext } from "./Advanced";
 import { Id } from "./bits";
 import { Term } from "./Term";
+import { Tested } from "./Tested";
 
 /** A rule's heading: its name and where its method is written down; in Advanced view its id
  * (and the narrower id the engine wrote on the claim, when there is one). */
@@ -90,6 +91,7 @@ export function Why({
           )}
           {note && <p className="muted">{note}</p>}
           <RuleMethod rule={rule} />
+          <Tested rule={rule} />
         </section>
       ))}
       {(records.length > 0 || route > 1) && (

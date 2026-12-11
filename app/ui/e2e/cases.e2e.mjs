@@ -137,7 +137,7 @@ try {
     ((await report.locator(".report-checks").textContent()) ?? "").includes("nothing is left out because of it"),
     "the check says the report can still be made, with nothing left out",
   );
-  check((await report.getByRole("checkbox").count()) === 9 && (await report.getByRole("checkbox", { checked: true }).count()) === 9, "every part of the report is in to begin with");
+  check((await report.getByRole("checkbox").count()) === 10 && (await report.getByRole("checkbox", { checked: true }).count()) === 10, "every part of the report is in to begin with");
   const casePdf = await pdfOf("Save as PDF");
   check(casePdf.name.startsWith("chaintrail-case-") && casePdf.doc.getPageCount() >= 3, "the case saves a PDF report with every trace");
   check(casePdf.doc.getTitle() === "Case report: Colonial Pipeline ransom", "the case report is titled with the case");

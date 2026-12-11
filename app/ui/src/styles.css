@@ -2893,3 +2893,167 @@ kbd {
 .shortcuts-open {
   white-space: nowrap;
 }
+
+/* ---- accuracy (ADR-0040) ----------------------------------------------------------------- */
+.acc-head {
+  display: grid;
+  gap: 8px;
+}
+.acc-head p {
+  max-width: 70ch;
+  margin: 0;
+}
+.acc-section {
+  display: grid;
+  gap: 10px;
+}
+.acc-section > h2,
+.acc-section > p {
+  margin: 0;
+}
+.acc-section > p {
+  max-width: 76ch;
+}
+.acc-kinds,
+.acc-sets {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.acc-sets {
+  padding-left: 1.2em;
+  list-style: disc;
+}
+.acc-kinds li {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr;
+  gap: 12px;
+  align-items: start;
+  max-width: 80ch;
+}
+.acc-kinds .basis {
+  justify-self: start;
+}
+.acc-promise {
+  margin: 0;
+  max-width: 76ch;
+  padding: 8px 12px;
+  border-left: 3px solid var(--amber);
+  background: var(--amber-wash);
+  color: var(--ink);
+  border-radius: var(--radius-s);
+}
+.acc-row {
+  display: grid;
+  gap: 8px;
+  max-width: 80ch;
+  padding: 14px 0 14px 12px;
+  border-top: 1px solid var(--rule);
+  border-left: 3px solid transparent;
+  scroll-margin-top: 12px;
+}
+.acc-row.current {
+  border-left-color: var(--trail);
+}
+.acc-row h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.acc-row h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.acc-row h3 a:hover,
+.acc-row h3 a:focus-visible {
+  text-decoration: underline;
+}
+.acc-row p {
+  margin: 0;
+}
+.acc-cases {
+  color: var(--muted);
+}
+.acc-outcome {
+  display: grid;
+  gap: 6px;
+}
+.acc-bar {
+  display: flex;
+  height: 10px;
+  max-width: 28rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--rule);
+}
+.acc-bar-right {
+  background: var(--trail);
+}
+/* Not as the source says: striped, so the bar reads without colour. */
+.acc-bar-wrong {
+  background: repeating-linear-gradient(135deg, var(--amber) 0 3px, var(--amber-wash) 3px 6px);
+}
+.acc-facts,
+.acc-detail dl,
+.acc-not {
+  display: grid;
+  grid-template-columns: minmax(9rem, 13rem) 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 0.92rem;
+}
+.acc-not > div {
+  display: contents;
+}
+.acc-facts dt,
+.acc-detail dt,
+.acc-not dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+.acc-facts dd,
+.acc-detail dd,
+.acc-not dd {
+  margin: 0;
+}
+.acc-detail > summary {
+  cursor: pointer;
+  color: var(--trail);
+  width: fit-content;
+  font-size: 0.9rem;
+}
+.acc-detail[open] > summary {
+  margin-bottom: 8px;
+}
+.acc-detail dd {
+  overflow-wrap: anywhere;
+}
+.acc-tested {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+.acc-tested p {
+  margin: 0;
+}
+@media (max-width: 700px) {
+  .acc-kinds li,
+  .acc-facts,
+  .acc-detail dl,
+  .acc-not {
+    grid-template-columns: 1fr;
+  }
+  .acc-facts dd,
+  .acc-detail dd,
+  .acc-not dd {
+    margin-bottom: 6px;
+  }
+}
+.acc-row:focus {
+  outline: none;
+}
+.acc-row:focus-visible {
+  outline: 2px solid var(--trail);
+  outline-offset: 2px;
+}
