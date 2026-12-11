@@ -1665,6 +1665,13 @@ Each case file quotes the document and states exactly what is and is not verifie
   of amount 0, each with a mixing point): the leads still account for the whole seed
   equivalent, but their amounts can add up to less than the traced amount, and under some
   rules (LIFO) the rounds go on until the budget is used up ("Not followed: budget used up").
+- **What the release gate's live checks leave out** (ADR-0035): the short-trace set runs with
+  labels off and, on Ethereum and Tron, address checks off; the golden cases also run without
+  labels. Neither covers the label rules, bridge deposits and arrivals, swaps, the rollups,
+  Ethereum transactions before Byzantium, Tron transfers recorded without a result as starting
+  points (they are still read and checked inside traces), or Bitcoin address counts below what
+  the verifier can bound (it checks only that a recorded count is not above both hosts'). The
+  account golden cases keep the address checks live.
 - **On-demand analysis:** clusters are built from what the trace touched, not from the
   whole chain, so they can be smaller than the true wallet. This under-merges (safe)
   rather than over-merges (dangerous).

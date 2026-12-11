@@ -54,7 +54,8 @@ under Consequences.
    a Tron band check reads up to about 100 pages per busy address; the account goldens keep those
    checks live, and the release notes say the account short traces ran without them. Labels off
    everywhere, so the set checks the engine and the chain data, not the label packs (which decide
-   where a trace stops, so the set does not cover the label rules; the goldens do).
+   where a trace stops, so the set does not cover the label rules; nor do the goldens, which also
+   run without labels).
 4. **Frozen as of a block, a fixed time after the seed.** Each trace runs as the chain stood a fixed
    window after its seed (Bitcoin 4,320 blocks, Ethereum 216,000 blocks, Tron 864,000 blocks: about
    30 days each), well below the tip (Ethereum's `finalized` block, Tron's solidified block):
@@ -186,6 +187,12 @@ under Consequences.
   seconds for an answer, try once more, and pause five minutes before the second attempt; a
   failed request now says why (a timeout, a refused connection). The rule is unchanged: a fact
   still unverified after the second attempt fails the gate.
+- **Third gate run** (2026-12-11, on main 3e3697d, Actions run 48691765215): passed in 3 h 23
+  min. No fact wrong or left unverified in any set: Bitcoin 150 (five parts of 30 to 40 minutes;
+  in parts 2 and 3 one trace each had an unverified fact on the first attempt, verified on the
+  second), Ethereum 40 (job 51 minutes, of which the short traces 45), Tron 40 (job 47 minutes,
+  of which the short traces 17), Bitcoin's golden recordings and the 11 scenarios (job 27
+  minutes, the scenarios 17), and every golden recording.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
@@ -346,9 +353,11 @@ again, on a new date.
   the virtual machine, which carry no contract result, read as failed, so a 2018 address's
   history held its fees but not its TRX transfers; caught by the verifier against Tronscan), and
   four verifier gaps that only left traces unverified (above, and reading the set's own files).
-- A release needs a larger gate: about seven hours (Bitcoin's parts, one after another; Ethereum
-  and Tron in about an hour each, alongside), and per run about a third of Infura's free daily
-  credits (3M). The Ethereum job can pass at most once per UTC day; a
+- A release needs a larger gate: about three and a half hours (3 h 23 min on 2026-12-11;
+  Bitcoin's parts, one after another; Ethereum and Tron in about an hour each, alongside), and
+  per run about 40% of Infura's free daily credits (3M; an estimate from the per-trace budget,
+  A.5, the golden recordings not counted). The Ethereum job passed twice in the UTC day of
+  2026-12-11, so about two runs a day fit when the key is used for nothing else; a
   documentation commit after a passed gate means running it again (ADR-0034 unchanged).
 - A change to the engine that alters any short trace must be explained against the reference: the
   offline test fails until the reference or TRACING.md says why.

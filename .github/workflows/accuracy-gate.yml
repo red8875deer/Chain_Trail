@@ -6,16 +6,20 @@ name: Accuracy gate
 # Bitcoin runs in parts, one after another, each within a job's time limit: blockstream.info
 # answers GitHub's runners about three times slower than other hosts (on 2026-12-10 the whole
 # Bitcoin set did not fit in one 200-minute job), and parts run one at a time so that we are
-# never more than one client of it at once. A run takes about seven hours. Start it from the
-# Actions tab ("Run workflow") on the branch to be released. release.yml makes a release only
+# never more than one client of it at once. A run took 3 h 23 min on 2026-12-11 (Bitcoin's
+# golden recordings and scenarios 27 minutes, each of its five short-trace parts 30 to 40);
+# allow longer when the Bitcoin hosts are slow (each job may take up to 200 minutes). Start it
+# from the Actions tab ("Run workflow") on the branch to be released. release.yml makes a release only
 # for a commit on which this workflow (every job) and CI both passed.
 #
 # Ethereum needs the owner's free keys, kept as repository secrets CT_ALCHEMY_KEY and
 # CT_INFURA_KEY (Settings → Secrets and variables → Actions). GitHub hides them in the log;
 # the tests never print them, and the saved logs are scrubbed of them too. Without them the
-# Ethereum job fails: nothing else checks its facts. A run uses up to about 40% of Infura's
-# free daily credits, so the Ethereum job can pass about twice a day at most; if Infura says
-# the day's credits are spent (HTTP 402), run it again after 00:00 UTC.
+# Ethereum job fails: nothing else checks its facts. A run uses about 40% of Infura's free
+# daily credits (an estimate from the per-trace budget, ADR-0035 A.5; the golden recordings
+# come on top). Two runs passed in the UTC day of 2026-12-11, so the Ethereum job can pass
+# about twice a day at most, less when the key is used elsewhere that day; if Infura says the
+# day's credits are spent (HTTP 402), re-run that job after 00:00 UTC.
 # The optional Tron keys (ADR-0020) make the Tron job faster; set CT_TRONGRID_KEY and
 # CT_TRONSCAN_KEY as secrets to use them.
 #
@@ -126,8 +130,9 @@ jobs:
       max-parallel: 1
       matrix:
         # Every bitcoin_ live check runs in the first part, except the short traces, which
-        # are split by position (CT_SHORT_PART, short_traces_live.rs). Five parts of 30 take
-        # about 75 minutes each at the pace seen on 2026-12-10 (2.2 minutes a trace).
+        # are split by position (CT_SHORT_PART, short_traces_live.rs). Five parts of 30 took
+        # 30 to 40 minutes each on 2026-12-11, asking at half the app's pace (about 75 minutes
+        # each were expected from the 2.2 minutes a trace seen on 2026-12-10).
         include:
           - { part: "golden recordings and scenarios", id: main, tests: "bitcoin_ --skip bitcoin_short_traces", short: "" }
           - { part: "short traces 1 of 5", id: short-1, tests: bitcoin_short_traces, short: 1/5 }
