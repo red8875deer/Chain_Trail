@@ -2989,6 +2989,64 @@ async fn swap_sums_near_u128_max_do_not_overflow() {
     let r = run(&p, seed_to(2, 1), fwd()).await;
     assert_eq!(r.stats.swaps, 1, "{:#?}", r.flows);
     assert!(r.leads.iter().any(|l| l.asset == ether()));
-    // Backward the same sum (`received`) is saturating too; here the recipient's own history
-    // replay would overflow first (allocate.rs), so it is not exercised end to end.
+    // Backward: the router paid 1 twice `half` for 1 ETH; 1 paid 2 `half`.
+    let p = MemoryAccount::new([
+        atx(40, 90, 0, &eth(40), 0, &[(eth(40), eth(1), ether(), ETH)]),
+        atx(
+            41,
+            95,
+            0,
+            &eth(1),
+            0,
+            &[
+                (eth(1), eth(7), ether(), ETH),
+                (eth(7), eth(1), spam.clone(), half),
+                (eth(7), eth(1), spam.clone(), half),
+            ],
+        ),
+        atx(1, 100, 0, &eth(1), 0, &[(eth(1), eth(2), spam, half)]),
+    ])
+    .with_contract(&eth(7), Some("SwapRouter"));
+    let r = trace_account(&p, &NoLabels, seed_to(2, 1), back(), &mut |_| {})
+        .await
+        .expect("trace runs");
+    assert_eq!(r.stats.swaps, 1, "{:#?}", r.flows);
+    assert!(r.leads.iter().any(|l| l.address == Some(eth(40))));
+}
+
+/// Backward, a labelled exchange contract is an endpoint, never swap-tested (as forward).
+#[tokio::test]
+async fn backward_labelled_exchange_contract_is_not_a_swap() {
+    let p = MemoryAccount::new([
+        atx(
+            40,
+            90,
+            0,
+            &eth(40),
+            0,
+            &[(eth(40), eth(1), ether(), 2 * ETH)],
+        ),
+        atx(
+            41,
+            95,
+            0,
+            &eth(1),
+            0,
+            &[
+                (eth(1), eth(7), ether(), 2 * ETH),
+                (eth(7), eth(1), tok(), 100_000_000),
+            ],
+        ),
+        victim_pays(),
+    ])
+    .with_contract(&eth(7), Some("ExchangeWallet"));
+    let labels = MemoryLabels::new([label(7, "Example Exchange", EntityCategory::Exchange)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
+    assert_eq!(r.stats.swaps, 0, "{:#?}", r.flows);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(7))).unwrap();
+    assert_eq!(l.seed_equivalent, 100_000_000);
+    // A DEX label is still swap-tested.
+    let labels = MemoryLabels::new([label(7, "Example DEX", EntityCategory::Dex)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
+    assert_eq!(r.stats.swaps, 1, "{:#?}", r.flows);
 }

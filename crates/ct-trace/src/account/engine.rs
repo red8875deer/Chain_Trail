@@ -1815,15 +1815,7 @@ impl<'a> AccountTracer<'a> {
             return;
         }
         // A swap: sent to a contract that paid this address another asset in the same tx.
-        // Not at a labelled endpoint other than a DEX or DeFi protocol (a bridge, mixer or
-        // exchange contract ends the trace even if something came back).
-        let ends_here = self.labels.lookup(to).is_some_and(|l| {
-            self.stops_at(&l) && !matches!(l.category, EntityCategory::Dex | EntityCategory::Defi)
-        });
-        if !ends_here
-            && let Ok(Some(s)) = self.summary(to).await
-            && s.is_contract
-            && !contract_wallet(&s)
+        if let Some(s) = self.swap_contract(to).await
             && let Ok(tx) = self.tx(&event.tx_hash).await
         {
             let address = &key.0;
@@ -1972,13 +1964,11 @@ impl<'a> AccountTracer<'a> {
             if let Some(end) = self.classify(key, false).await {
                 // A contract that paid the traced funds in a swap: traced back through what
                 // the recipient gave for them in the same transaction. What it paid otherwise
-                // ends there. As forward, only a contract that is not a contract wallet (a busy
-                // plain wallet ends as its endpoint without the test); the test is repeated at
-                // every later step, for payments that reach it then.
+                // ends there. The same contracts as forward (a busy plain wallet ends as its
+                // endpoint without the test); the test is repeated at every later step, for
+                // payments that reach it then.
                 if matches!(end, Terminate::Endpoint { .. })
-                    && let Ok(Some(s)) = self.summary(&key.0).await
-                    && s.is_contract
-                    && !contract_wallet(&s)
+                    && self.swap_contract(&key.0).await.is_some()
                 {
                     self.keys.get_mut(key).expect("known").swap = true;
                     self.backward_swap(key).await;
@@ -2244,6 +2234,23 @@ impl<'a> AccountTracer<'a> {
                     "credited without a transfer the history shows (rewards, withdrawals or other credits)",
                 );
             }
+        }
+    }
+
+    /// The address's facts if it is a contract that may swap, in both directions: a contract
+    /// that is not a contract wallet, and not at a labelled endpoint other than a DEX or DeFi
+    /// protocol (a bridge, mixer or exchange contract ends the trace even if something came
+    /// back). Both directions need the address's facts (none with address checks off).
+    async fn swap_contract(&mut self, a: &Address) -> Option<AccountSummary> {
+        let ends_here = self.labels.lookup(a).is_some_and(|l| {
+            self.stops_at(&l) && !matches!(l.category, EntityCategory::Dex | EntityCategory::Defi)
+        });
+        if ends_here {
+            return None;
+        }
+        match self.summary(a).await {
+            Ok(Some(s)) if s.is_contract && !contract_wallet(&s) => Some(s),
+            _ => None,
         }
     }
 
