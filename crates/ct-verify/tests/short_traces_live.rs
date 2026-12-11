@@ -101,8 +101,53 @@ async fn ethereum_short_traces_have_no_wrong_facts() {
 }
 
 #[tokio::test]
-#[ignore = "live: checks the Tron short traces against the TronGrid node API and Tronscan"]
-async fn tron_short_traces_have_no_wrong_facts() {
+#[ignore = "live: checks the Ethereum scenario set (ADR-0035 A.14) against Infura, Alchemy and a public node"]
+async fn ethereum_scenarios_have_no_wrong_facts() {
+    let http = ct_providers::default_http_client().unwrap();
+    let infura = EthRpc::infura(eth_key("CT_INFURA_KEY"), http.clone())
+        .with_names(std::sync::Arc::new(http.clone()));
+    let alchemy = EthRpc::alchemy(eth_key("CT_ALCHEMY_KEY"), http.clone());
+    let node = EthRpc::publicnode(http);
+    let sources: [&dyn FactSource; 3] = [&infura, &alchemy, &node];
+    check_set("ethereum-scenarios", async |t: &Trace| {
+        account(t, &sources).await
+    })
+    .await;
+}
+
+/// The rollups' scenario sets, each against Infura's node for its chain (the only second
+/// source there, ADR-0026); in the Ethereum job, which has the keys.
+#[tokio::test]
+#[ignore = "live: checks the Arbitrum One, OP Mainnet and Base scenario sets (ADR-0035 A.14) against Infura's nodes"]
+async fn ethereum_rollup_scenarios_have_no_wrong_facts() {
+    let http = ct_providers::default_http_client().unwrap();
+    for (set, chain) in ROLLUP_SCENARIO_SETS {
+        if short::load_manifest(set).is_none() {
+            panic!("no {set} set");
+        }
+        let node = EthRpc::infura_on(chain, eth_key("CT_INFURA_KEY"), http.clone())
+            .expect("an Infura node for the rollup")
+            .with_names(std::sync::Arc::new(http.clone()));
+        let sources: [&dyn FactSource; 1] = [&node];
+        check_set(set, async |t: &Trace| account(t, &sources).await).await;
+    }
+}
+
+/// The rollups' scenario sets and their chains.
+const ROLLUP_SCENARIO_SETS: [(&str, ct_core::Chain); 3] = [
+    ("arbitrum-scenarios", ct_core::Chain::Arbitrum),
+    ("optimism-scenarios", ct_core::Chain::Optimism),
+    ("base-scenarios", ct_core::Chain::Base),
+];
+
+fn eth_key(var: &str) -> String {
+    std::env::var(var)
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| panic!("set {var}: nothing else checks these Ethereum facts"))
+}
+
+fn tron_sources() -> (TronNode, Tronscan) {
     let env = |name: &str| {
         std::env::var(name)
             .ok()
@@ -112,10 +157,26 @@ async fn tron_short_traces_have_no_wrong_facts() {
     let keys = ct_providers::HostKeys::default();
     ct_providers::set_tron_keys(&keys, env("CT_TRONGRID_KEY"), env("CT_TRONSCAN_KEY"));
     let http = ct_providers::http_client_with_keys(keys).unwrap();
-    let node = TronNode::trongrid(http.clone());
-    let scan = Tronscan::mainnet(http);
+    (TronNode::trongrid(http.clone()), Tronscan::mainnet(http))
+}
+
+#[tokio::test]
+#[ignore = "live: checks the Tron short traces against the TronGrid node API and Tronscan"]
+async fn tron_short_traces_have_no_wrong_facts() {
+    let (node, scan) = tron_sources();
     let sources: [&dyn FactSource; 2] = [&node, &scan];
     check_set("tron", async |t: &Trace| account(t, &sources).await).await;
+}
+
+#[tokio::test]
+#[ignore = "live: checks the Tron scenario set (ADR-0035 A.14) against the TronGrid node API and Tronscan"]
+async fn tron_scenarios_have_no_wrong_facts() {
+    let (node, scan) = tron_sources();
+    let sources: [&dyn FactSource; 2] = [&node, &scan];
+    check_set("tron-scenarios", async |t: &Trace| {
+        account(t, &sources).await
+    })
+    .await;
 }
 
 async fn account(t: &Trace, sources: &[&dyn FactSource]) -> Verification {

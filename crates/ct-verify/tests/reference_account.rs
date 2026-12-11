@@ -52,8 +52,17 @@ use ct_trace::account::{AccountSeed, AccountTraceConfig, trace_account};
 
 use reference::{Coverage, Data, Mutations, RReport, Refusal, SeedRefusal};
 
-/// The account sets of the short-trace set.
-const ACCOUNT_SETS: [&str; 2] = ["ethereum", "tron"];
+/// The account sets of the short-trace set: the sampled sets and the scenario sets (ADR-0035
+/// A.14).
+const ACCOUNT_SETS: [&str; 7] = [
+    "ethereum",
+    "tron",
+    "ethereum-scenarios",
+    "arbitrum-scenarios",
+    "optimism-scenarios",
+    "base-scenarios",
+    "tron-scenarios",
+];
 
 /// Synthetic graphs in a default run (keeps a debug run well under a minute).
 const DEFAULT_CASES: u64 = 5_000;

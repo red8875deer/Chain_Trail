@@ -1,0 +1,1315 @@
+{
+  "chain": "ethereum-scenarios",
+  "heights": [
+    20000000,
+    20222971
+  ],
+  "window": 216000,
+  "traces": [
+    {
+      "id": "001-swap-ether-token-forward",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "block": 20000021,
+      "as_of": 20216021,
+      "sha256": "65f0a02d81b266a1ba1eb6c51b439fb3ea760cb710c7cf9ccc640a4357daa4e7",
+      "check_secs": 86.5
+    },
+    {
+      "id": "002-swap-token-forward",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "block": 20000038,
+      "as_of": 20216038,
+      "sha256": "b9d590eea01c33eff5b0dc3ac20bb9194c220840cbbc588e41d1e521861587bb",
+      "check_secs": 55.3
+    },
+    {
+      "id": "003-swap-backward",
+      "stratum": "swap",
+      "direction": "backward",
+      "block": 20000015,
+      "as_of": 20216015,
+      "sha256": "80d66b215f22da8a776bd37270050f8ae84432a1dd37ec9b51e2bfb055a59fda",
+      "check_secs": 11.0
+    },
+    {
+      "id": "004-weth-wrap-forward",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "block": 20000029,
+      "as_of": 20216029,
+      "sha256": "3b7b4a0055c06fd388ab6127cc87c2f672472b491756af0257f01eb140511220",
+      "check_secs": 27.6
+    },
+    {
+      "id": "005-exchange-label-backward",
+      "stratum": "exchange-label",
+      "direction": "backward",
+      "block": 20000005,
+      "as_of": 20216005,
+      "sha256": "6d005feb37eb836fbba055b34ac7f605b881ad354acf44a70791d2a1c671da8f",
+      "check_secs": 1.4
+    },
+    {
+      "id": "006-contract-forward",
+      "stratum": "contract",
+      "direction": "forward",
+      "block": 20000024,
+      "as_of": 20216024,
+      "sha256": "8e32f36bf16d12ec4ce6042bab3ae8de259a319a60959625f811c5dac77f6973",
+      "check_secs": 9.9
+    },
+    {
+      "id": "007-safe-forward",
+      "stratum": "safe",
+      "direction": "forward",
+      "block": 20001760,
+      "as_of": 20217760,
+      "sha256": "70a2b2046daaae91181916125cf8cfa7e3fb7d1d4969f7bd4aa2a31d879607fa",
+      "check_secs": 32.8
+    },
+    {
+      "id": "008-bridge-op-stack-forward",
+      "stratum": "bridge-op-stack",
+      "direction": "forward",
+      "block": 20000265,
+      "as_of": 20216265,
+      "sha256": "d4dde302af457b650b74b5ddd672fa136d52d3d41f5419d18988cacc83ec8f2c",
+      "check_secs": 92.6
+    },
+    {
+      "id": "009-bridge-arbitrum-forward",
+      "stratum": "bridge-arbitrum",
+      "direction": "forward",
+      "block": 20000037,
+      "as_of": 20216037,
+      "sha256": "822e07c025988eeb7e08d391d4929f2ba7acd5caadb0bd7c57c2dabbb91952b8",
+      "check_secs": 19.3
+    },
+    {
+      "id": "010-bridge-polygon-forward",
+      "stratum": "bridge-polygon",
+      "direction": "forward",
+      "block": 20000062,
+      "as_of": 20216062,
+      "sha256": "4a16912f588538fcce6b355e447988227f550804f2d021dcef9be06d1e4c0301",
+      "check_secs": 6.8
+    },
+    {
+      "id": "011-bridge-linea-forward",
+      "stratum": "bridge-linea",
+      "direction": "forward",
+      "block": 20000058,
+      "as_of": 20216058,
+      "sha256": "42a7c50f8d579f47662b3415848b35e42f3571b20fe2bd9ac841d2c4dd4bcc85",
+      "check_secs": 6.3
+    },
+    {
+      "id": "012-bridge-starkgate-forward",
+      "stratum": "bridge-starkgate",
+      "direction": "forward",
+      "block": 20000459,
+      "as_of": 20216459,
+      "sha256": "86357124f7e5edf95bd6c1320a58e09f4c40d74493c0d74184550d6022f92e25",
+      "check_secs": 14.6
+    },
+    {
+      "id": "013-bridge-ronin-forward",
+      "stratum": "bridge-ronin",
+      "direction": "forward",
+      "block": 20000259,
+      "as_of": 20216259,
+      "sha256": "1dee52aabd8680be108bcfeadb4deb0c50ffd2232410c5a08ebb6b016320108f",
+      "check_secs": 14.1
+    },
+    {
+      "id": "014-bridge-zksync-forward",
+      "stratum": "bridge-zksync",
+      "direction": "forward",
+      "block": 20000005,
+      "as_of": 20216005,
+      "sha256": "fc667e89857a79e516fe456c5406354f17ca66b0c46079067d4257b8384ac17a",
+      "check_secs": 4.7
+    },
+    {
+      "id": "015-bridge-hop-forward",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "block": 20000356,
+      "as_of": 20216356,
+      "sha256": "1c5bdcdc433b68815babc50d0c34319fbb4cc8b1b792dc979fcb185f031e78c9",
+      "check_secs": 10.5
+    },
+    {
+      "id": "016-bridge-synapse-forward",
+      "stratum": "bridge-synapse",
+      "direction": "forward",
+      "block": 20001561,
+      "as_of": 20217561,
+      "sha256": "da866218032a5a45fde0caa1b26c108728359fc24ad991966be0df54730a2816",
+      "check_secs": 33.9
+    },
+    {
+      "id": "017-bridge-wormhole-ether-forward",
+      "stratum": "bridge-wormhole-ether",
+      "direction": "forward",
+      "block": 20001833,
+      "as_of": 20217833,
+      "sha256": "307b265448fb58fbe3fa5fc6aa99e0ccdcbc6654a0b7c18a553d424c2730c946",
+      "check_secs": 13.1
+    },
+    {
+      "id": "018-bridge-wormhole-token-forward",
+      "stratum": "bridge-wormhole-token",
+      "direction": "forward",
+      "block": 20000374,
+      "as_of": 20216374,
+      "sha256": "c440fd8f9715a65d82795c1480f1fbe1d3d99679ae55db44e5ee7f6ae5423ff5",
+      "check_secs": 50.0
+    },
+    {
+      "id": "019-bridge-start-forward",
+      "stratum": "bridge-start",
+      "direction": "forward",
+      "block": 20000037,
+      "as_of": 20216037,
+      "sha256": "fd7f5d7165e10242e0cd9feaf80ffcec150b2caaaf3641951815e692e1babc97",
+      "check_secs": 3.6
+    },
+    {
+      "id": "020-deposit-ether-forward",
+      "stratum": "deposit-ether",
+      "direction": "forward",
+      "block": 20000020,
+      "as_of": 20216020,
+      "sha256": "d7dff0730dd23e773b215ccf759e3797e7c47a198585df1cd0c2bc441bd7c705",
+      "check_secs": 9.9
+    },
+    {
+      "id": "021-deposit-token-forward",
+      "stratum": "deposit-token",
+      "direction": "forward",
+      "block": 20000020,
+      "as_of": 20216020,
+      "sha256": "42935d32e8fb1ff689a38b87a4ad1ce7f3185aa3509a3690dc49902ff2f0c698",
+      "check_secs": 90.5
+    },
+    {
+      "id": "022-busy-wallet-backward",
+      "stratum": "busy-wallet",
+      "direction": "backward",
+      "block": 20000003,
+      "as_of": 20216003,
+      "sha256": "d55d8e51d8fd4346ef5d93c9656f4427499974c337b070507367e57326e595b7",
+      "check_secs": 2.2
+    },
+    {
+      "id": "023-bridge-scroll-gateway-forward",
+      "stratum": "bridge-scroll-gateway",
+      "direction": "forward",
+      "block": 20222971,
+      "as_of": 20438971,
+      "sha256": "e844fa8d69c3c94251b5c71a86d9e5f5866a99e703178ee7cd935cdd4c0c81a2",
+      "check_secs": 17.2
+    }
+  ],
+  "candidates": [
+    {
+      "block": 20000005,
+      "tx": "0x5add408a38e875eb3b39652f929326d1ea464b0afae46960eafa82312d006a5d",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000009,
+      "tx": "0x445919a9a0436538e710328b38181545f02ae70436da4977ff3062bc54bded5b",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000013,
+      "tx": "0x469387199d90431f8f5f1a79da9641dd6049b1a9969912ecb444cf253874c88f",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000013,
+      "tx": "0x6b7281f58f7cd10910d814bbc59b46a320e1228b76552a8d14364cf6ade99135",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000013,
+      "tx": "0x8ad6d42d7575fcedbce08a8007966316088818e035245f6c9b4375ca25dc5f4f",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000017,
+      "tx": "0x1ca7e8c74618eb17c403ffb9cb25e84d8c1914209ce6b30726e9bca9e9a85786",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000019,
+      "tx": "0x072090f76a4cdffc86d40befb1af1db2bc9c5ce3c144dd79f320cd10be16ed61",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000019,
+      "tx": "0x76fc367578b38ce6b1117efdbb12fe08d7e1eccc1d704d563b460d5636341e1e",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000019,
+      "tx": "0xbad368e1d15ad9b8bbed2b517cb592f9848017c05647f71935f88e85f94eca02",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000021,
+      "tx": "0xa0251b035204a87ea81af64185a72daa3edf24f4b7d71e9a2eab95747e13cc86",
+      "stratum": "swap-ether-token",
+      "direction": "forward",
+      "admitted": "001-swap-ether-token-forward"
+    },
+    {
+      "block": 20000000,
+      "tx": "0x5381141986041a1b42931e5e37bdab3cce7672a830914390c6da18a477ca930b",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x3c236b599ade4824a8ff7ed39daab684f8d751cfc817e8fb418b74f2be4e92e6",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000004,
+      "tx": "0x4e8be64a1b02d774704daecfea3254589fc120ca00a85237bb73757b97e93244",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000008,
+      "tx": "0x63f3b5423842a34020b9934c76186d5c1722c438593a40773702b6c85369c416",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000011,
+      "tx": "0x3713771b2794bdc740d298aad26d159160a2bd4c08cb04a9eb68f966bc472784",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "checking took more than 180 s"
+    },
+    {
+      "block": 20000018,
+      "tx": "0xa98b0de957b1bb1762bf47a6493f6ed571673297087a4e14060387b514781f74",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 20000020,
+      "tx": "0x3695c0a8aaab7252da0c0d3c57ca509962ed568664b04f1e0dfa24bbb317f410",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000034,
+      "tx": "0xd585ab2efd9310610c0f8260e0d9a4dffbf0f71b792ecf94524fea4d707b76fa",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000035,
+      "tx": "0x7a02ba06d5e8b4d2c9953317c1467bbf40e4432428b17104a8e7d589eb085f86",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000038,
+      "tx": "0x0e5173218cc4315239087a3ae0ed8767d9e9c85a96f7f24638cc87637759a174",
+      "stratum": "swap-token",
+      "direction": "forward",
+      "admitted": "002-swap-token-forward"
+    },
+    {
+      "block": 20000001,
+      "tx": "0x79c4e024c1da250c4c7740afe8f1d093a682c167e010a75ab4b75776b0ed9bde",
+      "stratum": "swap",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Swap); swaps 0, leads: compound_Pair_ETH_USDC (DeFi protocol)"
+    },
+    {
+      "block": 20000007,
+      "tx": "0x57e1dc0c02a5b14f0aa3f5f6b9f76cbd36aea9a014a003c69c7dafd1b96a202d",
+      "stratum": "swap",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Swap); swaps 0, leads: compound_Pair_ETH_USDC (DeFi protocol)"
+    },
+    {
+      "block": 20000013,
+      "tx": "0x3d4e77623c48cc9549a3b09a7240895b8a5dbddd4bd5a318d774f36d0522d0a1",
+      "stratum": "swap",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Swap); swaps 0, leads: compound_Pair_ETH_USDC (DeFi protocol)"
+    },
+    {
+      "block": 20000015,
+      "tx": "0x81e79876a2b78ccf8965b35aae45230a15aee037c447a04db4022c8a9ad96ef2",
+      "stratum": "swap",
+      "direction": "backward",
+      "admitted": "003-swap-backward"
+    },
+    {
+      "block": 20000012,
+      "tx": "0xda88dd2fc5fa48326a6d5f1066bac96e763eccc1909da6930ee014e1b1909f69",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000016,
+      "tx": "0xf9c22b9ea682b3901d6068cde276daf95bb3f8fec7d16a852c97b84bcbf85fde",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000017,
+      "tx": "0xedd215c369f8401f85cbeddc6141fbf5d9ec76561c58d07430c28821fc17620e",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000018,
+      "tx": "0x980a4d22db36bf8da1794e32aab2f726826eb53b2de6d30be524d5f73ef6773d",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000025,
+      "tx": "0xe03f7c511807c0a9f36cd4f511778ae2ca5441847c1356dd6435154940d1f589",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000029,
+      "tx": "0x50d50695363338b854d3884bb48d4c26135263511b09df8f4d07c39e80b0a9fd",
+      "stratum": "weth-wrap",
+      "direction": "forward",
+      "admitted": "004-weth-wrap-forward"
+    },
+    {
+      "block": 20000000,
+      "tx": "0x273962e00767d8989b4def781a4f89d0eb44f8d3a9bb95582aa4c51275571fbe",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0x3bf6997d43ee3b5a78ecd3dd2ea659eddbbf376b360cf5cf27590df30cc7dd72",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0x56ca6d5e6f2b585aa9548c9c205abee179d67e67848398377a3528c158b67efe",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0x74fc083fd3520b1f9fe96a6b84c9b0bf9f4d87c87c15951844215dbc75e9b841",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0x9877c8d9a7f79ac4bcdb62b0d6ee2a16e8c41818a2a9016957e36c80d391037b",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0xcfc23fbd9f35b3bbdba845746df635b0e0805442c220ce3ebf1c48901cac19f4",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0xd8591e53c8eedb491ab4cd0e180729967b902c878e9dae96cc9324ce7d067baa",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0xdff838df7e0dccd9d9864a6651dd10abb705b36a1e46f0d0500d6c6d17235b3f",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000000,
+      "tx": "0xfad664939936c015ecbd60453790b63158af1ebe0bb519fb8b4418fb859c8114",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000001,
+      "tx": "0x783f8df3abeadb65436cdcd7d983eaa365cec5709eaf6a5cdee33ed9370a3f00",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000001,
+      "tx": "0x8ba0531f1105112e239f69109ab3b0e5a4ef5d125f7bbbbf0bdaf793cd472059",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000001,
+      "tx": "0xf0ac6c3280de7b4e6acf6af9b9e4f22341ab6dfc9c63b851943919fe53025755",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0x162e9925e479205f8e5fbed7e4ee493c4343786b0d91ffe7a89321c9af5f19ae",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0x1bed47a8dca8a6637d0d504bd85e92b1b311db847653a0b5aa6ac44b18f26fb3",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0x583ddbe6f8ec2cfc1421698dfa97791b8ad4911fda1fb7470377d606b7e0b527",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0x59e9968d2bb7c852262e3becc9bc7a30b61e1641769812ac4d1e6bbc302b9fa6",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0x633559fd42ccad4d2c25ee67c8284ea79a963b03dbdf30aade7b8ae8358d0538",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0x7e467dce5362c87134f953fbec1b35d44266fb69bc9bf67c2b5a3ef026df65f8",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0xaef8e46590fd1d654c3ae6a36ffebb773732bda6c3a242ca299262ff7bb2591b",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0xe98495b272eff11f6dea1569bec8a8631fade82091931101e8bdc039c16f87c1",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0xf051f29d961b13b33c81ce42a6904d3bf1020636878222e9aa09c3fb65f40ed9",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000002,
+      "tx": "0xf151ee0c724d1f69b39a5f3dc76de6efef1977d862271ba40ada3051986165ae",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x05320d01abec35c59738ef252a52e3aeabefb905b8f708d0da343255e87ce38a",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x2042316e3e2c8f18bcc35d91dae7eb1367aaa7c4f86bbd03a8462085c7280986",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x238a7ad9202f4a26a5f35ad07b6f78294d98ef3d8a7181860aa39e4795b62fd4",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x26696410e1f845911d51c175023bd93a863338382cca8881761701d420d3c241",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x36f185b890d8e1f08439e938dac6b569d6efb760a6c797ff1d91d7eec9dcb545",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x4cddc3a4758d0220d1149c7f25593a642dc32e35e7e4b08deb1e1bc8c62aa565",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x4ed79ee1a1d4edca17c2b0fe625c89d7aa0a334f33ff5019eb853048a00b7a20",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x6810267756286915932cd5345a7940592aff7d1b2d477d7d1c2331af5c6669c6",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x781f73f3d27e8e9a50a3ad97c313cfb80918384376ad29d22451be59fc098f86",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x86282c293a76b1bf1c595b5685ac03d89816103010fb6bc715a889607d96fe02",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x8ecdcc9dc321279ecfb93bb7849d8dc407205d8aa5a78bf1c3eefe9eca9682c9",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x98d610e922137937e3839c5f00ae186296e16cf139d80833ca153d4da28cdd08",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0xa34f4bf169905883cfea270e7688eca19cbc27dac266cdca8274dc14776565f6",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0xaae94a53f4ec3a947adcbb4329cbde47ab3ec790fcd18beebf3aba897ec1e282",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0xbcadb6a197dd51f85cea8773d1a989e214c56e96820e12d39961061014b1a826",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0xc448a3405fb59408ce4c9845ea9e4bf6133cf4cd784ca7b838c0b33193f57c90",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "no earlier transfer of the asset into the sender to start from"
+    },
+    {
+      "block": 20000003,
+      "tx": "0xc5573eb1c52a8f086489ca2cdf3b584b5170b711ee0648e72964afef216a03ed",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000003,
+      "tx": "0xc861cd3f5d59787b525dcdd4bd5bcfd6a0d83134615e62a391920b392a0a4688",
+      "stratum": "weth-unwrap",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000005,
+      "tx": "0xa3a6c51f8affe9a81627f6f95b425cbddfe951e2f0ab9fc4d9e0a8928cd05804",
+      "stratum": "exchange-label",
+      "direction": "backward",
+      "admitted": "005-exchange-label-backward"
+    },
+    {
+      "block": 20000024,
+      "tx": "0x5654972057b4f1ea02545574722432bb053622f89e97500cd728072523c504fd",
+      "stratum": "contract",
+      "direction": "forward",
+      "admitted": "006-contract-forward"
+    },
+    {
+      "block": 20000164,
+      "tx": "0x7d87c7592c342a8eeb829cbdaa3d7e0f6105dad09ae49fff87e38d945476009b",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0xed284631e096fad73bbaf5dbcd3296039cfd1ffc: its native history (blocks 0 to 20216164) is not confirmed by mainnet.infura.io: the balance changed by 1000000000000000 and the nonce rose by 1; the history moved 1000000000000000 (in 1000000000000000, out 0, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20006930,
+      "tx": "0x8471ede7bde1e6093570175ab731efe5e36ad0be144e7e6e10ea41da35bec859",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0xdcd8c921234651956d8ecec16046858b928aca95: its native history (blocks 0 to 20222930) is not confirmed by mainnet.infura.io: the balance changed by 7056608021882660662 and the nonce rose by 1; the history moved 7056608021882660662 (in 7056608021882660662, out 0, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20000603,
+      "tx": "0x26a59d65ab4ec65c6632c13638b3c569113c489ec054ee9f7aac8ae1b6473c33",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0xfbf9b79bef90c6554f488e48bfb662dcf16f7236: its native history (blocks 0 to 20216603) is not confirmed by mainnet.infura.io: the balance changed by 10000000000000 and the nonce rose by 1; the history moved 10000000000000 (in 20000000000000, out 10000000000000, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20000718,
+      "tx": "0x4bb0a67da2b228752bd6604c1bd52a2ee38d6e5a41d9b1309fb08758960a9d32",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0x4fdcbcdd271f9b9053417879ff5e2fa599a44a9b: its native history (blocks 0 to 20216718) is not confirmed by mainnet.infura.io: the balance changed by 0 and the nonce rose by 1; the history moved 0 (in 1200000000000000, out 1200000000000000, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20000847,
+      "tx": "0xcb1011103fb060623ea06e056103a4eb4b407d3bfbb02aec64e20e8048778825",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0x9a70eec008f18854741bcaa9f9104189eb0cd96d: its native history (blocks 0 to 20216847) is not confirmed by mainnet.infura.io: the balance changed by 100000000000000000 and the nonce rose by 1; the history moved 100000000000000000 (in 200000000000000000, out 100000000000000000, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20001072,
+      "tx": "0x400c3d83da60ad987880cb9c31745df9791cca1638f4551f238174f20f9aaef0",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0x3cb49d72dd5f99868c38a1a5c5739bb8493a839f: its native history (blocks 0 to 20217072) is not confirmed by mainnet.infura.io: the balance changed by 0 and the nonce rose by 1; the history moved 0 (in 100000000000000000, out 100000000000000000, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20001434,
+      "tx": "0xd90a0f32a0176ffa66643aabf7ddb422e3e25e5ba5d363bc00848472d3ca5c65",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0x06ebbcf1d759b32adf72201e7e9fa442a35c5ae4: its native history (blocks 0 to 20217434) is not confirmed by mainnet.infura.io: the balance changed by 489932452581592585 and the nonce rose by 1; the history moved 489932452581592585 (in 489932452581592585, out 0, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20001592,
+      "tx": "0xab913f5929511f4c76cbc6e78b2283aeb0e84266207740ff6a53caea63eaea51",
+      "stratum": "safe",
+      "direction": "forward",
+      "reason": "unverified (1 facts): 0x33a9f461f0a8b767d389aa829c06c0870beafdbd: its native history (blocks 0 to 20217592) is not confirmed by mainnet.infura.io: the balance changed by 5510100000000000 and the nonce rose by 1; the history moved 5510100000000000 (in 5510100000000000, out 0, fees 0) in 0 sent transactions (balance changes in no list, such as mining rewards or staking withdrawals, or a contract's own nonce, can explain this)"
+    },
+    {
+      "block": 20001760,
+      "tx": "0x731677a81551969dbf89f2ef3207c7a51d2e8ecf6eb90599a99b5aef6ac6d9ab",
+      "stratum": "safe",
+      "direction": "forward",
+      "admitted": "007-safe-forward"
+    },
+    {
+      "block": 20000095,
+      "tx": "0x387bfd10997074e90c3909be139d033ecccfe67fa094ff75c8b5f20701afa816",
+      "stratum": "bridge-op-stack",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000252,
+      "tx": "0xf223327caefb4d7280d71ae44275af1fbe92807bc5263205c67826c8bbadcbc6",
+      "stratum": "bridge-op-stack",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000265,
+      "tx": "0x0e22d1c93aa2d867ef25ffd2b0a2ee336887410b9f5e26c3fca04c3b8e16aa0f",
+      "stratum": "bridge-op-stack",
+      "direction": "forward",
+      "admitted": "008-bridge-op-stack-forward"
+    },
+    {
+      "block": 20000037,
+      "tx": "0xa2e09b2aac107e7de6cc75f100e9d47532807157c13c31ac4d2a339ecadd9638",
+      "stratum": "bridge-arbitrum",
+      "direction": "forward",
+      "admitted": "009-bridge-arbitrum-forward"
+    },
+    {
+      "block": 20000062,
+      "tx": "0xfa09b84a86ea8880e3cc85dfc941b570754aa98749f1475dda7e99b326846dae",
+      "stratum": "bridge-polygon",
+      "direction": "forward",
+      "admitted": "010-bridge-polygon-forward"
+    },
+    {
+      "block": 20000023,
+      "tx": "0xc1ebc56780b67f6dcfe3eb497187549d27809f4d8738691381e780c8248dad58",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000046,
+      "tx": "0x492253c13868c6949beaf819e9b141d7ab8ab7e53e11692dc370e0d241c2f83e",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000091,
+      "tx": "0xb0e1996f772552800f2a7f2c7324adbae52cc6a04b23cf0a7288116bc59fb265",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "did not reach the scenario's path (Bridge(Scroll)); swaps 0, leads: Funds at rest (still held as of block 20216091); Likely service (busy wallet); Scroll (canonical bridge) (bridge)"
+    },
+    {
+      "block": 20000118,
+      "tx": "0xd43580aab0d1ef42af18c19bbf1dd5504ecf56e183b2c427d3cadf7aec08f6ef",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000151,
+      "tx": "0xefba2a63edf116b25d5d9856be79421a7096b14cd44fb698719f6ffca92bc936",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000159,
+      "tx": "0x6715b7cf0a3f69d5ce52f8b5cca5698c056b21c602fe6c9fdb57d60f6e2b7312",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000164,
+      "tx": "0xbb4ef140a7fc1b3d82a0bb842f02621a9feebc3bf1f34b0c8a73d11bd4916e5e",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000182,
+      "tx": "0xcf140365c0767b1d7f661d705e90d280dca4ae15aaebb4515bba640aee54bcd3",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000251,
+      "tx": "0x70ed2f2dfe5dd39ede5d5ff02d43aa93f431f87c9812c659e746f02cc006a672",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000309,
+      "tx": "0xed6360572027f831cc11df151b591850b669c660bb1117061a089b0ad4b97844",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000388,
+      "tx": "0xfb45d8596747a8b1f057fd3253b6c412c8f896604238d4cceb7c8794249cec3a",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000415,
+      "tx": "0x27134b0be72ea2a708d371b47e219000aa20eef599511cdfe7a316591171ed07",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000441,
+      "tx": "0x24b7edb358ae9d04816a315f528da8c3d3b7e26bb68ebc5773216559b0ed2b67",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000447,
+      "tx": "0xfc22271bfda9cb8bc1e2fcbc6635f5588e3f633bf54adfbd2634b12838fb70a5",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000486,
+      "tx": "0x027babb51bdcb6d73270cefdd18314f32052e14f57d1adbaa02712d327e5dc3e",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000553,
+      "tx": "0x1afb1b56978c4c5a2acd8f177c2a8d9b8f90c723b47ffa3d4291880ca8b30301",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000629,
+      "tx": "0x1908fc9bb78d75df1b83f3bc221b0b4607f11edba198d11733402b762c9e75c5",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000779,
+      "tx": "0x0fe86cf7dcda36869a6de15477c6cf4d22bf28da25b85dc46c4bc7a5ea580cd8",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000900,
+      "tx": "0x0b4bbc52fdae9a607c87f53f5f90bae2cba2dbc272c0cda59c3b43a6d417e66b",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000922,
+      "tx": "0x323f05ebe9537c6561e98d40112fd304f6b6c3955488327443c137fb76735d14",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000953,
+      "tx": "0x0e6ec348011f9c7917cfbe2ccecc581e4b474032a6a9e5b0aafe3f770fecdde5",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000955,
+      "tx": "0xcf5ba5afd3f9925a324e2d42b2a0f61fcbe4c1e0facde680cc174cf09aea4787",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000966,
+      "tx": "0xb1481244ca81bf0fb77f841808ee6d88d8d4301b5451b29930f44ecefa13130b",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000978,
+      "tx": "0xa5a229b496c399b51d1894d9158eab326b3f07ed4d4750b7af7db7de0964567a",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001027,
+      "tx": "0x2493e0d710ad6bdb714c5e22247eaae4dfb60aeb5e813b12aab090b4c6889a1a",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "did not reach the scenario's path (Bridge(Scroll)); swaps 0, leads: Funds at rest (still held as of block 20217027); Linea (canonical bridge) (bridge)"
+    },
+    {
+      "block": 20001102,
+      "tx": "0x097f48de16c9a0621113c10ee56e7ebf916bc9f8214a143e2244921af9f20821",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001104,
+      "tx": "0xc30c3bd66949678a6c1d8730174b3a4fdf39ebd09d2da9c1c48b36c78c329cc0",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "did not reach the scenario's path (Bridge(Scroll)); swaps 0, leads: Funds at rest (still held as of block 20217104); Linea (canonical bridge) (bridge)"
+    },
+    {
+      "block": 20001109,
+      "tx": "0xc0a76edbba6728467f62ffc6c3e38e7712845f43b7804eecf84e820a74930973",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001116,
+      "tx": "0x5ca572c758af02ae704baad572bbe027d6941274c09aa17f7b6cf435eba3bc0b",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001141,
+      "tx": "0x1d33224adaed7a4ada90fddb428f838307c9f90fa1b76ae9dcbd50df44095677",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001168,
+      "tx": "0xaad429119e69a82e82f519df24ff3c69f180433d55eaec444464ad8a981c3efc",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001180,
+      "tx": "0x66537766a552f8901e7e6dd7d00fd1cd2d5fd630aa0aeb4b797491f2701dc118",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001203,
+      "tx": "0xded5f77ec217801b429c4168e31fbe33484bd7fef708caa1f25eebd70101ecbc",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001208,
+      "tx": "0xb3ef72b45a2e89064b24a0f2c8cf13d5f0169c631ba9ec757761e5d1c370e616",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001213,
+      "tx": "0xf36e8e4057e8670bad49437375c75cd89167973fb8ed5e8adb2e712dc7bd0d68",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 20001246,
+      "tx": "0x32346ec4d8018a57e75c84d09cf140a6f8b20b3e498e6a9a1bb1d4e3748d5f49",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "did not reach the scenario's path (Bridge(Scroll)); swaps 0, leads: Funds at rest (still held as of block 20217246); Linea (canonical bridge) (bridge)"
+    },
+    {
+      "block": 20001282,
+      "tx": "0xcb538a85907ec27901c56d727e511383a3886deed7ff1560aee405e96ae39344",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001298,
+      "tx": "0x5c0bb380c9de9309ffca5a2903b9d2032edb6aca97bbbbea2e522710b2c7e815",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001307,
+      "tx": "0xfb263bbffcccf7ac58123f719397fcd0fb2e075bc39ad08de431e2cea777b773",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001317,
+      "tx": "0x79201be581ce80a81c0fecfe3eaf0e54e5e3c016a23c6a5b9ff06225220b0ed3",
+      "stratum": "bridge-scroll",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000007,
+      "tx": "0xcd189f4b20fa630396380460ef99498b985efec6d2d9e5be0ece6fa3e7ab866b",
+      "stratum": "bridge-linea",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements: nothing is followed"
+    },
+    {
+      "block": 20000025,
+      "tx": "0x4650201ca22532497563f16f1c83b5d78566b6e46ec4a0b15e0e24b4d6f4d77f",
+      "stratum": "bridge-linea",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000041,
+      "tx": "0x140eb0053f6fd17272ce00746c51870d800f5bc39386d9b1afa96e54abf92917",
+      "stratum": "bridge-linea",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000058,
+      "tx": "0x46bb7f05c90561ea1d1b7e14fffa46484b79dcd191f1bee55c0bb33ce3e4e772",
+      "stratum": "bridge-linea",
+      "direction": "forward",
+      "admitted": "011-bridge-linea-forward"
+    },
+    {
+      "block": 20000440,
+      "tx": "0xb5619649b45eb7eb460b8cf3b3d7c31d88c519c1ada8aca0df08a9c8530998be",
+      "stratum": "bridge-starkgate",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000459,
+      "tx": "0x6dcc3c32430de51527e7a6f36000c5a3386ae03a4cdc248d428be8e277e99eb5",
+      "stratum": "bridge-starkgate",
+      "direction": "forward",
+      "admitted": "012-bridge-starkgate-forward"
+    },
+    {
+      "block": 20000163,
+      "tx": "0x88368ebdd039baebf335d94f67fb557dbac1d9820a3f0567e2d224c9d77d43c5",
+      "stratum": "bridge-ronin",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000259,
+      "tx": "0xd2d3288566426b389c020742de5bbb760ea51a958556fddb09ede6f9cf261855",
+      "stratum": "bridge-ronin",
+      "direction": "forward",
+      "admitted": "013-bridge-ronin-forward"
+    },
+    {
+      "block": 20000005,
+      "tx": "0xd1f9ace280b57ed7ff7813e605c59c8f60d9c84cd4ede93a3115d6198c1a10c3",
+      "stratum": "bridge-zksync",
+      "direction": "forward",
+      "admitted": "014-bridge-zksync-forward"
+    },
+    {
+      "block": 20000012,
+      "tx": "0xe6fb564ed57ef74ea2bd2ef79b4a9cddfa187983d7af4f1a54b46e8521977d34",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000051,
+      "tx": "0xf7416a8b88d50d969499eab8c157ca8aa937c4a73f5f87179ff6125f3d2d2b90",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000056,
+      "tx": "0xa154edae1c5938244f7542191926393a3f056cd3b54f7e76c8e39f35e0781da3",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000143,
+      "tx": "0xa3ae1854abc285fea2ec047552f04b9ff6cd8de37f0bdb3d36b20d50b9867096",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000206,
+      "tx": "0x430a997b11c486f52271212b2f9f22e0f59dab485d4f653a73dbac22561bd16c",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000356,
+      "tx": "0xcee5469103594d579bfeccb16b1c9b0ab0a68bf33abd79a8d0c81b663974f7c5",
+      "stratum": "bridge-hop",
+      "direction": "forward",
+      "admitted": "015-bridge-hop-forward"
+    },
+    {
+      "block": 20001561,
+      "tx": "0x4e6adf5ab6e557edb450fd990c87e6b524f231c17b1e5043dd96a12c528297b7",
+      "stratum": "bridge-synapse",
+      "direction": "forward",
+      "admitted": "016-bridge-synapse-forward"
+    },
+    {
+      "block": 20000805,
+      "tx": "0x6d085fbe4e9e23ce3dd7e71fcb4368e9dc943bd19923934de79bb73296782bc1",
+      "stratum": "bridge-wormhole-ether",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20001833,
+      "tx": "0x4a752b540a09253c3909645d87ff09c90da7dfc178d877573839175dbeeb9da0",
+      "stratum": "bridge-wormhole-ether",
+      "direction": "forward",
+      "admitted": "017-bridge-wormhole-ether-forward"
+    },
+    {
+      "block": 20000244,
+      "tx": "0xee48105a2711ea48e0a99264fca606579414e8f14432f0fa33aea546bcb15d71",
+      "stratum": "bridge-wormhole-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000294,
+      "tx": "0xecd39b6740a7ad9cb5f32b196d1728a5536075ecf8d4068e07acf2358f0aa7e9",
+      "stratum": "bridge-wormhole-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000374,
+      "tx": "0x13294f916052b90f614b2b5bb3ccac4f02570bef88c23dd6c3492593878af9d7",
+      "stratum": "bridge-wormhole-token",
+      "direction": "forward",
+      "admitted": "018-bridge-wormhole-token-forward"
+    },
+    {
+      "block": 20000037,
+      "tx": "0xa2e09b2aac107e7de6cc75f100e9d47532807157c13c31ac4d2a339ecadd9638",
+      "stratum": "bridge-start",
+      "direction": "forward",
+      "admitted": "019-bridge-start-forward"
+    },
+    {
+      "block": 20000020,
+      "tx": "0xbad279a4eb35266e8aafdce035623dd542b71dfacfc81cddf76ba5684620fbba",
+      "stratum": "deposit-ether",
+      "direction": "forward",
+      "admitted": "020-deposit-ether-forward"
+    },
+    {
+      "block": 20000020,
+      "tx": "0xbbb26bc9be00597c8d9115da60548a1178fdadbd05da5da7ea9e7e0006d4175f",
+      "stratum": "deposit-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000020,
+      "tx": "0xbc456b5ad2a459d28fb77511033016fbb62fe4eecd25643a839fc6e7405f557e",
+      "stratum": "deposit-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000020,
+      "tx": "0x19d81488aa0cb3e914dbc23a7d96be0b522222af00d057cd45248701b8478c0f",
+      "stratum": "deposit-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000020,
+      "tx": "0xb47397d8dafb89246184fe1d959e8c2c83946c5ee45fcbada642578e5e953b29",
+      "stratum": "deposit-token",
+      "direction": "forward",
+      "reason": "the start address has more than 20 movements (counted from the transfer lists before tracing): nothing is followed"
+    },
+    {
+      "block": 20000020,
+      "tx": "0x3e2c12c09ee0401ea9d3b8bfb1162c3a7b912de710596b5ca2470aec0a2027d6",
+      "stratum": "deposit-token",
+      "direction": "forward",
+      "admitted": "021-deposit-token-forward"
+    },
+    {
+      "block": 20000003,
+      "tx": "0x2d1e30353174466d103097ad1d38a91d279fb908ba134268612d8577fd3b08b1",
+      "stratum": "busy-wallet",
+      "direction": "backward",
+      "admitted": "022-busy-wallet-backward"
+    },
+    {
+      "block": 20222971,
+      "tx": "0x1038fe139d84eef77cd04d313b49e149354f60caa0622f78485ddb4a9b971f03",
+      "stratum": "bridge-scroll-gateway",
+      "direction": "forward",
+      "admitted": "023-bridge-scroll-gateway-forward"
+    }
+  ],
+  "retired": [],
+  "made_with": [
+    "37ea8266f55c"
+  ]
+}
