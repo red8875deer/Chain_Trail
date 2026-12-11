@@ -43,7 +43,7 @@ export function VerifyPanel({ v }: { v: Verification }) {
             </p>
           )}
           {noInfura && (
-            // The second source's key, set up in place (ADR-0040); then Verify facts again.
+            // The second source's key, set up in place (ADR-0042); then Verify facts again.
             <details className="key-setup-offer">
               <summary>Add the free Infura key now, then verify again</summary>
               <KeySetup which="infura" title="Set up the Infura key" />

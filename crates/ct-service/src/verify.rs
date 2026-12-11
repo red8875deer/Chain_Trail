@@ -350,7 +350,7 @@ enum TronKey {
     Tronscan,
 }
 
-/// The key in what was pasted (ADR-0040): the key itself, or the whole endpoint address the
+/// The key in what was pasted (ADR-0042): the key itself, or the whole endpoint address the
 /// provider's dashboard shows beside it (`https://eth-mainnet.g.alchemy.com/v2/<key>`,
 /// `wss://mainnet.infura.io/ws/v3/<key>`), of which only the key is kept. Only an address on
 /// the provider's own `domain` with the key after `marker` is taken apart; anything else is

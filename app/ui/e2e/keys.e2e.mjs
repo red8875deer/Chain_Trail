@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Browser checks of the first run without a setup wall (ADR-0040) in mock mode with
+// Browser checks of the first run without a setup wall (ADR-0042) in mock mode with
 // `&nokey=1` (Ethereum answers as before an Alchemy key is saved): the start page says what
 // can be traced now and offers the key in place; a trace that needs the key shows its setup
 // where the trace stopped (one card, no trip to Settings), takes a pasted endpoint address,

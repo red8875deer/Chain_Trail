@@ -11,7 +11,7 @@ const SIGN_UP: Record<NeededKey, { url: string; host: string }> = {
 };
 
 /** How to get a free key, in three steps: written once, shown in Settings and wherever a page
- * stops for the key (ADR-0040). */
+ * stops for the key (ADR-0042). */
 export function KeySteps({ which }: { which: NeededKey }) {
   const s = SIGN_UP[which];
   return (
@@ -51,7 +51,7 @@ const UNLOCKS: Record<NeededKey, string> = {
     "Verify facts checks Ethereum, Arbitrum, OP Mainnet and Base facts against Infura, a second independent source, which needs a free key of your own.",
 };
 
-/** The guided setup of one free key, shown in place (ADR-0040): why it is needed, the three
+/** The guided setup of one free key, shown in place (ADR-0042): why it is needed, the three
  * steps, a paste field. Once the provider accepts the key, every page that stopped for it is
  * told (`keysChanged`) and carries on by itself. */
 export function KeySetup({

@@ -183,7 +183,7 @@ export function friendlyError(message: string): string {
 export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null;
   // A missing key is not a dead end: its setup is shown here, and the page carries on once the
-  // key is saved (ADR-0040; `useLoad` and the trace pages listen for it).
+  // key is saved (ADR-0042; `useLoad` and the trace pages listen for it).
   if (isKeyRequired(error)) return <KeySetup which="alchemy" />;
   const message = friendlyError(error instanceof ApiError || error instanceof Error ? error.message : String(error));
   return (
@@ -201,7 +201,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     loading: true,
   });
   const seq = useRef(0);
-  // Bumped when a key is saved after this load stopped for one: it runs again (ADR-0040).
+  // Bumped when a key is saved after this load stopped for one: it runs again (ADR-0042).
   const [retry, setRetry] = useState(0);
   const stoppedForKey = isKeyRequired(state.error);
   useEffect(() => {

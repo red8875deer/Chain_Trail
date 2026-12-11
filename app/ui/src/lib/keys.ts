@@ -1,4 +1,4 @@
-// The free keys some chains need, asked for where they are needed (ADR-0040): a page that
+// The free keys some chains need, asked for where they are needed (ADR-0042): a page that
 // stops for a missing key shows the setup in place and carries on once a key is saved.
 
 import { ApiError } from "../api/client";

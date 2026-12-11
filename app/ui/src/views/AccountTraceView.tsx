@@ -228,7 +228,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
     [],
   );
 
-  // A trace that stopped for a missing key runs again once the key is saved in place (ADR-0040).
+  // A trace that stopped for a missing key runs again once the key is saved in place (ADR-0042).
   const formRef = useRef(form);
   formRef.current = form;
   const stoppedForKey = isKeyRequired(error);

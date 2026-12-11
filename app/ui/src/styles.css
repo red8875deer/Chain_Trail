@@ -2894,7 +2894,7 @@ kbd {
   white-space: nowrap;
 }
 
-/* A free key set up where it is needed (ADR-0040, components/KeySetup.tsx). */
+/* A free key set up where it is needed (ADR-0042, components/KeySetup.tsx). */
 .key-setup {
   display: grid;
   gap: 10px;
@@ -2936,7 +2936,7 @@ kbd {
   margin: 6px 0;
 }
 
-/* What works now, on the start page (ADR-0040). */
+/* What works now, on the start page (ADR-0042). */
 .readiness {
   display: grid;
   gap: 10px;

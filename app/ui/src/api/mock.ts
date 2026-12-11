@@ -103,7 +103,7 @@ function mockVerification(req: { evidence?: string | null; case?: string | null 
   };
 }
 
-/** As the service's `key_from_paste` (ADR-0040): a pasted endpoint address of the provider's own
+/** As the service's `key_from_paste` (ADR-0042): a pasted endpoint address of the provider's own
  * host gives its key. */
 function mockKeyFromPaste(pasted: string, domain: string, marker: string): string {
   const t = String(pasted).trim();
@@ -129,7 +129,7 @@ export async function mockCall<K extends keyof Commands>(
     return mockCaseCall(name, req);
   }
   // `&nokey=1`: Ethereum and the rollups answer as the app does before an Alchemy key is saved,
-  // to try the key setup in place (ADR-0040).
+  // to try the key setup in place (ADR-0042).
   if (
     new URLSearchParams(window.location.search).has("nokey") &&
     mockAlchemyKey === null &&

@@ -173,7 +173,7 @@ function useKeys(): SettingsView | null {
 }
 
 /** What can be traced right now, and the one free key the rest needs, set up in place
- * (ADR-0040): a first run should not start with a wall of settings. */
+ * (ADR-0042): a first run should not start with a wall of settings. */
 function Readiness({ keys }: { keys: SettingsView }) {
   const [open, setOpen] = useState(false);
   const evmReady = keys.alchemy_key_set;

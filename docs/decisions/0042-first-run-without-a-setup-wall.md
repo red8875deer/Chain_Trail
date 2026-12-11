@@ -1,4 +1,4 @@
-# 0040: First run without a setup wall
+# 0042: First run without a setup wall
 
 **Status:** Proposed (2026-12-11)
 
