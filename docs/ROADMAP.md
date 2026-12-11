@@ -348,9 +348,11 @@ Dates are not committed; quality is.
       40 Ethereum, 40 Tron sampled traces and 11 Bitcoin scenarios, checked live by the gate (no wrong fact) and
       replayed in CI against blind reference implementations written from TRACING.md (`tests/reference_btc*`,
       `tests/reference_account*`); they found 11 engine bugs, all fixed with tests
-- [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
-      issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
-      the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)
+- [x] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
+      issuer, and state the Bancor exchanges' TRX legs (all four exchange contracts) as a gap, in
+      the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10; ADR-0039): the
+      trace stops at an address that used an exchange, saying so; real fixtures (a SEED sale,
+      Bancor exchange 1); cache migration 17
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published
       (Bitcoin rows done, ADR-0035 B; Ethereum and Tron not measured yet)

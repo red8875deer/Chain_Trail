@@ -1077,8 +1077,8 @@ it read without the engine's code (ADR-0035 A.8). They cover Ethereum and Tron t
 reference implementation should refuse, not guess, a trace outside them: labels (§2), address
 checks (contracts, smart-contract wallets, activity counts, deposit addresses §4.1, gas
 funding), swaps and WETH (§4.3; with address checks off no swap is ever recognised), bridges
-(§4.4), the rollups and ether a source does not list (ADR-0026, §8), and a trace stopped by its
-user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
+(§4.4), the rollups and ether a source does not list (ADR-0026, §8), TRX moved through a Tron
+Bancor exchange (ADR-0039, §8), and a trace stopped by its user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
 
 **Terms.**
 - A **key** is an address and an asset. Work, histories and leads are per key; a trace without
@@ -1654,6 +1654,14 @@ Each case file quotes the document and states exactly what is and is not verifie
   of its own (split also at the wallet's listed inflows, except under pro rata and poison):
   what a traced payment took from it is "Not followed" at the wallet, since who paid it is not
   listed; the listed sources are followed as usual. Tokens and Base are unaffected.
+- **TRX through Tron's Bancor exchanges** (ADR-0039; 2018 to about 2020): TRX paid into or
+  taken out of an exchange's pool (a creation, an injection, a withdrawal, or a sale of TRX or
+  for TRX) has no address on its other side. The history states each one (amount, direction,
+  exchange, transaction), read from the node; the branch stops at the address ("Not followed",
+  with all of that said), forward and backward, whenever its native history up to the as-of
+  block holds one, since what it held afterwards cannot be replayed from transfers. TRX paid for
+  a TRC-10 token at its sale (`ParticipateAssetIssueContract`) is an ordinary transfer to the
+  token's issuer, which the chain requires it to be. The TRC-10 tokens themselves are not traced.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

@@ -180,6 +180,29 @@ pub struct HistoryPage {
     /// Empty when the balance agrees (or was not checked).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlisted: Vec<UnlistedNative>,
+    /// Native movements of the address whose other side is not an address (Tron's Bancor
+    /// exchanges, ADR-0039): stated, never followed. Empty for tokens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unaddressed: Vec<UnaddressedNative>,
+}
+
+/// The native coin moved between the address and something that is not an address, so a
+/// trace cannot follow it (ADR-0039): TRX paid into or taken out of a Tron Bancor exchange
+/// (`ExchangeCreateContract`, `ExchangeInjectContract`, `ExchangeWithdrawContract`,
+/// `ExchangeTransactionContract`), whose other side is the exchange's pool. The transaction,
+/// its block, the direction and the amount are facts read from the chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnaddressedNative {
+    pub tx_hash: String,
+    pub block_height: u64,
+    /// Unix seconds.
+    pub time: u64,
+    /// `true`: it reached the address; `false`: it left it.
+    pub inflow: bool,
+    #[serde(with = "crate::bridge::decimal")]
+    pub amount: u128,
+    /// What it moved through, for people: "Bancor exchange 1".
+    pub via: String,
 }
 
 /// Ether that moved to or from an address in a run of blocks without being listed: its

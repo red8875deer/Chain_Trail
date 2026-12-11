@@ -2822,3 +2822,87 @@ async fn backward_routes_do_not_depend_on_map_order() {
         assert_eq!(serde_json::to_string(&again).unwrap(), json);
     }
 }
+
+/// 1 pays 2 two ether (tx 1, block 100); 2 pays 3 one (tx 2, block 110). In block 105, 2
+/// moved native coin through a Bancor exchange (ADR-0039): its other side is not an address.
+fn through_an_exchange(inflow: bool) -> MemoryAccount {
+    let txs = [
+        atx(1, 100, 0, &eth(1), 0, &[(eth(1), eth(2), ether(), 2 * ETH)]),
+        atx(2, 110, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH)]),
+    ];
+    MemoryAccount::new(txs)
+        .without_history_tx_index()
+        .with_chain(ct_core::Chain::Tron)
+        .with_unaddressed(
+            &eth(2),
+            ct_core::UnaddressedNative {
+                tx_hash: hash(9),
+                block_height: 105,
+                time: 1_000,
+                inflow,
+                amount: ETH / 2,
+                via: "Bancor exchange 1".into(),
+            },
+        )
+}
+
+#[tokio::test]
+async fn native_coin_through_an_exchange_pool_stops_the_trace_with_the_reason() {
+    for inflow in [false, true] {
+        let p = through_an_exchange(inflow);
+        // Forward: what 2 held after the exchange is unknown to the replay.
+        let r = run(&p, seed_ether(2, 1), fwd()).await;
+        assert_eq!(r.leads.len(), 1, "{r:#?}");
+        let l = &r.leads[0];
+        assert_eq!(l.address.as_ref(), Some(&eth(2)));
+        assert_eq!(l.amount, 2 * ETH, "{r:#?}");
+        let LeadKind::Unexplored {
+            stop: StopReason::Unlisted(why),
+        } = &l.kind
+        else {
+            panic!("{l:#?}");
+        };
+        let way = if inflow {
+            "reached this address from Bancor exchange 1"
+        } else {
+            "left this address into Bancor exchange 1"
+        };
+        assert!(
+            why.starts_with(&format!("0.5 ETH {way} in transaction ")),
+            "{why}"
+        );
+        assert!(why.contains("(block 105)"), "{why}");
+        assert!(why.contains("its other side is not an address"), "{why}");
+        // Backward: where 2's payment came from cannot be replayed either.
+        let b = run(&p, seed_ether(3, 2), back()).await;
+        assert_eq!(b.leads.len(), 1, "{b:#?}");
+        assert!(
+            matches!(
+                &b.leads[0].kind,
+                LeadKind::Unexplored {
+                    stop: StopReason::Unlisted(w)
+                } if w.contains(way)
+            ),
+            "{b:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_exchange_after_the_as_of_block_changes_nothing() {
+    let p = through_an_exchange(false);
+    let config = AccountTraceConfig {
+        as_of_height: Some(104),
+        ..fwd()
+    };
+    let r = run(&p, seed_ether(2, 1), config).await;
+    assert!(
+        r.leads.iter().all(|l| !matches!(
+            l.kind,
+            LeadKind::Unexplored {
+                stop: StopReason::Unlisted(_)
+            }
+        )),
+        "{r:#?}"
+    );
+}

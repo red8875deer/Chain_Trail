@@ -24,7 +24,13 @@
 //!   the address's transfers of that transaction in TronGrid's order. `tx()` reports event
 //!   indexes from the logs.
 //! - TRC-10 assets (`TransferAssetContract`, `call_token_value`) are ignored: only TRX and
-//!   TRC-20 are traced. Approval events are not transfers and are skipped.
+//!   TRC-20 are traced. Approval events are not transfers and are skipped. TRX paid for a
+//!   TRC-10 token at its sale (`ParticipateAssetIssueContract`) is a TRX transfer to the
+//!   token's issuer, which the chain requires `to_address` to be (ADR-0039).
+//! - TRX paid into or taken out of a Bancor exchange (`Exchange*Contract`) has no address on
+//!   its other side (the exchange's pool): the history states it in `unaddressed`, with the
+//!   amount the node records (the contract's own amount, or the other side's amount the
+//!   transaction info records, `exchange_*_amount`), never as a transfer (ADR-0039).
 //! - Staking (freeze/unfreeze/withdraw), voting rewards and other balance changes that are
 //!   not transfers between addresses are not in the history (the rebuilt TRX balance then
 //!   differs from the current one).
@@ -35,7 +41,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use ct_core::{
     AccountSummary, AccountTx, Address, Amount, Asset, BlockRef, Chain, FeePayment, HistoryPage,
-    TokenBalance, Transfer, TransferKind,
+    TokenBalance, Transfer, TransferKind, UnaddressedNative,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -389,6 +395,79 @@ impl TronGrid {
             .await
     }
 
+    /// The TRX a Bancor exchange transaction of its sender moved between the sender and the
+    /// exchange's pool: (into the sender, amount, exchange id), `None` when it moved no TRX
+    /// (an exchange between two TRC-10 tokens). Read from the node's transaction (the account
+    /// list writes token ids in another encoding) and, for the side the contract does not
+    /// name, from the amount the transaction info records, as java-tron's actuators set them:
+    /// a sale (`ExchangeTransactionContract`) pays in `quant` of `token_id` and receives
+    /// `exchange_received_amount` of the pair's other token; an injection pays both,
+    /// `quant` and `exchange_inject_another_amount`; a withdrawal receives both, `quant` and
+    /// `exchange_withdraw_another_amount`; a creation pays both balances. `"_"` is TRX.
+    async fn exchange_leg(
+        &self,
+        hash: &str,
+        pairs: &mut HashMap<u64, (String, String)>,
+    ) -> Result<Option<(bool, u64, u64)>> {
+        let tx: WalletTx = self
+            .get(&format!("/wallet/gettransactionbyid?value={hash}"))
+            .await?;
+        let c = tx
+            .raw_data
+            .as_ref()
+            .and_then(|r| r.contract.first())
+            .ok_or_else(|| self.bad(format!("{hash}: transaction not found by its id")))?;
+        let v = &c.parameter.value;
+        let is_trx = |id: Option<&str>| id.is_some_and(|i| i.eq_ignore_ascii_case(TRX_TOKEN_ID));
+        let need = |x: Option<u64>, what: &str| {
+            x.ok_or_else(|| self.bad(format!("{hash}: an exchange transaction without {what}")))
+        };
+        if c.kind == "ExchangeCreateContract" {
+            let info = self.info(hash).await?;
+            let id = need(info.exchange_id, "the exchange's id")?;
+            let paid = if is_trx(v.first_token_id.as_deref()) {
+                need(v.first_token_balance, "its first balance")?
+            } else if is_trx(v.second_token_id.as_deref()) {
+                need(v.second_token_balance, "its second balance")?
+            } else {
+                return Ok(None);
+            };
+            return Ok((paid > 0).then_some((false, paid, id)));
+        }
+        let id = need(v.exchange_id, "the exchange's id")?;
+        let quant = need(v.quant, "its amount")?;
+        let into = match c.kind.as_str() {
+            "ExchangeTransactionContract" => None,
+            "ExchangeInjectContract" => Some(false),
+            "ExchangeWithdrawContract" => Some(true),
+            k => return Err(self.bad(format!("{hash}: {k} is not an exchange transaction"))),
+        };
+        if is_trx(v.token_id.as_deref()) {
+            // TRX is the side the contract names: sold or injected out, withdrawn in.
+            return Ok((quant > 0).then_some((into.unwrap_or(false), quant, id)));
+        }
+        if let std::collections::hash_map::Entry::Vacant(slot) = pairs.entry(id) {
+            let e: ExchangePair = self
+                .get(&format!("/wallet/getexchangebyid?id={id}"))
+                .await?;
+            let (Some(a), Some(b)) = (e.first_token_id, e.second_token_id) else {
+                return Err(self.bad(format!("exchange {id}: no token pair")));
+            };
+            slot.insert((a, b));
+        }
+        let (a, b) = &pairs[&id];
+        if !is_trx(Some(a)) && !is_trx(Some(b)) {
+            return Ok(None);
+        }
+        let info = self.info(hash).await?;
+        let other = match into {
+            None => need(info.exchange_received_amount, "the amount received")?,
+            Some(false) => need(info.exchange_inject_another_amount, "the other amount")?,
+            Some(true) => need(info.exchange_withdraw_another_amount, "the other amount")?,
+        };
+        Ok((other > 0).then_some((into.unwrap_or(true), other, id)))
+    }
+
     /// Oldest-first page: TRX (transactions, with internal transfers and fees) or one
     /// TRC-20 token.
     async fn history_page(
@@ -472,11 +551,15 @@ impl TronGrid {
             .map(|t| (t.block_timestamp, t.block_number))
             .collect();
         let heights = self.heights(address, None, &tokens, known).await?;
-        let mut transfers = self.build_native(address, &txs, false).await?.transfers;
+        let native = self.build_native(address, &txs, false).await?;
+        let mut transfers = native.transfers;
         transfers.extend(self.build_trc20(address, &tokens, &heights)?);
         sort_transfers(&mut transfers);
         transfers.reverse();
+        let mut unaddressed = native.unaddressed;
+        unaddressed.sort_by(|a, b| (b.block_height, &b.tx_hash).cmp(&(a.block_height, &a.tx_hash)));
         Ok(HistoryPage {
+            unaddressed,
             transfers,
             fees: Vec::new(),
             next: window::next_key(dir, from, most, h)
@@ -517,6 +600,8 @@ impl TronGrid {
         let mut page = HistoryPage::default();
         let trx = Asset::native(Chain::Tron);
         let mut seen: HashSet<String> = HashSet::new();
+        // The token pair of each Bancor exchange read for this page.
+        let mut pairs: HashMap<u64, (String, String)> = HashMap::new();
         for r in rows {
             let hash = normalize_tx_hash(Chain::Tron, &r.tx_id)?;
             // One transaction can be listed twice when a block is read whole.
@@ -559,6 +644,27 @@ impl TronGrid {
                     (Some(to), Some(a)) if a > 0 => Some((self.tron(to)?, a)),
                     _ => None,
                 },
+                // TRX paid for a TRC-10 token at its sale goes to the token's issuer.
+                "ParticipateAssetIssueContract" => match (&v.to_address, v.amount) {
+                    (Some(to), Some(a)) if a > 0 => Some((self.tron(to)?, a)),
+                    _ => None,
+                },
+                k if EXCHANGE_CONTRACTS.contains(&k) => {
+                    if &owner == address
+                        && let Some((inflow, amount, id)) =
+                            self.exchange_leg(&hash, &mut pairs).await?
+                    {
+                        page.unaddressed.push(UnaddressedNative {
+                            tx_hash: hash.clone(),
+                            block_height: r.block_number,
+                            time,
+                            inflow,
+                            amount: u128::from(amount),
+                            via: format!("Bancor exchange {id}"),
+                        });
+                    }
+                    None
+                }
                 "CreateSmartContract" => match v.new_contract.as_ref().and_then(|n| n.call_value) {
                     Some(a) if a > 0 => {
                         let info = self.info(&hash).await?;
@@ -876,6 +982,24 @@ struct V1Meta {
 
 /// Contract types the virtual machine runs: the only ones a block can hold failed.
 const VM_CONTRACTS: [&str; 2] = ["TriggerSmartContract", "CreateSmartContract"];
+/// System contracts of the Bancor exchanges (TRX and TRC-10 tokens in a pool, ADR-0039).
+const EXCHANGE_CONTRACTS: [&str; 4] = [
+    "ExchangeCreateContract",
+    "ExchangeInjectContract",
+    "ExchangeWithdrawContract",
+    "ExchangeTransactionContract",
+];
+/// TRX's token id in the node's answers: the hex of `"_"`.
+const TRX_TOKEN_ID: &str = "5f";
+
+/// `/wallet/getexchangebyid`: an exchange's token pair (hex token ids).
+#[derive(Debug, Deserialize)]
+struct ExchangePair {
+    #[serde(default)]
+    first_token_id: Option<String>,
+    #[serde(default)]
+    second_token_id: Option<String>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 struct Ret {
@@ -907,6 +1031,21 @@ struct ContractValue {
     data: Option<String>,
     #[serde(default)]
     new_contract: Option<NewContract>,
+    // Bancor exchanges (ADR-0039); token ids are hex in the node's answers.
+    #[serde(default)]
+    exchange_id: Option<u64>,
+    #[serde(default)]
+    token_id: Option<String>,
+    #[serde(default)]
+    quant: Option<u64>,
+    #[serde(default)]
+    first_token_id: Option<String>,
+    #[serde(default)]
+    first_token_balance: Option<u64>,
+    #[serde(default)]
+    second_token_id: Option<String>,
+    #[serde(default)]
+    second_token_balance: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1050,6 +1189,14 @@ struct TxInfo {
     log: Vec<Log>,
     #[serde(default)]
     internal_transactions: Vec<InfoInternal>,
+    #[serde(default)]
+    exchange_id: Option<u64>,
+    #[serde(default)]
+    exchange_received_amount: Option<u64>,
+    #[serde(default)]
+    exchange_inject_another_amount: Option<u64>,
+    #[serde(default)]
+    exchange_withdraw_another_amount: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1222,7 +1369,9 @@ impl AccountProvider for TronGrid {
         let v = &c.parameter.value;
         let from = self.tron(&v.owner_address)?;
         let to = match c.kind.as_str() {
-            "TransferContract" => v.to_address.as_deref().map(|a| self.tron(a)).transpose()?,
+            "TransferContract" | "ParticipateAssetIssueContract" => {
+                v.to_address.as_deref().map(|a| self.tron(a)).transpose()?
+            }
             "TriggerSmartContract" => v
                 .contract_address
                 .as_deref()
@@ -1256,7 +1405,7 @@ impl AccountProvider for TronGrid {
         let mut transfers = Vec::new();
         if success {
             let top = match c.kind.as_str() {
-                "TransferContract" => v.amount,
+                "TransferContract" | "ParticipateAssetIssueContract" => v.amount,
                 "TriggerSmartContract" => v.call_value,
                 "CreateSmartContract" => v.new_contract.as_ref().and_then(|n| n.call_value),
                 _ => None,

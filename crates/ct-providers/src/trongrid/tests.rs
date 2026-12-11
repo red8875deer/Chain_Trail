@@ -46,6 +46,7 @@ async fn trx_history_first_pages() {
     let me = tron(ACCOUNT);
     let pages = all_pages(&t, &me, None).await;
     let page = &HistoryPage {
+        unaddressed: Vec::new(),
         transfers: pages[..2]
             .iter()
             .flat_map(|p| p.transfers.clone())
@@ -428,4 +429,86 @@ fn a_result_is_read_by_who_ran_the_contract() {
         t.executed("h", transfer, Some(&ret(Some("REVERT"))))
             .is_err()
     );
+}
+
+/// Bought 1 TRX of SEED (TRC-10 token 1000001) at its sale (June 2018).
+const BUYER: &str = "TDJwXv5WrJ2aNFXtQGWJNZ2Dw6BPdatSgr";
+/// SEED's issuer, which the chain requires a sale's `to_address` to be.
+const ISSUER: &str = "TGzz8gjYiYRqpfmDwnLxfgPuLVNmpCswVp";
+const PARTICIPATE_TX: &str = "d3a71f4c31b2401371fd1d3204136374e4bc0d1471fde1502764ddfe49a6aa19";
+/// The creator of Bancor exchange 1 (LuckyChipsCoin and TRX, October 2018), which also
+/// traded on it and added to it.
+const EXCHANGER: &str = "TYMmLJeReBpsGT1nA51LkjJf3ipP9JD2ej";
+/// Creates exchange 1 with 100 TRX (and pays its 1,024 TRX fee).
+const CREATE_TX: &str = "faf0df38457d11d426ceea966792a33b2795cf78849dd1481f0ded02d891d87a";
+/// Sells 1 TRX to exchange 1.
+const SELL_TRX_TX: &str = "d58c7f61a97df2a19ccd701273eee00d9ef847aa0b35351fd930eb00b1432859";
+/// Sells 1 LuckyChipsCoin to exchange 1 for 0.000112 TRX (`exchange_received_amount`).
+const BUY_TRX_TX: &str = "1c071048ecac8168232a6dcac2786a9cb1ad9aaf480d361cc0863c8685839dd2";
+/// Adds 10,000 LuckyChipsCoin and 20.116431 TRX (`exchange_inject_another_amount`).
+const INJECT_TX: &str = "2fc669286f98254ef5327101a6bbb102ce74d030f3fbc46c827af506cd6fde37";
+
+#[tokio::test]
+async fn trx_paid_at_a_token_sale_goes_to_the_issuer() {
+    let (t, _) = api("participate");
+    let t = t.with_page_rows(5);
+    let page = t
+        .history(&tron(BUYER), None, Some("tg1:a:1530022149"))
+        .await
+        .unwrap();
+    let paid: Vec<_> = page
+        .transfers
+        .iter()
+        .filter(|x| x.tx_hash == PARTICIPATE_TX)
+        .collect();
+    assert_eq!(paid.len(), 1, "{page:#?}");
+    assert_eq!(paid[0].from, tron(BUYER));
+    assert_eq!(paid[0].to, tron(ISSUER));
+    assert_eq!(paid[0].amount.raw, 1_000_000);
+    assert_eq!(paid[0].kind, TransferKind::Native);
+    assert_eq!(paid[0].block_height, 43_525);
+    assert!(page.unaddressed.is_empty());
+    let tx = t.tx(PARTICIPATE_TX).await.unwrap();
+    assert!(tx.success);
+    assert_eq!(tx.to, Some(tron(ISSUER)));
+    assert_eq!(tx.transfers.len(), 1, "{tx:#?}");
+    assert_eq!(tx.transfers[0].from, tron(BUYER));
+    assert_eq!(tx.transfers[0].to, tron(ISSUER));
+    assert_eq!(tx.transfers[0].amount.raw, 1_000_000);
+}
+
+#[tokio::test]
+async fn trx_through_a_bancor_exchange_is_stated_not_transferred() {
+    let (t, _) = api("exchange");
+    let t = t.with_page_rows(3);
+    let me = tron(EXCHANGER);
+    // (cursor at the transaction's block time, transaction, into the address, sun)
+    let cases = [
+        ("tg1:a:1539673401", CREATE_TX, false, 100_000_000),
+        ("tg1:a:1539678780", SELL_TRX_TX, false, 1_000_000),
+        ("tg1:a:1542029637", BUY_TRX_TX, true, 112),
+        ("tg1:a:1542257169", INJECT_TX, false, 20_116_431),
+    ];
+    for (cursor, hash, inflow, amount) in cases {
+        let page = t.history(&me, None, Some(cursor)).await.unwrap();
+        let legs: Vec<_> = page
+            .unaddressed
+            .iter()
+            .filter(|u| u.tx_hash == hash)
+            .collect();
+        assert_eq!(legs.len(), 1, "{hash}: {page:#?}");
+        assert_eq!(legs[0].inflow, inflow, "{hash}");
+        assert_eq!(legs[0].amount, amount, "{hash}");
+        assert_eq!(legs[0].via, "Bancor exchange 1");
+        assert!(
+            page.transfers.iter().all(|x| x.tx_hash != hash),
+            "{hash}: not a transfer: {page:#?}"
+        );
+        if hash == CREATE_TX {
+            let fee = page.fees.iter().find(|f| f.tx_hash == hash).unwrap();
+            assert_eq!(fee.amount, 1_024_000_000);
+        }
+    }
+    let tx = t.tx(SELL_TRX_TX).await.unwrap();
+    assert!(tx.success && tx.transfers.is_empty(), "{tx:#?}");
 }
