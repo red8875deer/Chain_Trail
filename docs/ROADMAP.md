@@ -451,6 +451,9 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       change with its confidence). The end with its meaning and "trace onward", and beside it what the trace
       establishes and what it does not. Written from the report only (`lib/story.ts`, tested on every
       recorded trace); browser checks in `e2e/story.e2e.mjs`
+- [x] Money river (ADR-0041 point 7): a River tab after Story, the trace as bands as wide as their share of
+      the traced amount, one column per hop; flows under 1% or past 8 a column drawn together as "Smaller flows",
+      lines back to an earlier step counted, allocations said; a lead's end chooses the lead, its way in amber.
 
 ## Later
 - Watchlists and alerts when traced funds move

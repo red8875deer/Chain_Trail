@@ -41,10 +41,23 @@ hold the words and the facts a plain account needs.
    does not establish (who controls an unlabelled address; that amounts after mixing are the same
    coins; what happened after an exchange deposit, which only the exchange's records show).
 6. **Out of scope here:** keyless first runs and error rates shown in the app (other work), the
-   money river and timeline views (later options), and any change to the engine or the report.
+   timeline view (a later option), and any change to the engine or the report.
+7. **The money river (added after the owner chose it from the design directions).** A "River" tab
+   after Story: the trace's graph drawn as bands as wide as the share of the traced amount they
+   carry (each line's seed equivalent, as the graph's line widths), one column per hop, the money
+   flowing left to right (a backward trace puts the start on the right). It is a layout of the
+   graph the board already has (`lib/river.ts`, drawn by `components/RiverView.tsx`); no amount is
+   worked out anew. To stay readable, points under 1% of the traced amount (`RIVER_MIN_BP`) and
+   past the 8 largest of a column (`RIVER_MAX_PER_COLUMN`) are drawn together as "Smaller flows",
+   and lines back to an earlier column are not drawn; the view says how many of each, and that the
+   Graph and Route show them. Where any lead is an allocation (after mixing or a swap) it says the
+   widths there are the rule's shares, not the same coins. A point where a lead ends is a button
+   that chooses the lead; the chosen lead's way is drawn in amber. These two limits are a way of
+   drawing, not heuristics: they decide no verdict.
 
 ## Consequences
 - The newcomer's first screen is sentences with amounts rounded for reading and exact on hover;
   the exact figures stay in Route, details and reports.
 - A new kind of lead or role needs a sentence in `lib/story.ts`; its tests fail on an unknown one.
-- Browser checks cover the tab, the default per level and the shared selection.
+- Browser checks cover the tab, the default per level and the shared selection; the river's
+  checks that every point and line is drawn once or counted are unit tests on the recorded traces.

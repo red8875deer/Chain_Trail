@@ -40,6 +40,7 @@ import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
 import { RouteView } from "./RouteView";
+import { RiverView } from "./RiverView";
 import { StoryView } from "./StoryView";
 import { type Saveable, SaveToCase } from "./SaveToCase";
 import { Splitter } from "./Splitter";
@@ -63,7 +64,7 @@ export function savedViewState(): ViewState | null {
 }
 
 /** The board's views, in the order of their tabs. */
-const VIEWS: BoardView[] = ["story", "graph", "route"];
+const VIEWS: BoardView[] = ["story", "river", "graph", "route"];
 
 /** Graphs with more addresses than this show "Arranging…" before a redraw. */
 const BIG_VIEW = 300;
@@ -531,6 +532,19 @@ function Board({
           <button
             type="button"
             role="tab"
+            id={`${tabs}-river`}
+            aria-selected={view === "river"}
+            aria-controls={`${tabs}-river-panel`}
+            tabIndex={view === "river" ? 0 : -1}
+            title="The money river: bands as wide as the share of the traced amount they carry"
+            onClick={() => showView("river")}
+            onKeyDown={onTabKey}
+          >
+            River
+          </button>
+          <button
+            type="button"
+            role="tab"
             id={`${tabs}-graph`}
             aria-selected={view === "graph"}
             aria-controls={`${tabs}-graph-panel`}
@@ -623,6 +637,11 @@ function Board({
           {view === "story" && (
             <div className="route-layer story-layer" role="tabpanel" id={`${tabs}-story-panel`} aria-labelledby={`${tabs}-story`} tabIndex={-1}>
               <StoryView trace={trace} lead={selectedLead} onChooseLead={selectLead} onShowRoute={() => showView("route")} />
+            </div>
+          )}
+          {view === "river" && (
+            <div className="route-layer river-layer" role="tabpanel" id={`${tabs}-river-panel`} aria-labelledby={`${tabs}-river`} tabIndex={-1}>
+              <RiverView trace={trace} lead={selectedLead} onChooseLead={selectLead} />
             </div>
           )}
           {view === "route" && (
@@ -770,7 +789,7 @@ function Board({
               setSelectedLead(null);
               setDetailsFull(false);
               // Keep keyboard users in place: back to the graph (or the route table).
-              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : view === "story" ? ".story-layer" : ".canvas")?.focus();
+              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : view === "story" ? ".story-layer" : view === "river" ? ".river-layer" : ".canvas")?.focus();
             }}
           />
         </div>

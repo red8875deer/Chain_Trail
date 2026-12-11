@@ -71,10 +71,30 @@ try {
   await page.waitForTimeout(300);
   check(/^11\.25 BTC moved from DarkSide/.test((await page.locator(".story-text").first().textContent()) ?? ""), "choosing another lead in the results tells the route to it");
 
+  // ---- The money river: bands as wide as their share; a lead's end chooses it -------------------
+  await tab("River").click();
+  await page.locator(".river-svg").waitFor();
+  const bands = page.locator(".river-band");
+  check((await bands.count()) >= 3, "the river draws the trace as bands");
+  check((await page.locator(".river-band.on").count()) >= 1, "the chosen lead's way is drawn in amber");
+  const ends = page.locator(".river-choose");
+  check((await ends.count()) >= 2, "points where leads end can be chosen");
+  check(/of the traced amount/.test((await ends.first().getAttribute("aria-label")) ?? ""), "a lead's point says its share in words");
+  const label = await page.locator('.river-choose[aria-pressed="false"]').first().getAttribute("aria-label");
+  const notChosen = page.locator(".river-choose", { has: page.locator("title", { hasText: label }) });
+  await notChosen.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  check((await notChosen.getAttribute("aria-pressed")) === "true", "Enter on a point chooses its lead");
+  check((await page.locator('.lead[aria-selected="true"]').count()) === 1, "the results panel follows the choice");
+  const box = await page.locator(".river-svg").boundingBox();
+  const pane = await page.locator(".river-layer").boundingBox();
+  check(box && pane && box.width <= pane.width + 1, "the river fits the width of its pane");
+
   // The tabs move with the arrow keys, and the choice is kept for the next trace.
-  await tab("Story").focus();
+  await tab("Story").click();
   await page.keyboard.press("ArrowRight");
-  check((await tab("Graph").getAttribute("aria-selected")) === "true", "ArrowRight moves from Story to Graph");
+  check((await tab("River").getAttribute("aria-selected")) === "true", "ArrowRight moves from Story to River");
   await page.keyboard.press("End");
   check((await tab("Route").getAttribute("aria-selected")) === "true", "End moves to the last tab");
   await page.keyboard.press("Home");

@@ -3168,3 +3168,122 @@ li.story-outcome-rest {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The money river (ADR-0041): bands as wide as the share of the traced amount they carry. */
+.river-layer {
+  background: var(--paper);
+}
+
+.river-layer:focus {
+  outline: none;
+}
+
+.river {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 24px;
+  max-width: 1400px;
+}
+
+.river-intro {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--muted);
+}
+
+.river-box {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.river-svg {
+  display: block;
+  font-family: inherit;
+}
+
+.river-band {
+  fill: var(--trail);
+  fill-opacity: 0.28;
+  transition: fill-opacity 120ms;
+}
+
+.river-band:hover {
+  fill-opacity: 0.45;
+}
+
+.river-band.on {
+  fill: var(--amber);
+  fill-opacity: 0.6;
+}
+
+.river-node.other rect {
+  fill-opacity: 0.6;
+}
+
+.river-label {
+  font-size: 12.5px;
+  fill: var(--ink);
+  /* A halo of the page's colour, so a name stays readable over the bands it sits on. */
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.river-node.on .river-label {
+  font-weight: 700;
+}
+
+.river-share {
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.river-choose {
+  cursor: pointer;
+}
+
+.river-hit {
+  fill: transparent;
+}
+
+.river-choose:hover .river-label {
+  text-decoration: underline;
+}
+
+.river-choose:focus {
+  outline: none;
+}
+
+.river-choose:focus-visible .river-hit,
+.river-node.chosen .river-hit {
+  stroke: var(--amber);
+  stroke-width: 2;
+}
+
+.river-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.river-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.river-notes {
+  margin: 0;
+  padding-left: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .river-band {
+    transition: none;
+  }
+}
