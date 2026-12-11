@@ -98,7 +98,7 @@ export function crossLabel(c: CrossFacts): string {
 
 /** The same in one line (details heading, route table). */
 export function crossWhere(c: CrossFacts): string {
-  return crossLabel(c).replace("\n", " ");
+  return crossLabel(c).replaceAll("\n", " ");
 }
 
 /** Where to carry on from an arrival: a forward trace on that chain at the recipient, with the

@@ -12,7 +12,7 @@ import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } 
 import { formatShare, formatUnits, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
 import { categoryName, leadKindName } from "../lib/meaning";
 import { type MLead, type Trace, RULE_NAMES, allocationTag, assetKey, certainPart, isAllocated, isCertain } from "../lib/model";
-import { continuationTrail, href } from "../lib/route";
+import { continuationTrail, href, safeHref } from "../lib/route";
 import { Amount, Basis, Meter, categoryColor } from "./bits";
 import { Term } from "./Term";
 
@@ -554,7 +554,7 @@ function SmallBranches({ trace }: { trace: Trace }) {
                 Trace
               </a>
             ) : (
-              <a className="small mono" href={href({ page: "atx", chain: trace.chain as AccountChain, hash: b.txid })}>
+              <a className="small mono" href={safeHref(href({ page: "atx", chain: trace.chain as AccountChain, hash: b.txid }))}>
                 {shortId(b.txid)}
               </a>
             )}
