@@ -116,7 +116,7 @@ export function AccountRequestBlock({ trace: t, node, lead }: { trace: Trace; no
 
   return (
     <section className="request" aria-label="For a records request">
-      <h4>For a records request</h4>
+      <h3>For a records request</h3>
       {contract && (
         <p className="callout small">
           A contract, not a service account: funds sent to it are pooled by its code. If it belongs to a company (a bridge,
@@ -307,7 +307,7 @@ export function AccountFreezeBlock({ trace: t, node, leads }: { trace: Trace; no
   ].join("\n");
   return (
     <section className="request" aria-label="For a freeze request">
-      <h4>For a freeze request</h4>
+      <h3>For a freeze request</h3>
       <div className="request-actions">
         <button
           type="button"

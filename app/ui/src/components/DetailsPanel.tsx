@@ -367,7 +367,7 @@ function GroupDetails({
   return (
     <section className="details" aria-label="Selected group">
       <div className="details-head">
-        <h3>{chain ? `${members.length} addresses in a row` : `${members.length} smaller branches`}</h3>
+        <h2>{chain ? `${members.length} addresses in a row` : `${members.length} smaller branches`}</h2>
         <button type="button" className="btn subtle" onClick={onClose}>
           Close
         </button>
@@ -478,7 +478,7 @@ function DetailsBody({
     return (
       <section className="details" aria-label="Selected flow">
         <div className="details-head">
-          <h3>{loop ? "Funds moved to the same address" : "Funds moved (combined)"}</h3>
+          <h2>{loop ? "Funds moved to the same address" : "Funds moved (combined)"}</h2>
           <button type="button" className="btn subtle" onClick={onClose}>
             Close
           </button>
@@ -543,7 +543,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
   return (
     <section className="details" aria-label="Selected flow">
       <div className="details-head">
-        <h3>Funds moved</h3>
+        <h2>Funds moved</h2>
         <button type="button" className="btn subtle" onClick={onClose}>
           Close
         </button>
@@ -623,7 +623,7 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
   return (
     <section className="details" aria-label="Selected flow">
       <div className="details-head">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <button type="button" className="btn subtle" onClick={onClose}>
           Close
         </button>
@@ -699,7 +699,7 @@ function SwapDetails({ trace, node, onClose }: { trace: Trace; node: MNode; onCl
   return (
     <section className="details" aria-label="Selected swap">
       <div className="details-head">
-        <h3>Swap via {s.via}</h3>
+        <h2>Swap via {s.via}</h2>
         <button type="button" className="btn subtle" onClick={onClose}>
           Close
         </button>
@@ -888,7 +888,7 @@ function NodeDetails({
   return (
     <section className="details" aria-label="Selected item">
       <div className="details-head">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <button type="button" className="btn subtle" onClick={onClose}>
           Close
         </button>

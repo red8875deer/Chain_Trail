@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useState } from "react";
 import { call, isMock } from "./api/client";
 import type { StatusView } from "./api/types";
 import { StatusContext } from "./components/Advanced";
@@ -78,6 +78,12 @@ function LevelSwitch() {
       Advanced
     </button>
   );
+}
+
+/** The skip link moves the focus without touching the address: routes live in the hash. */
+function skipToMain(e: MouseEvent<HTMLAnchorElement>) {
+  e.preventDefault();
+  document.getElementById("main")?.focus();
 }
 
 export function App() {
@@ -162,83 +168,97 @@ export function App() {
       page = <CaseView key={route.id} id={route.id} />;
       break;
     case "ctrace":
-      page = <CaseTraceView key={`${route.id}/${route.trace}/${route.lead ?? ""}`} id={route.id} trace={route.trace} lead={route.lead} />;
+      page = (
+        <CaseTraceView
+          key={`${route.id}/${route.trace}/${route.lead ?? ""}`}
+          id={route.id}
+          trace={route.trace}
+          lead={route.lead}
+        />
+      );
       break;
   }
   const casePage = route.page === "cases" || route.page === "case" || route.page === "ctrace";
 
   return (
     <div className="app">
-      {isMock && (
-        <p className="mock-banner" role="note">
-          Demo data, no network: recorded Bitcoin traces and recorded court cases on Ethereum and Tron; other
-          Ethereum and Tron answers are made-up examples. Any transaction id shows a recorded trace.
-        </p>
-      )}
-      {(status?.warnings?.length ?? 0) > 0 && (
-        <div className="mock-banner" role="alert">
-          {status!.warnings!.map((w) => (
-            <p key={w} style={{ margin: 0 }}>
-              {w}
-            </p>
-          ))}
+      <a className="skip-link" href="#main" onClick={skipToMain}>
+        Skip to content
+      </a>
+      <header className="app-header">
+        {isMock && (
+          <p className="mock-banner" role="note">
+            Demo data, no network: recorded Bitcoin traces and recorded court cases on Ethereum and Tron; other Ethereum
+            and Tron answers are made-up examples. Any transaction id shows a recorded trace.
+          </p>
+        )}
+        {(status?.warnings?.length ?? 0) > 0 && (
+          <div className="mock-banner" role="alert">
+            {status!.warnings!.map((w) => (
+              <p key={w} style={{ margin: 0 }}>
+                {w}
+              </p>
+            ))}
+          </div>
+        )}
+        <div className="topbar">
+          <a className="brand" href={href({ page: "home" })}>
+            <Logo />
+            ChainTrail
+          </a>
+          <Search onLookup={(q) => void lookup(q)} />
+          <nav className="nav" aria-label="Main">
+            <a
+              href={href({ page: "trace", params: null })}
+              aria-current={route.page === "trace" || route.page === "atrace" ? "page" : undefined}
+            >
+              Trace
+            </a>
+            <a href={href({ page: "cases" })} aria-current={casePage ? "page" : undefined}>
+              Cases
+            </a>
+            <a href={href({ page: "labels" })} aria-current={route.page === "labels" ? "page" : undefined}>
+              Labels
+            </a>
+            <a href={href({ page: "glossary" })} aria-current={route.page === "glossary" ? "page" : undefined}>
+              Glossary
+            </a>
+            <a href={href({ page: "settings" })} aria-current={route.page === "settings" ? "page" : undefined}>
+              Settings
+            </a>
+          </nav>
+          <LevelSwitch />
+          <Shortcuts />
+          {current && (
+            <a
+              className="current-case"
+              href={href({ page: "case", id: current.id })}
+              title="The case new traces and notes go into. Open it to change cases."
+            >
+              Case: <strong>{current.title}</strong>
+            </a>
+          )}
+          <TaskCount />
+          <SaveIndicator />
+          {status && (
+            <span className="status" title={`Data from ${status.provider}`}>
+              {formatInt(status.labelled_addresses)} labelled addresses
+            </span>
+          )}
         </div>
-      )}
-      <header className="topbar">
-        <a className="brand" href={href({ page: "home" })}>
-          <Logo />
-          ChainTrail
-        </a>
-        <Search onLookup={(q) => void lookup(q)} />
-        <nav className="nav" aria-label="Main">
-          <a
-            href={href({ page: "trace", params: null })}
-            aria-current={route.page === "trace" || route.page === "atrace" ? "page" : undefined}
-          >
-            Trace
-          </a>
-          <a href={href({ page: "cases" })} aria-current={casePage ? "page" : undefined}>
-            Cases
-          </a>
-          <a href={href({ page: "labels" })} aria-current={route.page === "labels" ? "page" : undefined}>
-            Labels
-          </a>
-          <a href={href({ page: "glossary" })} aria-current={route.page === "glossary" ? "page" : undefined}>
-            Glossary
-          </a>
-          <a href={href({ page: "settings" })} aria-current={route.page === "settings" ? "page" : undefined}>
-            Settings
-          </a>
-        </nav>
-        <LevelSwitch />
-        <Shortcuts />
-        {current && (
-          <a
-            className="current-case"
-            href={href({ page: "case", id: current.id })}
-            title="The case new traces and notes go into. Open it to change cases."
-          >
-            Case: <strong>{current.title}</strong>
-          </a>
-        )}
-        <TaskCount />
-        <SaveIndicator />
-        {status && (
-          <span className="status" title={`Data from ${status.provider}`}>
-            {formatInt(status.labelled_addresses)} labelled addresses
-          </span>
-        )}
       </header>
-      {searchError ? (
-        <div style={{ padding: "12px 20px" }}>
-          <ErrorBox error={searchError} />
-        </div>
-      ) : null}
-      {/* Notes on addresses and transactions go into the current case; case pages provide
+      <main id="main" className="app-main" tabIndex={-1}>
+        {searchError ? (
+          <div className="search-error">
+            <ErrorBox error={searchError} />
+          </div>
+        ) : null}
+        {/* Notes on addresses and transactions go into the current case; case pages provide
           their own case. */}
-      <StatusContext.Provider value={status}>
-        {casePage ? page : <CaseProvider id={current?.id}>{page}</CaseProvider>}
-      </StatusContext.Provider>
+        <StatusContext.Provider value={status}>
+          {casePage ? page : <CaseProvider id={current?.id}>{page}</CaseProvider>}
+        </StatusContext.Provider>
+      </main>
       <TaskStrip />
     </div>
   );

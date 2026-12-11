@@ -211,7 +211,7 @@ export function Home() {
 
         <div className="paths">
           <div className="path-card">
-            <h3>Follow a payment</h3>
+            <h2>Follow a payment</h2>
             <p className="muted small">
               Start from the transaction where the money left, and see where it ended up: exchanges to contact,
               mixers, or wallets where it still sits.
@@ -221,14 +221,20 @@ export function Home() {
             </a>
           </div>
           <div className="path-card">
-            <h3>Look into an address</h3>
+            <h2>Look into an address</h2>
             <p className="muted small">
               See an address's balance, its history and any labels: sanctions lists, exchanges, known scams.
             </p>
-            <p className="small">Paste it in the search box at the top.</p>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => document.querySelector<HTMLInputElement>(".search input")?.focus()}
+            >
+              Go to the search box
+            </button>
           </div>
           <div className="path-card">
-            <h3>Check who owns it</h3>
+            <h2>Check who owns it</h2>
             <p className="muted small">
               About 48,000 labelled addresses, each linked to its source. Add your own as you learn more.
             </p>

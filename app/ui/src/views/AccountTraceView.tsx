@@ -303,6 +303,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
       <button type="button" className="skip-link" onClick={() => document.querySelector<HTMLElement>(".side-scroll")?.focus()}>
         Skip to results
       </button>
+      <h1 className="sr-only">Trace</h1>
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
       </p>

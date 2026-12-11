@@ -171,8 +171,29 @@ p {
 .app {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   height: 100%;
+}
+
+/* The page under the bar: a search error, then the page, which fills what is left. */
+.app-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.app-main:focus {
+  outline: none;
+}
+
+.app-main > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.app-main > .search-error {
+  flex: none;
+  padding: 12px 20px;
 }
 
 /* The bar takes a second line where the window is too narrow for one. */
@@ -418,9 +439,34 @@ p {
 .field textarea {
   padding: 7px 10px;
   border: 1px solid var(--rule);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   background: var(--surface);
   min-width: 0;
+}
+
+/* The file picker's button looks like every other button, in both themes. */
+.field input[type="file"] {
+  padding: 5px 8px;
+}
+
+.field input[type="file"]::file-selector-button {
+  margin-right: 12px;
+  padding: 4px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.field input[type="file"]:hover::file-selector-button {
+  border-color: var(--trail);
+}
+
+/* A search form inside a panel: its box matches the fields around it. */
+.panel .search input {
+  background: var(--surface);
 }
 
 .field .hint {
@@ -476,6 +522,7 @@ p {
 }
 
 .facts {
+  margin: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px 24px;
@@ -1003,16 +1050,22 @@ table.ledger tr.clickable:hover td {
   background: var(--surface);
 }
 
+/* The selection's title: a section of the results, set at the size of a card title. */
+.details h2 {
+  font-size: 1rem;
+}
+
 .details-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 8px;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
@@ -1043,12 +1096,16 @@ table.ledger tr.clickable:hover td {
   gap: 16px;
 }
 
+/* Title, text, then the button: the buttons of the three cards line up. */
 .path-card {
   display: grid;
+  grid-template-rows: auto 1fr auto;
   gap: 8px;
-  align-content: start;
   padding: 16px 0 0;
   border-top: 2px solid var(--ink);
+}
+.path-card h2 {
+  font-size: 1rem;
 }
 
 .examples {
@@ -1305,7 +1362,7 @@ table.ledger a:hover,
   display: grid;
   gap: 8px;
 }
-.request h4 {
+.request h3 {
   margin: 0;
   font-size: 0.9rem;
 }
@@ -1541,6 +1598,7 @@ table.ledger a:hover,
   gap: 4px;
   margin-bottom: 10px;
 }
+.why-rule h3,
 .why-rule h4 {
   margin: 0;
   font-size: 0.9rem;
@@ -1601,12 +1659,6 @@ h1.mono {
   font-size: 0.8rem;
   text-align: center;
 }
-.app:has(> .mock-banner) {
-  grid-template-rows: auto auto 1fr;
-}
-.app:has(> .mock-banner + .mock-banner) {
-  grid-template-rows: auto auto auto 1fr;
-}
 
 /* A partial result (stopped early, data errors) says so wherever it is read. */
 .partial-banner {
@@ -1661,9 +1713,6 @@ h1.mono {
 
 .row-actions {
   white-space: nowrap;
-}
-.row-actions .btn + .btn {
-  margin-left: 4px;
 }
 
 .form-error {
@@ -1930,6 +1979,10 @@ h1.mono {
 
 .saved-trace-bar {
   align-items: center;
+}
+.saved-trace-title {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
 }
 
 .saved-record {
