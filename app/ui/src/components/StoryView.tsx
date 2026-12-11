@@ -9,7 +9,7 @@ import { nodeForLead } from "../lib/graph";
 import { type Trace, txHref } from "../lib/model";
 import { href } from "../lib/route";
 import { type StepBasis, type StoryStep, basisText, storyAnswer, storyRoute } from "../lib/story";
-import { Amount, Basis, Meter } from "./bits";
+import { Amount, Basis, Id, Meter } from "./bits";
 import { nextTrace } from "./DetailsPanel";
 
 function StepBadge({ basis }: { basis: StepBasis }) {
@@ -38,9 +38,9 @@ function Step({ trace, step, index }: { trace: Trace; step: StoryStep; index: nu
           {step.time !== null && <span className="muted small">{formatUtcDate(step.time)}</span>}
           <StepBadge basis={step.basis} />
           {step.rows.length === 1 ? (
-            <a className="small" href={txHref(trace, step.rows[0]!.txid)}>
-              Open the transaction
-            </a>
+            <span className="small">
+              Transaction <Id value={step.rows[0]!.txid} short href={txHref(trace, step.rows[0]!.txid)} copy={false} />
+            </span>
           ) : (
             <details className="story-transfers">
               <summary className="small">The {step.rows.length} transfers</summary>
@@ -49,7 +49,7 @@ function Step({ trace, step, index }: { trace: Trace; step: StoryStep; index: nu
                   <li key={r.edge} className="small">
                     {r.time !== null ? `${formatUtcDate(r.time)}: ` : ""}
                     <Amount units={r.amount} asset={r.asset} />{" "}
-                    <a href={txHref(trace, r.txid)}>transaction</a>
+                    in <Id value={r.txid} short href={txHref(trace, r.txid)} copy={false} />
                   </li>
                 ))}
               </ol>
