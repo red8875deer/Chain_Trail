@@ -1095,11 +1095,12 @@ async fn account_candidate(
     // The recording holds nothing later than the trace's block (A.4).
     let up_to = UpTo::new(live, as_of);
     let rec = AccountRecorder::new(&up_to);
-    let report =
-        match trace_account(&rec, &NoLabels, seed.clone(), config.clone(), &mut |_| {}).await {
-            Ok(r) => r,
-            Err(e) => return Ok(Outcome::Excluded(format!("the trace failed: {e}"))),
-        };
+    let labels = rec.labels(&NoLabels);
+    let report = match trace_account(&rec, &labels, seed.clone(), config.clone(), &mut |_| {}).await
+    {
+        Ok(r) => r,
+        Err(e) => return Ok(Outcome::Excluded(format!("the trace failed: {e}"))),
+    };
     let mut recording = rec.into_recording();
     recording.tip_height = Some(as_of);
     recording.history_source = Some(up_to.history_source());

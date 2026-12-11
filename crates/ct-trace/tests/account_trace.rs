@@ -3098,3 +3098,298 @@ async fn poison_holdings_past_u128_max_do_not_overflow() {
         r.leads
     );
 }
+
+// ---- review of TRACING.md §4.5 rules 19-29 (labels, bridges, unlisted ether) ---------------
+
+/// Facts read only to place unlisted ether never decide an address check: with checks off, a
+/// busy wallet whose ether was placed is still no service wallet for a deposit check (the
+/// result once depended on which key was worked on first).
+#[tokio::test]
+async fn facts_read_to_place_unlisted_ether_decide_no_check() {
+    let p = MemoryAccount::new([
+        atx(
+            5,
+            90,
+            0,
+            &eth(8),
+            0,
+            &[
+                (eth(8), eth(9), ether(), 1),
+                (eth(9), eth(4), ether(), 1000),
+            ],
+        ),
+        atx(1, 100, 0, &eth(8), 0, &[(eth(8), eth(1), ether(), 100)]),
+        atx(2, 101, 0, &eth(1), 0, &[(eth(1), eth(4), ether(), 60)]),
+        atx(3, 102, 0, &eth(1), 0, &[(eth(1), eth(5), ether(), 40)]),
+        atx(4, 103, 0, &eth(5), 0, &[(eth(5), eth(4), ether(), 40)]),
+    ])
+    .with_contract(&eth(9), None)
+    .with_activity(&eth(4), 5000, 0)
+    .without_internal();
+    let off = AccountTraceConfig {
+        check_addresses: false,
+        ..fwd()
+    };
+    let r = run(&p, seed_ether(1, 1), off).await;
+    assert!(
+        r.leads.iter().all(|l| !l.title.contains("deposit address")),
+        "{r:#?}"
+    );
+    assert_eq!(r.stats.addresses_checked, 0);
+    assert!(
+        r.flows.iter().any(|f| f.from == eth(5) && f.to == eth(4)),
+        "{r:#?}"
+    );
+}
+
+fn bridge_labels() -> MemoryLabels {
+    MemoryLabels::new([Label {
+        address: eth(20),
+        entity: "Some Bridge".into(),
+        category: EntityCategory::Bridge,
+        claim: Claim::Attribution {
+            source: "test".into(),
+            confidence: Confidence::High,
+            as_of: None,
+            url: None,
+        },
+        note: None,
+    }])
+}
+
+fn two_equal_payments_into_a_bridge() -> MemoryAccount {
+    MemoryAccount::new([
+        atx(1, 100, 0, &eth(8), 0, &[(eth(8), eth(1), tok(), 100)]),
+        atx(
+            2,
+            101,
+            0,
+            &eth(1),
+            0,
+            &[(eth(1), eth(20), tok(), 50), (eth(1), eth(20), tok(), 50)],
+        ),
+    ])
+}
+
+fn seed_tok(n: u16, tx: u32) -> AccountSeed {
+    AccountSeed {
+        tx_hash: hash(tx),
+        to: eth(n),
+        token: Some(eth(500)),
+    }
+}
+
+/// Two transfers of one amount from one sender into a bridge in one transaction are two
+/// exits, each with at most its own transfer.
+#[tokio::test]
+async fn bridge_exits_never_merge_two_transfers() {
+    let p = two_equal_payments_into_a_bridge();
+    let r = run_with(&p, &bridge_labels(), seed_tok(1, 1), fwd()).await;
+    let lead = r
+        .leads
+        .iter()
+        .find(|l| l.address == Some(eth(20)))
+        .expect("the bridge lead");
+    assert_eq!(lead.bridge_exits.len(), 2, "{lead:#?}");
+    for e in &lead.bridge_exits {
+        assert_eq!((e.amount, e.transfer_amount), (50, 50), "{e:#?}");
+    }
+}
+
+/// A trace recorded with labels on replays with the labels it saw, not the live index.
+#[tokio::test]
+async fn a_recording_keeps_the_labels_the_trace_looked_up() {
+    use ct_trace::account::testing::{AccountRecorder, AccountRecording, AccountReplay};
+    let p = two_equal_payments_into_a_bridge();
+    let labels = bridge_labels();
+    let rec = AccountRecorder::new(&p);
+    let a = trace_account(
+        &rec,
+        &rec.labels(&labels),
+        seed_tok(1, 1),
+        fwd(),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    let recording = rec.into_recording();
+    let seen = recording.labels.as_ref().expect("labels recorded");
+    assert!(seen.get(eth(20).as_str()).is_some_and(|l| l.is_some()));
+    assert!(seen.get(eth(1).as_str()).is_some_and(|l| l.is_none()));
+    let json = serde_json::to_string(&recording).unwrap();
+    let replay = AccountReplay::new(serde_json::from_str(&json).unwrap());
+    // The live index is not consulted: an empty one gives the same report.
+    let b = trace_account(
+        &replay,
+        &replay.labels(&NoLabels),
+        seed_tok(1, 1),
+        fwd(),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(replay.misses().is_empty(), "{:?}", replay.misses());
+    assert_eq!(
+        serde_json::to_string(&a.leads).unwrap(),
+        serde_json::to_string(&b.leads).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_string(&a.labels_seen).unwrap(),
+        serde_json::to_string(&b.labels_seen).unwrap()
+    );
+    // A recording from before labels were kept replays with the labels given.
+    let old: AccountRecording =
+        serde_json::from_str(r#"{"chain":null,"txs":{},"accounts":{},"history":{}}"#).unwrap();
+    assert!(old.labels.is_none());
+}
+
+/// A replay names the recorded source in its texts, as the live trace did.
+#[tokio::test]
+async fn a_replay_names_the_recorded_source() {
+    let p = paid_by_a_contract(Some(110));
+    let rec = ct_trace::account::testing::AccountRecorder::new(&p);
+    let a = trace_account(&rec, &NoLabels, seed_ether(2, 1), fwd(), &mut |_| {})
+        .await
+        .unwrap();
+    let json = serde_json::to_string(&rec.into_recording()).unwrap();
+    let replay =
+        ct_trace::account::testing::AccountReplay::new(serde_json::from_str(&json).unwrap());
+    let b = trace_account(&replay, &NoLabels, seed_ether(2, 1), fwd(), &mut |_| {})
+        .await
+        .unwrap();
+    assert!(a.leads[0].title.contains("memory does not list"), "{a:#?}");
+    assert_eq!(
+        serde_json::to_string(&a.leads).unwrap(),
+        serde_json::to_string(&b.leads).unwrap()
+    );
+}
+
+/// A traced inflow that is only part of a transfer the history lacks: the whole transfer is
+/// what arrived unlisted (placing compares the transfer, not the traced share), and the rest
+/// of it is other funds there.
+#[tokio::test]
+async fn a_traced_share_of_an_unlisted_transfer_is_placed_by_the_transfer() {
+    let p = paid_by_a_contract(None);
+    let half = AccountTraceConfig {
+        seed_share: Some(ETH / 2),
+        ..fwd()
+    };
+    let r = run(&p, seed_ether(2, 1), half).await;
+    assert!(
+        r.leads
+            .iter()
+            .all(|l| !matches!(l.kind, LeadKind::Unexplored { .. })),
+        "{r:#?}"
+    );
+    let to3 = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(to3.amount, ETH / 2, "{r:#?}");
+    assert_eq!(r.stats.shortfalls, 0, "{r:#?}");
+}
+
+/// A traced inflow at the hop limit is other funds in the replay, and so in placing: its
+/// unlisted ether is placed as other funds, never left out of both (which made a shortfall).
+#[tokio::test]
+async fn hop_limit_inflows_count_alike_in_placing_and_the_replay() {
+    let p = MemoryAccount::new([
+        atx(1, 100, 0, &eth(8), 0, &[(eth(8), eth(1), tok(), 100)]),
+        atx(
+            2,
+            101,
+            0,
+            &eth(1),
+            0,
+            &[(eth(1), eth(9), tok(), 50), (eth(9), eth(1), ether(), 500)],
+        ),
+        atx(3, 102, 0, &eth(1), 0, &[(eth(1), eth(2), tok(), 50)]),
+        atx(4, 103, 0, &eth(2), 0, &[(eth(2), eth(1), tok(), 50)]),
+        atx(
+            5,
+            104,
+            0,
+            &eth(1),
+            0,
+            &[(eth(1), eth(9), tok(), 50), (eth(9), eth(1), ether(), 300)],
+        ),
+        atx(6, 105, 0, &eth(1), 0, &[(eth(1), eth(7), ether(), 800)]),
+    ])
+    .with_contract(&eth(9), None)
+    .without_internal();
+    let cfg = AccountTraceConfig {
+        max_hops: 3,
+        ..fwd()
+    };
+    let r = run(&p, seed_tok(1, 1), cfg).await;
+    assert_eq!(r.stats.swaps, 2, "{r:#?}");
+    assert!(
+        r.leads.iter().any(|l| l.address == Some(eth(1))
+            && l.asset.contract.is_none()
+            && l.title == "Not followed: hop limit reached"),
+        "{r:#?}"
+    );
+    assert_eq!(r.stats.shortfalls, 0, "{r:#?}");
+}
+
+/// A balance that cannot be read names the piece being placed and the blocks being read.
+#[tokio::test]
+async fn a_placement_that_cannot_read_names_where_it_was_reading() {
+    let p = paid_by_a_contract(Some(105)).with_failing_balance(&eth(2), 100);
+    let r = run(&p, seed_ether(2, 1), fwd()).await;
+    let why = r
+        .leads
+        .iter()
+        .find_map(|l| match &l.kind {
+            LeadKind::Unexplored {
+                stop: StopReason::Unlisted(w),
+            } => Some(w.clone()),
+            _ => None,
+        })
+        .expect("stopped");
+    assert!(
+        why.starts_with("1.5 ETH more reached this address in blocks 0 to 109 than"),
+        "{why}"
+    );
+    assert!(
+        why.contains("its balance could not be read to place it in block 100 ("),
+        "{why}"
+    );
+}
+
+/// Parts of one piece of unlisted ether paid by several traced payments are one lead, drawn
+/// along the route of the part with the fewest hops, one hop back like any source.
+#[tokio::test]
+async fn a_merged_unlisted_source_takes_the_shortest_route() {
+    let p = MemoryAccount::new([
+        atx(
+            1,
+            100,
+            0,
+            &eth(8),
+            0,
+            &[(eth(8), eth(9), ether(), 1), (eth(9), eth(2), ether(), ETH)],
+        ),
+        atx(4, 102, 0, &eth(2), 0, &[(eth(2), eth(4), ether(), ETH / 4)]),
+        atx(2, 104, 0, &eth(2), 0, &[(eth(2), eth(3), ether(), ETH / 4)]),
+        atx(3, 106, 0, &eth(4), 0, &[(eth(4), eth(3), ether(), ETH / 4)]),
+        atx(6, 110, 0, &eth(3), 0, &[(eth(3), eth(5), ether(), ETH / 2)]),
+    ])
+    .with_contract(&eth(9), None)
+    .without_internal();
+    let r = run(&p, seed_ether(5, 6), back()).await;
+    let l = r
+        .leads
+        .iter()
+        .find(|l| {
+            l.address == Some(eth(2))
+                && matches!(
+                    &l.kind,
+                    LeadKind::Unexplored {
+                        stop: StopReason::Unlisted(_)
+                    }
+                )
+        })
+        .unwrap_or_else(|| panic!("{r:#?}"));
+    assert_eq!(l.amount, ETH / 2, "{l:#?}");
+    assert_eq!(l.tx_hash.as_deref(), Some(hash(2).as_str()), "{l:#?}");
+    assert_eq!(l.hops, 2, "{l:#?}");
+    assert_eq!(l.path, vec![hash(6), hash(2)], "{l:#?}");
+}

@@ -285,9 +285,15 @@ pub async fn replayed(t: &Trace) -> Result<Trace, String> {
             ..
         } => {
             let p = AccountReplay::new(recording.clone());
-            let r = trace_account(&p, &NoLabels, seed.clone(), config.clone(), &mut |_| {})
-                .await
-                .map_err(|e| format!("the replay failed: {e}"))?;
+            let r = trace_account(
+                &p,
+                &p.labels(&NoLabels),
+                seed.clone(),
+                config.clone(),
+                &mut |_| {},
+            )
+            .await
+            .map_err(|e| format!("the replay failed: {e}"))?;
             if !p.misses().is_empty() {
                 return Err(format!("the recording lacks {:?}", p.misses()));
             }

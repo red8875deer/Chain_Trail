@@ -108,9 +108,10 @@ async fn golden_account_cases() {
             check_addresses: t.check_addresses,
             ..defaults
         };
+        let replay = AccountReplay::new(rec);
         let report = trace_account(
-            &AccountReplay::new(rec),
-            &NoLabels,
+            &replay,
+            &replay.labels(&NoLabels),
             seed,
             config,
             &mut |_| {},
