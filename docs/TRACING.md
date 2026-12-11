@@ -935,14 +935,17 @@ has one ("Likely Exchange X: deposit address").
 Swaps on DEXs are decoded so the trace continues in the output token instead of stopping
 at the router contract.
 
-Implemented: when traced funds leave an address to a contract and the same transaction
-pays that address another asset, the trace continues at the address in the received asset:
-the traced share of what was sent, applied to what came back (an allocation, Medium). The
-graph shows the swap through the contract; the edge names it from labels or the verified
-contract name; both sides of the swap carry the contract (`swap` on flows and graph
-edges). Backward, funds that came out of a swap are traced back through what the
-recipient gave in the same transaction. Swaps that pay a different address (swap and send)
-end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH
+Implemented (with address checks on: a swap needs the contract's facts, §4.5 rules 13 to 18):
+when traced funds leave an address to a contract that is not a smart-contract wallet (nor, with
+labels on, at a stopping label other than a DEX or DeFi protocol) and the same transaction pays
+that address another asset (from anyone), the trace continues at the address in each asset
+received: the traced share of what was sent, applied to what came back (an allocation; the seed
+equivalent is shared equally over the transfers received). The graph shows the swap through the
+contract; the edge names it from labels or the verified contract name; both sides of the swap
+carry the contract (`swap` on flows and graph edges). Backward, funds that such a contract paid
+are traced back through what the recipient gave in another asset (to anyone) in the same
+transaction; a busy wallet that is not a contract is not a swap. Swaps that pay a different
+address (swap and send) end at the contract. Wrapping ether into WETH and unwrapping it are swaps at the WETH
 contract: its `Deposit` and `Withdrawal` events are read as WETH from and to the contract
 (ADR-0021), never as a mint or a burn.
 
@@ -1073,16 +1076,27 @@ a wrapped token named by the bridge's `wrappedAsset` and burned).
 
 These rules give an account trace's report exactly, so that it can be recomputed from the data
 it read without the engine's code (ADR-0035 A.8). They cover Ethereum and Tron traces run with
-**labels off and address checks off** (the short-trace set's settings, ADR-0035 A.3). A
-reference implementation should refuse, not guess, a trace outside them: labels (§2), address
-checks (contracts, smart-contract wallets, activity counts, deposit addresses §4.1, gas
-funding), swaps and WETH (§4.3; with address checks off no swap is ever recognised), bridges
-(§4.4), the rollups and ether a source does not list (ADR-0026, §8), and a trace stopped by its
-user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
+**labels off**, with address checks off (the short-trace set's settings, ADR-0035 A.3) or on.
+With address checks on they also cover what the checks decide: contracts, smart-contract
+wallets, busy addresses by their activity counts, deposit addresses with gas funding (§4.1), and
+swaps, wrapping and unwrapping ether included (§4.3), forward and backward (rules 13 to 18; with
+address checks off no address has facts, so no swap is ever recognised and none of rules 13 to
+17 ends a key). A reference implementation should refuse, not guess, a trace outside them:
+labels (§2), bridges (§4.4), the rollups and ether a source does not list (ADR-0026, §8), a
+trace stopped by its user, and a trace whose recording lacks a read these rules make (a history
+page, a transaction lookup, an address's facts, the first page of a native history for gas
+funding): failed reads are not recorded, so with every read present the reference may take it
+that no read failed. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
 
 **Terms.**
-- A **key** is an address and an asset. Work, histories and leads are per key; a trace without
-  swaps has one asset, so a key is in effect an address.
+- A **key** is an address and an asset (the asset's token contract; none for the native coin).
+  Work, histories, traced inflows and outflows, pending amounts and leads are per key. A trace
+  without swaps has one asset, so a key is then in effect an address; after a swap (rules 16 and
+  17) an address can have a key in each asset it swapped into or gave. A key's asset (symbol and
+  decimals as the report shows them) is that of the transfer that first reached it. An address's
+  facts (rule 13) are per address, read once and used by all its keys.
+- The **seed address** is the address the seed transfers pay; forward its keys (in every asset)
+  are exempt where the rules say so.
 - A movement's **position** is its block, the position of its transaction in the block, and its
   place in the transaction: a transfer's place is its index plus 1, a fee's place is 0 (so a
   transaction's fee comes before its transfers).
@@ -1092,9 +1106,10 @@ user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
   backward its recipient), a time, an amount, a seed equivalent, a `certain` part, a hop count,
   a path (the transactions from the seed to it, none repeated in a row), a mixing point (a
   transaction, or none; §6), its transfer's own amount, and whether the transaction lookup
-  numbered it (the seed transfers) or a history did (all others). Its **route** is its hop
-  count, path, transaction, other side and time; a lead that takes one's route takes all five
-  (except an ended key's lead, whose time is set apart: rule 9).
+  numbered it (the seed transfers, forward the transfers a swap paid the address, backward the
+  transfers the recipient of a swap gave: rules 16 and 17) or a history did (all others). Its
+  **route** is its hop count, path, transaction, other side and time; a lead that takes one's
+  route takes all five (except an ended key's lead, whose time is set apart: rule 9).
   It never carries more than its transfer: when made, its amount is cut to the transfer's
   amount and its `certain` part to its amount (this changes nothing unless the same funds
   reached it twice, below).
@@ -1102,12 +1117,19 @@ user. The allocation rules' arithmetic is §5.1; which amounts are facts is §6.
   agree (the transaction's position in the block is not compared), or when one was numbered by
   the lookup and the other by a history and their transaction, block, other side and transfer
   amount agree (§4, "Same transfer, two sources").
+- Two transfers are in the **same asset** when their token contracts agree (none for the native
+  coin); symbol and decimals are not compared.
+- The transaction **lookup** of a transaction lists its transfers in a fixed order, the order the
+  rules below take them in ("lookup order"; on Ethereum: ether first, the transaction's own value
+  then internal transfers, then token transfers and WETH moves by log index). A transfer's
+  position from the lookup is its block, the transaction's position in its block as the lookup
+  gives it, and its index plus 1.
 - **Key order:** a key's traced inflows are kept in the order they first reached it.
   **Target order:** a key's traced outflows are kept ordered by block, then the position of the
   transaction in the block, then place, then transaction hash (as text), then the recipient's
-  address (as text), each under the position it was first reached with: a seed transfer's comes
-  from the transaction lookup (on Ethereum, with the transaction's real position in its block),
-  any other from the recipient's history (on Ethereum token and WETH histories, transaction
+  address (as text), each under the position it was first reached with: a seed transfer's and a
+  swap's given transfer's (rule 17) come from the transaction lookup (on Ethereum, with the
+  transaction's real position in its block), any other from the recipient's history (on Ethereum token and WETH histories, transaction
   position 0). So in the seed's block, on Ethereum tokens, outflows reached from histories come
   before the seed transfers unless the seed transaction is the first in its block.
 - **Reaching a key again.** Forward, a traced inflow that reaches a key joins the first one the
@@ -1172,15 +1194,17 @@ histories. Order:
   within a page transfers before fees).
 
 **3. Order of work and budget.** Each key has a **pending** amount. Every time traced funds
-reach it (a traced inflow forward, a traced outflow backward, the seed transfers included), their
-seed equivalent, at least 1, is added. Keys are kept in the order they were first reached. The
-next key worked on is the one with the most pending; of equal ones, the one first reached
-latest. Its pending is set to 0 and one **work step** is taken (rule 4 forward, rule 10
+reach it (a traced inflow forward, a traced outflow backward, the seed transfers and a swap's
+transfers included, each on its own), their seed equivalent, at least 1, is added. Keys are
+kept in the order they were first reached. The next key worked on is the one with the most
+pending; of equal ones, the one first reached latest. Its pending is set to 0 and one **work step** is taken (rule 4 forward, rule 10
 backward). The trace ends when nothing is pending. Budgets: at most `max-addresses` × 8 work
 steps; a key taken after the last of them ends "Not followed: budget used up" (rule 9) without
 a step (one that had already ended keeps its lead, recomputed). A key whose history would be
 read after `max-addresses` histories were read ends the same way. Either sets
-`budget_exhausted`.
+`budget_exhausted`. Every key reads its own history: a swap into another asset reads the
+address's history of that asset, which counts toward `max-addresses` and the report's histories
+like any other.
 
 **4. A work step forward**, in this order:
 1. A key that has ended: its lead is recomputed (rule 9) and the step ends.
@@ -1188,6 +1212,9 @@ read after `max-addresses` histories were read ends the same way. Either sets
    `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb`) ends as "Destroyed: *symbol* sent to the zero address
    (burned)". It is checked before anything else, also at the hop limit and for the seed
    address.
+2a. At the key's first step only, also when its traced inflows are all at the hop limit: the
+   address checks of rule 14 (the seed address is exempt from the busy test only). A key they
+   end does not go on.
 3. If every traced inflow of the key has reached the hop limit (hop ≥ `max-hops`), its hop-limit
    lead is updated (rule 6) and the step ends: no history is read.
 4. Its history is read (once; later steps use it again). A data error ends the key "Not
@@ -1195,6 +1222,8 @@ read after `max-addresses` histories were read ends the same way. Either sets
    has more than N movements of *symbol*; raise the history limit)": it is followed whatever
    its activity, but cannot be replayed. Any other busy address ends "Likely service (busy
    wallet)" (rule 9).
+4a. If the key's address is not the seed address: the deposit check (rule 15), at every step that
+   reaches this point (its outcome is the same at each). A deposit address ends there.
 5. The history is replayed (rules 5, 7, 8) and the hop-limit lead updated (rule 6).
 
 **5. Matching traced inflows to the history (forward).** Traced inflows at the hop limit are
@@ -1246,10 +1275,11 @@ carrying none this time is passed over, whatever an earlier step sent on it):
 - An **outgoing transfer** whose *dE* is below the minimum branch is a small branch (its
   transaction, this address, the recipient, *dA*, *dE*, hop, mixing point), and *dE* is added
   to below-threshold. Each step's increase is judged on its own: there is no adding of small
-  amounts to an endpoint. Otherwise it is a flow (role payment: the transfer's transaction,
-  time and amount, *dA*, *dE*, *dC*) and a traced inflow of the recipient's key with *dA*,
-  *dE*, *dC*, that route and mixing point, at the position this history gives the transfer,
-  other side this address, numbered by a history.
+  amounts to an endpoint. Otherwise, if it is a swap (rule 16; this reads the recipient's
+  facts, rule 13), it is followed as one. Else it is a flow (role payment: the transfer's
+  transaction, time and amount, *dA*, *dE*, *dC*; no note, no swap) and a traced inflow of the
+  recipient's key with *dA*, *dE*, *dC*, that route and mixing point, at the position this
+  history gives the transfer, other side this address, numbered by a history.
 
 After the outflows, the key's part of `over_allocated` is set (it replaces the key's earlier
 part; `over_allocated` is the sum of all keys' parts): over every outflow anything was ever sent
@@ -1274,10 +1304,12 @@ too), whereas a hop-limit lead holds exactly the transfers that were not followe
 kind is `at_rest`; it is a fact unless it is an allocation (§6).
 
 **9. Ending a key.** A key ends when it is busy, out of budget, a data error, the zero address,
-or (backward) when all its traced outflows are at the hop limit. It gets one lead holding every
+when its address's facts end it (rule 14), forward when it is a deposit address (rule 15), or
+(backward) when all its traced outflows are at the hop limit. It gets one lead holding every
 traced amount that reached it (forward its traced inflows, those at the hop limit included;
 backward its traced outflows) less what earlier steps sent on from it (forward, every outflow's
-*SA*, fees and small branches included) or traced back (backward), and less what is at rest
+*SA*, fees and small branches included) or traced back (backward, traced outflows passed
+through a swap included, rule 17), and less what is at rest
 there, at least 0; the seed equivalent likewise; `certain` = the sum of the `certain` parts
 less the same amounts, at least 0 and at most the amount. The key's part of `over_allocated`
 (rule 7) becomes what it sent on or traced back plus what is at rest there, in seed equivalent,
@@ -1293,17 +1325,22 @@ Leads (with the report's kind): "Not followed: budget used up", "Not followed: d
 "Not followed: hop limit reached" (`unexplored`, stop `budget`, `error`, `hop_limit`; claims
 §6); "Likely service (busy wallet)" (`endpoint`, category unidentified service, an inference,
 Medium, whatever the mixing); "Destroyed: …" (`burned`, a fact); "Newly issued *symbol*"
-(`mined`, a fact). With address checks on (outside these rules), each address's activity counts
-are checked at its first step, before its history: 1,000 or more transactions or token
-transfers make it a busy wallet at Medium, 10,000 or more at High (`ACCOUNT_SERVICE_*`), and a
-contract other than a smart-contract wallet is "Sent to a contract" (High). Only an address the
-counts did not decide (fewer, or the checks' budget of 4 per address of `max-addresses`, at
-least 20, spent) is judged by its history's length, at Medium. The seed address forward is
-never a busy wallet (rule 4).
+(`mined`, a fact). With address checks on, the leads of rules 14 and 15 also end keys: "Sent to
+a contract …" (`account.contract`), "Likely service (busy wallet)" by activity counts
+(`service.busy_wallet`) and "Likely service: deposit address" (`account.deposit_address`), all
+`endpoint`, category unidentified service, inferences whose confidence is their own whatever the
+mixing (they are never made facts, rule 12). A busy history (rule 2) is judged only where the
+checks did not end the key; its lead is "Likely service (busy wallet)" at Medium with the
+evidence "the address has more than N movements of *symbol* (busy wallet)", whatever the stop
+confidence. The seed address forward is never a busy wallet (rule 4).
 
 **10. Tracing back.** A work step backward:
+0. A swap key (rule 17): the swap test of rule 17 on its traced outflows.
 1. A key that has ended: its lead is recomputed (rule 9).
 2. At its first step only: the zero address ends as "Newly issued *symbol*".
+2a. At its first step only, also when its traced outflows are all at the hop limit: the address
+   checks of rule 14 (no address is exempt). A key that ends as "Sent to a contract" becomes a
+   swap key and gets the swap test of rule 17 before its lead is made.
 3. If every traced outflow of the key is at the hop limit, the key ends "Not followed: hop limit
    reached" (rule 9; traced funds reaching it later join that lead).
 4. Its history is read as forward; no address is exempt, so a busy seed sender is a "Likely
@@ -1364,10 +1401,202 @@ whether or not traced funds were involved; the credit is other funds. Backward, 
 allocation and whose `certain` equals their amount (above 0) become facts (§6). Leads are listed
 by seed equivalent, largest first, then by fewer hops, else in the order they were made; flows
 and small branches in the order they were made. The statistics a reference reproduces:
-histories, fees, below-threshold, shortfalls, `over_allocated` and `budget_exhausted` (requests
-count lookups and depend on what was already read). Accounting: leads + fees + small branches
+histories, fees, below-threshold, shortfalls, `over_allocated`, `budget_exhausted`, `swaps`
+(rules 16 and 17) and `addresses_checked` (rule 13) (requests count lookups and depend on what
+was already read). Accounting: leads + fees + small branches
 = the traced amount + `over_allocated`, exactly, under every rule but Poison (rules 7 and 9;
 backward `over_allocated` is always 0).
+
+**13. Address checks.** With address checks on, the trace reads an address's **facts**: whether
+it holds contract code (on Tron: is a contract account), its verified contract name and where
+that name came from (when the source says), the hash of its code (Ethereum, when read), its
+counts of transactions and of token transfers over its whole history to date (not as of the
+trace's block), and whether each count is only a lower bound. Facts are per address and read at
+most once in a trace: the first read's answer is kept and used at every later check of that
+address, by every key. A read is made only while fewer reads than the **check budget** have been
+made: `max-addresses` × 4, at least 20 (`ACCOUNT_CHECKS_PER_ADDRESS`). Each read adds 1 to the
+report's `addresses_checked`. Once the budget is spent, an address not read yet has no facts and
+is not read later either; with address checks off no address has facts. Every check that needs
+facts passes when there are none: the address is not a contract, not busy by its counts, not a
+service wallet (rule 15), and a payment to it is not a swap. Facts are read at three moments, in
+the order the trace comes to them:
+- (a) at a key's first work step, its address, after the zero-address test (rule 4 step 2, rule
+  10 step 2: the zero address is never read there), before anything else of the step;
+- (b) forward, in the deposit check of a key whose address is not the seed address (rule 15
+  step 2): the one address all the key's outgoing transfers went to, when there is one, before
+  the sweep test;
+- (c) forward, for each outgoing transfer that rule 7 follows (its *dE* at least the minimum
+  branch), its recipient, in replay order, before the swap test (rule 16). These include
+  recipients that never become keys (a swap's contract), the zero address and plain wallets.
+  Fees and small branches read nothing.
+Backward only (a) reads. An address already read (at any moment, for any key) is not read again
+and does not count again.
+
+**14. An address's facts at a key's first step** (rule 4 step 2a, rule 10 step 2a), in this order:
+1. A failed read ends the key "Not followed: data error (could not check *address*: *error*)"
+   (rule 9; the seed address too). A reference never meets it (see the first paragraph).
+2. A contract that is not a smart-contract wallet ends "Sent to a contract: *name* (not
+   identified)", or "Sent to a contract (not identified)" without a verified name (rule 9): kind
+   `endpoint`, category unidentified service, an inference (`account.contract`, High) with the
+   evidence, in this order: "the address holds contract code: funds sent to it are pooled by
+   the contract"; then, only with a name, "name in its verified source code: *name* (*source*)"
+   when the facts say where the name came from (*source*, as the facts give it), else "verified
+   contract name: *name*" (*name* exactly as the facts give it). This holds for the seed address
+   forward and the seed sender backward too. A **smart-contract wallet** is a contract whose
+   code hash, in lower case, is one of `SAFE_PROXY_CODE_HASHES`, or whose name comes from no
+   stated source (older recordings) and is, with white space around it removed, one of
+   `CONTRACT_WALLET_NAMES` (`GnosisSafeProxy`, `SafeProxy`); a name from a stated source is
+   never enough. A smart-contract wallet goes on to step 3 like a plain address.
+3. Busy by its counts, except the seed address forward (backward no address is exempt): the
+   activity is the larger of the two counts; at least `ACCOUNT_SERVICE_HIGH` (10,000) is High,
+   at least `ACCOUNT_SERVICE_MEDIUM` (1,000) Medium, else nothing. The key ends only if that
+   level is at least the trace's stop confidence (Medium by default; the order is Low, Medium,
+   High, Certain): "Likely service (busy wallet)", kind `endpoint`, category unidentified
+   service, an inference (`service.busy_wallet`) at that level, with the evidence "address has
+   *T* transactions and *K* token transfers (busy wallet)" and "counted over the address's whole
+   history to date, not only up to this transfer", where *T* and *K* are the counts in decimal
+   digits without separators, each preceded by "at least " when it is a lower bound.
+4. Otherwise, or without facts, the step goes on.
+Each such lead is made by rule 9: it holds everything that reached the key, those at the hop
+limit included (a hop-limit lead of the key, if any, is emptied into it), with rule 9's route,
+time and mixing point; its claim and confidence are the ones above whatever the mixing. With
+several keys at one address, each key is checked at its own first step with the same facts, so
+all end alike (except where rule 15 or a busy history is per key).
+
+**15. Deposit addresses (forward).** At each forward work step of a key whose address is not the
+seed address, after its history is read (rule 4 step 4) and before it is replayed:
+1. The history's outgoing transfers (rule 2: up to the as-of block, transfers to itself left out;
+   fees are not transfers) are looked at. With none, or with two different recipients among
+   them, the key is not a deposit address and the check ends.
+2. Their one recipient *D* is the candidate collecting wallet; its facts are read (rule 13 b).
+   *D* is a **service wallet** when it has facts, holds no contract code (a smart-contract wallet
+   is not one either) and its activity (rule 14 step 3) is at least `ACCOUNT_SERVICE_MEDIUM`
+   (1,000), whatever the stop confidence.
+3. The sweep test, on the whole history in order (traced or not; fees left out): a balance starts
+   at 0. An incoming transfer adds its amount (if the balance would pass 2¹²⁸ − 1, the key is not
+   a deposit address), and its sender is noted if not noted yet. An outgoing transfer of *P*:
+   what is left is the balance less *P*, at least 0; if what is left × 1,000 is more than *P* ×
+   `SWEEP_LEFTOVER_PER_MILLE` (10) (products exact), the key is not a deposit address; else the
+   balance becomes what is left and it is one **sweep**. The **outside senders** are the noted
+   senders other than *D*. The key is a deposit address when there is at least one sweep, at
+   least one outside sender, and *D* is a service wallet.
+4. Confidence: High with at least `DEPOSIT_HIGH_SWEEPS` (3) sweeps and at least
+   `DEPOSIT_HIGH_SENDERS` (2) outside senders, else Medium. Evidence, in this order: "every
+   payment from this address (*s*) forwarded its whole balance to *D*", "it received from *n*
+   other address(es)", "*D* is a busy or labelled service wallet" (*s* the sweeps, *n* the
+   outside senders, in decimal digits; *D* as the report writes addresses).
+5. **Gas funding**, for a token key only (never the native coin): the first page of the address's
+   native-coin history is read (the page a native history read starts with, as the source pages
+   it; only that page). Of its transfers into the address from another address, of more than 0,
+   in a block at or before the as-of block, the one with the lowest position (block, then the
+   transaction's position in it, then index; of equal ones the first the page lists) names the
+   **funder**. If the funder is *D*, the evidence "its first *native* (for fees) came from *D*
+   too" is added and the confidence becomes High; if another address *F*, "its first *native*
+   (for fees) came from *F*" is added and the confidence stays (*native* is ETH on Ethereum, TRX
+   on Tron). With no such transfer nothing is added.
+6. The key ends "Likely service: deposit address" (rule 9): kind `endpoint`, category
+   unidentified service, an inference (`account.deposit_address`) at that confidence with that
+   evidence.
+The history and *D*'s facts do not change during a trace, so the outcome is the same at every
+step: it decides at the first step that reaches it. Keys of the seed address are never checked.
+
+**16. Swaps forward.** An outgoing transfer from the key's address *A* to *C*, followed by rule 7
+(*dE* at least the minimum branch), is a **swap** when *C*'s facts (rule 13 c) say it is a
+contract that is not a smart-contract wallet, and the lookup of the transfer's transaction lists
+at least one transfer to *A* (from any sender, not only *C*) of more than 0 in an asset other
+than the key's (Terms, "same asset"). Those are the **received** transfers, in lookup order. A
+small branch is never tested (it stays a small branch to *C*). Otherwise rule 7's plain flow and
+traced inflow of *C*'s key follow (a payment to a contract that paid nothing back reaches *C*'s
+key, which then ends by rule 14). A swap, with this transfer's increase *dA*, *dE*, *dC* (rule
+7), hop *h* (the hop of the traced inflow with the largest part in it, as rule 7 chooses it,
+plus 1) and path *p* (that inflow's path, plus this transaction unless it is already last):
+1. **Sent** is the sum of the lookup's transfers from *A* in the key's asset in this transaction
+   (to anyone; the sum stops at 2¹²⁸ − 1, §5.1), or the transfer's own amount (as its history
+   gives it) if that is larger.
+2. It is counted in the report's `swaps` once per transaction, address *A* and contract *C*, however
+   many replays or outflows pass through it.
+3. **Via** is, with labels off, *C*'s verified contract name, else "contract *C*". The swap marker
+   (`swap` on flows) is *C* with the verified name (none without one).
+4. Its **mixing point** *m* is the payment's own (§6, "A payment") or, if that is none, this
+   transaction.
+5. A flow (role payment): this transaction, hop *h*, the transfer's time (from the history), from
+   *A* to *C*, the key's asset, amount *dA*, transfer amount the transfer's, seed equivalent *dE*,
+   `certain` *dC*, note "swapped via *via*", mixing point *m*, the swap marker. No traced inflow
+   of *C*'s key is made: the contract is not reached.
+6. *dE* is apportioned (§5.1) over the received transfers with equal weights: each gets *dE* ÷ *n*
+   rounded down, and the remainder goes to the first. The transfers' amounts and values do not
+   weigh.
+7. For each received transfer *r*, in lookup order: its **amount** is *r*'s amount × *dA* ÷ sent,
+   rounded down. A flow (role swap): this transaction, hop *h*, the same time as the payment flow,
+   from *r*'s sender to *A*, *r*'s asset, that amount, transfer amount *r*'s, seed equivalent its
+   share, `certain` 0, note "*S* funds swapped for *R* via *via*: the traced share of what was
+   sent, applied to what came back" (*S* the symbol of the key's asset, *R* of *r*'s), mixing
+   point *m*, the swap marker. Then a traced inflow of *A*'s key in *r*'s asset (a key not yet
+   reached takes *r*'s asset and is placed last in the order of keys, rule 3): position from the lookup, other side *r*'s sender, time
+   *r*'s, that amount, its share, `certain` 0, hop *h*, path *p*, mixing point *m*, transfer amount
+   *r*'s, numbered by the lookup. It joins a traced inflow the key already has as in "Reaching a
+   key again" (Terms) and adds its share, at least 1, to the key's pending amount (rule 3).
+The payment flow comes first, then for each received transfer its flow and its traced inflow. The
+new key is worked on like any other: rule 14 at its first step (its address is *A*, already
+read, so nothing is read and it ends only if *A*'s other keys would), its own history, rule 15
+unless *A* is the seed address, and the replay, where rule 5 matches its traced inflow (by the
+first pass where the history numbers the transfer as the lookup does, as Ethereum token and WETH
+histories do; else by the second). A later replay that raises the same outflow's increase makes
+it a swap again with the new increase: new flows and shares, whose traced inflows join those made
+before (their amounts add up to at most each received transfer, their seed equivalents in full);
+`swaps` does not grow.
+
+**17. Swaps backward.** A key that rule 14 ends as "Sent to a contract" (a contract that is not a
+smart-contract wallet) is a **swap key**. Its swap test is made at its first step before its lead
+is made (rule 10 step 2a), and again at every later step of the key, before its lead is
+recomputed (rule 10 step 0). A busy wallet, a data error or the zero address is never a swap key.
+The test takes the key's traced outflows in target order; for each:
+1. It is passed over if its amount and its seed equivalent are both at most what was already
+   traced back of it (by an earlier test).
+2. Its recipient *R* is its other side. The **given** transfers are the lookup's transfers of its
+   transaction from *R* (to anyone, not only to this contract) of more than 0 in an asset other
+   than the key's, in lookup order. With none, it is not a swap: it stays in the key's lead.
+3. A swap is counted in `swaps` once per transaction, *R* and this key's address. The traced
+   outflow's whole amount and seed equivalent are recorded as traced back (what was traced back
+   as certain does not change). Its increase is *a* = its amount less what was traced back of its
+   amount before, at least 0, and *e* likewise for its seed equivalent. **Received** is the sum of
+   the lookup's transfers to *R* in the key's asset in this transaction (from anyone; the sum
+   stops at 2¹²⁸ − 1, §5.1), or *a* if that is larger. *e* is apportioned over the given transfers with equal weights (the remainder
+   to the first).
+4. For each given transfer *g*, in lookup order: its amount is *g*'s amount × *a* ÷ received,
+   rounded down (0 when received is 0, which happens only when *a* is 0). A flow (role swap): this
+   transaction, hop the traced outflow's (not plus 1), *g*'s time, from *R* to *g*'s recipient,
+   *g*'s asset, that amount, transfer amount *g*'s, seed equivalent its share, `certain` 0, note
+   "*S* came out of a swap: traced back through the *G* given for it" (*S* the symbol of the
+   key's asset, *G* of *g*'s), mixing point the traced outflow's or, if it has none, this
+   transaction, swap marker *g*'s recipient (named from its facts if they were read before, else
+   unnamed). Then a traced outflow of *R*'s key in *g*'s asset (a key not yet reached takes
+   *g*'s asset and is placed last in the order of keys, rule 3):
+   position from the lookup, other side *g*'s recipient, time *g*'s, that amount, its share,
+   `certain` 0, the traced outflow's hop and path unchanged, that mixing point, transfer amount
+   *g*'s, numbered by the lookup; it joins as in "Reaching a key again" and adds its share, at
+   least 1, to *R*'s key's pending amount.
+No minimum-branch test and no hop-limit test is made here: a share below the minimum branch is
+still a flow and a traced outflow (rule 10 may make it a small branch one step back, at *R*), and
+a traced outflow at the hop limit passes through and ends at *R*'s key, whose traced outflows are
+then at the hop limit. The key's lead (rule 9) holds what reached it less what was traced back,
+so swapped traced outflows leave it; its route, time and mixing point are still taken from all
+of them. If every traced outflow was a swap, it holds nothing and is dropped (rule 12).
+
+**18. Wrapping and unwrapping ether (Ethereum).** No rule of its own: wraps and unwraps are swaps
+at the WETH contract under rules 16 and 17, because of how the data shows them. In the lookup,
+WETH's `Deposit(dst, wad)` is a WETH transfer of *wad* from the WETH contract to *dst* and
+`Withdrawal(src, wad)` a WETH transfer of *wad* from *src* to the contract, numbered by log index
+like token transfers (asset WETH, 18 decimals), and the ether is listed as ether transfers (the
+value sent to the contract, the ether it pays back as an internal transfer). In an address's WETH
+history the same moves are WETH transfers from and to the contract, never a mint or a burn; its
+ether history lists the ether it sent to the contract and the ether the contract paid back. So
+forward, ether paid to the WETH contract in a transaction that pays the address WETH is a swap
+into its WETH key, and WETH paid to the contract in a transaction that pays it ether back is a
+swap into its ether key; backward, ether or WETH that the WETH contract paid is traced back
+through the WETH or ether its recipient gave. A wrap or unwrap made by a router credits or debits
+the router, not its caller. Tron has no such events: a payment there is a swap only as rule 16
+reads the lookup.
 
 ## 5. Allocation in mixed wallets
 
@@ -1439,7 +1668,13 @@ bound (amounts after a swap are allocations, ADR-0012). Leads report it as `cert
 ### 5.1 Exact rules on account chains
 
 All amounts are whole base units; every product is exact (256 bits wide) before it is divided,
-and every division rounds down.
+and every division rounds down. Sums that would pass 2¹²⁸ − 1 (spam tokens) stop at 2¹²⁸ − 1:
+the balances, holdings, shortfalls and held totals of the rules below, the lower bound's *S* and
+*O*, the weights' total *W* of Split and Apportion, and a swap's sent and received sums (§4.5
+rules 16 and 17). Where *W* stopped there, Split's and Apportion's rounded parts are cut, first
+to last, so that together they are at most *A* (each part at most what is left of *A* after the
+parts before it), and only what is then left is handed out as the remainder. Below 2¹²⁸ nothing
+changes.
 
 **Two integer splits.**
 - **Split** (dividing an outflow among what is held; backward, also the amount traced back of
@@ -1537,6 +1772,13 @@ only) is a fact when it has no mixing point. The mixing point:
 - **A source part** (backward): the traced outflow's mixing point; else, if that outflow is
   mixed under the rule, was paid from more than one source, or this part's `certain` is below
   its amount, the outflow's own transaction: mixed by then, at the address that made it.
+- **A swap** (§4.5 rules 16 and 17): forward, the payment into the swap, the transfers it paid
+  back and the traced inflows they become take the payment's mixing point (above) or, if it has
+  none, the swap's transaction, so they always have one; backward, the transfers given for the
+  swap and the traced outflows they become take the swapped traced outflow's mixing point or, if
+  it has none, the swap's transaction. Their `certain` is 0 (a swap's output has no bound, §5),
+  except the forward payment's own (§4.5 rule 7's *dC*): its amount stays a fact when all of it
+  is `certain`, with the swap's mixing point shown.
 - **Funds at rest:** the mixing point of the first held traced inflow (key order) that has one;
   else, if any outflow of the replay or the end is mixed under the rule, or the `certain` held is
   below the amount held, the transaction of the held traced inflow with the fewest hops at that
