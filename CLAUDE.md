@@ -62,7 +62,7 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   `components/Term.tsx` prints the same rules under its words; Advanced view `lib/level.ts`,
   `components/Advanced.tsx` adds rule ids, raw fields and the data record, display only)
 - `crates/ct-verify` – independent fact checker (ADR-0015); `tests/short_traces/<chain>/` is the short-trace set
-  (manifest + gzip recordings, format in `tests/short/mod.rs`, made by `examples/short_traces.rs`, ADR-0035), compared with the
+  (manifest + gzip recordings, format in `tests/short/mod.rs`, made by `examples/short_traces.rs`, ADR-0035; the `*-scenarios` sets are chosen paths, account ones in `examples/short_traces/scenarios.rs`, A.10 and A.14), compared with the
   blind reference implementations `tests/reference_btc*` and `tests/reference_account*` (written from TRACING.md alone, never
   the engine; each keeps a `DISAGREEMENTS.md`, ADR-0035 A.8): Bitcoin raw tx hash, Merkle proof, header
   proof of work, both Esplora hosts agreeing; Ethereum/Tron cross-checked against second sources
@@ -118,13 +118,14 @@ CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's m
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward] [--verify]
 cargo run -p ct-cli -- btc verify <recording.json> [--tip H]   # check a --record file against the chain
-CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 <bitcoin_|ethereum_|tron_>   # accuracy gate for one chain: golden recordings + short-trace set checked live (Ethereum needs the keys; `CT_SHORT_PART=k/n` checks every n-th short trace from the k-th: the gate runs Bitcoin in parts, one after another, never two clients of blockstream.info at once)
+CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo test -p ct-verify -- --ignored --nocapture --test-threads=1 <bitcoin_|ethereum_|tron_>   # accuracy gate for one chain: golden recordings + short-trace and scenario sets checked live (Ethereum needs the keys, and checks the rollups' scenario sets too; `CT_SHORT_PART=k/n` checks every n-th short trace from the k-th: the gate runs Bitcoin in parts, one after another, never two clients of blockstream.info at once)
 cargo test -p ct-verify --test short_traces   # the short-trace set offline: every recording replays to its live report (CI)
 cargo test -p ct-verify --test reference_btc --test reference_account   # stored reports and generated graphs equal the blind references; every mutation caught (CI; larger runs: CT_REFERENCE_CASES=N for Bitcoin, CT_REF_CASES=N for accounts)
 cargo run -p ct-verify --example short_traces -- refresh <set> "<commit>: <why>"   # after an engine fix changes reports: replay offline, store the new reports, recordings kept, listed in the manifest (ADR-0035 A.13)
 cargo test -p ct-verify --test error_rates    # measured error rates offline: recomputes TRACING.md's section from tests/error_rates/ (CT_WRITE_ERROR_RATES=1 writes it); fails if a row's errors rise or its decided cases fall against baseline.json without an accepted ADR naming the row (ADR-0035 B)
 cargo run -p ct-verify --example error_rates -- <wasabi|wasabi-sources|court|bitfinex|all>   # rebuild that corpus live (no keys; both Esplora hosts must agree; court needs pdftotext, takes an hour or more, resumes after a stop)
 cargo run -p ct-verify --example short_traces -- <bitcoin|ethereum|tron> <count>   # sample/extend the short-trace set live (ADR-0035; resumable; Ethereum: CT_ALCHEMY_KEY + CT_INFURA_KEY; Tron keys optional; a wrong fact stops it)
+cargo run -p ct-verify --example short_traces -- <ethereum|arbitrum|optimism|base|tron>-scenarios 0   # the account scenario sets (ADR-0035 A.14: labels and address checks on; queries and paths in examples/short_traces/scenarios.rs; resumable; keys as above, the rollups too)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron|arb|op|base tx <hash> | address <addr> [--cursor C]   # arb/op/base: Alchemy key too
 CT_ALCHEMY_KEY=… cargo run -p ct-cli -- eth …   # every Ethereum command needs the key

@@ -1078,8 +1078,9 @@ a wrapped token named by the bridge's `wrappedAsset` and burned).
 
 These rules give an account trace's report exactly, so that it can be recomputed from the data
 it read without the engine's code (ADR-0035 A.8). They cover Ethereum, Tron, Arbitrum One, OP
-Mainnet and Base traces, with labels off or on, and with address checks off (the short-trace
-set's settings, ADR-0035 A.3: labels off) or on. With address checks on they also cover what the
+Mainnet and Base traces, with labels off or on, and with address checks off (the sampled
+short-trace sets' settings, ADR-0035 A.3: labels off) or on (the account scenario sets, ADR-0035
+A.14: labels and address checks on, as in the app; arrivals, rule 25, are not in them). With address checks on they also cover what the
 checks decide: contracts, smart-contract wallets, busy addresses by their activity counts,
 deposit addresses with gas funding (§4.1), and swaps, wrapping and unwrapping ether included
 (§4.3), forward and backward (rules 13 to 18; with address checks off no address has facts for
