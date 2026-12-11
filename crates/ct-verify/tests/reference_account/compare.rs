@@ -1,14 +1,16 @@
 //! The engine's report reduced to the fields TRACING.md makes rules, and the exact comparison
 //! with the reference's (no tolerance). Evidence is compared where TRACING.md gives its text
-//! exactly (§6 allocations, §4.5 rule 10 credits); other evidence and edge notes are
-//! explanations, not rules, and are not compared.
+//! exactly (§6 allocations, §4.5 rule 10 credits, rule 9 busy histories, rules 14 and 15
+//! endpoints), flow notes where it gives them (rule 7: none on a plain payment; rules 16 and
+//! 17: the swap notes) and the swap marker (contract and name) on every flow; other evidence
+//! and notes (rule 10's source flows) are explanations, not rules, and are not compared.
 
 #![allow(dead_code)]
 
 use ct_core::Claim;
 use ct_trace::account::{AccountFlowRole, AccountTraceReport};
 
-use super::reference::{RClaim, RFlow, RLead, RReport, RSmall, RStats};
+use super::reference::{Note, RClaim, RFlow, RLead, RReport, RSmall, RStats};
 
 pub fn normalize(r: &AccountTraceReport) -> RReport {
     RReport {
@@ -79,7 +81,11 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
                 }
                 .into(),
                 mixed_in: f.mixed_in.clone(),
-                swap: f.swap.is_some(),
+                swap: f
+                    .swap
+                    .as_ref()
+                    .map(|s| (s.contract.clone(), s.name.clone())),
+                note: Note::Is(f.note.clone()),
             })
             .collect(),
         small_branches: r
@@ -193,7 +199,12 @@ pub fn diff(reference: &RReport, engine: &RReport) -> Vec<String> {
         ));
     }
     for (i, (x, y)) in a.flows.iter().zip(&b.flows).enumerate() {
-        field(&mut out, &format!("flows[{i}]"), x, y);
+        // A note TRACING.md does not give is not compared.
+        let mut y = y.clone();
+        if x.note == Note::Unfixed {
+            y.note = Note::Unfixed;
+        }
+        field(&mut out, &format!("flows[{i}]"), x, &y);
     }
     if a.small_branches.len() != b.small_branches.len() {
         out.push(format!(

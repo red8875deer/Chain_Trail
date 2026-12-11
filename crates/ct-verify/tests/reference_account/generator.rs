@@ -82,12 +82,55 @@ pub struct Case {
     /// A transfer to the seed address that the transaction lookup lists and no history does
     /// (a credit the history does not show, §4.5 rules 5 and 10).
     pub ghost: Option<Transfer>,
+    /// Address facts on top of what the graph gives (rule 13): contracts, names and where they
+    /// came from, extra activity, counts that are lower bounds.
+    pub facts: BTreeMap<Address, FactPatch>,
+    /// Lookups name this token differently from histories (contract, symbol, decimals): the
+    /// same asset (§4.5 Terms, "same asset").
+    pub rename: Option<(Address, String, u8)>,
+    /// Token histories give transaction position 0 (native histories keep it): an Ethereum
+    /// source with several assets.
+    pub token_positions_stripped: bool,
+    /// The graph has several assets: the reference gets every asset's histories.
+    pub multi: bool,
 }
 
-/// The testing provider, with the seed transaction's lookup patched (`Case::ghost`).
+/// What a case adds to an address's facts (rule 13).
+#[derive(Debug, Clone, Default)]
+pub struct FactPatch {
+    pub contract: bool,
+    pub name: Option<String>,
+    pub name_source: Option<String>,
+    pub extra_txs: u64,
+    pub extra_tokens: u64,
+    pub txs_at_least: bool,
+    pub tokens_at_least: bool,
+}
+
+/// The testing provider, with the seed transaction's lookup patched (`Case::ghost`), address
+/// facts patched (`Case::facts`), lookups' token names patched (`Case::rename`) and token
+/// histories' positions stripped (`Case::token_positions_stripped`).
 pub struct CaseProvider {
     inner: MemoryAccount,
     seed_tx: Option<AccountTx>,
+    facts: BTreeMap<Address, FactPatch>,
+    rename: Option<(Address, String, u8)>,
+    token_positions_stripped: bool,
+}
+
+impl CaseProvider {
+    fn renamed(&self, mut t: AccountTx) -> AccountTx {
+        if let Some((c, sym, dec)) = &self.rename {
+            for x in &mut t.transfers {
+                if x.asset.contract.as_ref() == Some(c) {
+                    x.asset.symbol = sym.clone();
+                    x.asset.decimals = *dec;
+                    x.amount = Amount::new(x.amount.raw, *dec);
+                }
+            }
+        }
+        t
+    }
 }
 
 #[async_trait]
@@ -105,7 +148,19 @@ impl AccountProvider for CaseProvider {
     }
 
     async fn account(&self, address: &Address) -> Result<AccountSummary, ProviderError> {
-        self.inner.account(address).await
+        let mut s = self.inner.account(address).await?;
+        if let Some(f) = self.facts.get(address) {
+            s.is_contract |= f.contract;
+            if f.name.is_some() {
+                s.contract_name = f.name.clone();
+            }
+            s.contract_name_source = f.name_source.clone();
+            s.tx_count += f.extra_txs;
+            s.token_transfer_count += f.extra_tokens;
+            s.tx_count_at_least = f.txs_at_least;
+            s.token_transfer_count_at_least = f.tokens_at_least;
+        }
+        Ok(s)
     }
 
     async fn history(
@@ -114,14 +169,21 @@ impl AccountProvider for CaseProvider {
         token: Option<&Address>,
         cursor: Option<&str>,
     ) -> Result<HistoryPage, ProviderError> {
-        self.inner.history(address, token, cursor).await
+        let mut page = self.inner.history(address, token, cursor).await?;
+        if self.token_positions_stripped && token.is_some() {
+            for t in &mut page.transfers {
+                t.tx_index = 0;
+            }
+        }
+        Ok(page)
     }
 
     async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
-        match &self.seed_tx {
-            Some(t) if t.hash == hash => Ok(t.clone()),
-            _ => self.inner.tx(hash).await,
-        }
+        let t = match &self.seed_tx {
+            Some(t) if t.hash == hash => t.clone(),
+            _ => self.inner.tx(hash).await?,
+        };
+        Ok(self.renamed(t))
     }
 
     async fn recent(
@@ -150,6 +212,9 @@ impl Case {
         CaseProvider {
             inner: self.memory(),
             seed_tx: self.seed_tx(),
+            facts: self.facts.clone(),
+            rename: self.rename.clone(),
+            token_positions_stripped: self.token_positions_stripped,
         }
     }
 
@@ -173,44 +238,66 @@ impl Case {
     /// Every history page of every address of the graph, as the provider serves it: the data
     /// the reference reads.
     pub async fn data(&self) -> Data {
-        let p = self.memory();
+        let p = self.provider();
         let mut d = Data {
             chain: Some(self.chain),
             ..Default::default()
         };
         let mut addrs: BTreeSet<Address> = BTreeSet::new();
+        let mut tokens: BTreeSet<Option<Address>> = BTreeSet::new();
+        tokens.insert(self.seed.token.clone());
         for t in &self.txs {
-            d.txs.insert(t.hash.clone(), t.clone());
+            d.txs.insert(
+                t.hash.clone(),
+                p.tx(&t.hash).await.expect("a graph's transaction"),
+            );
             addrs.insert(t.from.clone());
             for x in &t.transfers {
                 addrs.insert(x.from.clone());
                 addrs.insert(x.to.clone());
+                if self.multi {
+                    tokens.insert(x.asset.contract.clone());
+                }
             }
+        }
+        if self.multi {
+            tokens.insert(None);
         }
         addrs.insert(zero(self.chain));
         if let Some(t) = self.seed_tx() {
             for x in &t.transfers {
                 addrs.insert(x.from.clone());
             }
-            d.txs.insert(t.hash.clone(), t);
+            d.txs.insert(t.hash.clone(), p.renamed(t));
         }
-        let token = self.seed.token.clone();
         for a in addrs {
-            let mut cursor: Option<String> = None;
-            loop {
-                match p.history(&a, token.as_ref(), cursor.as_deref()).await {
-                    Ok(page) => {
-                        let next = page.next.clone();
-                        d.history
-                            .insert(history_key(&a, token.as_ref(), cursor.as_deref()), page);
-                        match next {
-                            Some(c) => cursor = Some(c),
-                            None => break,
-                        }
+            if self.config.check_addresses {
+                match p.account(&a).await {
+                    Ok(s) => {
+                        d.accounts.insert(a.to_string(), s);
                     }
                     Err(e) => {
                         d.failing.insert(a.to_string(), e.to_string());
-                        break;
+                    }
+                }
+            }
+            for token in &tokens {
+                let mut cursor: Option<String> = None;
+                loop {
+                    match p.history(&a, token.as_ref(), cursor.as_deref()).await {
+                        Ok(page) => {
+                            let next = page.next.clone();
+                            d.history
+                                .insert(history_key(&a, token.as_ref(), cursor.as_deref()), page);
+                            match next {
+                                Some(c) => cursor = Some(c),
+                                None => break,
+                            }
+                        }
+                        Err(e) => {
+                            d.failing.insert(a.to_string(), e.to_string());
+                            break;
+                        }
                     }
                 }
             }
@@ -396,6 +483,9 @@ pub fn fixed_cases() -> Vec<Case> {
         refused_case(Refused::Unconfirmed),
         refused_case(Refused::NotMined),
     ]
+    .into_iter()
+    .chain(checked_fixed_cases())
+    .collect()
 }
 
 /// Graphs past the default count that reach rules the first ones reach rarely (found by
@@ -484,6 +574,10 @@ fn d1_case() -> Case {
         strip_positions: true,
         ordinals: false,
         ghost: None,
+        facts: BTreeMap::new(),
+        rename: None,
+        token_positions_stripped: false,
+        multi: false,
     }
 }
 
@@ -533,6 +627,10 @@ fn hop_lead_emptied_case() -> Case {
         strip_positions: true,
         ordinals: false,
         ghost: None,
+        facts: BTreeMap::new(),
+        rename: None,
+        token_positions_stripped: false,
+        multi: false,
     }
 }
 
@@ -567,6 +665,10 @@ fn fixed(name: &str, b: Builder, seed_tx: String, to: Address, config: AccountTr
         strip_positions: chain == Chain::Ethereum && token,
         ordinals: false,
         ghost: None,
+        facts: BTreeMap::new(),
+        rename: None,
+        token_positions_stripped: false,
+        multi: false,
     }
 }
 
@@ -1409,5 +1511,1306 @@ fn generate_in(n: u64, wide: bool) -> Case {
         strip_positions,
         ordinals,
         ghost,
+        facts: BTreeMap::new(),
+        rename: None,
+        token_positions_stripped: false,
+        multi: false,
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Graphs with address checks on (§4.5 rules 13 to 18): several assets, contracts, busy
+// wallets, deposit addresses, swaps and WETH.
+// ---------------------------------------------------------------------------------------------
+
+/// One move of [`Multi::tx`]: (from, to, asset, amount).
+pub type AMove = (Address, Address, Asset, u128);
+
+/// A graph of several assets being built: balances per address and asset follow the chain
+/// order of generation. Lookups list ether first (the transaction's own value, then internal
+/// transfers), then token transfers by log index (§4.5 Terms, "lookup").
+pub struct Multi {
+    pub chain: Chain,
+    pub block: u64,
+    next_tx_index: u32,
+    next_log: u32,
+    pub txs: Vec<AccountTx>,
+    bal: BTreeMap<(Address, Option<Address>), u128>,
+}
+
+impl Multi {
+    pub fn new(chain: Chain, block: u64) -> Multi {
+        Multi {
+            chain,
+            block,
+            next_tx_index: 0,
+            next_log: 0,
+            txs: Vec::new(),
+            bal: BTreeMap::new(),
+        }
+    }
+
+    pub fn new_block(&mut self, rng: &mut Rng) {
+        self.block += rng.range(1, 3);
+        self.next_tx_index = rng.below(3) as u32;
+        self.next_log = rng.below(4) as u32;
+    }
+
+    pub fn balance(&self, a: &Address, asset: &Asset) -> u128 {
+        self.bal
+            .get(&(a.clone(), asset.contract.clone()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// A successful transaction sent by `from` paying `fee` (native base units).
+    pub fn tx(&mut self, rng: &mut Rng, from: &Address, moves: &[AMove], fee: u128) -> String {
+        let hash = tx_hash(self.chain, rng);
+        let step = if self.chain == Chain::Tron { 3 } else { 12 };
+        let time = 1_600_000_000 + self.block * step;
+        let tx_index = if self.chain == Chain::Tron {
+            0
+        } else {
+            self.next_tx_index
+        };
+        self.next_tx_index += rng.range(1, 2) as u32;
+        let mut ordered: Vec<&AMove> = moves.iter().filter(|m| m.2.contract.is_none()).collect();
+        ordered.extend(moves.iter().filter(|m| m.2.contract.is_some()));
+        let mut transfers = Vec::new();
+        let mut native_index = 0u32;
+        for (i, (f, t, asset, a)) in ordered.into_iter().enumerate() {
+            let index = if asset.contract.is_some() {
+                let x = self.next_log.max(native_index);
+                self.next_log = x + rng.range(1, 2) as u32;
+                x
+            } else {
+                let x = native_index;
+                native_index += 1;
+                x
+            };
+            transfers.push(Transfer {
+                tx_hash: hash.clone(),
+                index,
+                block_height: self.block,
+                tx_index,
+                time,
+                from: f.clone(),
+                to: t.clone(),
+                asset: asset.clone(),
+                amount: Amount::new(*a, asset.decimals),
+                kind: match (&asset.contract, f == from && i == 0) {
+                    (Some(_), _) => TransferKind::Token,
+                    (None, true) => TransferKind::Native,
+                    (None, false) => TransferKind::Internal,
+                },
+            });
+            let fb = self
+                .bal
+                .entry((f.clone(), asset.contract.clone()))
+                .or_default();
+            *fb = fb.saturating_sub(*a);
+            let tb = self
+                .bal
+                .entry((t.clone(), asset.contract.clone()))
+                .or_default();
+            *tb = tb.saturating_add(*a);
+        }
+        if fee > 0 {
+            let fb = self.bal.entry((from.clone(), None)).or_default();
+            *fb = fb.saturating_sub(fee);
+        }
+        self.txs.push(AccountTx {
+            chain: self.chain,
+            hash: hash.clone(),
+            block: Some(BlockRef {
+                height: self.block,
+                hash: format!("{:064x}", self.block),
+                time,
+            }),
+            tx_index,
+            from: from.clone(),
+            to: moves.first().map(|m| m.1.clone()),
+            success: true,
+            fee,
+            method: None,
+            transfers,
+            bridge_deposits: None,
+            internal_unlisted: false,
+        });
+        hash
+    }
+
+    /// An amount `from` pays in `asset`: part of its balance, all of it, or (rarely) more.
+    fn amount(&self, rng: &mut Rng, from: &Address, asset: &Asset, unit: u128) -> u128 {
+        let b = self.balance(from, asset);
+        match rng.below(10) {
+            _ if b == 0 => rng.range(1, 50) as u128 * unit / 7,
+            0 => b,
+            1 => b + rng.range(1, 30) as u128 * unit / 13,
+            _ => (b / 1000).max(1) * rng.range(1, 999) as u128 + rng.below(1000) as u128,
+        }
+        .max(1)
+    }
+}
+
+/// The assets of a checked graph: native, TOK (6 decimals), OTH (18) and, on Ethereum, WETH.
+pub struct Assets {
+    pub native: Asset,
+    pub tok: Asset,
+    pub oth: Asset,
+    pub weth: Option<Asset>,
+}
+
+impl Assets {
+    pub fn new(chain: Chain) -> Assets {
+        Assets {
+            native: Asset::native(chain),
+            tok: Asset::token(chain, address(chain, 0xC0FFEE), "TOK", 6),
+            oth: Asset::token(chain, address(chain, 0xBEEF), "OTH", 18),
+            weth: (chain == Chain::Ethereum)
+                .then(|| Asset::token(chain, address(chain, WETH), "WETH", 18)),
+        }
+    }
+
+    fn all(&self) -> Vec<Asset> {
+        let mut v = vec![self.native.clone(), self.tok.clone(), self.oth.clone()];
+        v.extend(self.weth.clone());
+        v
+    }
+
+    fn unit(&self, a: &Asset) -> u128 {
+        match (&a.contract, a.decimals) {
+            (None, 18) => 1_000_000_000_000_000,
+            (None, _) => 1_000_000,
+            (Some(_), 18) => 1_000_000_000_000_000,
+            _ => 1_000_000,
+        }
+    }
+}
+
+/// Addresses of a checked graph.
+pub const WETH: u64 = 0xEEEE;
+pub const DEX1: u64 = 0xD1;
+pub const DEX2: u64 = 0xD2;
+pub const POOL: u64 = 0xD3;
+pub const SAFE: u64 = 0x5AFE;
+pub const COLLECTOR: u64 = 0xC011;
+pub const BUSY: u64 = 0xB5;
+
+/// Extra activity around the busy thresholds (1,000 and 10,000), the graph's own counts added.
+fn busy_extra(rng: &mut Rng) -> u64 {
+    rng.pick(&[
+        0, 0, 990, 995, 998, 999, 1_000, 1_003, 9_990, 9_998, 10_000, 25_000,
+    ])
+}
+
+/// Checked case number `n` (deterministic): a graph of several assets with address checks on.
+pub fn generate_checked(n: u64) -> Case {
+    let mut rng = Rng::new(n + 1 + (1 << 41));
+    let chain = if rng.chance(65) {
+        Chain::Ethereum
+    } else {
+        Chain::Tron
+    };
+    let assets = Assets::new(chain);
+    let all = assets.all();
+    let a = |x: u64| address(chain, x);
+    let mut b = Multi::new(chain, 1_000 + rng.below(50));
+    let n_part = rng.range(3, 6);
+    let parts: Vec<Address> = (0..n_part).map(|i| a(0x1000 + i)).collect();
+    let externals: Vec<Address> = (0..rng.range(1, 2)).map(|i| a(0x2000 + i)).collect();
+    let faucet = a(0xFA0CE7);
+    let stranger = a(0x3000);
+    let (dex1, dex2, pool, safe, collector, busy) =
+        (a(DEX1), a(DEX2), a(POOL), a(SAFE), a(COLLECTOR), a(BUSY));
+    let dexes = [dex1.clone(), dex2.clone()];
+    let mut motifs: Vec<String> = Vec::new();
+    let mut facts: BTreeMap<Address, FactPatch> = BTreeMap::new();
+    let source = |rng: &mut Rng| rng.chance(50).then(|| "sourcify.dev".to_string());
+    facts.insert(
+        dex1.clone(),
+        FactPatch {
+            contract: true,
+            name: Some(rng.pick(&["UniswapV2Pair", "SwapRouter"]).to_string()),
+            name_source: source(&mut rng),
+            ..Default::default()
+        },
+    );
+    facts.insert(
+        dex2.clone(),
+        FactPatch {
+            contract: true,
+            ..Default::default()
+        },
+    );
+    facts.insert(
+        pool.clone(),
+        FactPatch {
+            contract: true,
+            name: Some("Vault".into()),
+            name_source: source(&mut rng),
+            ..Default::default()
+        },
+    );
+    facts.insert(
+        safe.clone(),
+        FactPatch {
+            contract: true,
+            name: Some(
+                rng.pick(&["GnosisSafeProxy", " SafeProxy ", "SafeProxy"])
+                    .to_string(),
+            ),
+            name_source: rng.chance(25).then(|| "sourcify.dev".to_string()),
+            ..Default::default()
+        },
+    );
+    if let Some(w) = &assets.weth {
+        facts.insert(
+            w.contract.clone().expect("a token"),
+            FactPatch {
+                contract: true,
+                name: Some("WETH9".into()),
+                name_source: source(&mut rng),
+                ..Default::default()
+            },
+        );
+    }
+    for (addr, pct) in [(&collector, 85), (&busy, 100)] {
+        if rng.chance(pct) {
+            let (t, k) = (busy_extra(&mut rng), busy_extra(&mut rng));
+            facts.insert(
+                addr.clone(),
+                FactPatch {
+                    extra_txs: t,
+                    extra_tokens: k,
+                    txs_at_least: rng.chance(20),
+                    tokens_at_least: rng.chance(20),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    for p in &parts {
+        if rng.chance(8) {
+            facts.insert(
+                p.clone(),
+                FactPatch {
+                    extra_txs: busy_extra(&mut rng),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    let fee = |rng: &mut Rng, chain: Chain| -> u128 {
+        if rng.chance(60) {
+            0
+        } else if chain == Chain::Ethereum {
+            rng.range(1, 900) as u128 * 1_000_000_000_000
+        } else {
+            rng.range(1, 900) as u128 * 1_000
+        }
+    };
+    // Funding: each participant gets one or two assets.
+    for p in &parts {
+        for asset in &all {
+            if rng.chance(55) {
+                if rng.chance(40) {
+                    b.new_block(&mut rng);
+                }
+                let amount = rng.range(5, 500) as u128 * assets.unit(asset)
+                    + rng.below128(assets.unit(asset));
+                let src = if asset.contract.is_some() && rng.chance(10) {
+                    zero(chain)
+                } else {
+                    faucet.clone()
+                };
+                b.tx(
+                    &mut rng,
+                    &faucet,
+                    &[(src, p.clone(), asset.clone(), amount)],
+                    0,
+                );
+            }
+        }
+    }
+    let pick_asset = |rng: &mut Rng, b: &Multi, s: &Address| -> Asset {
+        let held: Vec<Asset> = all
+            .iter()
+            .filter(|x| b.balance(s, x) > 0)
+            .cloned()
+            .collect();
+        if held.is_empty() || rng.chance(5) {
+            rng.pick(&all)
+        } else {
+            rng.pick(&held)
+        }
+    };
+    let n_tx = rng.range(8, 24);
+    let mut deposits = 0u64;
+    // Seeds that lead into the motifs: forward (a payment into the address that then swaps or
+    // sweeps) and backward (what a swap paid, or a sweep).
+    let mut hot_fwd: Vec<(usize, Address, Option<Address>)> = Vec::new();
+    let mut hot_back: Vec<(usize, Address, Option<Address>)> = Vec::new();
+    let last_into = |b: &Multi,
+                     s: &Address,
+                     x: &Asset|
+     -> Option<(usize, Address, Option<Address>)> {
+        b.txs.iter().enumerate().rev().find_map(|(i, t)| {
+            t.transfers
+                .iter()
+                .any(|m| {
+                    &m.to == s && &m.from != s && m.amount.raw > 0 && m.asset.contract == x.contract
+                })
+                .then(|| (i, s.clone(), x.contract.clone()))
+        })
+    };
+    for _ in 0..n_tx {
+        if rng.chance(55) {
+            b.new_block(&mut rng);
+        }
+        let s = rng.pick(&parts);
+        let others: Vec<Address> = parts
+            .iter()
+            .chain(externals.iter())
+            .filter(|x| **x != s)
+            .cloned()
+            .collect();
+        let r = rng.pick(&others);
+        let x = pick_asset(&mut rng, &b, &s);
+        let ux = assets.unit(&x);
+        let f = fee(&mut rng, chain);
+        match rng.below(100) {
+            0..=27 => {
+                let amount = b.amount(&mut rng, &s, &x, ux);
+                b.tx(&mut rng, &s, &[(s.clone(), r, x, amount)], f);
+            }
+            28..=45 => {
+                // A swap: s pays a contract X; it (or the pool) pays s back in Y (and Z).
+                let c = if rng.chance(15) {
+                    pool.clone()
+                } else {
+                    rng.pick(&dexes)
+                };
+                let others_assets: Vec<Asset> = all
+                    .iter()
+                    .filter(|y| y.contract != x.contract)
+                    .cloned()
+                    .collect();
+                let y = rng.pick(&others_assets);
+                let amount = b.amount(&mut rng, &s, &x, ux);
+                let back = rng.range(1, 900) as u128 * assets.unit(&y) / 3 + 1;
+                let payer = if rng.chance(20) {
+                    pool.clone()
+                } else {
+                    c.clone()
+                };
+                let mut moves = vec![(s.clone(), c.clone(), x.clone(), amount)];
+                if rng.chance(12) {
+                    // Two payments into the contract in one transaction.
+                    moves.push((s.clone(), c.clone(), x.clone(), amount / 3 + 1));
+                    motifs.push("swap_two_in".into());
+                }
+                let to = if rng.chance(12) {
+                    motifs.push("swap_and_send".into());
+                    r.clone()
+                } else {
+                    s.clone()
+                };
+                hot_fwd.extend(last_into(&b, &s, &x));
+                hot_back.push((b.txs.len(), to.clone(), y.contract.clone()));
+                moves.push((payer, to.clone(), y.clone(), back));
+                if rng.chance(25) {
+                    let z = rng.pick(&others_assets);
+                    let back2 = rng.range(1, 900) as u128 * assets.unit(&z) / 5 + 1;
+                    moves.push((c.clone(), to.clone(), z, back2));
+                    motifs.push("swap_two_out".into());
+                }
+                if rng.chance(10) {
+                    moves.push((c.clone(), s.clone(), x.clone(), amount / 10 + 1));
+                    motifs.push("swap_change".into());
+                }
+                b.tx(&mut rng, &s, &moves, f);
+                motifs.push("swap".into());
+            }
+            46..=52 => {
+                // WETH: wrap or unwrap.
+                if let Some(w) = &assets.weth {
+                    let wc = w.contract.clone().expect("a token");
+                    if rng.chance(50) {
+                        hot_fwd.extend(last_into(&b, &s, &assets.native));
+                        hot_back.push((b.txs.len(), s.clone(), w.contract.clone()));
+                        let amount =
+                            b.amount(&mut rng, &s, &assets.native, assets.unit(&assets.native));
+                        b.tx(
+                            &mut rng,
+                            &s,
+                            &[
+                                (s.clone(), wc.clone(), assets.native.clone(), amount),
+                                (wc, s.clone(), w.clone(), amount),
+                            ],
+                            f,
+                        );
+                        motifs.push("wrap".into());
+                    } else {
+                        hot_fwd.extend(last_into(&b, &s, w));
+                        hot_back.push((b.txs.len(), s.clone(), None));
+                        let amount = b.amount(&mut rng, &s, w, assets.unit(w));
+                        b.tx(
+                            &mut rng,
+                            &s,
+                            &[
+                                (s.clone(), wc.clone(), w.clone(), amount),
+                                (wc, s.clone(), assets.native.clone(), amount),
+                            ],
+                            f,
+                        );
+                        motifs.push("unwrap".into());
+                    }
+                }
+            }
+            53..=66 => {
+                // A deposit address: outsiders pay it, it sweeps to the collector.
+                let dep = a(0x4000 + deposits);
+                deposits += 1;
+                let asset = if rng.chance(70) {
+                    assets.tok.clone()
+                } else {
+                    x.clone()
+                };
+                let unit = assets.unit(&asset);
+                if asset.contract.is_some() && rng.chance(70) {
+                    let funder = if rng.chance(60) {
+                        collector.clone()
+                    } else {
+                        rng.pick(&others)
+                    };
+                    let g = rng.range(1, 30) as u128 * assets.unit(&assets.native) / 100 + 1;
+                    b.tx(
+                        &mut rng,
+                        &funder,
+                        &[(funder.clone(), dep.clone(), assets.native.clone(), g)],
+                        0,
+                    );
+                    motifs.push("gas_funding".into());
+                }
+                let rounds = rng.pick(&[1, 1, 2, 3, 3]);
+                for round in 0..rounds {
+                    let senders = rng.range(1, 3);
+                    for i in 0..senders {
+                        let from = if i == 0 && round == 0 {
+                            s.clone()
+                        } else {
+                            rng.pick(&others)
+                        };
+                        let amount = b.amount(&mut rng, &from, &asset, unit);
+                        if round == 0 {
+                            hot_fwd.push((b.txs.len(), dep.clone(), asset.contract.clone()));
+                        }
+                        b.tx(
+                            &mut rng,
+                            &from,
+                            &[(from.clone(), dep.clone(), asset.clone(), amount)],
+                            0,
+                        );
+                    }
+                    if rng.chance(40) {
+                        b.new_block(&mut rng);
+                    }
+                    // Leave 0, exactly 1% of the payment, one unit more, or a part.
+                    let kind = rng.below(7);
+                    if kind == 2 || kind == 3 {
+                        // A balance of 101 × k: a payment of 100 × k leaves exactly 1% of it.
+                        let top = (101 - b.balance(&dep, &asset) % 101) % 101;
+                        if top > 0 {
+                            let from = rng.pick(&others);
+                            b.tx(
+                                &mut rng,
+                                &from,
+                                &[(from.clone(), dep.clone(), asset.clone(), top)],
+                                0,
+                            );
+                        }
+                    }
+                    let bal = b.balance(&dep, &asset);
+                    let p = match kind {
+                        2 => {
+                            motifs.push("sweep_boundary".into());
+                            bal / 101 * 100
+                        }
+                        3 => {
+                            motifs.push("sweep_over".into());
+                            (bal / 101 * 100).saturating_sub(1)
+                        }
+                        4 => bal / 2,
+                        _ => bal,
+                    }
+                    .max(1);
+                    let to = if rng.chance(8) {
+                        busy.clone()
+                    } else {
+                        collector.clone()
+                    };
+                    hot_back.push((b.txs.len(), to.clone(), asset.contract.clone()));
+                    b.tx(&mut rng, &dep, &[(dep.clone(), to, asset.clone(), p)], 0);
+                }
+                motifs.push("deposit".into());
+            }
+            67..=73 => {
+                // A contract wallet passes funds on.
+                let amount = b.amount(&mut rng, &s, &x, ux);
+                b.tx(
+                    &mut rng,
+                    &s,
+                    &[(s.clone(), safe.clone(), x.clone(), amount)],
+                    f,
+                );
+                if rng.chance(70) {
+                    let on = (amount / rng.range(1, 3) as u128).max(1);
+                    b.tx(
+                        &mut rng,
+                        &safe,
+                        &[(safe.clone(), r.clone(), x.clone(), on)],
+                        0,
+                    );
+                }
+                motifs.push("safe".into());
+            }
+            74..=80 => {
+                // A busy wallet.
+                let amount = b.amount(&mut rng, &s, &x, ux);
+                b.tx(
+                    &mut rng,
+                    &s,
+                    &[(s.clone(), busy.clone(), x.clone(), amount)],
+                    f,
+                );
+                if rng.chance(50) {
+                    let on = (amount / 2).max(1);
+                    b.tx(
+                        &mut rng,
+                        &busy,
+                        &[(busy.clone(), r.clone(), x.clone(), on)],
+                        0,
+                    );
+                }
+                motifs.push("busy".into());
+            }
+            81..=86 => {
+                // A contract that pays nothing back.
+                let c = rng.pick(&dexes);
+                let amount = b.amount(&mut rng, &s, &x, ux);
+                b.tx(&mut rng, &s, &[(s.clone(), c, x.clone(), amount)], f);
+                motifs.push("contract".into());
+            }
+            87..=89 => {
+                // Fan out to many addresses (the check budget).
+                let k = rng.range(18, 26);
+                let bal = b.balance(&s, &x).max(k as u128);
+                let each = (bal / k as u128).max(1);
+                let moves: Vec<AMove> = (0..k)
+                    .map(|i| (s.clone(), a(0x6000 + i), x.clone(), each))
+                    .collect();
+                b.tx(&mut rng, &s, &moves, f);
+                motifs.push("fan".into());
+            }
+            90..=93 => {
+                let amount = rng.range(1, 900) as u128;
+                b.tx(
+                    &mut rng,
+                    &stranger,
+                    &[(stranger.clone(), s.clone(), x, amount)],
+                    0,
+                );
+                motifs.push("dust".into());
+            }
+            _ => {
+                let amount = b.amount(&mut rng, &s, &x, ux);
+                b.tx(
+                    &mut rng,
+                    &s,
+                    &[(s.clone(), r.clone(), x.clone(), amount)],
+                    f,
+                );
+                let back = (amount / rng.range(1, 3) as u128).max(1);
+                b.tx(&mut rng, &r, &[(r.clone(), s.clone(), x, back)], 0);
+                motifs.push("ping_pong".into());
+            }
+        }
+    }
+    // The seed.
+    let direction = if rng.chance(50) {
+        Direction::Forward
+    } else {
+        Direction::Backward
+    };
+    let candidates: Vec<(usize, Address, Option<Address>)> = b
+        .txs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, t)| {
+            t.transfers
+                .iter()
+                .filter(|x| x.from != x.to && x.amount.raw > 0)
+                .map(move |x| (i, x.to.clone(), x.asset.contract.clone()))
+        })
+        .collect();
+    let half = candidates.len() / 2;
+    let hot = match direction {
+        Direction::Forward => &hot_fwd,
+        Direction::Backward => &hot_back,
+    };
+    let pool_of = match direction {
+        _ if !hot.is_empty() && rng.chance(60) => &hot[..],
+        Direction::Forward if rng.chance(70) => &candidates[..half.max(1)],
+        Direction::Backward if rng.chance(70) => &candidates[half..],
+        _ => &candidates[..],
+    };
+    let (si, to, token) = rng.pick(pool_of);
+    let seed_tx = b.txs[si].clone();
+    let seed = AccountSeed {
+        tx_hash: seed_tx.hash.clone(),
+        to: to.clone(),
+        token: token.clone(),
+    };
+    let rule = rng.pick(&[
+        AllocationRule::ProRata,
+        AllocationRule::Fifo,
+        AllocationRule::Lifo,
+        AllocationRule::Libr,
+        AllocationRule::Poison,
+    ]);
+    let seed_sum: u128 = seed_tx
+        .transfers
+        .iter()
+        .filter(|x| x.to == to && x.from != to && x.asset.contract == token)
+        .map(|x| x.amount.raw)
+        .sum();
+    let min_amount = match rng.below(10) {
+        0..=5 => None,
+        6 | 7 => Some((seed_sum / rng.range(3, 200) as u128).max(1)),
+        _ => Some(1),
+    };
+    let blocks: Vec<u64> = b
+        .txs
+        .iter()
+        .filter_map(|t| t.block.as_ref().map(|x| x.height))
+        .filter(|&h| h >= seed_tx.block.as_ref().unwrap().height)
+        .collect();
+    let as_of_height = if rng.chance(30) {
+        Some(rng.pick(&blocks))
+    } else {
+        None
+    };
+    let config = AccountTraceConfig {
+        direction,
+        max_hops: rng.pick(&[1, 2, 3, 3, 4, 5]),
+        max_addresses: rng.range(1, 10) as u32,
+        max_history: if rng.chance(10) {
+            rng.range(3, 12) as u32
+        } else {
+            rng.range(20, 80) as u32
+        },
+        min_amount,
+        rule,
+        check_addresses: rng.chance(97),
+        stop_confidence: rng.pick(&[
+            ct_core::Confidence::Low,
+            ct_core::Confidence::Medium,
+            ct_core::Confidence::Medium,
+            ct_core::Confidence::High,
+            ct_core::Confidence::Certain,
+        ]),
+        seed_share: None,
+        mixed_in: None,
+        as_of_height,
+        ..AccountTraceConfig::default()
+    };
+    let failing = if rng.chance(3) {
+        vec![rng.pick(&parts)]
+    } else {
+        Vec::new()
+    };
+    let rename = rng.chance(20).then(|| {
+        motifs.push("renamed".into());
+        (
+            assets.oth.contract.clone().expect("a token"),
+            "OTHER".to_string(),
+            6,
+        )
+    });
+    motifs.sort();
+    motifs.dedup();
+    Case {
+        name: format!(
+            "checked #{n} ({:?} {:?} {:?}; {})",
+            chain,
+            direction,
+            rule,
+            motifs.join(",")
+        ),
+        chain,
+        txs: b.txs,
+        seed,
+        config,
+        failing,
+        page: rng.range(2, 9) as usize,
+        strip_positions: false,
+        ordinals: false,
+        ghost: None,
+        facts,
+        rename,
+        token_positions_stripped: chain == Chain::Ethereum,
+        multi: true,
+    }
+}
+
+/// A fixed checked case from a built graph of several assets.
+fn checked_fixed(
+    name: &str,
+    b: Multi,
+    seed_tx: String,
+    to: Address,
+    token: Option<Address>,
+    config: AccountTraceConfig,
+    facts: BTreeMap<Address, FactPatch>,
+) -> Case {
+    let chain = b.chain;
+    Case {
+        name: format!("fixed checked: {name}"),
+        chain,
+        txs: b.txs,
+        seed: AccountSeed {
+            tx_hash: seed_tx,
+            to,
+            token,
+        },
+        config,
+        failing: Vec::new(),
+        page: 10,
+        strip_positions: false,
+        ordinals: false,
+        ghost: None,
+        facts,
+        rename: None,
+        token_positions_stripped: chain == Chain::Ethereum,
+        multi: true,
+    }
+}
+
+fn checked_config(direction: Direction, rule: AllocationRule, max_hops: u32) -> AccountTraceConfig {
+    AccountTraceConfig {
+        direction,
+        max_hops,
+        max_addresses: 8,
+        max_history: 50,
+        min_amount: Some(1),
+        rule,
+        check_addresses: true,
+        ..AccountTraceConfig::default()
+    }
+}
+
+fn dex_facts(chain: Chain, name: Option<&str>) -> BTreeMap<Address, FactPatch> {
+    let mut f = BTreeMap::new();
+    f.insert(
+        address(chain, DEX1),
+        FactPatch {
+            contract: true,
+            name: name.map(String::from),
+            ..Default::default()
+        },
+    );
+    f
+}
+
+/// The fixed cases with address checks on, each making a rarely reached rule of 13 to 18
+/// decisive.
+pub fn checked_fixed_cases() -> Vec<Case> {
+    vec![
+        swap_raised_case(),
+        swap_back_raised_case(),
+        deposit_case(DepositKind::Boundary),
+        deposit_case(DepositKind::Over),
+        deposit_case(DepositKind::GasFromCollector),
+        deposit_case(DepositKind::GasFromOther),
+        deposit_case(DepositKind::ThreeSweepsOneSender),
+        deposit_case(DepositKind::CollectorBelowService),
+        deposit_case(DepositKind::GasAfterAsOf),
+        swap_small_case(),
+        check_budget_case(),
+        renamed_swap_case(),
+        spam_case(),
+        spam_poison_case(),
+    ]
+}
+
+/// Rule 16, a swap made again by a later replay (`swap.raised`; mutation "a swap counted at
+/// every raised increase"): S pays A 60 and B 40, B pays A 40, A swaps 100 TOK at the DEX for
+/// 50 OTH. A's first step carries S's 60 into the swap; once B's payment is traced, A's second
+/// step raises the same payment's increase by 40: new flows and shares, joined to the traced
+/// inflow of A's OTH key made before, and `swaps` stays 1.
+fn swap_raised_case() -> Case {
+    let chain = Chain::Ethereum;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(31);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, s, aa, bb, dex) = (a(0xF), a(0x5), a(0xA), a(0xB), a(DEX1));
+    let tok = assets.tok.clone();
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), tok.clone(), 100)], 0);
+    for (from, to, amount) in [(&s, &aa, 60), (&s, &bb, 40), (&bb, &aa, 40)] {
+        b.block += 1;
+        b.tx(
+            &mut rng,
+            from,
+            &[(from.clone(), to.clone(), tok.clone(), amount)],
+            0,
+        );
+    }
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &aa,
+        &[
+            (aa.clone(), dex.clone(), tok.clone(), 100),
+            (dex.clone(), aa.clone(), assets.oth.clone(), 50),
+        ],
+        0,
+    );
+    checked_fixed(
+        "rule 16, a swap raised by a later replay",
+        b,
+        seed,
+        s,
+        tok.contract.clone(),
+        checked_config(Direction::Forward, AllocationRule::ProRata, 5),
+        dex_facts(chain, Some("Pair")),
+    )
+}
+
+/// Rule 17, a swap key's traced outflow raised at a later step (`swap.backward_raised`): A got
+/// 100 TOK from the DEX for 50 OTH, then paid W 30 and X 70; the seed transaction pays X 70
+/// from A and 30 from W. A's first step traces 70 back into the DEX's payment (a swap key,
+/// traced back through A's OTH); W's step reaches A again by A's payment to W, and A's second
+/// step raises the DEX's payment to 100: the DEX's next step tests it again for the increase.
+fn swap_back_raised_case() -> Case {
+    let chain = Chain::Ethereum;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(32);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, aa, w, x, dex) = (a(0xF), a(0xA), a(0x3), a(0x10), a(DEX1));
+    let tok = assets.tok.clone();
+    b.tx(
+        &mut rng,
+        &f,
+        &[(f.clone(), aa.clone(), assets.oth.clone(), 80)],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &aa,
+        &[
+            (aa.clone(), dex.clone(), assets.oth.clone(), 50),
+            (dex.clone(), aa.clone(), tok.clone(), 100),
+        ],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &aa,
+        &[(aa.clone(), w.clone(), tok.clone(), 30)],
+        0,
+    );
+    b.block += 1;
+    let seed = b.tx(
+        &mut rng,
+        &aa,
+        &[
+            (aa.clone(), x.clone(), tok.clone(), 70),
+            (w.clone(), x.clone(), tok.clone(), 30),
+        ],
+        0,
+    );
+    checked_fixed(
+        "rule 17, a swap key's traced outflow raised later",
+        b,
+        seed,
+        x,
+        tok.contract.clone(),
+        checked_config(Direction::Backward, AllocationRule::Fifo, 5),
+        dex_facts(chain, None),
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum DepositKind {
+    /// A sweep that leaves exactly 1% of the payment: still a sweep (mutation "a leftover of
+    /// exactly 1% is not a sweep").
+    Boundary,
+    /// One unit more: not a sweep.
+    Over,
+    /// The collector paid the first ether: High (mutation "gas funding from the collector
+    /// keeps the confidence").
+    GasFromCollector,
+    /// Another address paid it: Medium, the funder named.
+    GasFromOther,
+    /// Three sweeps, one outside sender and the collector paying in too: Medium (mutation "the
+    /// collecting wallet counted as an outside sender": two outside senders, High).
+    ThreeSweepsOneSender,
+    /// The collector's activity 999: not a service wallet.
+    CollectorBelowService,
+    /// The collector paid the first ether after the as-of block: no gas funding (mutation "gas
+    /// funding after the as-of block counts").
+    GasAfterAsOf,
+}
+
+/// Rule 15 at one deposit address D (token), sweeping to the collector C.
+fn deposit_case(kind: DepositKind) -> Case {
+    let chain = Chain::Ethereum;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(40 + kind as u64);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, g, s, d, c) = (a(0xF), a(0x6), a(0x5), a(0x4000), a(COLLECTOR));
+    let tok = assets.tok.clone();
+    let funder = match kind {
+        DepositKind::GasFromCollector => Some(c.clone()),
+        DepositKind::GasFromOther => Some(g.clone()),
+        _ => None,
+    };
+    if let Some(x) = &funder {
+        b.tx(
+            &mut rng,
+            x,
+            &[(x.clone(), d.clone(), assets.native.clone(), 7_000_000)],
+            0,
+        );
+        b.block += 1;
+    }
+    let seed = b.tx(
+        &mut rng,
+        &f,
+        &[(f.clone(), s.clone(), tok.clone(), 10_100)],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &s,
+        &[(s.clone(), d.clone(), tok.clone(), 10_100)],
+        0,
+    );
+    b.block += 1;
+    let p = match kind {
+        DepositKind::Boundary => 10_000,
+        DepositKind::Over => 9_999,
+        _ => 10_100,
+    };
+    b.tx(&mut rng, &d, &[(d.clone(), c.clone(), tok.clone(), p)], 0);
+    let as_of = b.block;
+    if let DepositKind::GasAfterAsOf = kind {
+        b.block += 1;
+        b.tx(
+            &mut rng,
+            &c,
+            &[(c.clone(), d.clone(), assets.native.clone(), 7_000_000)],
+            0,
+        );
+    }
+    if let DepositKind::ThreeSweepsOneSender = kind {
+        for (from, amount) in [(&s, 500), (&c, 300)] {
+            b.block += 1;
+            b.tx(
+                &mut rng,
+                from,
+                &[(from.clone(), d.clone(), tok.clone(), amount)],
+                0,
+            );
+            b.block += 1;
+            b.tx(
+                &mut rng,
+                &d,
+                &[(d.clone(), c.clone(), tok.clone(), amount)],
+                0,
+            );
+        }
+    }
+    let mut facts = BTreeMap::new();
+    facts.insert(
+        c.clone(),
+        FactPatch {
+            extra_txs: match kind {
+                DepositKind::CollectorBelowService => 999 - 3,
+                _ => 5_000,
+            },
+            ..Default::default()
+        },
+    );
+    checked_fixed(
+        &format!("rule 15, a deposit address: {kind:?}"),
+        b,
+        seed,
+        s,
+        tok.contract.clone(),
+        AccountTraceConfig {
+            as_of_height: matches!(kind, DepositKind::GasAfterAsOf).then_some(as_of),
+            ..checked_config(Direction::Forward, AllocationRule::ProRata, 4)
+        },
+        facts,
+    )
+}
+
+/// Rule 16: a payment into a swap below the minimum branch stays a small branch to the
+/// contract (no swap, nothing read).
+fn swap_small_case() -> Case {
+    let chain = Chain::Tron;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(51);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, s, dex, z) = (a(0xF), a(0x5), a(DEX1), a(0x2A));
+    let tok = assets.tok.clone();
+    let seed = b.tx(
+        &mut rng,
+        &f,
+        &[(f.clone(), s.clone(), tok.clone(), 1_000)],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &s,
+        &[
+            (s.clone(), dex.clone(), tok.clone(), 5),
+            (dex.clone(), s.clone(), assets.native.clone(), 3),
+        ],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &s,
+        &[
+            (s.clone(), dex.clone(), tok.clone(), 900),
+            (dex.clone(), s.clone(), assets.native.clone(), 450),
+        ],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &s,
+        &[(s.clone(), z.clone(), assets.native.clone(), 400)],
+        0,
+    );
+    let cfg = AccountTraceConfig {
+        min_amount: Some(10),
+        ..checked_config(Direction::Forward, AllocationRule::Fifo, 4)
+    };
+    checked_fixed(
+        "rule 16, a small payment into a swap",
+        b,
+        seed,
+        s,
+        tok.contract.clone(),
+        cfg,
+        dex_facts(chain, Some("Router")),
+    )
+}
+
+/// Rule 13, the check budget (20 reads with `max-addresses` 2) running out: S pays 24
+/// addresses; those read after the budget have no facts, so the busy one among the last is not
+/// a busy wallet (mutation "check budget off by one").
+fn check_budget_case() -> Case {
+    let chain = Chain::Ethereum;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(52);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, s) = (a(0xF), a(0x5));
+    let tok = assets.tok.clone();
+    let seed = b.tx(
+        &mut rng,
+        &f,
+        &[(f.clone(), s.clone(), tok.clone(), 2_400)],
+        0,
+    );
+    b.block += 1;
+    let moves: Vec<AMove> = (0..24)
+        .map(|i| (s.clone(), a(0x6000 + i), tok.clone(), 100))
+        .collect();
+    b.tx(&mut rng, &s, &moves, 0);
+    let mut facts = BTreeMap::new();
+    for i in [18, 19, 20, 21] {
+        facts.insert(
+            a(0x6000 + i),
+            FactPatch {
+                extra_txs: 2_000,
+                ..Default::default()
+            },
+        );
+    }
+    let cfg = AccountTraceConfig {
+        max_addresses: 2,
+        ..checked_config(Direction::Forward, AllocationRule::ProRata, 3)
+    };
+    checked_fixed(
+        "rule 13, the check budget runs out",
+        b,
+        seed,
+        s,
+        tok.contract.clone(),
+        cfg,
+        facts,
+    )
+}
+
+/// Terms, "same asset" (D4's smallest case): the lookups name OTH "OTHER" (6 decimals), the
+/// histories "OTH" (18). S swaps TOK for OTH at the DEX and pays B in OTH; B's key is reached
+/// by a transfer of S's OTH history.
+fn renamed_swap_case() -> Case {
+    let chain = Chain::Ethereum;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(53);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, s, bb, dex) = (a(0xF), a(0x5), a(0xB), a(DEX1));
+    let tok = assets.tok.clone();
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), tok.clone(), 100)], 0);
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &s,
+        &[
+            (s.clone(), dex.clone(), tok.clone(), 100),
+            (dex.clone(), s.clone(), assets.oth.clone(), 1_000),
+        ],
+        0,
+    );
+    b.block += 1;
+    b.tx(
+        &mut rng,
+        &s,
+        &[(s.clone(), bb.clone(), assets.oth.clone(), 600)],
+        0,
+    );
+    let mut c = checked_fixed(
+        "Terms, an asset named otherwise in lookups (D4)",
+        b,
+        seed,
+        s,
+        tok.contract.clone(),
+        checked_config(Direction::Forward, AllocationRule::ProRata, 4),
+        dex_facts(chain, Some("Pair")),
+    );
+    c.rename = Some((
+        assets.oth.contract.clone().expect("a token"),
+        "OTHER".into(),
+        6,
+    ));
+    c
+}
+
+/// §5.1 saturating sums and rule 15's balance past 2^128 − 1 (a spam token): X gets 2^127 + 10
+/// traced and 2^127 from G, so its balance and the replay's held total pass 2^128 − 1; it pays
+/// the busy collector C 2^127 (no deposit address: the sweep test's balance would pass the
+/// limit) and 3 more (Split over a stopped total).
+fn spam_case() -> Case {
+    let chain = Chain::Ethereum;
+    let mut rng = Rng::new(54);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, s, x, g, c) = (a(0xF), a(0x5), a(0x10), a(0x6), a(COLLECTOR));
+    let spam = Asset::token(chain, a(0x5BA4), "SPAM", 18);
+    let half: u128 = 1 << 127;
+    let seed = b.tx(
+        &mut rng,
+        &f,
+        &[(f.clone(), s.clone(), spam.clone(), half + 10)],
+        0,
+    );
+    for (from, to, amount) in [
+        (&s, &x, half + 10),
+        (&g, &x, half),
+        (&x, &c, half),
+        (&x, &c, 3),
+    ] {
+        b.block += 1;
+        b.tx(
+            &mut rng,
+            from,
+            &[(from.clone(), to.clone(), spam.clone(), amount)],
+            0,
+        );
+    }
+    let mut facts = BTreeMap::new();
+    facts.insert(
+        c,
+        FactPatch {
+            extra_txs: 5_000,
+            ..Default::default()
+        },
+    );
+    checked_fixed(
+        "§5.1 and rule 15, sums past 2^128 − 1",
+        b,
+        seed,
+        s,
+        spam.contract.clone(),
+        checked_config(Direction::Forward, AllocationRule::ProRata, 4),
+        facts,
+    )
+}
+
+/// §5.1, Split's parts cut after a stopped total (mutation "parts not cut after a stopped
+/// total"), Poison: X1 and X2 each absorb 2^128 − 101 other funds into a traced inflow of 10
+/// and pay Y all of it; Y's two traced holdings add up past 2^128 − 1, so its payment of 1,000
+/// to Z is split over a stopped total: 999 and 999 rounded down, the second cut to 1.
+fn spam_poison_case() -> Case {
+    let chain = Chain::Tron;
+    let mut rng = Rng::new(55);
+    let mut b = Multi::new(chain, 100);
+    let a = |n| address(chain, n);
+    let (f, s, x1, x2, g1, g2, y, z) = (
+        a(0xF),
+        a(0x5),
+        a(0x11),
+        a(0x12),
+        a(0x6),
+        a(0x7),
+        a(0x20),
+        a(0x2A),
+    );
+    let spam = Asset::token(chain, a(0x5BA4), "SPAM", 18);
+    let big = u128::MAX - 100;
+    let seed = b.tx(&mut rng, &f, &[(f.clone(), s.clone(), spam.clone(), 20)], 0);
+    for (from, to, amount) in [
+        (&g1, &x1, big),
+        (&g2, &x2, big),
+        (&s, &x1, 10),
+        (&s, &x2, 10),
+        (&x1, &y, big + 10),
+        (&x2, &y, big + 10),
+        (&y, &z, 1_000),
+    ] {
+        b.block += 1;
+        b.tx(
+            &mut rng,
+            from,
+            &[(from.clone(), to.clone(), spam.clone(), amount)],
+            0,
+        );
+    }
+    checked_fixed(
+        "§5.1, Split's parts cut after a stopped total",
+        b,
+        seed,
+        s,
+        spam.contract.clone(),
+        checked_config(Direction::Forward, AllocationRule::Poison, 5),
+        BTreeMap::new(),
+    )
 }

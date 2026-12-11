@@ -8,7 +8,11 @@
 //!   one);
 //! - deterministic synthetic graphs (`reference_account/generator.rs`), run through the engine
 //!   by the testing provider and through the reference as plain data, with a tally of the
-//!   documented rules they reach (fixed cases make the rarest choices decisive).
+//!   documented rules they reach (fixed cases make the rarest choices decisive); among them
+//!   checked graphs (`generate_checked`: several assets, address checks on, contracts, busy
+//!   wallets, deposit addresses, swaps and WETH; §4.5 rules 13 to 18), one per
+//!   [`CHECKED_PER`] generated graphs. The engine runs in a task of its own: a panic is a
+//!   difference, not a crash.
 //!
 //! Where both refuse a seed, the refusal must be of the same kind: the reference's is one of
 //! rule 1's conditions, and the engine must refuse the caller's input
@@ -26,7 +30,7 @@
 //!
 //! `CT_REF_CASES=<n>` sets the number of synthetic graphs (default [`DEFAULT_CASES`]; a tenth
 //! as many graphs of 18-decimal tokens with amounts past 2^64 are added);
-//! `CT_REF_SHOW=<n>` (`w<n>` a wide graph, `f<n>` a fixed case) with
+//! `CT_REF_SHOW=<n>` (`w<n>` a wide graph, `c<n>` a checked graph, `f<n>` a fixed case) with
 //! `show_synthetic_case -- --nocapture` prints one case in full (`CT_REF_MUTATION=<part of a
 //! mutation's name>`: against the mutated reference). That tool and `search_rare_rules` do
 //! nothing unless their variable is set; they are not `#[ignore]`d, because an ignored test
@@ -136,6 +140,57 @@ const RULES: &[&str] = &[
     // Evidence TRACING.md gives exactly.
     "evidence.at_rest",
     "evidence.not_followed",
+    "evidence.busy_history",
+    // Address checks (rules 13 to 15).
+    "checks.on",
+    "checks.read_before",
+    "checks.budget_spent",
+    "checks.failed",
+    "contract.named",
+    "contract.named_source",
+    "contract.unnamed",
+    "contract.wallet",
+    "contract.wallet_source_not_enough",
+    "contract.seed_forward",
+    "contract.backward_swap_key",
+    "busy.counts_medium",
+    "busy.counts_high",
+    "busy.counts_below_stop",
+    "busy.counts_seed_exempt",
+    "busy.counts_at_least",
+    "deposit.medium",
+    "deposit.high",
+    "deposit.two_recipients",
+    "deposit.not_service",
+    "deposit.leftover_boundary",
+    "deposit.leftover_over",
+    "deposit.gas_from_collector",
+    "deposit.gas_other",
+    "deposit.gas_none",
+    "deposit.balance_past_max",
+    "sum.stopped",
+    // Swaps (rules 16 to 18) and keys in several assets.
+    "key.second_asset",
+    "swap.forward",
+    "swap.two_outputs",
+    "swap.other_sender",
+    "swap.raised",
+    "swap.seed_address",
+    "swap.sent_lookup",
+    "swap.counted_once",
+    "swap.no_return",
+    "swap.small_not_tested",
+    "swap.key_reached_again",
+    "asset.renamed",
+    "swap.wrap",
+    "swap.unwrap",
+    "swap.backward",
+    "swap.backward_not_swap",
+    "swap.backward_two_given",
+    "swap.backward_raised",
+    "swap.backward_again",
+    "swap.backward_at_hop_limit",
+    "swap.backward_no_tests",
 ];
 
 /// Rules a generated graph (not only a fixed case) must reach.
@@ -227,8 +282,9 @@ async fn recorded() -> (Vec<Item>, Vec<(&'static str, usize)>, Vec<String>) {
     (items, listed, problems)
 }
 
-/// The fixed cases, then synthetic graphs 0..n, wide graphs 0..n/10 and the extra graphs, as
-/// cases (made one at a time: a large run never holds them all).
+/// The fixed cases, then synthetic graphs 0..n, wide graphs 0..n/10, checked graphs
+/// 0..n/CHECKED_PER and the extra graphs, as cases (made one at a time: a large run never holds
+/// them all).
 fn synthetic_cases(n: u64) -> impl Iterator<Item = (generator::Case, bool)> {
     let extra = generator::EXTRA_CASES
         .iter()
@@ -248,17 +304,37 @@ fn synthetic_cases(n: u64) -> impl Iterator<Item = (generator::Case, bool)> {
                 .chain(extra_wide)
                 .map(|i| (generator::generate_wide(i), true)),
         )
+        .chain((0..checked_count(n)).map(|i| (generator::generate_checked(i), true)))
+}
+
+/// Checked graphs (address checks on, several assets) per generated graph: one in
+/// `CHECKED_PER`.
+const CHECKED_PER: u64 = 3;
+
+fn checked_count(n: u64) -> u64 {
+    n / CHECKED_PER
 }
 
 async fn item(c: generator::Case, generated: bool) -> Item {
     let p = c.provider();
-    let engine = trace_account(&p, &NoLabels, c.seed.clone(), c.config.clone(), &mut |_| {})
-        .await
-        .map(|r| compare::normalize(&r))
-        .map_err(|e| EngineRefusal {
-            invalid_input: matches!(e, ProviderError::InvalidInput(_)),
-            text: e.to_string(),
-        });
+    let (seed, config) = (c.seed.clone(), c.config.clone());
+    // In a task of its own, so that an engine that panics is a difference, not a crash.
+    let run = tokio::spawn(async move {
+        trace_account(&p, &NoLabels, seed, config, &mut |_| {})
+            .await
+            .map(|r| compare::normalize(&r))
+            .map_err(|e| EngineRefusal {
+                invalid_input: matches!(e, ProviderError::InvalidInput(_)),
+                text: e.to_string(),
+            })
+    })
+    .await;
+    let engine = run.unwrap_or_else(|e| {
+        Err(EngineRefusal {
+            invalid_input: false,
+            text: format!("the engine panicked: {e}"),
+        })
+    });
     Item {
         name: c.name.clone(),
         generated,
@@ -526,10 +602,13 @@ async fn every_mutation_is_caught_by_a_difference() {
     );
 }
 
-/// The synthetic case `CT_REF_SHOW` names: `<n>` a generated graph, `w<n>` a wide one, `f<n>`
-/// fixed case n (counted from 0 in `generator::fixed_cases`).
+/// The synthetic case `CT_REF_SHOW` names: `<n>` a generated graph, `w<n>` a wide one, `c<n>`
+/// a checked one, `f<n>` fixed case n (counted from 0 in `generator::fixed_cases`).
 fn named_case() -> Option<generator::Case> {
     let v = std::env::var("CT_REF_SHOW").ok()?;
+    if let Some(c) = v.strip_prefix('c') {
+        return c.parse().ok().map(generator::generate_checked);
+    }
     if let Some(w) = v.strip_prefix('w') {
         return w.parse().ok().map(generator::generate_wide);
     }
@@ -553,6 +632,8 @@ async fn show_synthetic_case() {
     println!("seed {:?}", c.seed);
     println!("config {:?}", c.config);
     println!("failing {:?} page {}", c.failing, c.page);
+    println!("facts {:?}", c.facts);
+    println!("rename {:?}", c.rename);
     for t in &c.txs {
         println!(
             "tx {} block {} pos {} from {} fee {} ok {}",
@@ -567,7 +648,10 @@ async fn show_synthetic_case() {
             t.success
         );
         for x in &t.transfers {
-            println!("    [{}] {} -> {} {}", x.index, x.from, x.to, x.amount.raw);
+            println!(
+                "    [{}] {} -> {} {} {}",
+                x.index, x.from, x.to, x.amount.raw, x.asset.symbol
+            );
         }
     }
     let it = &item(c.clone(), false).await;
@@ -610,6 +694,7 @@ async fn search_rare_rules() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let wide = std::env::var("CT_REF_SEARCH_WIDE").is_ok();
+    let checked = std::env::var("CT_REF_SEARCH_CHECKED").is_ok();
     let rare = [
         "over_allocated",
         "hop.lead_dropped",
@@ -635,7 +720,9 @@ async fn search_rare_rules() {
     ];
     let mut found: std::collections::BTreeMap<&str, Vec<(usize, u64)>> = Default::default();
     for i in from..from + n {
-        let c = if wide {
+        let c = if checked {
+            generator::generate_checked(i)
+        } else if wide {
             generator::generate_wide(i)
         } else {
             generator::generate(i)

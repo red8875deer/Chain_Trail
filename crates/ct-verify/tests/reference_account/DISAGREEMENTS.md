@@ -92,6 +92,23 @@ fixed case, the recomputed funds-at-rest route on 3 cases of the default run (it
 among them); in the large run too (the old reading of rule 6 on 1 case, the recomputed
 funds-at-rest route on 11). No disagreement is open.
 
+Round 5: address checks and swaps (TRACING.md §4.5 rules 13 to 18 with the amended Terms and rules
+3, 4, 7, 9, 10 and 12, §5.1's saturating sums, §6's swap mixing). The reference now reads each
+address's facts once within the check budget (rule 13), ends keys at failed reads, contracts that
+are not wallets and busy addresses (rule 14), checks deposit collectors (rule 15), follows swaps
+forward and backward with their notes and marker (rules 16 and 17), and keys per (address, asset).
+Labels, bridges, rollup or unlisted ether, user-stopped traces and safe-proxy code hashes stay
+refused. `compare.rs` now also compares swaps, addresses checked, the flows' swap marker and fixed
+notes; `generator.rs` adds checked graphs (swaps, wraps, deposits with their boundaries, safes,
+busy addresses, contracts, fans, dust, ping-pong, renamed assets) and 15 fixed cases; 20 mutations
+were added (39 in all). Result: the 80 listed recordings agree; the default synthetic run (7,212
+graphs) has 6,772 the same, 397 refused by both, 43 differ (42 D4, 1 D5), none the reference cannot
+run; a run of 43,038 graphs (`CT_REF_CASES=30000`) has 40,503 the same, 2,274 refused by both, 261
+differ (260 D4, 1 D5), none the reference cannot run. With D4's other reading put in the reference
+for a trial only (not kept), the same large run has 40,763 the same and 1 differ (D5): D4 is the only
+cause of those 260. Every rule in `RULES` is reached. Every mutation is caught except "parts not
+cut after a stopped total" (§5.1), whose only case makes the engine panic (D5). Open: D4, D5.
+
 ## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
 **Smallest case** (fixed case "fixed D1", `generator.rs` `d1_case`; Ethereum token, 6
@@ -304,6 +321,76 @@ path and time) and is caught by a difference on that case. Its rule is `rest.rou
 `RULES` (an update that leaves something held at which the route a new lead would take differs
 from the lead's, all five compared). Results: see round 4 at the top.
 
+## D4: the asset of a key first reached from a history, once a lookup named that token otherwise (OPEN)
+
+**Smallest case** (fixed case "Terms, an asset named otherwise in lookups (D4)";
+`generator.rs` `renamed_swap_case`; Ethereum, forward, pro rata, address checks on, `max-hops` 4,
+`max-addresses` 8, history limit 50, minimum 1): every transaction lookup names the token at
+`0x…beef` "OTHER" with 6 decimals, every history names it "OTH" with 18 (the same contract:
+Terms, "same asset"). F pays S 100 TOK (the seed); S pays the DEX contract (verified name "Pair")
+100 TOK and the DEX pays S 1,000 of the token in the same transaction (a swap, rule 16); then S
+pays B 600 of the token.
+
+S's key in the token is reached by the swap's received transfer, numbered by the lookup: it takes
+the lookup's asset, OTHER/6 (rule 16 step 7, "a key not yet reached takes *r*'s asset"; both
+agree). S's replay pays B 600 from S's history, where the transfer is named OTH/18, and makes a
+traced inflow of B's key (rule 7).
+
+**TRACING.md**, §4.5 Terms:
+> A key's asset (symbol and decimals as the report shows them) is that of the transfer that
+> first reached it.
+
+and rule 7: "… a traced inflow of the recipient's key with *dA*, *dE*, *dC*, that route and
+mixing point, at the position this history gives the transfer …".
+
+**Reference**: the transfer that first reached B's key is the row of S's history (rule 7 takes
+its position from "this history"), so B's key, and its funds-at-rest lead, are in OTH/18.
+
+**Engine**: B's key and lead are in OTHER/6: a key reached from a history takes the asset of the
+key that paid it, not the history row's name.
+
+The flow S→B itself agrees (both: the paying key's asset, OTHER/6; interpretation 29). In the
+generated checked graphs the same reading separates leads' assets (and, for "Newly issued …"
+leads, their titles), backward source flows' and small branches' assets (a key reached from a
+history pays or is paid in its own asset): in the default run 41 graphs, in the run of 30,000
+the 260 graphs that differ besides D5's case, all of them only in an asset's symbol and decimals
+(or the title that prints the symbol). Amounts, routes, claims and every other field agree.
+
+Either reading names one contract; only the symbol and decimals shown differ. If the engine's
+reading is the intended one, Terms could say: "A key's asset is that of the transfer that first
+reached it as the trace names it: the seed transfers' and a swap's transfers' from the lookup,
+any other the asset of the key that paid it (forward) or was paid (backward)."
+
+## D5: a sum past 2^128 − 1 in a forward replay (OPEN)
+
+**Smallest case** (fixed case "§5.1, Split's parts cut after a stopped total";
+`generator.rs` `spam_poison_case`; Tron token SPAM, 18 decimals, forward, Poison, address checks
+on, `max-hops` 5, minimum 1): F pays S 20 (the seed); G1 pays X1 and G2 pays X2 2^128 − 101
+each; S pays X1 10 and X2 10; X1 and X2 each pay Y 2^128 − 91; Y pays Z 1,000.
+
+Under Poison the traced inflow of 10 at X1 (and X2) absorbs the 2^128 − 101 of other funds held
+(§5.1), so each pays Y 2^128 − 91 of traced funds; Y's two traced holdings add up past
+2^128 − 1.
+
+**TRACING.md**, §5.1:
+> Sums that would pass 2¹²⁸ − 1 (spam tokens) stop at 2¹²⁸ − 1: the balances, holdings,
+> shortfalls and held totals of the rules below, the lower bound's *S* and *O*, the weights'
+> total *W* of Split and Apportion, and a swap's sent and received sums (§4.5 rules 16 and 17).
+> Where *W* stopped there, Split's and Apportion's rounded parts are cut, first to last, so that
+> together they are at most *A* …
+
+**Reference**: the held total and *W* stop at 2^128 − 1; Y's payment of 1,000 is split 999 and
+999 rounded down, the second cut to 1; the trace gives a report.
+
+**Engine**: no report: the trace panics with "attempt to add with overflow" (a debug build; an
+unchecked sum in a release build would wrap instead). The comparison runs the engine in a task
+of its own, so the panic is this case's difference, not a crash of the test.
+
+The mutation "parts not cut after a stopped total" is caught only on this case (the generated
+graphs never pass 2^128 − 1), so it stays uncaught until D5 is resolved. The other spam case,
+"§5.1 and rule 15, sums past 2^128 − 1" (pro rata; a deposit check whose balance would pass the
+limit, and a replay whose held total stops there), agrees.
+
 ## Interpretations
 
 Places where the text admits more than one reading. Unless marked, the comparison shows the
@@ -418,4 +505,61 @@ one the engine took. Marked *never reached*: no recording or synthetic graph has
 24. **Evidence compared exactly**: where §6 or rule 10 gives an inference's evidence, the
     evidence is that one text and nothing else, *m* the mixing point's transaction hash as the
     report writes it and *rule* the rule's name as in `allocation.<rule>` (`pro-rata`, `fifo`,
-    `lifo`, `libr`, `poison`). A busy wallet's evidence is not given, so it is not compared.
+    `lifo`, `libr`, `poison`). Since round 5 rules 9, 14 and 15 give the busy wallets', contracts'
+    and deposit addresses' evidence too, and it is compared the same way (interpretation 37).
+25. **`SAFE_PROXY_CODE_HASHES`** (rule 14 step 2): TRACING.md names the constant, not its
+    values. The reference refuses (out of scope, not guessed) a trace in which it would judge a
+    contract whose facts carry a code hash; a contract without one is a wallet only by
+    `CONTRACT_WALLET_NAMES` (a name from no stated source, white space trimmed). *Never
+    reached:* the testing provider gives no code hash, and no recording is made with address
+    checks on; every Ethereum recording with address checks on would be refused until
+    TRACING.md lists the hashes.
+26. **A failed facts read** (rules 13 and 14 step 1): a read like any other (it adds 1 to
+    `addresses_checked` and is kept: not read again). At moment (a) the key ends "Not followed:
+    data error (could not check *address*: *error*)", *error* the source's own message
+    (interpretation 7); at moments (b) and (c) it counts as no facts (not a service wallet, not
+    a swap, rule 13 "every check that needs facts passes when there are none"), so a recipient
+    whose read failed at (c) ends with that data error at its own first step. Reached by the
+    generated graphs (`checks.failed`); the engine agrees.
+27. **Gas funding's page** (rule 15 step 5): read only for a key found a deposit address (step 5
+    comes after the test of step 3), from the first page of the address's native history as
+    recorded; it is not a history read (it does not count toward `max-addresses` or the
+    report's histories). The engine agrees.
+28. **Facts at moment (c)** (rule 13): read for every outgoing transfer whose *dE* is at least
+    the minimum branch, before the swap test, also when the recipient is the zero address; a
+    transfer whose increase is 0 (*dA* and *dE*) reads nothing. The transaction's lookup is read
+    only for a recipient that is a contract and not a contract wallet.
+29. **Assets of flows, small branches and leads**: every flow, small branch and lead of a key is
+    in the key's asset (rule 16 says so of the swap's payment flow; rules 7 and 10 do not say);
+    a swap's flows of received or given transfers are in that transfer's asset (rules 16 and 17
+    say so). The engine agrees; which asset a key reached from a history has is D4.
+30. **Notes and swap markers compared**: a plain payment's note is none (rule 7, "no note, no
+    swap"); a swap's notes are the texts of rules 16 and 17 word for word, *S*, *R* and *G* the
+    symbols of the assets as the flows show them; a source flow's note (rule 10 gives none) is
+    not compared, its swap marker is (none). The swap marker is the contract and its verified
+    name (rule 16 step 3); backward, *g*'s recipient with the name its facts gave if they were
+    read before the test (a failed read: no name).
+31. **`swaps`**: one set of (transaction, address, contract): forward (transaction, *A*, *C*),
+    backward (transaction, *R*, the swap key's address). A forward and a backward swap never
+    meet in one trace.
+32. **A swap key taken after the work-step budget** (rule 3, "without a step … keeps its lead,
+    recomputed"): its lead is recomputed without the swap test of rule 10 step 0.
+    *Unobservable* in the corpus: no graph takes a swap key past the budget with an untested
+    increase.
+33. **The deposit check's outcome at later steps** (rule 15, "at every step that reaches this
+    point"): computed again at each such step from the same history and facts (the collector's
+    facts read at most once); a budget that ran out between steps cannot change it, since an
+    address whose facts were not read before cannot be read later either.
+34. **The sweep test's 1%** (rule 15 step 3): exact products in 256 bits; a payment that leaves
+    nothing is always a sweep; a leftover of exactly 1% of the payment is a sweep (fixed case
+    "rule 15, a deposit address: Boundary"; one unit more is not: "… Over").
+35. **Sums the text does not list** (§5.1 lists which sums stop at 2^128 − 1): the sums of rule 6,
+    rule 9 and joined traced inflows (Terms, "Reaching a key again") stop there too in the
+    reference, so that it never fails; with the conserving rules they cannot pass it, and under
+    Poison only D5's case comes near.
+36. **A busy level below the stop confidence** (rule 14 step 3): the key goes on (its history,
+    and a busy history judged as before); the seed address forward is exempt from the counts
+    only (it can still end "Sent to a contract"). Backward no address is exempt: the mutation
+    "the seed sender exempt from the busy test backward" differs.
+37. **The busy history's evidence** (rule 9): compared now that rule 9 gives it, *symbol* the
+    key's asset's symbol. Interpretation 24's last sentence no longer holds.
