@@ -6,8 +6,7 @@
 //! the report the trace must give, reduced to the fields TRACING.md makes rules. Labels off,
 //! address checks off or on (§4.5 rules 13 to 18: contracts, contract wallets, busy addresses
 //! by their counts, deposit addresses with gas funding, swaps and WETH both ways); bridges,
-//! the rollups, unlisted ether and a contract's code hash (`SAFE_PROXY_CODE_HASHES` is named,
-//! not listed) are refused, and a read the recording lacks is a refusal of its own
+//! the rollups and unlisted ether are refused, and a read the recording lacks is a refusal of its own
 //! (`Refusal::Missing`). It imports from `ct-trace` only the seed, settings, recording and
 //! report types, and calls no engine function.
 //!
@@ -305,6 +304,8 @@ pub struct Mutations {
     pub swap_no_own_mixing: bool,
     /// Rules 16 and 17: transfers in the key's own asset count as received (or given) too.
     pub swap_any_asset: bool,
+    /// Rule 14 step 2: a Safe proxy's code hash does not make a contract wallet.
+    pub safe_hash_ignored: bool,
 }
 
 impl Mutations {
@@ -567,6 +568,13 @@ impl Mutations {
                 "transfers in the key's own asset count in a swap",
                 Mutations {
                     swap_any_asset: true,
+                    ..base
+                },
+            ),
+            (
+                "a Safe proxy's code hash ignored",
+                Mutations {
+                    safe_hash_ignored: true,
                     ..base
                 },
             ),
@@ -1128,7 +1136,7 @@ type OutKey = (u64, u32, u32, String, Option<Address>);
 
 struct Key {
     addr: Address,
-    /// The key's asset (rule 3 Terms: that of the transfer that first reached it).
+    /// The key's asset (Terms "key", 8a8fb9a: set when it is first reached, never changed).
     asset: Asset,
     /// Rule 17: a key that rule 14 ended as "Sent to a contract", backward.
     swap_key: bool,
@@ -1254,6 +1262,14 @@ struct Swap {
 
 /// Rule 14 step 2: `CONTRACT_WALLET_NAMES`.
 const CONTRACT_WALLET_NAMES: [&str; 2] = ["GnosisSafeProxy", "SafeProxy"];
+
+/// Rule 14 step 2: `SAFE_PROXY_CODE_HASHES`, as TRACING.md lists them (8a8fb9a).
+pub const SAFE_PROXY_CODE_HASHES: [&str; 4] = [
+    "0xf8fffcb9b9c73fbc4ffb6dc52f0001fa998951e0d4177894b1b899f7732b6eaf",
+    "0xaea7d4252f6245f301e540cfbee27d3a88de543af8e49c5c62405d5499fab7e5",
+    "0xb89c1b3bdf2cf8827818646bce9a8f6e372885f8c55e5c07acbd307cb133b000",
+    "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c",
+];
 /// Rule 14 step 3: `ACCOUNT_SERVICE_HIGH` and `ACCOUNT_SERVICE_MEDIUM`.
 const ACCOUNT_SERVICE_HIGH: u64 = 10_000;
 const ACCOUNT_SERVICE_MEDIUM: u64 = 1_000;
@@ -1356,7 +1372,10 @@ pub fn run(
         hit(cov, "seed.no_transfer");
         return Err(Refusal::Seed(SeedRefusal::NoTransfer));
     }
-    let sum: u128 = seeds.iter().map(|t| t.amount.raw).sum();
+    let sum: u128 = seeds
+        .iter()
+        .map(|t| t.amount.raw)
+        .fold(0u128, u128::saturating_add);
     let traced = match cfg.seed_share {
         Some(s) if s == 0 || s > sum => {
             hit(
@@ -1491,7 +1510,11 @@ pub fn run(
         fees: t.fees,
         below_threshold: t.below,
         shortfalls: t.shortfalls,
-        over_allocated: t.keys.iter().map(|k| k.over).sum(),
+        over_allocated: t
+            .keys
+            .iter()
+            .map(|k| k.over)
+            .fold(0u128, u128::saturating_add),
         budget_exhausted: t.budget_exhausted,
         swaps: t.swaps.len() as u32 + t.extra_swaps,
         unlisted_placed: 0,
@@ -1575,7 +1598,7 @@ impl Trace<'_> {
         }
         item.amount = self.cap(item.amount, item.transfer_amount);
         item.certain = item.certain.min(item.amount);
-        self.keys[k].pending += item.equiv.max(1);
+        self.keys[k].pending = self.keys[k].pending.saturating_add(item.equiv.max(1));
         let same_exact = |x: &Traced| {
             x.tx == item.tx
                 && x.block == item.block
@@ -1612,7 +1635,7 @@ impl Trace<'_> {
                 sum.min(x.transfer_amount)
             };
             x.certain = x.certain.saturating_add(item.certain).min(x.amount);
-            x.equiv += item.equiv;
+            x.equiv = x.equiv.saturating_add(item.equiv);
             if item.hop < x.hop {
                 x.hop = item.hop;
                 x.path = item.path;
@@ -2014,11 +2037,22 @@ impl Trace<'_> {
         if !s.is_contract {
             return Ok(false);
         }
+        let hashed = s
+            .code_hash
+            .as_deref()
+            .is_some_and(|h| SAFE_PROXY_CODE_HASHES.contains(&h.to_lowercase().as_str()));
         if s.code_hash.is_some() {
-            // `SAFE_PROXY_CODE_HASHES` is named, not listed (interpretation R3-1).
-            return Err(Refusal::OutOfScope(
-                "a contract's code hash: TRACING.md does not list SAFE_PROXY_CODE_HASHES".into(),
-            ));
+            hit(
+                self.cov,
+                if hashed {
+                    "contract.wallet_code_hash"
+                } else {
+                    "contract.other_code_hash"
+                },
+            );
+        }
+        if hashed && !self.m.safe_hash_ignored {
+            return Ok(false);
         }
         let listed = s
             .contract_name
@@ -2922,7 +2956,7 @@ impl Trace<'_> {
             match mv.kind {
                 Kind::Fee => {
                     hit(self.cov, "fees.traced");
-                    self.fees += de;
+                    self.fees = self.fees.saturating_add(de);
                 }
                 _ => {
                     let to = mv.other.clone().expect("a recipient");
@@ -2939,7 +2973,7 @@ impl Trace<'_> {
                         {
                             hit(self.cov, "swap.small_not_tested");
                         }
-                        self.below += de;
+                        self.below = self.below.saturating_add(de);
                         self.small.push(RSmall {
                             tx_hash: mv.tx.clone(),
                             from: addr.clone(),
@@ -3003,7 +3037,11 @@ impl Trace<'_> {
                             back_e: 0,
                             back_c: 0,
                         };
-                        self.reach(&to, &mv.asset, item);
+                        {
+                            // Terms "key": the asset of the key that paid it (8a8fb9a).
+                            let ka = self.keys[k].asset.clone();
+                            self.reach(&to, &ka, item);
+                        }
                     }
                 }
             }
@@ -3342,7 +3380,7 @@ impl Trace<'_> {
                     .collect();
                 let (bounds, _) = lower_bound(&evs, &sure, self.m);
                 let least = bounds[oe];
-                let cj = (dc + least).saturating_sub(out.amount).min(aj);
+                let cj = dc.saturating_add(least).saturating_sub(out.amount).min(aj);
                 if cj < aj {
                     hit(self.cov, "bound.uncovered");
                 }
@@ -3360,7 +3398,7 @@ impl Trace<'_> {
                 let from = mv.other.clone().expect("a sender");
                 if self.is_small(ej) {
                     hit(self.cov, "min.small_backward");
-                    self.below += ej;
+                    self.below = self.below.saturating_add(ej);
                     self.small.push(RSmall {
                         tx_hash: mv.tx.clone(),
                         from,
@@ -3410,7 +3448,11 @@ impl Trace<'_> {
                         back_e: 0,
                         back_c: 0,
                     };
-                    self.reach(&from, &mv.asset, item);
+                    {
+                        // Terms "key": the asset of the key it paid (8a8fb9a).
+                        let ka = self.keys[k].asset.clone();
+                        self.reach(&from, &ka, item);
+                    }
                 }
             }
             let _ = chain;

@@ -17,7 +17,7 @@ use ct_trace::Direction;
 use ct_trace::account::testing::MemoryAccount;
 use ct_trace::account::{AccountSeed, AccountTraceConfig, AllocationRule};
 
-use super::reference::{Data, history_key};
+use super::reference::{Data, SAFE_PROXY_CODE_HASHES, history_key};
 
 pub struct Rng(u64);
 
@@ -105,6 +105,7 @@ pub struct FactPatch {
     pub extra_tokens: u64,
     pub txs_at_least: bool,
     pub tokens_at_least: bool,
+    pub code_hash: Option<String>,
 }
 
 /// The testing provider, with the seed transaction's lookup patched (`Case::ghost`), address
@@ -159,6 +160,9 @@ impl AccountProvider for CaseProvider {
             s.token_transfer_count += f.extra_tokens;
             s.tx_count_at_least = f.txs_at_least;
             s.token_transfer_count_at_least = f.tokens_at_least;
+            if f.code_hash.is_some() {
+                s.code_hash = f.code_hash.clone();
+            }
         }
         Ok(s)
     }
@@ -1733,6 +1737,8 @@ pub fn generate_checked(n: u64) -> Case {
             contract: true,
             name: Some(rng.pick(&["UniswapV2Pair", "SwapRouter"]).to_string()),
             name_source: source(&mut rng),
+            // A code hash that is no Safe proxy's (rule 14 step 2).
+            code_hash: rng.chance(30).then(|| format!("0x{}", "ab".repeat(32))),
             ..Default::default()
         },
     );
@@ -1761,6 +1767,16 @@ pub fn generate_checked(n: u64) -> Case {
                     .to_string(),
             ),
             name_source: rng.chance(25).then(|| "sourcify.dev".to_string()),
+            // Rule 14 step 2: a Safe proxy's code hash, in either case, makes a wallet whatever
+            // the name's source.
+            code_hash: rng.chance(40).then(|| {
+                let h = rng.pick(&SAFE_PROXY_CODE_HASHES);
+                if rng.chance(30) {
+                    h.to_uppercase().replacen("0X", "0x", 1)
+                } else {
+                    h.to_string()
+                }
+            }),
             ..Default::default()
         },
     );

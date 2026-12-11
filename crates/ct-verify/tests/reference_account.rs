@@ -151,6 +151,8 @@ const RULES: &[&str] = &[
     "contract.unnamed",
     "contract.wallet",
     "contract.wallet_source_not_enough",
+    "contract.wallet_code_hash",
+    "contract.other_code_hash",
     "contract.seed_forward",
     "contract.backward_swap_key",
     "busy.counts_medium",
