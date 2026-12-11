@@ -23,11 +23,14 @@ export function TimelineView({
   lead: chosen,
   selected,
   onSelect,
+  compact = false,
 }: {
   trace: Trace;
   lead: number | null;
   selected: Set<string>;
   onSelect: (edge: string) => void;
+  /** Under the graph: the explanation left out (the Timeline tab has it). */
+  compact?: boolean;
 }) {
   const [box, width] = useWidth(900);
   const lead = chosen ?? storyAnswer(trace).outcomes[0]?.leads[0] ?? null;
@@ -53,10 +56,14 @@ export function TimelineView({
         <p className="timeline-lead">
           On the way to <strong>{l.title}</strong>: {tl.summary}
         </p>
-        <p className="muted small">
-          Time runs left to right but is not to scale: long waits are shortened and written on the axis. Choose another lead in
-          the results to see its timeline; choose a transfer to see its details.
-        </p>
+        {compact ? (
+          <p className="muted small">Not to scale: long waits are shortened and written on the axis.</p>
+        ) : (
+          <p className="muted small">
+            Time runs left to right but is not to scale: long waits are shortened and written on the axis. Choose another lead in
+            the results to see its timeline; choose a transfer to see its details.
+          </p>
+        )}
       </div>
       <div className="timeline-box" ref={box}>
         <svg className="timeline-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Timeline of the route">

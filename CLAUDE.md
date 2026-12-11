@@ -99,7 +99,8 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   by `lib/model.ts` and `lib/graph.ts`, details in `components/CrossDetails.tsx`) are ADR-0036 stage 4c;
   the board's Story tab (`lib/story.ts`, `components/StoryView.tsx`, ADR-0041: the trace in plain words, first
   at the Standard level; `lib/boardView.ts` remembers the tab chosen; the River tab, `lib/river.ts` + `components/RiverView.tsx`, the trace as bands by share; the Timeline tab,
-  `lib/timeline.ts` + `components/TimelineView.tsx`, the chosen route on a time axis);
+  `lib/timeline.ts` + `components/TimelineView.tsx`, the chosen route on a time axis; at Advanced either can sit
+  under the graph, `Layout.under` in `lib/layout.ts`);
   PDF reports (ADR-0014): `lib/report.ts` says what is in them, `lib/pdf.ts` lays them out (pdf-lib, fonts
   bundled by `lib/fonts.ts`), `lib/pdfExport.ts` saves them; a case report (ADR-0036 stage 5) starts from
   `components/CaseReport.tsx`: the check before it (`lib/caseChecks.ts`; `lib/caseReportData.ts` reads the

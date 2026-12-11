@@ -3403,3 +3403,26 @@ li.story-outcome-rest {
   fill: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* The investigator board (ADR-0041 point 9, Advanced level): the route table or the timeline
+   under the graph, both at once. */
+.under-pane {
+  flex: 0 0 var(--under, 40%);
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface);
+  border-top: 1px solid var(--rule);
+}
+
+.under-pane .timeline {
+  padding-top: 10px;
+}
+
+.canvas-tools select {
+  margin-left: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--ink);
+}

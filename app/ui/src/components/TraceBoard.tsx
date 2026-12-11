@@ -20,15 +20,21 @@ import {
   SIDE_MAX,
   SIDE_MIN,
   SIDE_STEP,
+  UNDER_DEFAULT,
+  UNDER_MAX,
+  UNDER_MIN,
+  UNDER_STEP,
+  type UnderView,
   clampDetails,
   clampSide,
+  clampUnder,
   defaultSide,
   useLayout,
 } from "../lib/layout";
 import type { Trace } from "../lib/model";
 import type { TraceContext } from "../lib/report";
 import { type BoardView, loadBoardView, openingView, parseBoardView, storeBoardView } from "../lib/boardView";
-import { loadLevel } from "../lib/level";
+import { loadLevel, useAdvanced } from "../lib/level";
 import { routeLines } from "../lib/routeTable";
 import { type Task, tasks } from "../lib/tasks";
 import { verdict } from "../lib/verification";
@@ -131,7 +137,7 @@ export function TraceBoard(props: {
 
 /** The board's sizes as the styles read them (ADR-0036 stage 6). */
 function boardStyle(layout: Layout): CSSProperties {
-  return { ...(layout.side !== null ? { "--side": `${layout.side}px` } : {}), "--details": `${layout.details}%` } as CSSProperties;
+  return { ...(layout.side !== null ? { "--side": `${layout.side}px` } : {}), "--details": `${layout.details}%`, "--under": `${layout.underSize}%` } as CSSProperties;
 }
 
 /** Hides or shows the results panel, from the bar between it and the graph. `held`: the
@@ -301,6 +307,9 @@ function Board({
   const [selection, setSelection] = useState<Selection>(null);
   const [view, setView] = useState<BoardView>(initial.view);
   const tabs = useId();
+  const underId = useId();
+  const advanced = useAdvanced();
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [hideBp, setHideBp] = useState(initial.hideBp);
   // The slider moves freely; the graph follows once it settles (each change re-lays out).
   const [sliderBp, setSliderBp] = useState(initial.hideBp);
@@ -472,6 +481,15 @@ function Board({
     // The point a cross-chain link leads to: its links.
     return new Set(trace.graph.edges.filter((e) => e.cross && e.target === selection.id).map((e) => e.id));
   }, [selection, display, trace]);
+  // A transfer chosen in the Route table or the timeline.
+  const selectEdge = (edge: string) => {
+    setSelection({ type: "edge", id: edge });
+    // A line the graph is hiding (a flow under the "Hide flows under" share): draw this lead's
+    // routes in full, so the line is there on going back to the graph.
+    if (!display.edgeOf.has(edge)) setWholeRoute(selectedLead);
+  };
+  // Advanced level, investigator board (ADR-0041 point 9): the route table or the timeline under the graph.
+  const under: UnderView | null = advanced && view === "graph" ? layout.under : null;
   const showView = (v: BoardView) => {
     setView(v);
     storeBoardView(v);
@@ -515,7 +533,7 @@ function Board({
     .join("; ");
   return (
     <div className={`board${sideHidden ? " side-hidden" : ""}`} style={boardStyle(layout)} ref={boardRef}>
-      <div className="canvas-wrap">
+      <div className={`canvas-wrap${under ? " has-under" : ""}`} ref={wrapRef}>
         <div className="view-tabs" role="tablist" aria-label="How the trace is shown">
           <button
             type="button"
@@ -658,18 +676,13 @@ function Board({
               <RiverView trace={trace} lead={selectedLead} onChooseLead={selectLead} />
             </div>
           )}
-                    {view === "timeline" && (
+          {view === "timeline" && (
             <div className="route-layer timeline-layer" role="tabpanel" id={`${tabs}-timeline-panel`} aria-labelledby={`${tabs}-timeline`} tabIndex={-1}>
               <TimelineView
                 trace={trace}
                 lead={selectedLead}
                 selected={selectedEdges}
-                onSelect={(edge) => {
-                  setSelection({ type: "edge", id: edge });
-                  // A line the graph is hiding (a flow under the "Hide flows under" share): draw
-                  // this lead's routes in full, so the line is there on going back to the graph.
-                  if (!display.edgeOf.has(edge)) setWholeRoute(selectedLead);
-                }}
+                onSelect={selectEdge}
               />
             </div>
           )}
@@ -679,12 +692,7 @@ function Board({
                 trace={trace}
                 lead={selectedLead}
                 selected={selectedEdges}
-                onSelect={(edge) => {
-                  setSelection({ type: "edge", id: edge });
-                  // A line the graph is hiding (a flow under the "Hide flows under" share): draw
-                  // this lead's routes in full, so the line is there on going back to the graph.
-                  if (!display.edgeOf.has(edge)) setWholeRoute(selectedLead);
-                }}
+                onSelect={selectEdge}
               />
             </div>
           )}
@@ -753,7 +761,47 @@ function Board({
           >
             Reset layout
           </button>
+          {advanced && (
+            <label title="Show the route table or the timeline under the graph, both at once">
+              Under the graph
+              <select value={layout.under ?? ""} onChange={(e) => setLayout({ under: (e.target.value || null) as UnderView | null })}>
+                <option value="">Nothing</option>
+                <option value="route">Route table</option>
+                <option value="timeline">Timeline</option>
+              </select>
+            </label>
+          )}
         </div>
+        {under && (
+          <>
+            <Splitter
+              orientation="horizontal"
+              label="Height of the view under the graph"
+              valueText={`${layout.underSize} percent of the board`}
+              value={layout.underSize}
+              min={UNDER_MIN}
+              max={UNDER_MAX}
+              step={UNDER_STEP}
+              grow="ArrowUp"
+              shrink="ArrowDown"
+              controls={underId}
+              fromDrag={(start, _dx, dy) => clampUnder(start - (dy / Math.max(1, wrapRef.current?.getBoundingClientRect().height ?? 1)) * 100)}
+              onLive={(v) => boardRef.current?.style.setProperty("--under", `${v}%`)}
+              onChange={(v) => setLayout({ underSize: clampUnder(v) })}
+              onEnter={() => setLayout({ underSize: UNDER_DEFAULT })}
+            />
+            <section id={underId} className="under-pane" aria-labelledby={`${underId}-h`}>
+              <h2 className="sr-only" id={`${underId}-h`}>
+                {under === "route" ? "Route table under the graph" : "Timeline under the graph"}
+              </h2>
+              {under === "route" ? (
+                <RouteView trace={trace} lead={selectedLead} selected={selectedEdges} onSelect={selectEdge} />
+              ) : (
+                <TimelineView trace={trace} lead={selectedLead} selected={selectedEdges} onSelect={selectEdge} compact />
+              )}
+            </section>
+          </>
+        )}
         {view === "graph" && display.elements.length === 0 && (
           <div className="canvas-empty" role="status">
             <p>

@@ -3,7 +3,7 @@
 // trace opens on the Story tab, which gives the short answer, the route to the chosen end step by
 // step with how each step is known, the end with what to do next, and what the trace does not
 // establish; the tabs move with the keyboard; the view chosen last opens the next trace; the
-// Advanced level opens on the graph; an exchange reached leads the short answer. Run after
+// Advanced level opens on the graph, where the timeline or route table can sit under it; an exchange reached leads the short answer. Run after
 // `npm run build`:  node e2e/story.e2e.mjs
 
 import { spawn } from "node:child_process";
@@ -125,6 +125,28 @@ try {
   await adv.getByRole("tab", { name: "Graph", exact: true }).waitFor();
   await adv.waitForTimeout(500);
   check((await adv.getByRole("tab", { name: "Graph", exact: true }).getAttribute("aria-selected")) === "true", "at the Advanced level a trace opens on the graph");
+
+  // ---- The investigator board: the timeline or the route table under the graph (Advanced) -------
+  check((await page.locator(".canvas-tools select").count()) === 0, "at the Standard level nothing is offered under the graph");
+  await adv.locator(".canvas-tools select").selectOption("timeline");
+  await adv.locator(".under-pane .timeline-svg").waitFor();
+  check(await adv.locator(".graph-layer").isVisible(), "the graph and the timeline are seen at once");
+  const bar = adv.getByRole("separator", { name: "Height of the view under the graph" });
+  const before = Number(await bar.getAttribute("aria-valuenow"));
+  await bar.focus();
+  await adv.keyboard.press("ArrowUp");
+  await adv.waitForTimeout(100);
+  check(Number(await bar.getAttribute("aria-valuenow")) === before + 5, "the bar above it makes it taller from the keyboard");
+  await adv.locator(".under-pane .timeline-mark").first().click();
+  await adv.waitForTimeout(200);
+  check((await adv.locator(".details h2").first().textContent()) === "Funds moved", "a transfer chosen under the graph is shown in the details");
+  await adv.locator(".canvas-tools select").selectOption("route");
+  await adv.locator(".under-pane .route-scroll").waitFor();
+  check(await adv.locator(".under-pane .route-scroll").isVisible(), "the route table can be put under the graph instead");
+  await adv.reload();
+  await adv.locator(".canvas-tools select").waitFor();
+  await adv.waitForTimeout(500);
+  check((await adv.locator(".under-pane .route-scroll").count()) === 1, "the choice is kept for the next visit");
 
   // ---- An account trace that reaches an exchange: the short answer leads with it ---------------
   const acct = await fresh();

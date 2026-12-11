@@ -457,6 +457,8 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
 - [x] Timeline (ADR-0041 point 8): a Timeline tab after Route, the chosen lead's route on a time axis: a lane
       per point, how long the funds sat there, a mark per transfer (selects it); long waits shortened and written
       on the axis, dates exact, no reading of the pace.
+- [x] Investigator board (ADR-0041 point 9, Advanced): the route table or the timeline under the graph, both at
+      once, resizable and remembered; the Standard level does not offer it.
 
 ## Later
 - Watchlists and alerts when traced funds move

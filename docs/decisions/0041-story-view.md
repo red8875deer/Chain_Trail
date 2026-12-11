@@ -64,6 +64,13 @@ hold the words and the facts a plain account needs.
    view says so, each wait of a day or more (`TIMELINE_GAP_SAID`) is written on the axis, and
    every date is exact. It states only times and lengths, never what a pace suggests (a quick
    move or a long rest is no verdict here). Transfers without a time are counted, not drawn.
+9. **The investigator board (direction D, Advanced level).** The graph with the route table or the
+   timeline under it, both at once, chosen from the graph's tools ("Under the graph") and resized
+   by a bar (keyboard as the other bars); a transfer chosen in either is the graph's selection.
+   Kept with the board's layout (`lib/layout.ts`: `under`, `underSize`). The Standard level does
+   not offer it. Taken from the design's dense board: its other parts already exist (the search
+   and Ctrl+K, the details panel as inspector, findings as the evidence tray, the running-work
+   strip, the dark palette); a minimap and drag-to-finding are left for later.
 
 ## Consequences
 - The newcomer's first screen is sentences with amounts rounded for reading and exact on hover;
