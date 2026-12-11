@@ -352,8 +352,13 @@ Dates are not committed; quality is.
       issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
       the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)
 - [ ] More golden cases from court documents (about 30, all chains)
-- [ ] Exchange wallet lists refreshed from proof-of-reserves; heuristic error rates measured and published
-      (Bitcoin rows done, ADR-0035 B; Ethereum and Tron not measured yet)
+- [ ] Exchange wallet lists refreshed from proof-of-reserves
+- [x] Heuristic error rates measured and published for Ethereum and Tron (ADR-0035 B.7): busy wallets from
+      Bitfinex's Ethereum and Tron lines; service stops at the Ethereum exchange accounts three complaints
+      name (1:20-cv-00606, 1:20-cv-02396, 1:25-cv-01907), each reached one transfer in; read through the
+      app's reader, checked by "Verify facts" against Infura/publicnode (Tron: TronGrid and Tronscan)
+- [ ] More truth for account rows: a Tron exchange account and an owner's own Ethereum or Tron wallet
+      described as such in a document (none found yet), rollups
 - [x] Rows Alchemy's Transfers API keeps from blocks the network replaced (ADR-0029, found by a live
       verified trace): where rows contradict each other or a receipt, the block is read and copies
       settled (a duplicated token transfer dropped, the block's time used) or the page is an error;

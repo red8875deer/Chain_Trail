@@ -287,6 +287,48 @@ under Consequences.
    weight is a separate decision with its own measurement on cases held out from the ones it is
    judged on.
 
+7. **Ethereum and Tron (second version of the set, 2026-12-11).** Rows added, each asked as the
+   engine decides it, labels off:
+   - **Busy-wallet detection on Ethereum and Tron**, per role: the lines of Bitfinex's pinned
+     `wallets.txt` labelled "ETH/ERC20" or "Tron TRX/TRC10/TRC20" with hot or cold (3 hot and 2
+     cold on Ethereum, one of each on Tron; Ethereum Classic, Polygon and the rest left out with
+     their label). A case is decided as at an address a trace reaches: a contract that is not a
+     contract wallet ends the trace as a contract; otherwise `service_from_account` at the stop
+     level, not busy being the error.
+   - **Service stop at Ethereum exchange accounts named in complaints**: every Ethereum address
+     the two 2020 complaints and *United States v. Approximately 225,364,961 USDT*
+     (1:25-cv-01907, D.D.C., 2025) print in full, classed as in point 2 (accounts; connected
+     only, left out; no Ethereum address in them is described in words of ownership). Each
+     account address D is reached one transfer in, never as the trace's start (which is
+     followed whatever it is, and is exempt from the deposit-address check): a receipt R of D
+     is chosen (the transfer the complaint gives the amount and date of, where exactly one
+     receipt of that amount falls on that date or the next; else the oldest receipt of the
+     asset the complaint names in the period it gives; else the oldest), and the trace starts at
+     R's sender X from the last transfer of that asset into X in a block before R's. Settings:
+     `AccountTraceConfig::default()` except at most 2 hops, as of the tip read when built less
+     64 blocks. A stop is the deposit-address rule (§4.1), a busy wallet, or a contract (an
+     exchange's forwarding contract; listed apart); followed on through D is the error; a trace
+     that ends before deciding at D is listed, not counted.
+   **Sources and checks.** The Bitcoin rows' rule, two keyless operators that must agree, cannot
+   be met on Ethereum: no keyless source serves Ethereum histories reliably (Blockscout's were
+   found wrong and its counts unreliable, `docs/DATA_SOURCES.md`), and no second source counts
+   what an address received. So an account case is read through the app's own reader, as a trace
+   reads it (Alchemy with the user's free key; on Tron Tronscan and TronGrid, no key), and checked
+   by "Verify facts" against another operator (Infura with the user's free key, and publicnode;
+   on Tron TronGrid's own lists and Tronscan); a case with a fact found wrong is left out with
+   the finding, and what could not be confirmed (an Ethereum band above what the nonce, the
+   transactions sent, can confirm) is printed with the case. A court case's check covers every
+   fact the decision at D rests on (the seed and R, D's histories, every address's facts, D's
+   destination's counts among them); the rest of what its trace read (the start's history, which
+   decides only how much reaches D) is checked too when the whole recording holds at most 400
+   transactions, else the case says it was not (the check costs Infura credits the accuracy gate
+   shares). Keys are read from the environment only and are in no file.
+   **Not measured, with the reason in TRACING.md:** Tron deposit addresses (the complaints read
+   print Tron addresses only as wallets whose USDT the issuer froze: 1:25-cv-02967 and
+   1:26-cv-08010, read and not used), wrong stops at an Ethereum or Tron owner's own wallet (no
+   complaint read describes one in words of ownership), Arbitrum, OP Mainnet and Base. The new
+   rows enter `baseline.json` at their first counts (no release yet).
+
 **Implementation** (2026-12-10, after an independent audit of the first measurement). The set is
 in `crates/ct-verify/tests/error_rates/` (format `corpus.rs`, sources `SOURCES.md`), built by
 `examples/error_rates.rs` and recomputed by `tests/error_rates.rs`, which checks TRACING.md's

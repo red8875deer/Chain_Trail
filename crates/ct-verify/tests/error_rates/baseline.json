@@ -6,6 +6,9 @@
     { "id": "service-stop-court-accounts", "errors": 27, "n": 37, "accepted_adr": null },
     { "id": "service-stop-court-own", "errors": 0, "n": 44, "accepted_adr": null },
     { "id": "busy-bitfinex-hot", "errors": 0, "n": 3, "accepted_adr": null },
-    { "id": "busy-bitfinex-cold", "errors": 2, "n": 3, "accepted_adr": null }
+    { "id": "busy-bitfinex-cold", "errors": 2, "n": 3, "accepted_adr": null },
+    { "id": "deposit-court-accounts-eth", "errors": 0, "n": 11, "accepted_adr": null },
+    { "id": "busy-bitfinex-accounts-hot", "errors": 0, "n": 3, "accepted_adr": null },
+    { "id": "busy-bitfinex-accounts-cold", "errors": 0, "n": 3, "accepted_adr": null }
   ]
 }

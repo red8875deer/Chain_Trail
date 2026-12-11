@@ -72,7 +72,7 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   bands by Infura's nonce, Sourcify names by its own request + Infura's code hash, ADR-0024; Alchemy,
   `eth/alchemy.rs`, checks traces read before ADR-0023; bridge deposits by its own decoder, `eth/bridges.rs` (ADR-0025, ADR-0028; ZKsync with its own Bridgehub call, `eth/zksync.rs`, ADR-0030; Hop with each bridge's own token call, `l1CanonicalToken()` or the CCTP bridge's `nativeToken()`, `eth/hop.rs`, ADR-0031; Synapse with its own slot reads, `eth/synapse.rs`, ADR-0032; Wormhole with its own decoder and reads, `eth/wormhole.rs`, ADR-0033); rollup withdrawals and their Ethereum finalization by `eth/withdrawals.rs`, ADR-0027); own request/parsing code, never the cache; tests
   on saved real responses (`tests/fixtures`); `tests/error_rates/` is the measured-error-rate corpus (`wasabi`/`court`/
-  `bitfinex` `.json.gz`, `SOURCES.md`, `baseline.json`; format in `corpus.rs`; made by `examples/error_rates.rs`,
+  `bitfinex`/`bitfinex-accounts`/`court-accounts` `.json.gz`, `SOURCES.md`, `baseline.json`; format in `corpus.rs`; made by `examples/error_rates.rs`,
   recomputed by `tests/error_rates.rs`, which checks TRACING.md's "Measured error rates" and writes it with
   `CT_WRITE_ERROR_RATES=1`, ADR-0035 B)
 - `crates/ct-cli` – `chaintrail` binary
@@ -124,6 +124,7 @@ cargo test -p ct-verify --test reference_btc --test reference_account   # stored
 cargo run -p ct-verify --example short_traces -- refresh <set> "<commit>: <why>"   # after an engine fix changes reports: replay offline, store the new reports, recordings kept, listed in the manifest (ADR-0035 A.13)
 cargo test -p ct-verify --test error_rates    # measured error rates offline: recomputes TRACING.md's section from tests/error_rates/ (CT_WRITE_ERROR_RATES=1 writes it); fails if a row's errors rise or its decided cases fall against baseline.json without an accepted ADR naming the row (ADR-0035 B)
 cargo run -p ct-verify --example error_rates -- <wasabi|wasabi-sources|court|bitfinex|all>   # rebuild that corpus live (no keys; both Esplora hosts must agree; court needs pdftotext, takes an hour or more, resumes after a stop)
+CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo run -p ct-verify --example error_rates -- <bitfinex-accounts|court-accounts>   # the Ethereum/Tron rows (ADR-0035 B.7): read through the app's reader, checked by "Verify facts"; court-accounts needs pdftotext; not while the gate's Ethereum job runs (shared Infura credits)
 cargo run -p ct-verify --example short_traces -- <bitcoin|ethereum|tron> <count>   # sample/extend the short-trace set live (ADR-0035; resumable; Ethereum: CT_ALCHEMY_KEY + CT_INFURA_KEY; Tron keys optional; a wrong fact stops it)
 CT_RECORD_FIXTURES=1 cargo test -p ct-verify --test <btc_verify|account_verify|eth_verify> -- --test-threads=1   # record verifier fixtures
 cargo run -p ct-cli -- eth|tron|arb|op|base tx <hash> | address <addr> [--cursor C]   # arb/op/base: Alchemy key too

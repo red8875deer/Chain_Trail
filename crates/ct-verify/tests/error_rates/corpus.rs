@@ -607,3 +607,189 @@ pub struct BusyCase {
     /// The counts both hosts gave (they agreed on every confirmed count).
     pub summary: AddressSummary,
 }
+
+// ---- Busy-wallet detection on Ethereum and Tron: Bitfinex's own wallet list ----
+
+/// The same list as [`BITFINEX`], its Ethereum and Tron lines (ADR-0035 B.7).
+pub const BITFINEX_ACCOUNTS: &str = "bitfinex-accounts.json.gz";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountBusyCorpus {
+    pub read: String,
+    pub source: SourceFile,
+    /// Every line of the list, as published.
+    pub population: Vec<WalletLine>,
+    pub cases: Vec<AccountBusyCase>,
+    pub excluded: Vec<Exclusion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountBusyCase {
+    pub line: usize,
+    pub chain: Chain,
+    pub address: String,
+    /// `hot` or `cold`, as the list says.
+    pub role: String,
+    /// The list's label, as printed.
+    pub label: String,
+    /// The address's facts as the app's reader gave them (`AccountProvider::account`:
+    /// Alchemy on Ethereum, Tronscan then TronGrid on Tron).
+    pub summary: ct_core::AccountSummary,
+    /// The reader's name and the chain tip read just before the summary.
+    pub read_from: String,
+    pub tip: u64,
+    /// The sources "Verify facts" checked the summary against, each of another operator, and
+    /// what it noted (the address was admitted only with no finding against it).
+    pub checked_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+// ---- Deposit-address detection on Ethereum and Tron: court documents (ADR-0035 B.7) ----
+
+/// Exchange accounts court documents name on Ethereum or Tron, each traced from the transfer
+/// before the one that reached it.
+pub const COURT_ACCOUNTS: &str = "court-accounts.json.gz";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CourtAccountCorpus {
+    pub read: String,
+    pub documents: Vec<SourceFile>,
+    /// Every Ethereum or Tron address the documents print in full, with what they say of it.
+    pub population: Vec<AccountProperty>,
+    pub cases: Vec<AccountCourtCase>,
+    pub excluded: Vec<Exclusion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountProperty {
+    pub doc: String,
+    /// How the document refers to it: `DP48` (a Defendant Property) or `¶178` (the paragraph
+    /// that prints it).
+    pub id: String,
+    pub chain: Chain,
+    /// As printed.
+    pub listed: String,
+    /// `account` (an account or deposit address at an exchange: a trace should stop there),
+    /// `own` or `connected` (see [`Property::class`]).
+    pub class: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    /// The asset the document says reached the account (`ETH`, a token symbol), when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    pub said: String,
+    /// A transfer into it the document gives the amount and date of, as it words it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documented: Option<String>,
+}
+
+impl AccountProperty {
+    pub fn key(&self) -> String {
+        format!("{} {} {}", self.doc, self.id, self.listed.to_lowercase())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountCourtCase {
+    pub key: String,
+    pub chain: Chain,
+    /// The account's address D.
+    pub address: String,
+    /// The transfer R that reached D, and how it was chosen.
+    pub receipt: String,
+    pub chosen_by: String,
+    /// R's sender X: the trace starts at X, from the transfer [`Self::seed`] that paid X last
+    /// before R, so R is its first hop and D is reached one transfer in.
+    pub sender: String,
+    pub seed: ct_trace::account::AccountSeed,
+    pub config: ct_trace::account::AccountTraceConfig,
+    pub recording: ct_trace::account::testing::AccountRecording,
+    /// What the engine decided at D when the case was recorded, for reading the file: the test
+    /// recomputes every case and does not use this.
+    pub recorded: String,
+    /// The sources "Verify facts" checked the recording against, and what it noted (a case is
+    /// admitted only with no wrong fact).
+    pub checked_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// Hops a court account case is traced: the seed into X (none), R into D (1), D's own
+/// payments (2): just enough to decide at D.
+pub const COURT_ACCOUNT_MAX_HOPS: u32 = 2;
+
+/// What a forward account trace did at an address D it reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtAccount {
+    /// Ended at D as a service: by the deposit-address rule (§4.1) or by D's own activity.
+    Service {
+        by: &'static str,
+        confidence: ct_core::Confidence,
+    },
+    /// Ended at D as a contract (not a contract wallet).
+    Contract,
+    /// Followed on through D's payments.
+    Followed,
+    /// D still holds the funds.
+    AtRest,
+    /// The trace ended without deciding at D (start not followed, budget, hop limit, too small).
+    NotDecided(String),
+}
+
+impl AtAccount {
+    pub fn describe(&self) -> String {
+        match self {
+            AtAccount::Service { by, confidence } => format!("service ({by}, {confidence})"),
+            AtAccount::Contract => "contract".into(),
+            AtAccount::Followed => "followed".into(),
+            AtAccount::AtRest => "at rest".into(),
+            AtAccount::NotDecided(why) => format!("not decided: {why}"),
+        }
+    }
+}
+
+/// What the trace decided at `address`.
+pub fn at_account(report: &ct_trace::account::AccountTraceReport, address: &str) -> AtAccount {
+    let here = |a: &Address| a.as_str().eq_ignore_ascii_case(address);
+    for l in &report.leads {
+        if l.kind != LeadKind::Endpoint || !l.address.as_ref().is_some_and(here) {
+            continue;
+        }
+        if let ct_core::Claim::Inference {
+            heuristic,
+            confidence,
+            ..
+        } = &l.claim
+        {
+            let by = match heuristic.as_str() {
+                "account.deposit_address" => "deposit address",
+                "service.busy_wallet" => "busy",
+                "account.contract" => return AtAccount::Contract,
+                _ => "other",
+            };
+            return AtAccount::Service {
+                by,
+                confidence: *confidence,
+            };
+        }
+        return AtAccount::Contract;
+    }
+    if report.flows.iter().any(|f| here(&f.from)) {
+        return AtAccount::Followed;
+    }
+    for l in &report.leads {
+        if !l.address.as_ref().is_some_and(here) {
+            continue;
+        }
+        match &l.kind {
+            LeadKind::AtRest => return AtAccount::AtRest,
+            LeadKind::Unexplored { stop } => return AtAccount::NotDecided(format!("{stop:?}")),
+            _ => {}
+        }
+    }
+    if !report.flows.iter().any(|f| here(&f.to)) {
+        return AtAccount::NotDecided("the trace did not reach it".into());
+    }
+    AtAccount::NotDecided("no lead at the address".into())
+}
