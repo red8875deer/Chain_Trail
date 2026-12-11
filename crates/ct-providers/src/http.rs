@@ -271,7 +271,7 @@ impl HttpClient {
                         self.pace(&host, |p, _| p.succeeded()).await;
                         return resp.text().await.map_err(|e| ProviderError::Unavailable {
                             source_name: source_name.to_string(),
-                            detail: e.to_string(),
+                            detail: with_causes(&e),
                         });
                     }
                     let retry_after = parse_retry_after(&resp);
@@ -302,7 +302,7 @@ impl HttpClient {
                     if attempt >= self.config.max_retries {
                         return Err(ProviderError::Unavailable {
                             source_name: source_name.to_string(),
-                            detail: e.to_string(),
+                            detail: with_causes(&e),
                         });
                     }
                     tracing::debug!(error = %e, url, attempt, "retrying after network error");
@@ -360,6 +360,22 @@ impl HttpClient {
     }
 }
 
+/// A transport error with its causes ("error sending request for url (…): … operation timed
+/// out"): reqwest's own text says only that sending failed, not why.
+fn with_causes(e: &reqwest::Error) -> String {
+    let mut text = e.to_string();
+    let mut cause = std::error::Error::source(e);
+    while let Some(c) = cause {
+        let more = c.to_string();
+        if !text.contains(&more) {
+            text.push_str(": ");
+            text.push_str(&more);
+        }
+        cause = c.source();
+    }
+    text
+}
+
 fn parse_retry_after(resp: &reqwest::Response) -> Option<Duration> {
     let secs: u64 = resp
         .headers()
@@ -412,6 +428,33 @@ mod tests {
             s.write_all(resp.as_bytes()).await.unwrap();
         });
         (format!("http://{addr}/x"), h)
+    }
+
+    /// A host that accepts the connection and never answers: the error says it timed out, not
+    /// only that sending failed (the accuracy gate could not tell why, 2026-12-11).
+    #[tokio::test]
+    async fn a_failed_request_says_why() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let h = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            drop(s);
+        });
+        let http = HttpClient::new(HttpConfig {
+            max_retries: 0,
+            timeout: Duration::from_millis(300),
+            ..HttpConfig::default()
+        })
+        .unwrap();
+        let err = http
+            .get_text("t", &format!("http://{addr}/x"))
+            .await
+            .unwrap_err()
+            .to_string();
+        h.abort();
+        assert!(err.contains("error sending request"), "{err}");
+        assert!(err.to_ascii_lowercase().contains("timed out"), "{err}");
     }
 
     #[tokio::test]

@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "ct-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "ct-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bech32",
  "bs58",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "ct-heuristics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ct-core",
  "ct-providers",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "ct-labels"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ct-core",
  "quick-xml",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "ct-providers"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "ct-core",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "ct-service"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "ct-core",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "ct-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "ct-core",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "ct-trace"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "ct-core",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "ct-verify"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "bech32",
