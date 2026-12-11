@@ -42,6 +42,7 @@ import { Legend } from "./Legend";
 import { RouteView } from "./RouteView";
 import { RiverView } from "./RiverView";
 import { StoryView } from "./StoryView";
+import { TimelineView } from "./TimelineView";
 import { type Saveable, SaveToCase } from "./SaveToCase";
 import { Splitter } from "./Splitter";
 import { Glossed } from "./Term";
@@ -64,7 +65,7 @@ export function savedViewState(): ViewState | null {
 }
 
 /** The board's views, in the order of their tabs. */
-const VIEWS: BoardView[] = ["story", "river", "graph", "route"];
+const VIEWS: BoardView[] = ["story", "river", "graph", "route", "timeline"];
 
 /** Graphs with more addresses than this show "Arranging…" before a redraw. */
 const BIG_VIEW = 300;
@@ -567,6 +568,19 @@ function Board({
           >
             Route
           </button>
+          <button
+            type="button"
+            role="tab"
+            id={`${tabs}-timeline`}
+            aria-selected={view === "timeline"}
+            aria-controls={`${tabs}-timeline-panel`}
+            tabIndex={view === "timeline" ? 0 : -1}
+            title="When the money moved on the selected lead's route: how long it sat at each point"
+            onClick={() => showView("timeline")}
+            onKeyDown={onTabKey}
+          >
+            Timeline
+          </button>
         </div>
         {partial.length > 0 && (
           <div className="partial-banner" role="alert">
@@ -642,6 +656,21 @@ function Board({
           {view === "river" && (
             <div className="route-layer river-layer" role="tabpanel" id={`${tabs}-river-panel`} aria-labelledby={`${tabs}-river`} tabIndex={-1}>
               <RiverView trace={trace} lead={selectedLead} onChooseLead={selectLead} />
+            </div>
+          )}
+                    {view === "timeline" && (
+            <div className="route-layer timeline-layer" role="tabpanel" id={`${tabs}-timeline-panel`} aria-labelledby={`${tabs}-timeline`} tabIndex={-1}>
+              <TimelineView
+                trace={trace}
+                lead={selectedLead}
+                selected={selectedEdges}
+                onSelect={(edge) => {
+                  setSelection({ type: "edge", id: edge });
+                  // A line the graph is hiding (a flow under the "Hide flows under" share): draw
+                  // this lead's routes in full, so the line is there on going back to the graph.
+                  if (!display.edgeOf.has(edge)) setWholeRoute(selectedLead);
+                }}
+              />
             </div>
           )}
           {view === "route" && (
@@ -789,7 +818,7 @@ function Board({
               setSelectedLead(null);
               setDetailsFull(false);
               // Keep keyboard users in place: back to the graph (or the route table).
-              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : view === "story" ? ".story-layer" : view === "river" ? ".river-layer" : ".canvas")?.focus();
+              document.querySelector<HTMLElement>(view === "route" ? ".route-scroll" : view === "story" ? ".story-layer" : view === "river" ? ".river-layer" : view === "timeline" ? ".timeline-layer" : ".canvas")?.focus();
             }}
           />
         </div>

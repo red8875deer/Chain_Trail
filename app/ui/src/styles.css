@@ -3287,3 +3287,119 @@ li.story-outcome-rest {
     transition: none;
   }
 }
+
+/* The timeline (ADR-0041): when the money moved on the chosen lead's route. */
+.timeline-layer {
+  background: var(--paper);
+}
+
+.timeline-layer:focus {
+  outline: none;
+}
+
+.timeline {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 24px;
+  max-width: 1400px;
+}
+
+.timeline-head {
+  display: grid;
+  gap: 4px;
+  max-width: 80ch;
+}
+
+.timeline-head p {
+  margin: 0;
+}
+
+.timeline-box {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.timeline-svg {
+  display: block;
+  font-family: inherit;
+}
+
+.timeline-stripe {
+  fill: transparent;
+}
+
+.timeline-lane.odd .timeline-stripe {
+  fill: var(--surface-2);
+  fill-opacity: 0.5;
+}
+
+.timeline-name {
+  font-size: 12.5px;
+  fill: var(--ink);
+}
+
+.timeline-bar.end {
+  fill-opacity: 0.55;
+}
+
+.timeline-held {
+  font-size: 11.5px;
+  fill: var(--muted);
+}
+
+.timeline-mark {
+  cursor: pointer;
+}
+
+.timeline-mark line {
+  stroke: var(--trail);
+  stroke-width: 2;
+}
+
+.timeline-mark circle {
+  fill: var(--surface);
+  stroke: var(--trail);
+  stroke-width: 2;
+}
+
+.timeline-mark.on line,
+.timeline-mark.on circle {
+  stroke: var(--amber);
+  stroke-width: 3;
+}
+
+.timeline-hit {
+  fill: transparent;
+}
+
+.timeline-mark:focus {
+  outline: none;
+}
+
+.timeline-mark:focus-visible .timeline-hit,
+.timeline-mark:hover .timeline-hit {
+  stroke: var(--amber);
+  stroke-width: 1.5;
+}
+
+.timeline-axis line {
+  stroke: var(--muted);
+}
+
+.timeline-axis .timeline-gap {
+  stroke-dasharray: 3 4;
+  stroke-width: 2;
+  stroke: var(--paper);
+}
+
+.timeline-gap-text {
+  font-size: 11.5px;
+  fill: var(--muted);
+  font-style: italic;
+}
+
+.timeline-date {
+  font-size: 11.5px;
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

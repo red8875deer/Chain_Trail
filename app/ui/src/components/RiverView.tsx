@@ -18,7 +18,8 @@ const CHAR = 7;
 const NODE_WIDTH = 12;
 const PAD_Y = 16;
 
-function useWidth(fallback: number) {
+/** The width of the element `ref` is put on, followed as it changes. */
+export function useWidth(fallback: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
   useEffect(() => {

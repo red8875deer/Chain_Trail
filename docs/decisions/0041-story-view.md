@@ -40,8 +40,8 @@ hold the words and the facts a plain account needs.
 5. **What is known and what is not.** Beside the steps: the facts the route rests on, and what it
    does not establish (who controls an unlabelled address; that amounts after mixing are the same
    coins; what happened after an exchange deposit, which only the exchange's records show).
-6. **Out of scope here:** keyless first runs and error rates shown in the app (other work), the
-   timeline view (a later option), and any change to the engine or the report.
+6. **Out of scope here:** keyless first runs and error rates shown in the app (other work), and
+   any change to the engine or the report.
 7. **The money river (added after the owner chose it from the design directions).** A "River" tab
    after Story: the trace's graph drawn as bands as wide as the share of the traced amount they
    carry (each line's seed equivalent, as the graph's line widths), one column per hop, the money
@@ -54,6 +54,16 @@ hold the words and the facts a plain account needs.
    widths there are the rule's shares, not the same coins. A point where a lead ends is a button
    that chooses the lead; the chosen lead's way is drawn in amber. These two limits are a way of
    drawing, not heuristics: they decide no verdict.
+8. **The timeline (direction B of the design directions).** A "Timeline" tab after Route: when
+   the money moved on the chosen lead's route (`lib/timeline.ts`, drawn by
+   `components/TimelineView.tsx`). Made from the route table, so it shows the same transfers: one
+   lane per point in the order the funds reached it, a bar from the funds' arrival to their
+   departure on this route, a mark per transfer at its time (a button selecting the transfer, as
+   in the Route table). Time is not to scale: the room between two moments grows with the square
+   root of the time between them, so moves minutes apart stay apart beside a wait of weeks; the
+   view says so, each wait of a day or more (`TIMELINE_GAP_SAID`) is written on the axis, and
+   every date is exact. It states only times and lengths, never what a pace suggests (a quick
+   move or a long rest is no verdict here). Transfers without a time are counted, not drawn.
 
 ## Consequences
 - The newcomer's first screen is sentences with amounts rounded for reading and exact on hover;

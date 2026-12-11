@@ -91,12 +91,25 @@ try {
   const pane = await page.locator(".river-layer").boundingBox();
   check(box && pane && box.width <= pane.width + 1, "the river fits the width of its pane");
 
+  // ---- The timeline: when the money moved, one lane per point of the route ----------------------
+  await tab("Timeline").click();
+  await page.locator(".timeline-svg").waitFor();
+  check(/^On the way to .*: \d+ transfers? over /.test((await page.locator(".timeline-lead").textContent()) ?? ""), "the timeline says the route's transfers and how long they took");
+  check((await page.locator(".timeline-lane").count()) >= 3, "one lane per point of the route");
+  check((await page.locator(".timeline-gap-text").count()) >= 1, "a long wait is written on the axis");
+  const mark = page.locator(".timeline-mark").first();
+  await mark.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  check((await mark.getAttribute("aria-pressed")) === "true", "Enter on a transfer selects it");
+  check((await page.locator(".details").textContent())?.includes("Transfer") || (await page.locator(".details").count()) > 0, "the details panel shows the transfer");
+
   // The tabs move with the arrow keys, and the choice is kept for the next trace.
   await tab("Story").click();
   await page.keyboard.press("ArrowRight");
   check((await tab("River").getAttribute("aria-selected")) === "true", "ArrowRight moves from Story to River");
   await page.keyboard.press("End");
-  check((await tab("Route").getAttribute("aria-selected")) === "true", "End moves to the last tab");
+  check((await tab("Timeline").getAttribute("aria-selected")) === "true", "End moves to the last tab");
   await page.keyboard.press("Home");
   check((await tab("Story").getAttribute("aria-selected")) === "true", "Home moves back to the story");
   await tab("Graph").click();

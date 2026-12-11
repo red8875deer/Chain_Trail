@@ -196,7 +196,8 @@ function amountText(amount: bigint, asset: MAsset): string {
   return `${formatUnitsShort(amount, asset.decimals)} ${asset.symbol}`;
 }
 
-function duration(seconds: number): string {
+/** A length of time in plain words, from minutes to months. */
+export function duration(seconds: number): string {
   if (seconds < 60) return "under a minute";
   if (seconds < 3600) {
     const m = Math.round(seconds / 60);
