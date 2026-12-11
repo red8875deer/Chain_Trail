@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use ct_core::{
-    AccountSummary, AccountTx, Address, Amount, Asset, BlockRef, Chain, HistoryPage, Transfer,
-    TransferKind,
+    AccountSummary, AccountTx, Address, Amount, ArrivalRef, Asset, BlockRef, BridgeDeposit,
+    BridgeProtocol, Chain, Claim, Confidence, DepositFee, EntityCategory, HistoryPage, Label,
+    LabelLookup, Transfer, TransferKind, WithdrawalRef, WormholeMessage,
 };
 use ct_providers::{AccountProvider, ProviderError};
 use ct_trace::Direction;
@@ -93,6 +94,17 @@ pub struct Case {
     pub token_positions_stripped: bool,
     /// The graph has several assets: the reference gets every asset's histories.
     pub multi: bool,
+    /// Labels on (§4.5 rules 19 to 24): each address's label; `None`: labels off.
+    pub labels: Option<BTreeMap<Address, Label>>,
+}
+
+/// The labels a case gives the engine (rule 19: at most one label an address).
+pub struct CaseLabels(pub BTreeMap<Address, Label>);
+
+impl LabelLookup for CaseLabels {
+    fn lookup(&self, address: &Address) -> Option<Label> {
+        self.0.get(address).cloned()
+    }
 }
 
 /// What a case adds to an address's facts (rule 13).
@@ -212,6 +224,11 @@ impl Case {
         Some(t)
     }
 
+    /// The label index the engine is given (an empty one with labels off: no lookup answers).
+    pub fn label_lookup(&self) -> CaseLabels {
+        CaseLabels(self.labels.clone().unwrap_or_default())
+    }
+
     pub fn provider(&self) -> CaseProvider {
         CaseProvider {
             inner: self.memory(),
@@ -268,11 +285,27 @@ impl Case {
             tokens.insert(None);
         }
         addrs.insert(zero(self.chain));
+        for t in &self.txs {
+            for r in t.bridge_deposits.iter().flatten() {
+                addrs.insert(r.contract.clone());
+                addrs.extend(r.relay.clone());
+            }
+        }
         if let Some(t) = self.seed_tx() {
             for x in &t.transfers {
                 addrs.insert(x.from.clone());
             }
             d.txs.insert(t.hash.clone(), p.renamed(t));
+        }
+        if let Some(l) = &self.labels {
+            addrs.extend(l.keys().cloned());
+            // Rule 19: every address looked up has an answer (a label or none).
+            d.labels = Some(
+                addrs
+                    .iter()
+                    .map(|a| (a.to_string(), l.get(a).cloned()))
+                    .collect(),
+            );
         }
         for a in addrs {
             if self.config.check_addresses {
@@ -582,6 +615,7 @@ fn d1_case() -> Case {
         rename: None,
         token_positions_stripped: false,
         multi: false,
+        labels: None,
     }
 }
 
@@ -635,6 +669,7 @@ fn hop_lead_emptied_case() -> Case {
         rename: None,
         token_positions_stripped: false,
         multi: false,
+        labels: None,
     }
 }
 
@@ -673,6 +708,7 @@ fn fixed(name: &str, b: Builder, seed_tx: String, to: Address, config: AccountTr
         rename: None,
         token_positions_stripped: false,
         multi: false,
+        labels: None,
     }
 }
 
@@ -1519,6 +1555,7 @@ fn generate_in(n: u64, wide: bool) -> Case {
         rename: None,
         token_positions_stripped: false,
         multi: false,
+        labels: None,
     }
 }
 
@@ -2254,6 +2291,46 @@ pub fn generate_checked(n: u64) -> Case {
             6,
         )
     });
+    // Labels on (rules 19 to 22), from an RNG of their own so the graphs stay as they were.
+    let mut lrng = Rng::new(n ^ (0x5eed << 40));
+    let mut config = config;
+    let labels = lrng.chance(45).then(|| {
+        motifs.push("labels".into());
+        if lrng.chance(15) {
+            config.check_addresses = false;
+        }
+        let mut cands: Vec<Address> = parts.clone();
+        cands.extend(externals.iter().cloned());
+        cands.extend([
+            pool.clone(),
+            safe.clone(),
+            collector.clone(),
+            busy.clone(),
+            stranger.clone(),
+            faucet.clone(),
+            seed.to.clone(),
+        ]);
+        let mut m = BTreeMap::new();
+        for c in cands {
+            if lrng.chance(35) {
+                let cat = random_category(&mut lrng);
+                m.insert(c.clone(), random_label(&mut lrng, &c, cat));
+            }
+        }
+        for d in &dexes {
+            if lrng.chance(60) {
+                let cat = if lrng.chance(70) {
+                    EntityCategory::Dex
+                } else if lrng.chance(50) {
+                    EntityCategory::Defi
+                } else {
+                    random_category(&mut lrng)
+                };
+                m.insert(d.clone(), random_label(&mut lrng, d, cat));
+            }
+        }
+        m
+    });
     motifs.sort();
     motifs.dedup();
     Case {
@@ -2277,6 +2354,78 @@ pub fn generate_checked(n: u64) -> Case {
         rename,
         token_positions_stripped: chain == Chain::Ethereum,
         multi: true,
+        labels,
+    }
+}
+
+/// Rule 19: every category, from the packs' list.
+fn random_category(rng: &mut Rng) -> EntityCategory {
+    use EntityCategory::*;
+    rng.pick(&[
+        Exchange,
+        TokenIssuer,
+        Mixer,
+        Bridge,
+        Dex,
+        Defi,
+        SwapService,
+        PaymentProcessor,
+        WalletService,
+        MiningPool,
+        Gambling,
+        Darknet,
+        Scam,
+        Ransomware,
+        Hack,
+        TerroristFinancing,
+        Sanctioned,
+        Individual,
+        UnknownService,
+    ])
+}
+
+/// A label of the given category: weak or strong, with or without an entity, a date, a url
+/// and a note (a sanctioned person's in several spellings).
+pub fn random_label(rng: &mut Rng, a: &Address, category: EntityCategory) -> Label {
+    let confidence = rng.pick(&[
+        Confidence::Low,
+        Confidence::Medium,
+        Confidence::High,
+        Confidence::High,
+        Confidence::Certain,
+    ]);
+    let entity = if rng.chance(20) {
+        String::new()
+    } else {
+        rng.pick(&["Alpha", "Beta Exchange", "Gamma", "Delta Bridge"])
+            .to_string()
+    };
+    let note = if category == EntityCategory::Sanctioned {
+        rng.pick(&[
+            None,
+            Some("Individual"),
+            Some(" Individual ; born 1970"),
+            Some("Entity"),
+            Some("program SDGT; Individual"),
+            Some("Individuals"),
+        ])
+        .map(String::from)
+    } else {
+        rng.chance(20).then(|| "hot wallet".to_string())
+    };
+    Label {
+        address: a.clone(),
+        entity,
+        category,
+        claim: Claim::Attribution {
+            source: rng.pick(&["pack-a", "ofac-sdn", "user"]).to_string(),
+            confidence,
+            as_of: rng.chance(50).then(|| "2026-01-31".to_string()),
+            url: rng
+                .chance(50)
+                .then(|| "https://example.org/labels".to_string()),
+        },
+        note,
     }
 }
 
@@ -2310,6 +2459,7 @@ fn checked_fixed(
         rename: None,
         token_positions_stripped: chain == Chain::Ethereum,
         multi: true,
+        labels: None,
     }
 }
 
@@ -2352,6 +2502,8 @@ pub fn checked_fixed_cases() -> Vec<Case> {
         deposit_case(DepositKind::ThreeSweepsOneSender),
         deposit_case(DepositKind::CollectorBelowService),
         deposit_case(DepositKind::GasAfterAsOf),
+        deposit_case(DepositKind::LabelledLower),
+        bridge_join_case(),
         swap_small_case(),
         check_budget_case(),
         renamed_swap_case(),
@@ -2463,6 +2615,10 @@ fn swap_back_raised_case() -> Case {
 
 #[derive(Debug, Clone, Copy)]
 pub enum DepositKind {
+    /// Rule 21: the collector's label stops (an exchange, Medium) and gas came from it (High):
+    /// the lower, Medium, with the label's title and evidence (mutation "a labelled deposit
+    /// address keeps rule 15's confidence").
+    LabelledLower,
     /// A sweep that leaves exactly 1% of the payment: still a sweep (mutation "a leftover of
     /// exactly 1% is not a sweep").
     Boundary,
@@ -2493,7 +2649,7 @@ fn deposit_case(kind: DepositKind) -> Case {
     let (f, g, s, d, c) = (a(0xF), a(0x6), a(0x5), a(0x4000), a(COLLECTOR));
     let tok = assets.tok.clone();
     let funder = match kind {
-        DepositKind::GasFromCollector => Some(c.clone()),
+        DepositKind::GasFromCollector | DepositKind::LabelledLower => Some(c.clone()),
         DepositKind::GasFromOther => Some(g.clone()),
         _ => None,
     };
@@ -2565,7 +2721,7 @@ fn deposit_case(kind: DepositKind) -> Case {
             ..Default::default()
         },
     );
-    checked_fixed(
+    let mut case = checked_fixed(
         &format!("rule 15, a deposit address: {kind:?}"),
         b,
         seed,
@@ -2576,7 +2732,35 @@ fn deposit_case(kind: DepositKind) -> Case {
             ..checked_config(Direction::Forward, AllocationRule::ProRata, 4)
         },
         facts,
-    )
+    );
+    if let DepositKind::LabelledLower = kind {
+        case.labels = Some(BTreeMap::from([(
+            c.clone(),
+            fixed_label(
+                &c,
+                "Beta Exchange",
+                EntityCategory::Exchange,
+                Confidence::Medium,
+            ),
+        )]));
+    }
+    case
+}
+
+/// A label for a fixed case (pack `pack-a`, dated, with a url).
+fn fixed_label(a: &Address, entity: &str, category: EntityCategory, c: Confidence) -> Label {
+    Label {
+        address: a.clone(),
+        entity: entity.into(),
+        category,
+        claim: Claim::Attribution {
+            source: "pack-a".into(),
+            confidence: c,
+            as_of: Some("2026-01-31".into()),
+            url: Some("https://example.org/labels".into()),
+        },
+        note: None,
+    }
 }
 
 /// Rule 16: a payment into a swap below the minimum branch stays a small branch to the
@@ -2829,4 +3013,704 @@ fn spam_poison_case() -> Case {
         checked_config(Direction::Forward, AllocationRule::Poison, 5),
         BTreeMap::new(),
     )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bridge graphs (§4.5 rules 19 to 25): labels on, forward, transfers into a labelled bridge
+// with the records its contracts made.
+// ---------------------------------------------------------------------------------------------
+
+const BR1: u64 = 0xB1D6E1;
+const BR2: u64 = 0xB1D6E2;
+const BR3: u64 = 0xB1D6E3;
+const OTHER_BR: u64 = 0xB1D6E9;
+
+/// A bridge record (the fields rule 24 reads; the rest empty).
+#[allow(clippy::too_many_arguments)]
+pub fn record(
+    protocol: BridgeProtocol,
+    contract: &Address,
+    relay: Option<Address>,
+    depositor: Option<Address>,
+    recipient: &str,
+    token: Option<Address>,
+    amount: u128,
+    fee: DepositFee,
+    index: u32,
+) -> BridgeDeposit {
+    BridgeDeposit {
+        index,
+        protocol,
+        contract: contract.clone(),
+        relay,
+        depositor,
+        recipient: recipient.into(),
+        token,
+        remote_token: None,
+        amount,
+        fee,
+        arrival: None,
+        withdrawal: None,
+        to_chain: None,
+        swap: None,
+        wormhole: None,
+    }
+}
+
+/// Arbitrum's alias (+0x1111000000000000000000000000000000001111 modulo 2^160), for records.
+fn alias_of(a: &Address) -> Option<Address> {
+    let h = a.as_str().strip_prefix("0x")?;
+    let hi = u128::from_str_radix(&h[..8], 16).ok()?;
+    let lo = u128::from_str_radix(&h[8..], 16).ok()?;
+    let (lo2, carry) = lo.overflowing_add(0x0000000000000000000000001111);
+    let hi2 = (hi + 0x11110000 + carry as u128) & 0xffff_ffff;
+    Address::parse(a.chain(), &format!("0x{hi2:08x}{lo2:032x}")).ok()
+}
+
+/// One deposit transaction's moves into the bridge and its records.
+#[allow(clippy::too_many_arguments)]
+fn deposit_tx(
+    rng: &mut Rng,
+    b: &mut Multi,
+    payer: &Address,
+    x: &Asset,
+    k: u128,
+    labels: &BTreeMap<Address, Label>,
+    other_asset: &Asset,
+    motifs: &mut Vec<String>,
+) {
+    let chain = b.chain;
+    let a = |n| address(chain, n);
+    let (br1, br2, br3, other) = (a(BR1), a(BR2), a(BR3), a(OTHER_BR));
+    let g = a(0x6666);
+    let _ = labels;
+    let token = x.contract.clone();
+    let protocol = rng.pick(&[
+        BridgeProtocol::OpStack,
+        BridgeProtocol::Arbitrum,
+        BridgeProtocol::Scroll,
+        BridgeProtocol::Linea,
+        BridgeProtocol::Hop,
+        BridgeProtocol::Synapse,
+    ]);
+    let recip = |rng: &mut Rng| format!("0x{:040x}", 0xACE0 + rng.below(2));
+    let mut moves: Vec<AMove> = vec![(payer.clone(), br1.clone(), x.clone(), k)];
+    let mut recs: Vec<BridgeDeposit> = Vec::new();
+    let ether_eth = token.is_none() && chain == Chain::Ethereum;
+    let kind = if ether_eth && rng.chance(35) {
+        14 + rng.below(2)
+    } else {
+        rng.below(14)
+    };
+    let weth9 = Address::parse(chain, "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2").ok();
+    let weth_asset = weth9.clone().map(|w| Asset::token(chain, w, "WETH", 18));
+    let named_fee = |rng: &mut Rng| -> (u128, DepositFee) {
+        match rng.below(6) {
+            0 if k > 10 => {
+                let f = rng.range(1, 9) as u128;
+                (
+                    k - f,
+                    DepositFee {
+                        stated: Some(f),
+                        ..Default::default()
+                    },
+                )
+            }
+            1 if k > 10 => (
+                k - rng.range(0, 9) as u128,
+                DepositFee {
+                    unstated: true,
+                    ..Default::default()
+                },
+            ),
+            _ => (k, DepositFee::default()),
+        }
+    };
+    let depositor = |rng: &mut Rng| -> Option<Address> {
+        match rng.below(10) {
+            0 => alias_of(payer).or_else(|| Some(payer.clone())),
+            1 => Some(g.clone()),
+            _ => Some(payer.clone()),
+        }
+    };
+    let relay = |rng: &mut Rng| match rng.below(8) {
+        0 => Some(br3.clone()),
+        1 => Some(other.clone()),
+        _ => None,
+    };
+    match kind {
+        // Named records: one, identical twins, or two that differ.
+        0..=5 => {
+            motifs.push("named".into());
+            let (amount, fee) = named_fee(rng);
+            let mut r = record(
+                protocol,
+                &br1,
+                relay(rng),
+                depositor(rng),
+                &recip(rng),
+                token.clone(),
+                amount,
+                fee,
+                rng.below(5) as u32,
+            );
+            if rng.chance(30) {
+                r.arrival = Some(ArrivalRef {
+                    chain: Chain::Optimism,
+                    tx_hash: format!("0x{:064x}", rng.next()),
+                });
+            } else if rng.chance(15) {
+                r.withdrawal = Some(WithdrawalRef {
+                    chain: Chain::Ethereum,
+                    contract: "0x00000000000000000000000000000000000000aa".into(),
+                    id: format!("{}", rng.below(1000)),
+                    message: None,
+                });
+            }
+            recs.push(r.clone());
+            if kind >= 4 {
+                let mut r2 = r.clone();
+                r2.index += 1 + rng.below(3) as u32;
+                if r2.arrival.is_some() {
+                    r2.arrival = Some(ArrivalRef {
+                        chain: Chain::Optimism,
+                        tx_hash: format!("0x{:064x}", rng.next()),
+                    });
+                }
+                if kind == 5 {
+                    motifs.push("differ".into());
+                    r2.recipient = format!("0x{:040x}", 0xBEE0 + rng.below(2));
+                } else {
+                    motifs.push("identical".into());
+                }
+                recs.push(r2);
+                if rng.chance(30) {
+                    // A second transfer of the sender into the bridge.
+                    moves.push((payer.clone(), br1.clone(), x.clone(), k));
+                }
+            }
+        }
+        // Records that do not name the depositor (Hop): paired by amount.
+        6..=8 => {
+            motifs.push("unnamed".into());
+            let unstated = rng.chance(15);
+            let n_rec = if rng.chance(75) { 1 } else { 2 };
+            for i in 0..n_rec {
+                recs.push(record(
+                    BridgeProtocol::Hop,
+                    &br1,
+                    None,
+                    None,
+                    &recip(rng),
+                    token.clone(),
+                    k,
+                    DepositFee {
+                        unstated,
+                        ..Default::default()
+                    },
+                    i,
+                ));
+            }
+            if rng.chance(40) {
+                moves.push((g.clone(), br1.clone(), x.clone(), k));
+            }
+            if rng.chance(15) {
+                recs.push(record(
+                    BridgeProtocol::Hop,
+                    &br1,
+                    None,
+                    Some(g.clone()),
+                    &recip(rng),
+                    token.clone(),
+                    k,
+                    DepositFee::default(),
+                    9,
+                ));
+            }
+            pass_on_variant(rng, &mut moves, payer, &br1, &br2, x, k, motifs);
+        }
+        // Wormhole's records that name their caller (tokens only: ether is rule 24d).
+        9 | 10 if token.is_some() => {
+            motifs.push("wormhole".into());
+            let mut r = record(
+                BridgeProtocol::Wormhole,
+                &br1,
+                Some(br3.clone()),
+                Some(payer.clone()),
+                &format!("0x{:064x}", 0xACE0 + rng.below(2)),
+                token.clone(),
+                k,
+                DepositFee::default(),
+                3,
+            );
+            if rng.chance(15) {
+                r.fee.unstated = true;
+            }
+            if rng.chance(20) {
+                // A transfer into the bridge without a record of its own.
+                moves.push((g.clone(), br1.clone(), x.clone(), k));
+            }
+            r.wormhole = Some(WormholeMessage {
+                sequence: rng.below(100),
+                amount: k,
+                fee: 0,
+                decimals: x.decimals,
+                origin: None,
+                payload: None,
+                message_fee: None,
+            });
+            recs.push(r.clone());
+            if rng.chance(30) {
+                let mut r2 = r.clone();
+                r2.index = 7;
+                if let Some(w) = &mut r2.wormhole {
+                    w.sequence += 1;
+                }
+                if rng.chance(50) {
+                    r2.depositor = Some(g.clone());
+                    moves.push((g.clone(), br1.clone(), x.clone(), k));
+                } else {
+                    moves.push((payer.clone(), br1.clone(), x.clone(), k));
+                }
+                recs.push(r2);
+            }
+            if rng.chance(15) {
+                recs.push(record(
+                    BridgeProtocol::Wormhole,
+                    &br1,
+                    Some(br3.clone()),
+                    None,
+                    "0x01",
+                    token.clone(),
+                    k,
+                    DepositFee::default(),
+                    8,
+                ));
+            }
+            pass_on_variant(rng, &mut moves, payer, &br1, &br2, x, k, motifs);
+        }
+        // A record of another asset (a swap first), another bridge's, none, or not read.
+        11 => {
+            motifs.push("other_asset".into());
+            recs.push(record(
+                protocol,
+                &br1,
+                None,
+                Some(payer.clone()),
+                &recip(rng),
+                other_asset.contract.clone(),
+                k,
+                DepositFee::default(),
+                1,
+            ));
+        }
+        // Rule 24c: ether paid for records of WETH.
+        14 => {
+            motifs.push("weth_paid".into());
+            let (w, wa) = (weth9.clone().unwrap(), weth_asset.clone().unwrap());
+            let v = rng.below(8);
+            if v != 0 {
+                moves.push((br1.clone(), w.clone(), x.clone(), k));
+            } else {
+                motifs.push("weth_unpaid".into());
+            }
+            moves.push((w.clone(), br1.clone(), wa.clone(), k));
+            let mut r = record(
+                BridgeProtocol::Synapse,
+                &br1,
+                None,
+                None,
+                &recip(rng),
+                Some(w.clone()),
+                k,
+                DepositFee::default(),
+                4,
+            );
+            match v {
+                1 => moves.push((payer.clone(), br1.clone(), x.clone(), k)),
+                2 => r.fee.unstated = true,
+                3 => recs.push(record(
+                    BridgeProtocol::Synapse,
+                    &br1,
+                    None,
+                    None,
+                    &recip(rng),
+                    None,
+                    1,
+                    DepositFee::default(),
+                    5,
+                )),
+                4 => moves.push((g.clone(), br1.clone(), wa.clone(), k)),
+                5 => {
+                    let mut r2 = r.clone();
+                    r2.depositor = Some(payer.clone());
+                    r2.index = 6;
+                    recs.push(r2);
+                }
+                _ => {}
+            }
+            recs.push(r);
+        }
+        // Rule 24d: ether into Wormhole's token bridge.
+        15 => {
+            motifs.push("wormhole_ether".into());
+            let (w, wa) = (weth9.clone().unwrap(), weth_asset.clone().unwrap());
+            let unit: u128 = 10_000_000_000;
+            let fee: u128 = if rng.chance(50) { 0 } else { 1_000_000 };
+            let t = if rng.chance(8) {
+                motifs.push("wh_other_contract".into());
+                br2.clone()
+            } else {
+                br1.clone()
+            };
+            moves.clear();
+            let k = k.max(fee + 3 * unit);
+            moves.push((payer.clone(), br1.clone(), x.clone(), k));
+            let nn = k - fee;
+            let r = nn % unit;
+            let wv = nn - r;
+            let v = rng.below(10);
+            if r > 0 {
+                moves.push((br1.clone(), payer.clone(), x.clone(), r));
+            }
+            let to_w = if v == 0 { wv - unit } else { wv };
+            moves.push((br1.clone(), w.clone(), x.clone(), to_w));
+            if fee > 0 {
+                moves.push((br1.clone(), br3.clone(), x.clone(), fee));
+            }
+            let credit = if v == 1 { wv + 1 } else { wv };
+            moves.push((w.clone(), br1.clone(), wa.clone(), credit));
+            let mut rec = record(
+                BridgeProtocol::Wormhole,
+                &t,
+                Some(br3.clone()),
+                if rng.chance(30) {
+                    None
+                } else {
+                    Some(payer.clone())
+                },
+                &format!("0x{:064x}", 0xACE0 + rng.below(2)),
+                Some(w.clone()),
+                wv,
+                DepositFee::default(),
+                3,
+            );
+            rec.wormhole = Some(WormholeMessage {
+                sequence: rng.below(100),
+                amount: wv / unit,
+                fee: 0,
+                decimals: 8,
+                origin: None,
+                payload: None,
+                message_fee: if v == 2 { None } else { Some(fee) },
+            });
+            if v == 3 {
+                let mut r2 = rec.clone();
+                r2.contract = br2.clone();
+                r2.index = 9;
+                recs.push(r2);
+            }
+            if v == 4 {
+                moves.push((g.clone(), br1.clone(), wa.clone(), wv));
+            }
+            if v == 5 {
+                moves.push((br2.clone(), br1.clone(), x.clone(), k));
+            }
+            recs.insert(0, rec);
+        }
+        12 => {
+            motifs.push("other_bridge".into());
+            recs.push(record(
+                protocol,
+                &other,
+                None,
+                Some(payer.clone()),
+                &recip(rng),
+                token.clone(),
+                k,
+                DepositFee::default(),
+                1,
+            ));
+        }
+        _ => {
+            motifs.push("no_records".into());
+        }
+    }
+    b.tx(rng, payer, &moves, 0);
+    let t = b.txs.last_mut().expect("the deposit");
+    t.bridge_deposits = match kind {
+        13 if rng.chance(50) => None,
+        _ => Some(recs),
+    };
+}
+
+/// Rule 24e: how the bridge's contracts pass the asset on.
+#[allow(clippy::too_many_arguments)]
+fn pass_on_variant(
+    rng: &mut Rng,
+    moves: &mut Vec<AMove>,
+    payer: &Address,
+    br1: &Address,
+    br2: &Address,
+    x: &Asset,
+    k: u128,
+    motifs: &mut Vec<String>,
+) {
+    match rng.below(10) {
+        // Paid to another contract of the bridge, which passes it on.
+        0 => {
+            motifs.push("pass_via".into());
+            moves.push((payer.clone(), br2.clone(), x.clone(), k));
+            moves.push((br2.clone(), br1.clone(), x.clone(), k));
+        }
+        // The recording contract sends some on to another contract.
+        1 => {
+            motifs.push("pass_onward".into());
+            moves.push((br1.clone(), br2.clone(), x.clone(), k.min(3)));
+        }
+        // Another contract sends what it never received.
+        2 => {
+            motifs.push("pass_balance".into());
+            moves.push((br2.clone(), address(br2.chain(), 0x7777), x.clone(), 1));
+        }
+        // The recording contract receives more than its records took.
+        4 => {
+            motifs.push("pass_extra".into());
+            moves.push((address(br1.chain(), 0x6666), br1.clone(), x.clone(), 1));
+        }
+        // Another contract keeps what it received.
+        3 => {
+            motifs.push("pass_kept".into());
+            moves.push((payer.clone(), br2.clone(), x.clone(), 1));
+        }
+        _ => {}
+    }
+}
+
+/// Rule 23: a flow that joins an exit already listed. U pays the bridge 100 once, while it
+/// holds 50 traced and 50 that V later turns out to have paid back from traced funds: the
+/// second step raises the same payment, and the exit's traced part grows to 100 (mutation "a
+/// flow never joins a listed exit").
+pub fn bridge_join_case() -> Case {
+    let chain = Chain::Ethereum;
+    let assets = Assets::new(chain);
+    let mut rng = Rng::new(61);
+    let a = |n| address(chain, n);
+    let (f0, u, v, br1) = (a(0xF0), a(0x100), a(0x101), a(BR1));
+    let tok = assets.tok.clone();
+    let mut b = Multi::new(chain, 3_000);
+    let seed = b.tx(
+        &mut rng,
+        &f0,
+        &[(f0.clone(), u.clone(), tok.clone(), 100)],
+        0,
+    );
+    b.new_block(&mut rng);
+    b.tx(&mut rng, &u, &[(u.clone(), v.clone(), tok.clone(), 50)], 0);
+    b.new_block(&mut rng);
+    b.tx(&mut rng, &v, &[(v.clone(), u.clone(), tok.clone(), 50)], 0);
+    b.new_block(&mut rng);
+    b.tx(
+        &mut rng,
+        &u,
+        &[(u.clone(), br1.clone(), tok.clone(), 100)],
+        0,
+    );
+    let t = b.txs.last_mut().expect("the deposit");
+    t.bridge_deposits = Some(vec![record(
+        BridgeProtocol::OpStack,
+        &br1,
+        None,
+        Some(u.clone()),
+        "0x000000000000000000000000000000000000ace0",
+        tok.contract.clone(),
+        100,
+        DepositFee::default(),
+        2,
+    )]);
+    let mut case = checked_fixed(
+        "rule 23, a flow joining an exit",
+        b,
+        seed,
+        u,
+        tok.contract.clone(),
+        checked_config(Direction::Forward, AllocationRule::ProRata, 4),
+        BTreeMap::new(),
+    );
+    case.labels = Some(BTreeMap::from([(
+        br1.clone(),
+        fixed_label(
+            &br1,
+            "Delta Bridge",
+            EntityCategory::Bridge,
+            Confidence::High,
+        ),
+    )]));
+    case
+}
+
+/// A bridge graph: forward, labels on, seeds paying (or starting at) a labelled bridge.
+pub fn generate_bridge(n: u64) -> Case {
+    let mut rng = Rng::new(n + 11 + (1 << 45));
+    let chain = if rng.chance(90) {
+        Chain::Ethereum
+    } else {
+        Chain::Tron
+    };
+    let assets = Assets::new(chain);
+    let a = |x: u64| address(chain, x);
+    let x = if rng.chance(50) {
+        assets.native.clone()
+    } else {
+        assets.tok.clone()
+    };
+    let unit = assets.unit(&x);
+    let (br1, br2, br3, other) = (a(BR1), a(BR2), a(BR3), a(OTHER_BR));
+    let (f0, u, v) = (a(0xF0), a(0x100), a(0x101));
+    let mut motifs: Vec<String> = Vec::new();
+    // The bridge's labels: mostly strong and named.
+    let mut labels: BTreeMap<Address, Label> = BTreeMap::new();
+    let bridge_conf = |rng: &mut Rng| {
+        if rng.chance(85) {
+            Confidence::High
+        } else {
+            rng.pick(&[Confidence::Low, Confidence::Medium, Confidence::Certain])
+        }
+    };
+    let entity = if rng.chance(8) {
+        motifs.push("no_entity".into());
+        ""
+    } else {
+        "Delta Bridge"
+    };
+    for c in [&br1, &br2, &br3] {
+        let conf = bridge_conf(&mut rng);
+        let ent = if c != &br1 && rng.chance(5) {
+            "Delta"
+        } else {
+            entity
+        };
+        labels.insert(c.clone(), fixed_label(c, ent, EntityCategory::Bridge, conf));
+    }
+    labels.insert(
+        other.clone(),
+        fixed_label(
+            &other,
+            "Other Bridge",
+            EntityCategory::Bridge,
+            Confidence::High,
+        ),
+    );
+    if rng.chance(20) {
+        let cat = random_category(&mut rng);
+        labels.insert(v.clone(), random_label(&mut rng, &v, cat));
+    }
+    if chain == Chain::Ethereum && rng.chance(6) {
+        // WETH labelled as one of the bridge's contracts (rules 24c and 24d: not paired).
+        motifs.push("weth_of_bridge".into());
+        let w = Address::parse(chain, "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2").unwrap();
+        labels.insert(
+            w.clone(),
+            fixed_label(&w, entity, EntityCategory::Bridge, Confidence::High),
+        );
+    }
+    let mut facts: BTreeMap<Address, FactPatch> = BTreeMap::new();
+    for c in [&br1, &br2, &br3, &other] {
+        facts.insert(
+            c.clone(),
+            FactPatch {
+                contract: true,
+                name: Some("Bridge".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let mut b = Multi::new(chain, 2_000 + rng.below(50));
+    let start = rng.chance(15);
+    let amount0 = rng.range(20, 90) as u128 * unit;
+    let seed_tx;
+    if start {
+        motifs.push("start_at_bridge".into());
+        if rng.chance(25) {
+            // The seed's sender is one of the bridge's contracts.
+            motifs.push("sender_of_bridge".into());
+            labels.insert(
+                f0.clone(),
+                fixed_label(&f0, entity, EntityCategory::Bridge, Confidence::High),
+            );
+        }
+        deposit_tx(
+            &mut rng,
+            &mut b,
+            &f0,
+            &x,
+            amount0,
+            &labels,
+            &assets.oth,
+            &mut motifs,
+        );
+        seed_tx = b.txs.last().unwrap().hash.clone();
+    } else {
+        seed_tx = b.tx(
+            &mut rng,
+            &f0,
+            &[(f0.clone(), u.clone(), x.clone(), amount0)],
+            0,
+        );
+        let mut payer = u.clone();
+        if rng.chance(25) {
+            motifs.push("via".into());
+            b.new_block(&mut rng);
+            let p = amount0 / 2 + rng.below(5) as u128;
+            b.tx(&mut rng, &u, &[(u.clone(), v.clone(), x.clone(), p)], 0);
+            payer = v.clone();
+        }
+        for _ in 0..rng.range(1, 3) {
+            b.new_block(&mut rng);
+            let bal = b.balance(&payer, &x).max(1);
+            let k = (bal / rng.range(1, 3) as u128).max(1);
+            deposit_tx(
+                &mut rng,
+                &mut b,
+                &payer,
+                &x,
+                k,
+                &labels,
+                &assets.oth,
+                &mut motifs,
+            );
+        }
+    }
+    let seed_to = if start { br1.clone() } else { u.clone() };
+    let config = AccountTraceConfig {
+        check_addresses: !start || rng.chance(85),
+        stop_confidence: rng.pick(&[Confidence::Medium, Confidence::Medium, Confidence::High]),
+        min_amount: rng.chance(70).then_some(1),
+        max_hops: rng.range(2, 5) as u32,
+        ..checked_config(
+            Direction::Forward,
+            rng.pick(&[
+                AllocationRule::ProRata,
+                AllocationRule::Fifo,
+                AllocationRule::Lifo,
+                AllocationRule::Libr,
+                AllocationRule::Poison,
+            ]),
+            3,
+        )
+    };
+    motifs.sort();
+    motifs.dedup();
+    let mut case = checked_fixed(
+        &format!("bridge #{n} ({chain:?}; {})", motifs.join(",")),
+        b,
+        seed_tx,
+        seed_to,
+        x.contract.clone(),
+        config,
+        facts,
+    );
+    case.name = case.name.replace("fixed checked: ", "");
+    case.labels = Some(labels);
+    case
 }

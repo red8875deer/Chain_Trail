@@ -123,6 +123,28 @@ the reference cannot run; the run of 43,038 graphs (`CT_REF_CASES=30000`) has 40
 2,274 refused by both, none differ, none the reference cannot run. Every rule in `RULES` is
 reached and every mutation is caught (the stopped-total cut on D5's case). No disagreement is open.
 
+Round 6: labels and bridges (TRACING.md e99a6bd and c560b63: §4.5 rules 19 to 25 and the
+amended rules 4, 9, 10, 13 to 17, §5.1). The reference now reads the recorded label answers
+(rule 19), ends keys at labels that stop, keeps the exempt seed address's start label, follows
+addresses through their labels (rule 20), lets labels decide the deposit check's collector and
+which payments are tested for a swap and name swaps (rule 21), lists the labels seen (rule 22),
+and gives forward bridge leads their exits with rule 24's outcome, pairing by amount (24a),
+Wormhole's named records (24b), ether paid for WETH records (24c), ether into Wormhole's token
+bridge (24d) and the bridge's passing on (24e); rule 25 gives no arrival in the trace's report
+(interpretation 41). The rollups and unlisted ether (rules 26 to 29) are not implemented and
+stay refused. `compare.rs` now also compares the labels seen, attribution claims (source,
+confidence, date, url) and every exit (outcome, record, wrap, arrival). Labels are on in about
+half of the checked graphs (labels of every category and confidence, empty entities, sanctioned
+persons' notes); bridge graphs (`generate_bridge`, one per five generated graphs) cover every
+record family the rules name, with fees, identical and differing records, aliases, records
+without a depositor, WETH pairing and Wormhole's split; two fixed cases were added (a labelled
+deposit address below rule 15's confidence; a flow joining an exit); 18 mutations were added
+(56 in all). Result: the 80 listed recordings agree; the default run (8,214 graphs) has 7,817
+the same, 397 refused by both, none differ, none the reference cannot run; the run of 49,040
+graphs (`CT_REF_CASES=30000`) has 46,766 the same, 2,274 refused by both, none differ, none the
+reference cannot run. Every rule in `RULES` is reached and every mutation is caught. No
+disagreement was found (no D6); interpretations 39 to 48 record the readings taken.
+
 ## D1: the time of an ended key's lead when traced funds reach it later (RESOLVED)
 
 **Smallest case** (fixed case "fixed D1", `generator.rs` `d1_case`; Ethereum token, 6
@@ -595,3 +617,44 @@ one the engine took. Marked *never reached*: no recording or synthetic graph has
     or the check budget spent before its first step, the key is followed as a plain address and
     never becomes a swap key later; a swap key's later tests use the facts read at its first
     step. The reference read it so before (the swap key is decided only at the first step).
+
+Round 6 (labels and bridges, TRACING.md e99a6bd and c560b63):
+
+39. **Labels off** (§4.5's first paragraph, rule 19): every lookup answers none. A recording
+    without `labels` is read so, as the corpus replays it (with no label index); one with
+    `labels` is read from its recorded answers, and an address looked up that it has no answer
+    for is a missing read. Synthetic graphs with labels on answer every address of the graph
+    (a label or none); the reference looks a label up only where rules 17, 20, 21 and 24 do.
+40. **A label whose claim is not an attribution** (rule 19, "a claim, which is an attribution"):
+    refused (out of scope), not guessed. *Never reached:* the packs give attributions only.
+41. **Rule 25's one arrival**: "These rules give the report as the trace makes it, every exit
+    without an arrival. A reference may add one case". The trace's report (what the comparison
+    reads) has no arrival on any exit; the "not known" arrival for identical records is the
+    reference's addition to the report after `read_arrivals`, which this corpus does not run.
+    So the reference gives none, and computes the case for coverage only
+    (`bridge.identical_arrival`); the mutation "identical records' arrival set by the trace"
+    differs on the graphs that reach it.
+42. **"A withdrawal"** (rule 24, "names *F*": the alias clause): a record with a withdrawal
+    reference.
+43. **"Covers"** (rule 24): either clause, as worded ("… is *a* …, or, with an unstated fee, when
+    *a* is at least its amount"): a record with an unstated fee also covers its amount plus its
+    stated fee exactly.
+44. **Unreachable reasons**: rule 24b step 1's first reason (a record without a depositor among
+    *V*) cannot be met, since such a record names every sender and so is in *M*, which step 5
+    then sends to 24a; and rule 24 step 2's "*B* is not a labelled bridge" cannot be met from
+    rule 23 (a lead of category bridge ended at a label that stops, which is a bridge label
+    unless its entity is empty). Both are implemented as written.
+45. **Rule 24e step 4, "every other contract of the bridge"**: the addresses of the bridge met in
+    the moves that made no record of the asset; a move between two of them removes from the
+    sender's list before it adds to the recipient's. "Text order" (steps 3 and 5, and 24c step
+    6) is the order of the addresses' text (lower-case hex on Ethereum).
+46. **Rule 24d step 13, *o***: *F*'s ether payments to *T* whose split wraps *w* (a payment of
+    exactly the message fee is not split, step 7).
+47. **What the graphs do not reach**: the `internal_unlisted` reasons (24a step 2, 24c step 2,
+    24d step 3: lookups of Arbitrum One and OP Mainnet, refused with the rollups), 24d steps 10
+    to 13's reasons (not among, the fee itself, no record, mixed, own count) and 24c step 4's
+    reason more than once; they are written from the text and not decided by a comparison.
+48. **The rollups and unlisted ether** (rules 26 to 29): not in the reference yet; a trace on
+    Arbitrum One, OP Mainnet or Base, a lookup with `internal_unlisted` at the seed, or a
+    history page that lists unlisted ether is refused (out of scope), never guessed.
+

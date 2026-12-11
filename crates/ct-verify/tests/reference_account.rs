@@ -10,8 +10,10 @@
 //!   by the testing provider and through the reference as plain data, with a tally of the
 //!   documented rules they reach (fixed cases make the rarest choices decisive); among them
 //!   checked graphs (`generate_checked`: several assets, address checks on, contracts, busy
-//!   wallets, deposit addresses, swaps and WETH; §4.5 rules 13 to 18), one per
-//!   [`CHECKED_PER`] generated graphs. The engine runs in a task of its own: a panic is a
+//!   wallets, deposit addresses, swaps and WETH; §4.5 rules 13 to 18; labels on in about half,
+//!   rules 19 to 22), one per [`CHECKED_PER`] generated graphs; and bridge graphs
+//!   (`generate_bridge`: labels on, forward, transfers into a labelled bridge with its records;
+//!   rules 23 to 25), one per [`BRIDGE_PER`]. The engine runs in a task of its own: a panic is a
 //!   difference, not a crash.
 //!
 //! Where both refuse a seed, the refusal must be of the same kind: the reference's is one of
@@ -46,7 +48,6 @@ mod generator;
 mod reference;
 
 use ct_providers::ProviderError;
-use ct_trace::NoLabels;
 use ct_trace::account::{AccountSeed, AccountTraceConfig, trace_account};
 
 use reference::{Coverage, Data, Mutations, RReport, Refusal, SeedRefusal};
@@ -152,6 +153,82 @@ const RULES: &[&str] = &[
     "contract.wallet",
     "contract.wallet_source_not_enough",
     "contract.wallet_code_hash",
+    // Labels and bridges (rules 19 to 25).
+    "label.found",
+    "label.no_entity",
+    "label.below_stop",
+    "label.sanctioned_person",
+    "label.stop",
+    "label.backward_dex",
+    "label.backward_swap_key",
+    "label.start",
+    "label.start_contract",
+    "label.start_bridge",
+    "label.followed_through",
+    "label.followed_busy",
+    "label.followed_counts_skipped",
+    "label.seen_again",
+    "label.swap_not_tested",
+    "swap.label_named",
+    "deposit.label_not_collecting",
+    "deposit.label_service",
+    "deposit.labelled",
+    "deposit.label_lower",
+    "bridge.lead",
+    "bridge.seed_entries",
+    "bridge.entry_joined",
+    "bridge.several_exits",
+    "bridge.tron",
+    "bridge.no_entity",
+    "bridge.no_records_read",
+    "bridge.no_records",
+    "bridge.other_bridge",
+    "bridge.other_asset",
+    "bridge.none_for_transfer",
+    "bridge.alias",
+    "bridge.pairing",
+    "bridge.wormhole_named",
+    "bridge.unstated_fee",
+    "bridge.unstated_fee_one",
+    "bridge.ambiguous",
+    "bridge.identical",
+    "bridge.identical_arrival",
+    "bridge.recorded",
+    "bridge.recorded_paired",
+    "pair.no_fee",
+    "pair.mixed",
+    "pair.not_among",
+    "pair.count",
+    "pair.paired",
+    "wormhole.not_among",
+    "wormhole.own_count",
+    "wormhole.count",
+    "wormhole.paired",
+    "passes.recording_to_bridge",
+    "passes.unstated",
+    "passes.received_differs",
+    "passes.from_balance",
+    "passes.kept",
+    "passes.ok",
+    "bridge.weth_paid",
+    "bridge.wormhole_ether",
+    "weth.also_ether",
+    "weth.count",
+    "weth.mixed",
+    "weth.no_fee",
+    "weth.paired",
+    "weth.unpaid",
+    "weth.weth_of_bridge",
+    "weth.wrap_count",
+    "wh.count",
+    "wh.credits",
+    "wh.fee_unknown",
+    "wh.from_bridge",
+    "wh.moves",
+    "wh.other_contract",
+    "wh.paired",
+    "wh.two_contracts",
+    "wh.weth_of_bridge",
     "contract.other_code_hash",
     "contract.seed_forward",
     "contract.backward_swap_key",
@@ -307,11 +384,15 @@ fn synthetic_cases(n: u64) -> impl Iterator<Item = (generator::Case, bool)> {
                 .map(|i| (generator::generate_wide(i), true)),
         )
         .chain((0..checked_count(n)).map(|i| (generator::generate_checked(i), true)))
+        .chain((0..n / BRIDGE_PER).map(|i| (generator::generate_bridge(i), true)))
 }
 
 /// Checked graphs (address checks on, several assets) per generated graph: one in
 /// `CHECKED_PER`.
 const CHECKED_PER: u64 = 3;
+
+/// Bridge graphs (labels on, transfers into a labelled bridge) per generated graph.
+const BRIDGE_PER: u64 = 5;
 
 fn checked_count(n: u64) -> u64 {
     n / CHECKED_PER
@@ -319,10 +400,11 @@ fn checked_count(n: u64) -> u64 {
 
 async fn item(c: generator::Case, generated: bool) -> Item {
     let p = c.provider();
+    let labels = c.label_lookup();
     let (seed, config) = (c.seed.clone(), c.config.clone());
     // In a task of its own, so that an engine that panics is a difference, not a crash.
     let run = tokio::spawn(async move {
-        trace_account(&p, &NoLabels, seed, config, &mut |_| {})
+        trace_account(&p, &labels, seed, config, &mut |_| {})
             .await
             .map(|r| compare::normalize(&r))
             .map_err(|e| EngineRefusal {
@@ -608,6 +690,9 @@ async fn every_mutation_is_caught_by_a_difference() {
 /// a checked one, `f<n>` fixed case n (counted from 0 in `generator::fixed_cases`).
 fn named_case() -> Option<generator::Case> {
     let v = std::env::var("CT_REF_SHOW").ok()?;
+    if let Some(c) = v.strip_prefix('b') {
+        return c.parse().ok().map(generator::generate_bridge);
+    }
     if let Some(c) = v.strip_prefix('c') {
         return c.parse().ok().map(generator::generate_checked);
     }

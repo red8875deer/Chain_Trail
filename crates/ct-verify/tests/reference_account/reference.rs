@@ -5,8 +5,9 @@
 //! graphs every history page of every asset of the graph and every address's facts). Output:
 //! the report the trace must give, reduced to the fields TRACING.md makes rules. Labels off,
 //! address checks off or on (§4.5 rules 13 to 18: contracts, contract wallets, busy addresses
-//! by their counts, deposit addresses with gas funding, swaps and WETH both ways); bridges,
-//! the rollups and unlisted ether are refused, and a read the recording lacks is a refusal of its own
+//! by their counts, deposit addresses with gas funding, swaps and WETH both ways); labels on or
+//! off (rules 19 to 22, the recorded answers) and forward bridge exits (rules 23 and 24, 24a to
+//! 24e; rule 25: no arrival); the rollups and unlisted ether (rules 26 to 29) are refused, and a read the recording lacks is a refusal of its own
 //! (`Refusal::Missing`). It imports from `ct-trace` only the seed, settings, recording and
 //! report types, and calls no engine function.
 //!
@@ -17,10 +18,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ct_core::{
-    AccountSummary, AccountTx, Address, Asset, Chain, Confidence, EntityCategory, HistoryPage,
+    AccountSummary, AccountTx, Address, Asset, Chain, Claim, Confidence, EntityCategory,
+    HistoryPage, Label,
 };
+use ct_core::{ArrivalOutcome, BridgeDeposit, BridgeProtocol};
 use ct_trace::account::testing::AccountRecording;
-use ct_trace::account::{AccountSeed, AccountTraceConfig, AllocationRule};
+use ct_trace::account::{AccountSeed, AccountTraceConfig, AllocationRule, Wrap};
 use ct_trace::{Direction, LeadKind, StopReason};
 
 // ---------------------------------------------------------------------------------------------
@@ -38,6 +41,9 @@ pub struct Data {
     pub history: BTreeMap<String, HistoryPage>,
     pub accounts: BTreeMap<String, AccountSummary>,
     pub failing: BTreeMap<String, String>,
+    /// §4.5 rule 19: every address the trace looked up in its label index and the answer;
+    /// `None` with labels off (every lookup then answers none).
+    pub labels: Option<BTreeMap<String, Option<Label>>>,
 }
 
 impl Data {
@@ -48,6 +54,7 @@ impl Data {
             history: r.history.clone(),
             accounts: r.accounts.clone(),
             failing: BTreeMap::new(),
+            labels: r.labels.clone(),
         }
     }
 }
@@ -73,6 +80,13 @@ pub enum RClaim {
         heuristic: String,
         confidence: Confidence,
     },
+    /// A label's attribution (§4.5 rule 19): its pack, confidence, date and url.
+    Attribution {
+        source: String,
+        confidence: Confidence,
+        as_of: Option<String>,
+        url: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +110,41 @@ pub struct RLead {
     /// The claim's evidence where TRACING.md gives it exactly (§6 allocations, §4.5 rule 10
     /// credits, rules 9, 14 and 15 endpoints); `None` where the claim is a fact.
     pub evidence: Option<Vec<String>>,
+    /// Rule 23: a bridge lead's exits (forward).
+    pub exits: Vec<RExit>,
+}
+
+/// Rule 23: one exit of a bridge lead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RExit {
+    pub tx_hash: String,
+    pub from: Address,
+    pub bridge: Address,
+    pub asset: Asset,
+    pub amount: u128,
+    pub transfer_amount: u128,
+    pub outcome: ROutcome,
+    /// Rule 25: none, but for identical records with their own transactions.
+    pub arrival: Option<ArrivalOutcome>,
+}
+
+/// Rule 24's outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub enum ROutcome {
+    Recorded {
+        destination: String,
+        destination_claim: RClaim,
+        deposit: BridgeDeposit,
+        identical: u32,
+        wrap: Option<Wrap>,
+    },
+    Ambiguous {
+        recipients: Vec<String>,
+    },
+    NotRecorded {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +205,15 @@ pub struct RStats {
     pub addresses_checked: u32,
 }
 
+/// Rule 22: a label seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RSeen {
+    pub address: Address,
+    pub entity: String,
+    pub category: EntityCategory,
+    pub claim: RClaim,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RReport {
     pub seed_amount: u128,
@@ -166,6 +224,7 @@ pub struct RReport {
     pub flows: Vec<RFlow>,
     pub small_branches: Vec<RSmall>,
     pub stats: RStats,
+    pub labels_seen: Vec<RSeen>,
     /// The rule conserves amounts (all but Poison): the accounting identity holds exactly.
     pub conserves: bool,
 }
@@ -306,6 +365,42 @@ pub struct Mutations {
     pub swap_any_asset: bool,
     /// Rule 14 step 2: a Safe proxy's code hash does not make a contract wallet.
     pub safe_hash_ignored: bool,
+    /// Rule 19: scam taken as an endpoint category.
+    pub label_scam_endpoint: bool,
+    /// Rule 19: a sanctioned person's note part not trimmed.
+    pub person_untrimmed: bool,
+    /// Rule 19: a label stops at any confidence.
+    pub label_any_confidence: bool,
+    /// Rule 20: the seed address forward not exempt from its label.
+    pub label_seed_not_exempt: bool,
+    /// Rule 20: a followed-through address's busy history ends as a busy wallet.
+    pub followed_busy_wallet: bool,
+    /// Rule 21: a deposit address's confidence is rule 15's, not the lower one.
+    pub deposit_label_conf_own: bool,
+    /// Rule 21: a stopping non-DEX label at a payment's recipient still tested for a swap.
+    pub label_swap_any: bool,
+    /// Rule 22: a later label at the same address listed again.
+    pub seen_twice: bool,
+    /// Rule 24: an unstated fee covers only its amount exactly.
+    pub covers_unstated_exact: bool,
+    /// Rule 23: a flow never joins a listed entry.
+    pub exits_never_joined: bool,
+    /// Rule 24: a bridge label at any confidence.
+    pub bridge_label_any: bool,
+    /// Rule 24: the depositor's alias not taken.
+    pub alias_ignored: bool,
+    /// Rule 24 step 9: records that differ taken as identical.
+    pub ambiguous_ignored: bool,
+    /// Rule 24a step 4: the counts not compared.
+    pub pair_count_ignored: bool,
+    /// Rule 24e skipped.
+    pub passes_skipped: bool,
+    /// Rule 25: the identical records' arrival given in the trace's report.
+    pub arrival_in_trace: bool,
+    /// Rule 24d step 15: the part sent back not stated in the wrap.
+    pub wh_no_returned: bool,
+    /// Rule 24c step 9: `others` counts every wrap.
+    pub weth_others_all: bool,
 }
 
 impl Mutations {
@@ -575,6 +670,132 @@ impl Mutations {
                 "a Safe proxy's code hash ignored",
                 Mutations {
                     safe_hash_ignored: true,
+                    ..base
+                },
+            ),
+            (
+                "scam taken as an endpoint category",
+                Mutations {
+                    label_scam_endpoint: true,
+                    ..base
+                },
+            ),
+            (
+                "a sanctioned person's note part not trimmed",
+                Mutations {
+                    person_untrimmed: true,
+                    ..base
+                },
+            ),
+            (
+                "a label stops at any confidence",
+                Mutations {
+                    label_any_confidence: true,
+                    ..base
+                },
+            ),
+            (
+                "the seed address forward not exempt from its label",
+                Mutations {
+                    label_seed_not_exempt: true,
+                    ..base
+                },
+            ),
+            (
+                "a followed-through busy history ends as a busy wallet",
+                Mutations {
+                    followed_busy_wallet: true,
+                    ..base
+                },
+            ),
+            (
+                "a labelled deposit address keeps rule 15's confidence",
+                Mutations {
+                    deposit_label_conf_own: true,
+                    ..base
+                },
+            ),
+            (
+                "a stopping label at a payment's recipient tested for a swap",
+                Mutations {
+                    label_swap_any: true,
+                    ..base
+                },
+            ),
+            (
+                "a later label at one address listed again",
+                Mutations {
+                    seen_twice: true,
+                    ..base
+                },
+            ),
+            (
+                "an unstated fee covers only its amount",
+                Mutations {
+                    covers_unstated_exact: true,
+                    ..base
+                },
+            ),
+            (
+                "a flow never joins a listed exit",
+                Mutations {
+                    exits_never_joined: true,
+                    ..base
+                },
+            ),
+            (
+                "a bridge label at any confidence",
+                Mutations {
+                    bridge_label_any: true,
+                    ..base
+                },
+            ),
+            (
+                "the depositor's alias not taken",
+                Mutations {
+                    alias_ignored: true,
+                    ..base
+                },
+            ),
+            (
+                "differing records taken as identical",
+                Mutations {
+                    ambiguous_ignored: true,
+                    ..base
+                },
+            ),
+            (
+                "pairing by amount without counting",
+                Mutations {
+                    pair_count_ignored: true,
+                    ..base
+                },
+            ),
+            (
+                "the bridge's passing on not checked",
+                Mutations {
+                    passes_skipped: true,
+                    ..base
+                },
+            ),
+            (
+                "identical records' arrival set by the trace",
+                Mutations {
+                    arrival_in_trace: true,
+                    ..base
+                },
+            ),
+            (
+                "Wormhole's returned part left out of the wrap",
+                Mutations {
+                    wh_no_returned: true,
+                    ..base
+                },
+            ),
+            (
+                "a WETH wrap's others counting itself",
+                Mutations {
+                    weth_others_all: true,
                     ..base
                 },
             ),
@@ -1123,6 +1344,16 @@ enum Ending {
     HopLimit,
     /// Rules 14 and 15: an endpoint with its own claim (heuristic, confidence, evidence).
     Checked(&'static str, Confidence, Vec<String>),
+    /// Rules 20 and 21: an endpoint at a label (its title is the lead's), with its claim.
+    Own(Own),
+}
+
+/// An endpoint's own claim, category and evidence (rules 14, 15, 20 and 21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Own {
+    claim: RClaim,
+    category: EntityCategory,
+    evidence: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1149,6 +1380,10 @@ struct Key {
     hop_lead: Option<usize>,
     recs: Vec<(OutKey, Rec)>,
     over: u128,
+    /// Rule 20 step 3: the exempt seed address's label that stops.
+    start_label: Option<Label>,
+    /// Rule 20: the address is followed through by its label.
+    followed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1182,7 +1417,7 @@ struct LeadState {
     credit_evidence: Option<&'static str>,
     asset: Asset,
     /// A checked endpoint's claim (rules 14 and 15) or a busy history's evidence (rule 9).
-    own: Option<(&'static str, Confidence, Vec<String>)>,
+    own: Option<Own>,
 }
 
 /// Whether a lead has a traced inflow's (or outflow's) route: hop count, path, transaction,
@@ -1246,6 +1481,10 @@ struct Trace<'a> {
     extra_swaps: u32,
     /// The seed transfers' senders (only for the mutation that exempts them backward).
     seed_senders: BTreeSet<Address>,
+    /// Rule 22: the labels seen, in the order first added.
+    seen: Vec<RSeen>,
+    /// Rule 23: each flow's numbering (its transfer's index, numbered by the lookup).
+    flow_ids: Vec<(u32, bool)>,
 }
 
 /// A followed outflow's increase and route (rule 7), for the swap test (rule 16).
@@ -1280,6 +1519,222 @@ const ACCOUNT_CHECKS_AT_LEAST: u32 = 20;
 const SWEEP_LEFTOVER_PER_MILLE: u128 = 10;
 const DEPOSIT_HIGH_SWEEPS: u32 = 3;
 const DEPOSIT_HIGH_SENDERS: usize = 2;
+
+// ---------------------------------------------------------------------------------------------
+// Bridges (§4.5 rules 23 to 25)
+// ---------------------------------------------------------------------------------------------
+
+/// Rule 23: a transfer into a bridge.
+#[derive(Debug, Clone)]
+struct Entry {
+    tx: String,
+    from: Address,
+    index: u32,
+    /// Numbered by the lookup (else by a history).
+    lookup: bool,
+    transfer_amount: u128,
+    part: u128,
+}
+
+/// Rule 24: Arbitrum's alias of an address (*F* + 0x1111…1111 modulo 2^160).
+fn alias(a: &Address) -> Option<String> {
+    let h = a.as_str().strip_prefix("0x")?;
+    if h.len() != 40 {
+        return None;
+    }
+    let add = "1111000000000000000000000000000000001111";
+    let mut out = [0u8; 40];
+    let mut carry = 0u32;
+    for i in (0..40).rev() {
+        let x = h.as_bytes()[i];
+        let v = (x as char).to_digit(16)? + (add.as_bytes()[i] as char).to_digit(16)? + carry;
+        out[i] = std::char::from_digit(v % 16, 16)? as u8;
+        carry = v / 16;
+    }
+    Some(format!("0x{}", String::from_utf8(out.to_vec()).ok()?))
+}
+
+/// Rule 24: the chain's name in texts.
+fn chain_name(c: Chain) -> &'static str {
+    match c {
+        Chain::Bitcoin => "Bitcoin",
+        Chain::Ethereum => "Ethereum",
+        Chain::Tron => "Tron",
+        Chain::Arbitrum => "Arbitrum One",
+        Chain::Optimism => "OP Mainnet",
+        Chain::Base => "Base",
+    }
+}
+
+/// Rule 24: "covers".
+fn covers(r: &BridgeDeposit, a: u128, m: Mutations) -> bool {
+    if m.covers_unstated_exact && r.fee.unstated {
+        return a == r.amount;
+    }
+    r.amount.checked_add(r.fee.stated.unwrap_or(0)) == Some(a) || (r.fee.unstated && a >= r.amount)
+}
+
+fn wormholes(r: &BridgeDeposit) -> bool {
+    matches!(
+        r.protocol,
+        BridgeProtocol::Wormhole | BridgeProtocol::WormholeWithPayload
+    )
+}
+
+/// Rule 24 step 9: two records that say the same.
+fn say_same(a: &BridgeDeposit, b: &BridgeDeposit) -> bool {
+    let strip = |r: &BridgeDeposit| {
+        let mut r = r.clone();
+        r.index = 0;
+        r.arrival = None;
+        r.withdrawal = None;
+        if let Some(w) = &mut r.wormhole {
+            w.sequence = 0;
+        }
+        r
+    };
+    strip(a) == strip(b)
+}
+
+/// Rule 24, step by step: an outcome, or the reason it is not recorded.
+type Step<T> = Result<T, String>;
+
+// ---------------------------------------------------------------------------------------------
+// Labels (§4.5 rule 19)
+// ---------------------------------------------------------------------------------------------
+
+/// Rule 19: category names as titles show them.
+fn category_name(c: EntityCategory) -> &'static str {
+    use EntityCategory::*;
+    match c {
+        Exchange => "exchange",
+        TokenIssuer => "token issuer",
+        Mixer => "mixer",
+        Bridge => "bridge",
+        Dex => "DEX",
+        Defi => "DeFi protocol",
+        SwapService => "swap service",
+        PaymentProcessor => "payment processor",
+        WalletService => "wallet service",
+        MiningPool => "mining pool",
+        Gambling => "gambling",
+        Darknet => "darknet market",
+        Scam => "scam",
+        Ransomware => "ransomware",
+        Hack => "hack / theft",
+        TerroristFinancing => "terrorist financing",
+        Sanctioned => "sanctioned",
+        Individual => "individual",
+        UnknownService => "unidentified service",
+    }
+}
+
+/// Rule 19: a category is an endpoint unless it is one of these five.
+fn endpoint_category(c: EntityCategory, m: Mutations) -> bool {
+    use EntityCategory::*;
+    if m.label_scam_endpoint && c == Scam {
+        return true;
+    }
+    !matches!(
+        c,
+        Individual | Ransomware | Hack | Scam | TerroristFinancing
+    )
+}
+
+/// Rule 21: the categories that collect deposits.
+fn collects_deposits(c: EntityCategory) -> bool {
+    use EntityCategory::*;
+    matches!(
+        c,
+        Exchange
+            | TokenIssuer
+            | SwapService
+            | PaymentProcessor
+            | WalletService
+            | Gambling
+            | Darknet
+            | Sanctioned
+            | UnknownService
+    )
+}
+
+/// A label's attribution (rule 19: a label's claim is one).
+struct Attr {
+    source: String,
+    confidence: Confidence,
+    as_of: Option<String>,
+    url: Option<String>,
+}
+
+fn attr(l: &Label) -> Result<Attr, Refusal> {
+    match &l.claim {
+        Claim::Attribution {
+            source,
+            confidence,
+            as_of,
+            url,
+        } => Ok(Attr {
+            source: source.clone(),
+            confidence: *confidence,
+            as_of: as_of.clone(),
+            url: url.clone(),
+        }),
+        _ => Err(Refusal::OutOfScope(format!(
+            "a label of {} whose claim is not an attribution",
+            l.address
+        ))),
+    }
+}
+
+fn label_claim(l: &Label) -> Result<RClaim, Refusal> {
+    let a = attr(l)?;
+    Ok(RClaim::Attribution {
+        source: a.source,
+        confidence: a.confidence,
+        as_of: a.as_of,
+        url: a.url,
+    })
+}
+
+/// Rule 19: "a sanctioned person's" label.
+fn sanctioned_person(l: &Label, m: Mutations) -> bool {
+    l.category == EntityCategory::Sanctioned
+        && l.note.as_deref().is_some_and(|n| {
+            n.split(';').any(|p| {
+                if m.person_untrimmed {
+                    p == "Individual"
+                } else {
+                    p.trim() == "Individual"
+                }
+            })
+        })
+}
+
+/// Rule 19: a label's title.
+fn label_title(l: &Label) -> String {
+    if l.entity.is_empty() {
+        category_name(l.category).to_string()
+    } else {
+        format!("{} ({})", l.entity, category_name(l.category))
+    }
+}
+
+/// Rule 19: a label's evidence.
+fn label_evidence(l: &Label) -> Result<String, Refusal> {
+    let a = attr(l)?;
+    let mut t = if l.entity.is_empty() {
+        format!("labelled by {}", a.source)
+    } else {
+        format!("labelled {} by {}", l.entity, a.source)
+    };
+    if let Some(d) = &a.as_of {
+        t.push_str(&format!(" (as of {d})"));
+    }
+    if let Some(u) = &a.url {
+        t.push_str(&format!(": {u}"));
+    }
+    Ok(t)
+}
 
 fn zero_address(chain: Chain) -> Address {
     match chain {
@@ -1429,6 +1884,8 @@ pub fn run(
         budget_exhausted: false,
         extra_swaps: 0,
         seed_senders: seeds.iter().map(|t| t.from.clone()).collect(),
+        seen: Vec::new(),
+        flow_ids: Vec::new(),
     };
     hit(
         t.cov,
@@ -1459,11 +1916,20 @@ pub fn run(
     }
     let amounts: Vec<u128> = seeds.iter().map(|t| t.amount.raw).collect();
     let shares = apportion(traced, &amounts, m);
+    let mut seed_entries: Vec<Entry> = Vec::new();
     for (s, share) in seeds.iter().zip(shares) {
         if share == 0 {
             hit(t.cov, "seed.zero_share");
             continue;
         }
+        seed_entries.push(Entry {
+            tx: tx.hash.clone(),
+            from: s.from.clone(),
+            index: s.index,
+            lookup: true,
+            transfer_amount: s.amount.raw,
+            part: share,
+        });
         let item = Traced {
             block: block.height,
             tx_index: tx.tx_index,
@@ -1520,7 +1986,10 @@ pub fn run(
         unlisted_placed: 0,
         addresses_checked: t.checks,
     };
-    let leads = t.finish();
+    let mut leads = t.finish();
+    if forward {
+        t.exits(&mut leads, &seed_entries, seed.token.as_ref())?;
+    }
     Ok(RReport {
         seed_amount: traced,
         min_amount: min,
@@ -1528,6 +1997,7 @@ pub fn run(
         seed_transfer_amount: sum,
         leads,
         flows: t.flows,
+        labels_seen: t.seen,
         small_branches: t.small,
         stats,
         conserves: cfg.rule != AllocationRule::Poison,
@@ -1586,6 +2056,8 @@ impl Trace<'_> {
             hop_lead: None,
             recs: Vec::new(),
             over: 0,
+            start_label: None,
+            followed: false,
         });
         self.index.insert(id, self.keys.len() - 1);
         self.keys.len() - 1
@@ -1746,7 +2218,11 @@ impl Trace<'_> {
             }
             return Ok(());
         }
-        // Step 2a: the address checks of rule 14, at the first step only.
+        // Step 2a: the label (rule 20), then the address checks of rule 14, at the first step
+        // only.
+        if first && self.first_label(k)? {
+            return Ok(());
+        }
         if first && self.first_checks(k)? {
             return Ok(());
         }
@@ -1795,8 +2271,14 @@ impl Trace<'_> {
                     return Ok(());
                 }
                 Read::Busy => {
-                    if self.forward && addr == self.seed_addr {
-                        hit(self.cov, "busy.seed_forward");
+                    let through = self.keys[k].followed && !self.m.followed_busy_wallet;
+                    if through {
+                        hit(self.cov, "label.followed_busy");
+                    }
+                    if self.forward && addr == self.seed_addr || through {
+                        if !through {
+                            hit(self.cov, "busy.seed_forward");
+                        }
                         let msg = format!(
                             "the address has more than {} movements of {}; raise the history limit",
                             self.cfg.max_history, self.keys[k].asset.symbol
@@ -2108,6 +2590,17 @@ impl Trace<'_> {
             }
             FactRead::Ok(s) => s,
         };
+        if self.plain_contract(&s)?
+            && let Some(l) = self.keys[k].start_label.clone()
+        {
+            // Rule 20 step 3: the exempt seed address ends at its start label.
+            hit(self.cov, "label.start_contract");
+            if l.category == EntityCategory::Bridge {
+                hit(self.cov, "label.start_bridge");
+            }
+            self.end_at_label(k, &l)?;
+            return Ok(true);
+        }
         if self.plain_contract(&s)? {
             let mut ev = vec![
                 "the address holds contract code: funds sent to it are pooled by the contract"
@@ -2156,6 +2649,11 @@ impl Trace<'_> {
         let Some(level) = self.busy_level(&s) else {
             return Ok(false);
         };
+        if self.keys[k].followed {
+            // Rule 20: no busy test by counts at an address followed through.
+            hit(self.cov, "label.followed_counts_skipped");
+            return Ok(false);
+        }
         if exempt {
             hit(self.cov, "busy.counts_seed_exempt");
             return Ok(false);
@@ -2215,10 +2713,24 @@ impl Trace<'_> {
         let Some(d) = d else {
             return Ok(false);
         };
-        // Step 2: its facts (rule 13 b).
-        let service = match self.facts(&d)? {
-            Some(FactRead::Ok(s)) => !s.is_contract && self.activity(&s) >= ACCOUNT_SERVICE_MEDIUM,
-            _ => false,
+        // Step 2: its label decides first (rule 21), else its facts (rule 13 b).
+        let mut d_label: Option<Label> = None;
+        let service = match self.label(&d)?.filter(|l| self.stops(l)) {
+            Some(l) if !collects_deposits(l.category) => {
+                hit(self.cov, "deposit.label_not_collecting");
+                return Ok(false);
+            }
+            Some(l) => {
+                hit(self.cov, "deposit.label_service");
+                d_label = Some(l);
+                true
+            }
+            None => match self.facts(&d)? {
+                Some(FactRead::Ok(s)) => {
+                    !s.is_contract && self.activity(&s) >= ACCOUNT_SERVICE_MEDIUM
+                }
+                _ => false,
+            },
         };
         // Step 3: the sweep test.
         let mut bal: u128 = 0;
@@ -2330,6 +2842,34 @@ impl Trace<'_> {
                 None => hit(self.cov, "deposit.gas_none"),
             }
         }
+        if let Some(l) = d_label {
+            // Rule 21: the label's title and category, the lower confidence, both evidences.
+            hit(self.cov, "deposit.labelled");
+            let lc = attr(&l)?.confidence;
+            if lc < conf {
+                hit(self.cov, "deposit.label_lower");
+            }
+            if !self.m.deposit_label_conf_own {
+                conf = conf.min(lc);
+            }
+            ev.push(label_evidence(&l)?);
+            let own = Own {
+                claim: RClaim::Inference {
+                    heuristic: "account.deposit_address".into(),
+                    confidence: conf,
+                },
+                category: l.category,
+                evidence: Some(ev),
+            };
+            self.end(
+                k,
+                Ending::Own(own),
+                format!("Likely {}: deposit address", label_title(&l)),
+                None,
+            );
+            self.see(&l)?;
+            return Ok(true);
+        }
         self.end(
             k,
             Ending::Checked("account.deposit_address", conf, ev),
@@ -2361,11 +2901,1037 @@ impl Trace<'_> {
     }
 
     /// The name a swap marker gives a contract: its verified name, if its facts were read.
-    fn read_name(&self, a: &Address) -> Option<String> {
-        match self.facts.get(a) {
+    fn read_name(&self, a: &Address) -> Result<Option<String>, Refusal> {
+        if let Some(l) = self.label(a)? {
+            return Ok(Some(label_title(&l)));
+        }
+        Ok(match self.facts.get(a) {
             Some(FactRead::Ok(s)) => s.contract_name.clone(),
             _ => None,
+        })
+    }
+
+    // -- labels (rules 19 to 22) --
+
+    /// Rule 19: the recorded answer for an address (none with labels off).
+    fn label(&self, a: &Address) -> Result<Option<Label>, Refusal> {
+        match &self.data.labels {
+            None => Ok(None),
+            Some(map) => map
+                .get(a.as_str())
+                .cloned()
+                .ok_or_else(|| Refusal::Missing(format!("the label of {a}"))),
         }
+    }
+
+    /// Rule 19: a label that stops.
+    fn stops(&self, l: &Label) -> bool {
+        let conf = l.claim.confidence();
+        endpoint_category(l.category, self.m)
+            && !sanctioned_person(l, self.m)
+            && (conf >= self.cfg.stop_confidence || self.m.label_any_confidence)
+    }
+
+    /// Rule 19: a label followed through.
+    fn through(&self, l: &Label) -> bool {
+        (!endpoint_category(l.category, self.m) || sanctioned_person(l, self.m))
+            && l.claim.confidence() >= self.cfg.stop_confidence
+    }
+
+    // -- bridges (rules 23 to 25) --
+
+    /// Rule 23: every bridge lead's exits, forward.
+    fn exits(
+        &mut self,
+        leads: &mut [RLead],
+        seeds: &[Entry],
+        seed_token: Option<&Address>,
+    ) -> Result<(), Refusal> {
+        for l in leads.iter_mut() {
+            if l.kind != LeadKind::Endpoint || l.category != Some(EntityCategory::Bridge) {
+                continue;
+            }
+            hit(self.cov, "bridge.lead");
+            let b = l.address.clone().expect("an endpoint's address");
+            let x = l.asset.contract.clone();
+            let mut es: Vec<Entry> = Vec::new();
+            if b == self.seed_addr && x.as_ref() == seed_token {
+                hit(self.cov, "bridge.seed_entries");
+                es.extend(seeds.iter().cloned());
+            }
+            for (f, &(index, lookup)) in self.flows.iter().zip(&self.flow_ids) {
+                if f.to != b || f.asset.contract != x || f.amount == 0 {
+                    continue;
+                }
+                let same = |e: &Entry| {
+                    e.tx == f.tx_hash
+                        && e.from == f.from
+                        && if e.lookup == lookup {
+                            e.index == index
+                        } else {
+                            e.transfer_amount == f.transfer_amount
+                        }
+                };
+                match es.iter_mut().find(|e| same(e)) {
+                    Some(e) if !self.m.exits_never_joined => {
+                        hit(self.cov, "bridge.entry_joined");
+                        e.part = e.part.saturating_add(f.amount);
+                    }
+                    _ => es.push(Entry {
+                        tx: f.tx_hash.clone(),
+                        from: f.from.clone(),
+                        index,
+                        lookup,
+                        transfer_amount: f.transfer_amount,
+                        part: f.amount,
+                    }),
+                }
+            }
+            if es.len() > 1 {
+                hit(self.cov, "bridge.several_exits");
+            }
+            for e in es {
+                let tx =
+                    self.data.txs.get(&e.tx).cloned().ok_or_else(|| {
+                        Refusal::Missing(format!("bridge exit transaction {}", e.tx))
+                    })?;
+                let outcome = match self.record(&tx, &b, x.as_ref(), &e)? {
+                    Ok(o) => o,
+                    Err(reason) => ROutcome::NotRecorded { reason },
+                };
+                // Rule 25: the trace gives every exit without an arrival; the one arrival a
+                // reference may add is set after the trace (`read_arrivals`), outside the
+                // trace's report (DISAGREEMENTS.md, interpretation 41).
+                let arrival = if self.m.arrival_in_trace {
+                    self.arrival(&outcome)
+                } else {
+                    let _ = self.arrival(&outcome);
+                    None
+                };
+                l.exits.push(RExit {
+                    tx_hash: e.tx.clone(),
+                    from: e.from.clone(),
+                    bridge: b.clone(),
+                    asset: l.asset.clone(),
+                    amount: e.part,
+                    transfer_amount: e.transfer_amount,
+                    outcome,
+                    arrival,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Rule 25: the one arrival a reference gives.
+    fn arrival(&mut self, o: &ROutcome) -> Option<ArrivalOutcome> {
+        let ROutcome::Recorded {
+            deposit, identical, ..
+        } = o
+        else {
+            return None;
+        };
+        if *identical == 0 {
+            return None;
+        }
+        let (word, chain) = match (&deposit.withdrawal, &deposit.arrival) {
+            (Some(w), _) => ("withdrawals", w.chain),
+            (None, Some(a)) => ("deposits", a.chain),
+            _ => return None,
+        };
+        hit(self.cov, "bridge.identical_arrival");
+        Some(ArrivalOutcome::Unknown {
+            reason: format!(
+                "the transaction has {} identical {word}, each with its own transaction on {}: which of them is this transfer's is not known",
+                identical + 1,
+                chain_name(chain)
+            ),
+        })
+    }
+
+    /// Rule 24: an address's bridge label.
+    fn bridge_label(&self, a: &Address) -> Result<Option<Label>, Refusal> {
+        Ok(self.label(a)?.filter(|l| {
+            l.category == EntityCategory::Bridge
+                && !l.entity.is_empty()
+                && (l.claim.confidence() >= self.cfg.stop_confidence || self.m.bridge_label_any)
+        }))
+    }
+
+    fn of_bridge(&self, a: &Address, n: &str) -> Result<bool, Refusal> {
+        Ok(self.bridge_label(a)?.is_some_and(|l| l.entity == n))
+    }
+
+    /// Rule 24: into(*Y*, *a*).
+    fn bridge_into(
+        &self,
+        tx: &AccountTx,
+        y: Option<&Address>,
+        a: u128,
+        n: &str,
+    ) -> Result<Vec<ct_core::Transfer>, Refusal> {
+        let mut out = Vec::new();
+        for t in &tx.transfers {
+            if t.asset.contract.as_ref() == y
+                && t.amount.raw == a
+                && self.of_bridge(&t.to, n)?
+                && !self.of_bridge(&t.from, n)?
+            {
+                out.push(t.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Rule 24: the outcome for one exit.
+    fn record(
+        &mut self,
+        tx: &AccountTx,
+        b: &Address,
+        x: Option<&Address>,
+        e: &Entry,
+    ) -> Result<Step<ROutcome>, Refusal> {
+        let (f, k) = (&e.from, e.transfer_amount);
+        // Step 1.
+        if !matches!(
+            self.chain,
+            Chain::Ethereum | Chain::Arbitrum | Chain::Optimism | Chain::Base
+        ) {
+            hit(self.cov, "bridge.tron");
+            return Ok(Err(format!(
+                "bridge records are not read on {}",
+                chain_name(self.chain)
+            )));
+        }
+        // Step 2.
+        let Some(bl) = self.bridge_label(b)? else {
+            let own = self.label(b)?;
+            return Ok(Err(
+                if own.is_some_and(|l| l.category == EntityCategory::Bridge && l.entity.is_empty())
+                {
+                    hit(self.cov, "bridge.no_entity");
+                    format!(
+                        "{b}'s bridge label names no bridge (its entity is empty): which contracts are the same bridge, and so which records are its, is not known"
+                    )
+                } else {
+                    hit(self.cov, "bridge.not_labelled");
+                    format!("{b} is not a labelled bridge")
+                },
+            ));
+        };
+        let n = bl.entity.clone();
+        // Step 3.
+        let Some(all) = tx.bridge_deposits.clone() else {
+            hit(self.cov, "bridge.no_records_read");
+            return Ok(Err(
+                "the transaction was read without its deposit records (read again to see them)"
+                    .into(),
+            ));
+        };
+        let mut rs: Vec<BridgeDeposit> = Vec::new();
+        for r in &all {
+            let relay_ok = match &r.relay {
+                None => true,
+                Some(x) => self.of_bridge(x, &n)?,
+            };
+            if self.of_bridge(&r.contract, &n)? && relay_ok {
+                rs.push(r.clone());
+            }
+        }
+        let fa = alias(f);
+        let names = |r: &BridgeDeposit| match &r.depositor {
+            None => true,
+            Some(d) => {
+                d == f
+                    || (r.withdrawal.is_none()
+                        && !wormholes(r)
+                        && !self.m.alias_ignored
+                        && fa.as_deref() == Some(d.as_str()))
+            }
+        };
+        // Step 4.
+        let mut mm: Vec<BridgeDeposit> = rs
+            .iter()
+            .filter(|r| r.token.as_ref() == x && covers(r, k, self.m) && names(r))
+            .cloned()
+            .collect();
+        if mm
+            .iter()
+            .any(|r| r.depositor.as_ref() != Some(f) && r.depositor.is_some())
+        {
+            hit(self.cov, "bridge.alias");
+        }
+        // Step 5.
+        if mm.iter().any(|r| r.depositor.is_none()) {
+            hit(self.cov, "bridge.pairing");
+            mm = match self.pair_by_amount(tx, &rs, x, k, f, b, &n)? {
+                Ok(v) => v,
+                Err(why) => return Ok(Err(why)),
+            };
+        } else if mm.iter().any(wormholes) {
+            hit(self.cov, "bridge.wormhole_named");
+            mm = match self.wormhole_named(tx, &rs, x, k, f, b, &n)? {
+                Ok(v) => v,
+                Err(why) => return Ok(Err(why)),
+            };
+        }
+        // Step 6.
+        let w = self.weth(x);
+        let mut wrap: Option<Wrap> = None;
+        if let Some(w) = &w
+            && mm.is_empty()
+        {
+            let found = if rs.iter().any(wormholes) {
+                hit(self.cov, "bridge.wormhole_ether");
+                Some(self.wormhole_ether(tx, &rs, w, k, f, b, &n)?)
+            } else if rs.iter().any(|r| {
+                r.token.as_ref() == Some(w) && r.depositor.is_none() && covers(r, k, self.m)
+            }) {
+                hit(self.cov, "bridge.weth_paid");
+                Some(self.weth_paid(tx, &rs, w, k, f, b, &n)?)
+            } else {
+                None
+            };
+            match found {
+                Some(Ok((v, wr))) => {
+                    mm = v;
+                    wrap = Some(wr);
+                }
+                Some(Err(why)) => return Ok(Err(why)),
+                None => {}
+            }
+        }
+        // Step 7.
+        if mm.iter().any(|r| r.fee.unstated) {
+            let mut c = 0usize;
+            for t in &tx.transfers {
+                if t.asset.contract.as_ref() == x && &t.from == f && self.of_bridge(&t.to, &n)? {
+                    c += 1;
+                }
+            }
+            if c > 1 || mm.len() > 1 {
+                hit(self.cov, "bridge.unstated_fee");
+                return Ok(Err(format!(
+                    "{n} recorded {} deposit(s) by this sender without stating its fee, and the sender made {c} transfer(s) of the asset into it in the transaction: which record is this transfer's is not shown",
+                    mm.len()
+                )));
+            }
+            hit(self.cov, "bridge.unstated_fee_one");
+        }
+        // Step 8.
+        if mm.is_empty() {
+            let reason = if all.is_empty() {
+                hit(self.cov, "bridge.no_records");
+                "the transaction has no deposit record this app reads (a bridge, a version of one or a method it does not decode, or not a deposit)".to_string()
+            } else if rs.is_empty() {
+                hit(self.cov, "bridge.other_bridge");
+                format!(
+                    "the transaction's {} deposit record(s) are not by contracts of {n}",
+                    all.len()
+                )
+            } else if !rs
+                .iter()
+                .any(|r| r.token.as_ref() == x || (w.is_some() && r.token == w))
+            {
+                hit(self.cov, "bridge.other_asset");
+                format!(
+                    "{n}'s {} deposit record(s) in the transaction that this app read are all of another asset than this transfer's: a deposit of funds converted first (a swap) is not paired with the transfer",
+                    rs.len()
+                )
+            } else {
+                hit(self.cov, "bridge.none_for_transfer");
+                format!(
+                    "none of {n}'s {} deposit record(s) in the transaction is for this transfer (asset, amount and depositor)",
+                    rs.len()
+                )
+            };
+            return Ok(Err(reason));
+        }
+        // Step 9.
+        if mm.iter().any(|r| !say_same(r, &mm[0])) && !self.m.ambiguous_ignored {
+            hit(self.cov, "bridge.ambiguous");
+            let mut rec: Vec<String> = mm.iter().map(|r| r.recipient.clone()).collect();
+            rec.sort();
+            rec.dedup();
+            return Ok(Ok(ROutcome::Ambiguous { recipients: rec }));
+        }
+        // Step 10.
+        let dl = self
+            .bridge_label(&mm[0].contract)?
+            .expect("a record of the bridge has its bridge label");
+        if mm.len() > 1 {
+            hit(self.cov, "bridge.identical");
+        }
+        if mm[0].depositor.is_none() {
+            hit(self.cov, "bridge.recorded_paired");
+        } else {
+            hit(self.cov, "bridge.recorded");
+        }
+        Ok(Ok(ROutcome::Recorded {
+            destination: dl.entity.clone(),
+            destination_claim: label_claim(&dl)?,
+            deposit: mm[0].clone(),
+            identical: (mm.len() - 1) as u32,
+            wrap,
+        }))
+    }
+
+    /// Rule 24c: ether paid for records of WETH, for *k*.
+    #[allow(clippy::too_many_arguments)]
+    fn weth_paid(
+        &mut self,
+        tx: &AccountTx,
+        rs: &[BridgeDeposit],
+        w: &Address,
+        k: u128,
+        f: &Address,
+        b: &Address,
+        n: &str,
+    ) -> Result<Step<(Vec<BridgeDeposit>, Wrap)>, Refusal> {
+        // Step 1.
+        let u: Vec<BridgeDeposit> = rs
+            .iter()
+            .filter(|r| r.token.as_ref() == Some(w) && covers(r, k, self.m))
+            .cloned()
+            .collect();
+        if u.iter().any(|r| r.depositor.is_none() && r.fee.unstated) {
+            hit(self.cov, "weth.no_fee");
+            return Ok(Err(format!(
+                "a record of {n} names neither the depositor nor the fee: which transfer paid it is not shown"
+            )));
+        }
+        if u.iter().any(|r| r.depositor.is_some()) {
+            hit(self.cov, "weth.mixed");
+            return Ok(Err(format!(
+                "{n} recorded deposits of this amount of the asset in the transaction that name the depositor and others that do not: which is this transfer's is not shown"
+            )));
+        }
+        // Step 2.
+        if tx.internal_unlisted {
+            return Ok(Err(format!(
+                "{n}'s record is of WETH and does not name the depositor, and the source lists no ether moved by contracts on {}: whether its contracts wrapped this ether is not known",
+                chain_name(self.chain)
+            )));
+        }
+        // Step 3.
+        if self.of_bridge(w, n)? {
+            hit(self.cov, "weth.weth_of_bridge");
+            return Ok(Err(format!(
+                "{n}'s record is of WETH, and the WETH contract is labelled as one of its contracts: not paired"
+            )));
+        }
+        // Step 4.
+        let e = self.bridge_into(tx, None, k, n)?;
+        if !e.iter().any(|t| &t.from == f && &t.to == b) {
+            hit(self.cov, "weth.not_among");
+            return Ok(Err(format!(
+                "{n}'s record is of WETH and does not name the depositor, and this transfer is not among the transaction's transfers of ether into it from outside it"
+            )));
+        }
+        // Step 5.
+        let mut wraps: Vec<ct_core::Transfer> = Vec::new();
+        for t in &tx.transfers {
+            if t.asset.contract.as_ref() == Some(w)
+                && &t.from == w
+                && t.amount.raw == k
+                && self.of_bridge(&t.to, n)?
+            {
+                wraps.push(t.clone());
+            }
+        }
+        if wraps.len() != e.len() {
+            hit(self.cov, "weth.wrap_count");
+            return Ok(Err(format!(
+                "{n}'s record is of WETH, and its contracts were credited {} wrap(s) of this amount of ether in the transaction, which made {} transfer(s) of that amount of ether into it from outside it: ether is paired with a wrap only when there are as many of each",
+                wraps.len(),
+                e.len()
+            )));
+        }
+        // Step 6.
+        let credited: BTreeSet<Address> = wraps.iter().map(|t| t.to.clone()).collect();
+        for c in &credited {
+            if rs.iter().any(|r| &r.contract == c && r.token.is_none()) {
+                hit(self.cov, "weth.also_ether");
+                return Ok(Err(format!(
+                    "{n}'s contract {c} was credited a wrap of this amount and also recorded a deposit of ether in the transaction: whether the ether it wrapped is this transfer's is not shown"
+                )));
+            }
+            let cw = wraps.iter().filter(|t| &t.to == c).count();
+            let p = tx
+                .transfers
+                .iter()
+                .filter(|t| {
+                    t.asset.contract.is_none() && &t.from == c && &t.to == w && t.amount.raw == k
+                })
+                .count();
+            if p < cw {
+                hit(self.cov, "weth.unpaid");
+                return Ok(Err(format!(
+                    "{n}'s contract {c} was credited {cw} wrap(s) of this amount and paid the WETH contract {p} transfer(s) of that amount of ether in the transaction: what it wrapped is not shown"
+                )));
+            }
+        }
+        // Step 7.
+        if let Err(why) = self.passes(tx, rs, None, n)? {
+            return Ok(Err(why));
+        }
+        // Step 8.
+        let i = self.bridge_into(tx, Some(w), k, n)?;
+        if i.len() != u.len() {
+            hit(self.cov, "weth.count");
+            return Ok(Err(format!(
+                "{n} recorded {} deposit(s) of this amount of WETH in the transaction, not naming the depositor, and the transaction made {} transfer(s) of that amount of WETH into it from outside it (its wraps among them): a record that does not name the depositor is paired only when there are as many of each",
+                u.len(),
+                i.len()
+            )));
+        }
+        // Step 9.
+        if let Err(why) = self.passes(tx, rs, Some(w), n)? {
+            return Ok(Err(why));
+        }
+        hit(self.cov, "weth.paired");
+        let wrap = Wrap {
+            weth: w.clone(),
+            index: wraps[0].index,
+            credited: wraps[0].to.clone(),
+            others: (wraps.len() - usize::from(!self.m.weth_others_all)) as u32,
+            returned: None,
+            message_fee: None,
+        };
+        Ok(Ok((u, wrap)))
+    }
+
+    /// Rule 24d: ether into Wormhole's token bridge, for *k*.
+    #[allow(clippy::too_many_arguments)]
+    fn wormhole_ether(
+        &mut self,
+        tx: &AccountTx,
+        rs: &[BridgeDeposit],
+        w: &Address,
+        k: u128,
+        f: &Address,
+        b: &Address,
+        n: &str,
+    ) -> Result<Step<(Vec<BridgeDeposit>, Wrap)>, Refusal> {
+        const UNIT: u128 = 10_000_000_000;
+        // Step 1.
+        let h: Vec<BridgeDeposit> = rs.iter().filter(|r| wormholes(r)).cloned().collect();
+        let t = h[0].contract.clone();
+        if h.iter().any(|r| r.contract != t) {
+            hit(self.cov, "wh.two_contracts");
+            return Ok(Err(format!(
+                "{n}'s records in the transaction were made by more than one contract: not paired"
+            )));
+        }
+        // Step 2.
+        if b != &t {
+            hit(self.cov, "wh.other_contract");
+            return Ok(Err(format!(
+                "{n}'s records are its token bridge's ({t}), which wraps the ether paid into it; this ether went to {b}, another of its contracts: not paired"
+            )));
+        }
+        // Step 3.
+        if tx.internal_unlisted {
+            return Ok(Err(format!(
+                "the source lists no ether moved by contracts on {}: whether {n}'s token bridge wrapped this ether is not known",
+                chain_name(self.chain)
+            )));
+        }
+        // Step 4.
+        if self.of_bridge(w, n)? {
+            hit(self.cov, "wh.weth_of_bridge");
+            return Ok(Err(format!(
+                "{n}'s records are of WETH, and the WETH contract is labelled as one of its contracts: not paired"
+            )));
+        }
+        // Step 5.
+        let fee_of = |r: &BridgeDeposit| r.wormhole.as_ref().and_then(|m| m.message_fee);
+        let core = h[0].relay.clone();
+        let fee = fee_of(&h[0]);
+        let (Some(core), Some(fee)) = (core, fee) else {
+            hit(self.cov, "wh.fee_unknown");
+            return Ok(Err(format!(
+                "the message fee of {n}'s core contract at the block was not read the same before the block and after it: how much of the ether the token bridge passed on to it is not known"
+            )));
+        };
+        if h.iter().any(|r| fee_of(r) != Some(fee)) {
+            hit(self.cov, "wh.fee_unknown");
+            return Ok(Err(format!(
+                "the message fee of {n}'s core contract at the block was not read the same before the block and after it: how much of the ether the token bridge passed on to it is not known"
+            )));
+        }
+        // Step 6.
+        let split = |a: u128| -> Option<(u128, u128)> {
+            let nn = a.checked_sub(fee)?;
+            let r = nn % UNIT;
+            (nn > r).then_some((r, nn - r))
+        };
+        // Step 7.
+        let moves: Vec<&ct_core::Transfer> = tx
+            .transfers
+            .iter()
+            .filter(|x| x.asset.contract.is_none() && x.from != x.to && (x.to == t || x.from == t))
+            .collect();
+        let mut expected: Vec<(Address, u128)> = Vec::new();
+        let mut wrap_amounts: Vec<u128> = Vec::new();
+        for m in moves.iter().filter(|m| m.to == t) {
+            if self.of_bridge(&m.from, n)? {
+                hit(self.cov, "wh.from_bridge");
+                return Ok(Err(format!(
+                    "{n}'s contract {} sent ether to its token bridge in the transaction: how the token bridge's ether was used is not shown",
+                    m.from
+                )));
+            }
+            let a = m.amount.raw;
+            if a == fee && fee > 0 {
+                expected.push((core.clone(), fee));
+                continue;
+            }
+            let Some((r, wv)) = split(a) else {
+                hit(self.cov, "wh.not_wrapped");
+                return Ok(Err(format!(
+                    "{n}'s token bridge was paid {a} wei by {} in the transaction, which it does not wrap (not more than one of Wormhole's units, 10^10 wei, beyond the core's message fee of {fee} wei): how its ether was used is not shown",
+                    m.from
+                )));
+            };
+            if r > 0 {
+                expected.push((m.from.clone(), r));
+            }
+            expected.push((w.clone(), wv));
+            if fee > 0 {
+                expected.push((core.clone(), fee));
+            }
+            wrap_amounts.push(wv);
+        }
+        // Step 8.
+        let mut out: Vec<(Address, u128)> = moves
+            .iter()
+            .filter(|m| m.from == t)
+            .map(|m| (m.to.clone(), m.amount.raw))
+            .collect();
+        out.sort();
+        expected.sort();
+        if out != expected {
+            hit(self.cov, "wh.moves");
+            return Ok(Err(format!(
+                "{n}'s token bridge's moves of ether in the transaction are not those its code makes for the ether paid into it (to each caller the part below Wormhole's units of 10^10 wei, the core's message fee of {fee} wei to the core, the rest to WETH): how its ether was used is not shown"
+            )));
+        }
+        // Step 9.
+        let mut credits: Vec<(usize, ct_core::Transfer)> = Vec::new();
+        for (i, x) in tx.transfers.iter().enumerate() {
+            if x.asset.contract.as_ref() == Some(w) && &x.from == w && self.of_bridge(&x.to, n)? {
+                credits.push((i, x.clone()));
+            }
+        }
+        let mut ca: Vec<u128> = credits.iter().map(|(_, x)| x.amount.raw).collect();
+        ca.sort();
+        let mut wa = wrap_amounts.clone();
+        wa.sort();
+        if ca != wa || credits.iter().any(|(_, x)| x.to != t) {
+            hit(self.cov, "wh.credits");
+            return Ok(Err(format!(
+                "{n}'s contracts were credited {} wrap(s) by WETH in the transaction, not the {} its token bridge's code makes of the ether paid into it, of the same amounts: what it wrapped is not shown",
+                credits.len(),
+                wrap_amounts.len()
+            )));
+        }
+        // Step 10.
+        if !moves
+            .iter()
+            .any(|m| &m.from == f && m.to == t && m.amount.raw == k)
+        {
+            hit(self.cov, "wh.not_among");
+            return Ok(Err(format!(
+                "this transfer is not among the transaction's transfers of ether into {n}'s token bridge: not paired"
+            )));
+        }
+        // Step 11.
+        if fee > 0 && k == fee {
+            hit(self.cov, "wh.fee_itself");
+            return Ok(Err(format!(
+                "this ether is the message fee of {n}'s core contract at the block ({fee} wei, read from it), which the token bridge passed on to the core, as it does with a message it publishes: not a deposit"
+            )));
+        }
+        // Step 12.
+        let (r, wv) = split(k).expect("step 7 split every payment into the token bridge");
+        let wrapped = if r > 0 {
+            format!("{n}'s token bridge sent {r} wei of this ether back and wrapped {wv} wei")
+        } else {
+            format!("{n}'s token bridge wrapped {wv} wei of this ether")
+        };
+        let v: Vec<BridgeDeposit> = h
+            .iter()
+            .filter(|x| x.token.as_ref() == Some(w) && covers(x, wv, self.m))
+            .cloned()
+            .collect();
+        if v.is_empty() {
+            hit(self.cov, "wh.no_record");
+            return Ok(Err(format!(
+                "{wrapped} as WETH, and none of its records in the transaction is of that amount of WETH (with its fee)"
+            )));
+        }
+        // Step 13.
+        let i = self.bridge_into(tx, Some(w), wv, n)?;
+        let paired = if v.iter().any(|x| x.depositor.is_some()) {
+            if v.iter().any(|x| x.depositor.is_none()) {
+                hit(self.cov, "wh.mixed");
+                return Ok(Err(format!(
+                    "{wrapped} as WETH, and {n} recorded deposits of that amount of WETH that name the depositor and others that do not: which is this transfer's is not shown"
+                )));
+            }
+            let mine: Vec<BridgeDeposit> = v
+                .iter()
+                .filter(|x| x.depositor.as_ref() == Some(f))
+                .cloned()
+                .collect();
+            let o = i.iter().filter(|x| &x.from == f).count()
+                + moves
+                    .iter()
+                    .filter(|m| {
+                        &m.from == f
+                            && m.to == t
+                            && split(m.amount.raw).map(|s| s.1) == Some(wv)
+                            && !(m.amount.raw == fee && fee > 0)
+                    })
+                    .count();
+            if o != mine.len() {
+                hit(self.cov, "wh.own_count");
+                return Ok(Err(format!(
+                    "{wrapped} as WETH, and {n} recorded {} deposit(s) of that amount of WETH naming this sender as its depositor, which paid it {o} such amount(s) of ether or WETH in the transaction: a record is paired only when there are as many of each",
+                    mine.len()
+                )));
+            }
+            mine
+        } else {
+            v.clone()
+        };
+        // Step 14.
+        if i.len() != v.len() {
+            hit(self.cov, "wh.count");
+            return Ok(Err(format!(
+                "{wrapped} as WETH, and {n} recorded {} deposit(s) of that amount of WETH in the transaction, which made {} transfer(s) of that amount of WETH into it from outside it (its wraps among them): a record is paired only when there are as many of each",
+                v.len(),
+                i.len()
+            )));
+        }
+        // Step 15.
+        if let Err(why) = self.passes(tx, rs, Some(w), n)? {
+            return Ok(Err(why));
+        }
+        hit(self.cov, "wh.paired");
+        let of_w: Vec<&(usize, ct_core::Transfer)> =
+            credits.iter().filter(|(_, x)| x.amount.raw == wv).collect();
+        let first = of_w
+            .iter()
+            .min_by_key(|(i, x)| (x.index, *i))
+            .expect("a credit of the wrapped amount");
+        let wrap = Wrap {
+            weth: w.clone(),
+            index: first.1.index,
+            credited: t.clone(),
+            others: (of_w.len() - 1) as u32,
+            returned: (r > 0 && !self.m.wh_no_returned).then_some(r),
+            message_fee: (fee > 0).then_some(fee),
+        };
+        Ok(Ok((paired, wrap)))
+    }
+
+    /// Rule 24: *W*, the chain's WETH9 for ether.
+    fn weth(&self, x: Option<&Address>) -> Option<Address> {
+        if x.is_some() {
+            return None;
+        }
+        let w = match self.chain {
+            Chain::Ethereum => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+            Chain::Optimism | Chain::Base => "0x4200000000000000000000000000000000000006",
+            _ => return None,
+        };
+        Address::parse(self.chain, w).ok()
+    }
+
+    /// Rule 24a: pairing by amount, in *Y* for *a*.
+    #[allow(clippy::too_many_arguments)]
+    fn pair_by_amount(
+        &mut self,
+        tx: &AccountTx,
+        rs: &[BridgeDeposit],
+        y: Option<&Address>,
+        a: u128,
+        f: &Address,
+        b: &Address,
+        n: &str,
+    ) -> Result<Step<Vec<BridgeDeposit>>, Refusal> {
+        let u: Vec<BridgeDeposit> = rs
+            .iter()
+            .filter(|r| r.token.as_ref() == y && covers(r, a, self.m))
+            .cloned()
+            .collect();
+        if u.iter().any(|r| r.depositor.is_none() && r.fee.unstated) {
+            hit(self.cov, "pair.no_fee");
+            return Ok(Err(format!(
+                "a record of {n} names neither the depositor nor the fee: which transfer paid it is not shown"
+            )));
+        }
+        if u.iter().any(|r| r.depositor.is_some()) {
+            hit(self.cov, "pair.mixed");
+            return Ok(Err(format!(
+                "{n} recorded deposits of this amount of the asset in the transaction that name the depositor and others that do not: which is this transfer's is not shown"
+            )));
+        }
+        if y.is_none() && tx.internal_unlisted {
+            hit(self.cov, "pair.unlisted");
+            return Ok(Err(format!(
+                "{n}'s record does not name the depositor, and the source lists no ether moved by contracts on {}: how many transfers of the amount went into it is not known",
+                chain_name(self.chain)
+            )));
+        }
+        let i = self.bridge_into(tx, y, a, n)?;
+        if !i.iter().any(|t| &t.from == f && &t.to == b) {
+            hit(self.cov, "pair.not_among");
+            return Ok(Err(format!(
+                "{n}'s record does not name the depositor, and this transfer is not among the transaction's transfers of the asset into it from outside it"
+            )));
+        }
+        if i.len() != u.len() && !self.m.pair_count_ignored {
+            hit(self.cov, "pair.count");
+            return Ok(Err(format!(
+                "{n} recorded {} deposit(s) of this amount of the asset in the transaction, not naming the depositor, and the transaction made {} transfer(s) of that amount into it from outside it: a record that does not name the depositor is paired with a transfer only when there are as many of each",
+                u.len(),
+                i.len()
+            )));
+        }
+        if let Err(why) = self.passes(tx, rs, y, n)? {
+            return Ok(Err(why));
+        }
+        hit(self.cov, "pair.paired");
+        Ok(Ok(u))
+    }
+
+    /// Rule 24b: Wormhole's records that name their caller, in *X* for *k*.
+    #[allow(clippy::too_many_arguments)]
+    fn wormhole_named(
+        &mut self,
+        tx: &AccountTx,
+        rs: &[BridgeDeposit],
+        x: Option<&Address>,
+        k: u128,
+        f: &Address,
+        b: &Address,
+        n: &str,
+    ) -> Result<Step<Vec<BridgeDeposit>>, Refusal> {
+        let v: Vec<BridgeDeposit> = rs
+            .iter()
+            .filter(|r| r.token.as_ref() == x && covers(r, k, self.m))
+            .cloned()
+            .collect();
+        if v.iter().any(|r| r.depositor.is_none()) {
+            hit(self.cov, "wormhole.mixed");
+            return Ok(Err(format!(
+                "{n} recorded deposits of this amount of the asset in the transaction that name the depositor and others that do not: which is this transfer's is not shown"
+            )));
+        }
+        let mine: Vec<BridgeDeposit> = v
+            .iter()
+            .filter(|r| r.depositor.as_ref() == Some(f))
+            .cloned()
+            .collect();
+        let i = self.bridge_into(tx, x, k, n)?;
+        if !i.iter().any(|t| &t.from == f && &t.to == b) {
+            hit(self.cov, "wormhole.not_among");
+            return Ok(Err(format!(
+                "this transfer is not among the transaction's transfers of the asset into {n} from outside it"
+            )));
+        }
+        let o = i.iter().filter(|t| &t.from == f).count();
+        if o != mine.len() {
+            hit(self.cov, "wormhole.own_count");
+            return Ok(Err(format!(
+                "{n} recorded {} deposit(s) of this amount of the asset naming this sender as its depositor, and the sender made {o} transfer(s) of that amount into it in the transaction: a record is paired with a transfer only when there are as many of each",
+                mine.len()
+            )));
+        }
+        if i.len() != v.len() {
+            hit(self.cov, "wormhole.count");
+            return Ok(Err(format!(
+                "{n} recorded {} deposit(s) of this amount of the asset in the transaction, and the transaction made {} transfer(s) of that amount into it from outside it: a record is paired with a transfer only when there are as many of each",
+                v.len(),
+                i.len()
+            )));
+        }
+        if let Err(why) = self.passes(tx, rs, x, n)? {
+            return Ok(Err(why));
+        }
+        hit(self.cov, "wormhole.paired");
+        Ok(Ok(mine))
+    }
+
+    /// Rule 24e: the bridge passes on asset *Y*.
+    fn passes(
+        &mut self,
+        tx: &AccountTx,
+        rs: &[BridgeDeposit],
+        y: Option<&Address>,
+        n: &str,
+    ) -> Result<Step<()>, Refusal> {
+        if self.m.passes_skipped {
+            return Ok(Ok(()));
+        }
+        // Step 1.
+        let mut moves: Vec<(usize, ct_core::Transfer)> = Vec::new();
+        for (i, t) in tx.transfers.iter().enumerate() {
+            if t.asset.contract.as_ref() == y
+                && t.from != t.to
+                && (self.of_bridge(&t.from, n)? || self.of_bridge(&t.to, n)?)
+            {
+                moves.push((i, t.clone()));
+            }
+        }
+        moves.sort_by_key(|(i, t)| (t.index, *i));
+        let recs: Vec<&BridgeDeposit> = rs.iter().filter(|r| r.token.as_ref() == y).collect();
+        let rc: BTreeSet<Address> = recs.iter().map(|r| r.contract.clone()).collect();
+        // Step 2.
+        for (_, t) in &moves {
+            if rc.contains(&t.from) && self.of_bridge(&t.to, n)? {
+                hit(self.cov, "passes.recording_to_bridge");
+                return Ok(Err(format!(
+                    "{n}'s contract {}, which made a record of the asset, sent some of it to its contract {} in the transaction: what paid the records is not shown",
+                    t.from, t.to
+                )));
+            }
+        }
+        // Step 3.
+        for c in &rc {
+            let mut took: Vec<u128> = Vec::new();
+            for r in recs.iter().filter(|r| &r.contract == c) {
+                match r.amount.checked_add(r.fee.stated.unwrap_or(0)) {
+                    Some(v) if !r.fee.unstated => took.push(v),
+                    _ => {
+                        hit(self.cov, "passes.unstated");
+                        return Ok(Err(format!(
+                            "{n}'s contract {c} made a record of the asset that does not state what it took: what paid its records is not shown"
+                        )));
+                    }
+                }
+            }
+            let mut got: Vec<u128> = moves
+                .iter()
+                .filter(|(_, t)| &t.to == c)
+                .map(|(_, t)| t.amount.raw)
+                .collect();
+            let (r, p) = (took.len(), got.len());
+            took.sort();
+            got.sort();
+            if took != got {
+                hit(self.cov, "passes.received_differs");
+                return Ok(Err(format!(
+                    "{n}'s contract {c} made {r} record(s) of the asset and received {p} transfer(s) of it in the transaction, not one of each record's amount: what paid its records is not shown"
+                )));
+            }
+        }
+        // Step 4.
+        let mut lists: BTreeMap<Address, Vec<u128>> = BTreeMap::new();
+        for (_, t) in &moves {
+            if !rc.contains(&t.from) && self.of_bridge(&t.from, n)? {
+                let l = lists.entry(t.from.clone()).or_default();
+                match l.iter().position(|v| *v == t.amount.raw) {
+                    Some(p) => {
+                        l.remove(p);
+                    }
+                    None => {
+                        hit(self.cov, "passes.from_balance");
+                        return Ok(Err(format!(
+                            "{n}'s contract {}, which made no record of the asset, did not pass on what it received of it: it sent an amount it had not received before in the transaction (from a balance it held): what paid the records is not shown",
+                            t.from
+                        )));
+                    }
+                }
+            }
+            if !rc.contains(&t.to) && self.of_bridge(&t.to, n)? {
+                lists.entry(t.to.clone()).or_default().push(t.amount.raw);
+            }
+        }
+        // Step 5.
+        if let Some((c, _)) = lists.iter().find(|(_, l)| !l.is_empty()) {
+            hit(self.cov, "passes.kept");
+            return Ok(Err(format!(
+                "{n}'s contract {c}, which made no record of the asset, did not pass on all it received of it in the transaction: what paid the records is not shown"
+            )));
+        }
+        hit(self.cov, "passes.ok");
+        Ok(Ok(()))
+    }
+
+    /// Rule 22: a label added to the labels seen (the first at an address only).
+    fn see(&mut self, l: &Label) -> Result<(), Refusal> {
+        if self.seen.iter().any(|x| x.address == l.address) && !self.m.seen_twice {
+            hit(self.cov, "label.seen_again");
+            return Ok(());
+        }
+        self.seen.push(RSeen {
+            address: l.address.clone(),
+            entity: l.entity.clone(),
+            category: l.category,
+            claim: label_claim(l)?,
+        });
+        Ok(())
+    }
+
+    /// Rule 20 step 2: a key ended at a label that stops.
+    fn end_at_label(&mut self, k: usize, l: &Label) -> Result<(), Refusal> {
+        let own = Own {
+            claim: label_claim(l)?,
+            category: l.category,
+            evidence: None,
+        };
+        self.end(k, Ending::Own(own), label_title(l), None);
+        Ok(())
+    }
+
+    /// Rule 20 at a key's first step: whether it ended at its label.
+    fn first_label(&mut self, k: usize) -> Result<bool, Refusal> {
+        let addr = self.keys[k].addr.clone();
+        let Some(l) = self.label(&addr)? else {
+            return Ok(false);
+        };
+        hit(self.cov, "label.found");
+        if l.entity.is_empty() {
+            hit(self.cov, "label.no_entity");
+        }
+        if l.claim.confidence() < self.cfg.stop_confidence {
+            hit(self.cov, "label.below_stop");
+        }
+        if sanctioned_person(&l, Mutations::default()) {
+            hit(self.cov, "label.sanctioned_person");
+        }
+        let exempt = self.forward && addr == self.seed_addr && !self.m.label_seed_not_exempt;
+        if self.stops(&l) && !exempt {
+            hit(self.cov, "label.stop");
+            self.see(&l)?;
+            if !self.forward && matches!(l.category, EntityCategory::Dex | EntityCategory::Defi) {
+                // Rule 13 (d) and rule 17: a swap key when its facts say a plain contract.
+                hit(self.cov, "label.backward_dex");
+                if let Some(FactRead::Ok(s)) = self.facts(&addr)?
+                    && self.plain_contract(&s)?
+                {
+                    hit(self.cov, "label.backward_swap_key");
+                    self.keys[k].swap_key = true;
+                    self.swap_back(k)?;
+                }
+            }
+            self.end_at_label(k, &l)?;
+            return Ok(true);
+        }
+        if self.stops(&l) {
+            hit(self.cov, "label.start");
+            self.keys[k].start_label = Some(l.clone());
+        }
+        if self.through(&l) {
+            hit(self.cov, "label.followed_through");
+            self.keys[k].followed = true;
+        }
+        self.see(&l)?;
+        Ok(false)
     }
 
     /// Rule 16: whether the followed outgoing transfer `mv` of key `k` is a swap, and if so
@@ -2376,6 +3942,7 @@ impl Trace<'_> {
         mv: &Mv,
         facts: Option<FactRead>,
         sw: Swap,
+        label: Option<String>,
     ) -> Result<bool, Refusal> {
         let Some(FactRead::Ok(f)) = facts else {
             return Ok(false);
@@ -2450,8 +4017,13 @@ impl Trace<'_> {
                 },
             );
         }
-        let via = name.clone().unwrap_or_else(|| format!("contract {c}"));
-        let marker = Some((c.clone(), name));
+        // Rule 21: the label's title first (any category, any confidence).
+        if label.is_some() {
+            hit(self.cov, "swap.label_named");
+        }
+        let shown = label.or(name);
+        let via = shown.clone().unwrap_or_else(|| format!("contract {c}"));
+        let marker = Some((c.clone(), shown));
         // Step 4: the mixing point.
         let m = if self.m.swap_no_own_mixing {
             sw.mixed.clone()
@@ -2459,6 +4031,7 @@ impl Trace<'_> {
             sw.mixed.clone().or_else(|| Some(mv.tx.clone()))
         };
         // Step 5: the payment flow.
+        self.flow_ids.push((mv.index, false));
         self.flows.push(RFlow {
             tx_hash: mv.tx.clone(),
             hop: sw.hop,
@@ -2490,6 +4063,7 @@ impl Trace<'_> {
             } else {
                 mul_div(r.amount.raw, sw.da, sent)
             };
+            self.flow_ids.push((r.index, true));
             self.flows.push(RFlow {
                 tx_hash: mv.tx.clone(),
                 hop: sw.hop,
@@ -2624,7 +4198,8 @@ impl Trace<'_> {
                 } else {
                     mul_div(g.amount.raw, a, received)
                 };
-                let marker = Some((g.to.clone(), self.read_name(&g.to)));
+                let marker = Some((g.to.clone(), self.read_name(&g.to)?));
+                self.flow_ids.push((0, false));
                 self.flows.push(RFlow {
                     tx_hash: t.tx.clone(),
                     hop,
@@ -2988,8 +4563,19 @@ impl Trace<'_> {
                         if de == self.min {
                             hit(self.cov, "min.equal");
                         }
-                        // Rule 13 (c): the recipient's facts; rule 16: a swap?
-                        let f = self.facts(&to)?;
+                        // Rule 21: a recipient whose label stops, not as a DEX or DeFi
+                        // protocol, is not tested; else rule 13 (c), its facts, and rule 16.
+                        let lab = self.label(&to)?;
+                        let skip = lab.as_ref().is_some_and(|l| {
+                            self.stops(l)
+                                && !matches!(l.category, EntityCategory::Dex | EntityCategory::Defi)
+                        }) && !self.m.label_swap_any;
+                        let f = if skip {
+                            hit(self.cov, "label.swap_not_tested");
+                            None
+                        } else {
+                            self.facts(&to)?
+                        };
                         let swap = Swap {
                             da,
                             de,
@@ -2999,9 +4585,10 @@ impl Trace<'_> {
                             mixed: mixed.clone(),
                             raised,
                         };
-                        if self.swap_forward(k, &mv, f, swap)? {
+                        if self.swap_forward(k, &mv, f, swap, lab.as_ref().map(label_title))? {
                             continue;
                         }
+                        self.flow_ids.push((mv.index, false));
                         self.flows.push(RFlow {
                             tx_hash: mv.tx.clone(),
                             hop,
@@ -3413,6 +5000,7 @@ impl Trace<'_> {
                     if ej == self.min {
                         hit(self.cov, "min.equal");
                     }
+                    self.flow_ids.push((0, false));
                     self.flows.push(RFlow {
                         tx_hash: mv.tx.clone(),
                         hop,
@@ -3640,8 +5228,19 @@ impl Trace<'_> {
             ),
             Ending::Zero if self.forward => (Class::Burned, LeadKind::Burned, None),
             Ending::Zero => (Class::Issued, LeadKind::Mined, None),
+            Ending::Own(o) => {
+                own = Some(o);
+                (Class::Checked, LeadKind::Endpoint, None)
+            }
             Ending::Checked(h, c, ev) => {
-                own = Some((h, c, ev));
+                own = Some(Own {
+                    claim: RClaim::Inference {
+                        heuristic: h.into(),
+                        confidence: c,
+                    },
+                    category: EntityCategory::UnknownService,
+                    evidence: Some(ev),
+                });
                 (
                     Class::Checked,
                     LeadKind::Endpoint,
@@ -3779,15 +5378,8 @@ impl Trace<'_> {
                     None,
                 ),
                 Class::Checked => {
-                    let (h, c, ev) = l.own.clone().expect("a checked endpoint's claim");
-                    (
-                        RClaim::Inference {
-                            heuristic: h.into(),
-                            confidence: c,
-                        },
-                        Some(EntityCategory::UnknownService),
-                        Some(ev),
-                    )
+                    let o = l.own.clone().expect("a checked endpoint's claim");
+                    (o.claim, Some(o.category), o.evidence)
                 }
                 Class::Burned | Class::Issued => (RClaim::Fact, None, None),
                 Class::Credit => (
@@ -3801,7 +5393,9 @@ impl Trace<'_> {
             };
             let confidence = match &claim {
                 RClaim::Fact => Confidence::Certain,
-                RClaim::Inference { confidence, .. } => *confidence,
+                RClaim::Inference { confidence, .. } | RClaim::Attribution { confidence, .. } => {
+                    *confidence
+                }
             };
             out.push((
                 i,
@@ -3823,6 +5417,7 @@ impl Trace<'_> {
                     path: l.path.clone(),
                     mixed_in: l.mixed.clone(),
                     evidence,
+                    exits: Vec::new(),
                 },
             ));
         }
