@@ -33,10 +33,10 @@ Dates are not committed; quality is.
       cases). First lead: exchange accounts 27 of 37 not stopped (19 spent with no service shape, 5 in sweeps
       of 20–49 addresses, 2 in batch payouts to 20–49, 1 sweep followed by the dormancy rule); the stops among
       the other documented transfers rest on the service-spend clause alone
-- [ ] Change detection: fresh-address and fiat-round-amount signals
-      (ADR-0038: today's rules measured on stored data with `ct-verify --example change_eval`, rarely wrong but
-      no usable guess for about half of the known-change cases; fresh address next, with a new version of the
-      Bitcoin short-trace set after 0.4.0; fiat-round not adopted at daily price resolution)
+- [x] Change detection: fresh-address and fiat-round-amount signals considered, neither adopted (ADR-0038):
+      `ct-verify --example change_eval` measures the rules on stored transactions with known change (rarely
+      wrong, no usable guess for about half); fresh address, read once for them, added 32 guesses of which the
+      4 checkable were 1 right, 3 wrong, and it contradicts address reuse; fiat-round is noise at daily prices
 - [ ] Let the user "continue through" a detected service or CoinJoin from a lead
 
 ## Phase 2: Labels

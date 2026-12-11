@@ -1,6 +1,7 @@
-# 0038: New change-detection signals: measured first, fresh-address with a new set version
+# 0038: New change-detection signals: measured, neither adopted
 
-**Status:** Proposed (2026-12-11)
+**Status:** Proposed (2026-12-11). The owner chose to measure fresh-address before building
+it (2026-12-11); the measurement (point 2) decided against it.
 
 ## Context
 ROADMAP Phase 1 lists "Change detection: fresh-address and fiat-round-amount signals", and
@@ -50,26 +51,33 @@ help.
    text changes, and every stored report stays as it is). `change_eval` measures any signal, or
    any signal left out, on stored data. A new signal is adopted only with its counts from that
    tool on recordings that hold the data it needs.
-2. **Fresh address next, with a new version of the Bitcoin short-trace set, after the 0.4.0
-   release.** The rule, to be written into TRACING.md §3.2 with the change:
-   - For a transaction T confirmed at height h with two or three spendable outputs (a batch's
-     outputs would cost a request each and rarely all be provable), an output's address is
-     **fresh** when its summary shows it received exactly one output ever and T pays it once, or
-     when its confirmed history, read newest first, ends with no transaction below h; it is
-     **used before** when that history holds a transaction below h. At most
-     `FRESH_MAX_PAGES` = 2 pages (50 transactions) are read; past them, or when its only other
-     transactions are in block h (the order inside a block is not read), it is **unknown**.
-   - The signal votes when exactly one output is fresh and every other is used before; an
-     unknown output means no vote. The initial weight is 0.70 (as script type: alone it gives
-     Medium), to be set from the measured counts before adoption.
-   - Reads go through `BitcoinProvider::address_summary` and `address_txs`, cached as today; the
-     recording keeps them (the `Recording` gets the history pages), the verifier checks them like
-     other address facts, and the blind reference implements the rule from TRACING.md.
-   - The sampler's seeds do not move (its classifier does not use `ct-heuristics`), so the new
-     version keeps the same seeds; every trace is recorded again and admitted by ADR-0035 A.5.
-   - Expected yield is uncertain: modern wallets give payees fresh addresses too, so both outputs
-     are often fresh and the signal stays silent. That is why it is measured on the re-recorded
-     set before its weight is fixed, and dropped if it adds no correct Medium guesses.
+2. **Fresh address is not adopted: measured, it adds no reliable guess.** Before building it
+   (a new version of the Bitcoin short-trace set, hours of live requests), what it needs was read
+   once for the stored transactions with two or three spendable outputs: `change_eval read`, from
+   mempool.space alone at one request a second (2026-12-11, about 40 minutes), kept in
+   `crates/ct-verify/tests/change_signals/fresh.json.gz` (338 KB: each output address's oldest
+   confirmed transaction and those in the blocks asked about; the spends of the outputs and the
+   spending transactions' relevant inputs). `change_eval` measures from that file, offline.
+   The rule measured: an output's address is **fresh** when its whole confirmed history
+   (mempool.space's `/txs/summary`, at most 5,000 transactions) holds nothing below T's block
+   and nothing else in it, **used before** when it holds a transaction below T's block, else
+   **unknown**; the signal votes when exactly one output is fresh and every other used before.
+   On 2026-12-11, of 605 such transactions:
+   - In the 36 where an output pays an input's address (a wallet that reuses its change
+     address), it named the payee every time: the change is not fresh, the payee is. A vote
+     against address reuse would also have turned 36 right High guesses into Low ones. So no
+     vote where an output pays an input's address; with that, it votes in 166.
+   - Where the other signals already guess, it agrees (High 59, Medium 69, Low 5) but once
+     (Medium): it adds nothing there.
+   - It adds a guess in 32 transactions with none. Co-spending (point 1's ground truth, now with
+     the spends read: 32 transactions) checks 4 of them: **1 right, 3 wrong**. Where the
+     others also guess it is 8 right, 0 wrong, which only repeats what they say.
+   - Many transactions have two or more outputs fresh (135) or none provably so (229): modern wallets give
+     the payee a fresh address too, so the signal is silent where help is needed, and the few
+     votes it adds alone are not reliable.
+   So the engine, TRACING.md §3.2's rules, the short-trace set and the references stay as they
+   are, and no re-recording is spent on it. It can be looked at again with independent ground
+   truth for the "alone" case (labelled wallet data, ADR-0035 B.6), using the same tool.
 3. **Fiat-round amount is not adopted now.** With a daily price, a payment of a round dollar
    amount moves by several percent in a day, so the tolerance would have to be so wide that most
    amounts look round; wallets also convert at their own price. It is reconsidered only with
@@ -78,11 +86,10 @@ help.
 
 ## Consequences
 - No stored report changes with this record; the short-trace set and the references are untouched.
-- Point 2 costs a full live recording of the Bitcoin set (several hours at the gate's pace on
-  blockstream.info and mempool.space) plus more requests per trace in the app (up to about six per
-  two-output transaction where change is decided; the summaries are the same requests the busy
-  check makes, so many are cached). It runs only outside a gate run (working preferences: never two
-  clients of one host at once).
+- No re-recording of the Bitcoin set and no extra requests per trace in the app (building
+  fresh-address would have cost both: up to about six requests per two-output transaction).
+- The fresh-address counts rest on 4 independently checked "alone" cases and one host's reading;
+  they are a reason not to build, not an error rate (ADR-0035 B prints none below its minimum n).
 - The measurement's ground truth is narrow (reuse and co-spending). Calibrating every weight
   against labelled data stays ADR-0035 B.6's separate decision.
 

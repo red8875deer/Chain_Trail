@@ -542,10 +542,9 @@ High if address reuse is among them, or script type with round payment or with o
 change; Medium for script type alone, round payment alone, or round payment with optimal
 change; Low for optimal change alone. Only a guess of Medium or more is used: it names the
 "change" edge (§2, flows) and can make a peel step (§3.4); a Low guess changes nothing.
-Planned: a fresh-address signal, with a new version of the short-trace set that records the
-address histories it reads; a fiat-round signal is not adopted at daily price resolution
-(ADR-0038, which also gives the rules' counts on the stored transactions). Weights are initial
-values to be calibrated.
+Fresh-address and fiat-round signals were considered and not adopted (ADR-0038: fresh address
+measured on stored transactions with known change added no reliable guess; fiat-round is noise
+at daily price resolution). Weights are initial values to be calibrated.
 
 Reference: Kappos et al., *How to Peel a Million*, USENIX Security 2022.
 
