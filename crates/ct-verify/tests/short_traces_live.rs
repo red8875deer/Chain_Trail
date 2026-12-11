@@ -25,8 +25,29 @@ use ct_verify::btc::{EsploraProofs, ProofSource};
 use ct_verify::{Severity, Tally, Verification};
 use short::Trace;
 
-/// Pause before the second attempt, so a host's passing trouble can pass.
-const PAUSE: Duration = Duration::from_secs(90);
+/// Pause before the second attempt, so a host's passing trouble can pass. 90 s was too short
+/// on GitHub's runners (2026-12-11): mempool.space left the same address lookups unanswered
+/// before and after it.
+const PAUSE: Duration = Duration::from_secs(300);
+
+/// The Bitcoin hosts, asked more gently and more patiently than the app asks them: on GitHub's
+/// runners, under the gate's load, mempool.space left some address lookups unanswered (five
+/// tries each, by the time taken each running into the 30 s timeout), while a fresh runner asking
+/// slowly got every one of them in under a second (2026-12-11). Half the app's pace, longer to answer and one more try; the facts and
+/// the rule that checks them are the same.
+fn bitcoin_http() -> ct_providers::HttpClient {
+    let mut config = ct_providers::public_http_config();
+    for host in ["mempool.space", "blockstream.info"] {
+        config
+            .host_intervals
+            .insert(host.to_string(), Duration::from_millis(500));
+        config
+            .host_timeouts
+            .insert(host.to_string(), Duration::from_secs(45));
+    }
+    config.max_retries = 5;
+    ct_providers::HttpClient::new(config).unwrap()
+}
 
 #[tokio::test]
 #[ignore = "live: checks the Bitcoin short traces against mempool.space and blockstream.info"]
@@ -41,7 +62,7 @@ async fn bitcoin_scenarios_have_no_wrong_facts() {
 }
 
 async fn check_bitcoin(set: &str) {
-    let http = ct_providers::default_http_client().unwrap();
+    let http = bitcoin_http();
     let a = EsploraProofs::mempool_space(http.clone());
     let b = EsploraProofs::blockstream(http);
     let sources: [&dyn ProofSource; 2] = [&a, &b];
