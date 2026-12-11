@@ -442,7 +442,7 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       row of buttons, a row's two trace links start at the same edge, a selection's title and Close sit on
       one baseline; fields take the buttons' rounding, the file picker's button follows the theme, and the
       search boxes' hints fit. Browser checks (`e2e/layout.e2e.mjs`) keep landmarks, headings and the skip link
-- [x] Story view (ADR-0037): a Story tab beside Graph and Route, first at the Standard level (the graph first
+- [x] Story view (ADR-0041): a Story tab beside Graph and Route, first at the Standard level (the graph first
       at Advanced; the tab chosen last opens the next trace). The short answer first: where the traced funds
       ended up by kind of end (exchanges, other services, mixer, sanctioned or crime-linked, still held, not
       followed, created or destroyed), largest share first, a label named as a label. Then the route to the

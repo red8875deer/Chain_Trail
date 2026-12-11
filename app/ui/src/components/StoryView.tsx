@@ -1,4 +1,4 @@
-// The story view (ADR-0037): the trace told in plain words. The short answer (where the traced
+// The story view (ADR-0041): the trace told in plain words. The short answer (where the traced
 // funds ended up), the route to the chosen end step by step with how each step is known, the end
 // and what can be done next, and what the trace establishes and what it does not. The words come
 // from lib/story.ts; this file only lays them out.

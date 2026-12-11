@@ -1,4 +1,4 @@
-// The story view (ADR-0037): a trace told in plain words, for someone who has never read a
+// The story view (ADR-0041): a trace told in plain words, for someone who has never read a
 // transaction graph. The short answer first (where the traced funds ended up), then the route
 // to one end step by step, then what the trace establishes and what it does not.
 //

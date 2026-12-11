@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Browser checks of the story view (ADR-0037) in mock mode (no network): at the Standard level a
+// Browser checks of the story view (ADR-0041) in mock mode (no network): at the Standard level a
 // trace opens on the Story tab, which gives the short answer, the route to the chosen end step by
 // step with how each step is known, the end with what to do next, and what the trace does not
 // establish; the tabs move with the keyboard; the view chosen last opens the next trace; the

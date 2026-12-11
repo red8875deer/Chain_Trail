@@ -1,4 +1,4 @@
-# 0037: The story view: a trace in plain words, first for newcomers
+# 0041: The story view: a trace in plain words, first for newcomers
 
 **Status:** Proposed (2026-12-11)
 

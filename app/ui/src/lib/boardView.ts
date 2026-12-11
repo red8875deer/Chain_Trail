@@ -1,4 +1,4 @@
-// Which view of a trace the board opens on (ADR-0037): the story, the graph or the route table.
+// Which view of a trace the board opens on (ADR-0041): the story, the graph or the route table.
 // The last one chosen is kept in this window's local storage for the next trace; before any
 // choice, the Standard level opens on the story and the Advanced level on the graph. A trace's
 // own kept screen state (`ViewState.view`) wins over both.

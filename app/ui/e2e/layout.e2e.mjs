@@ -53,7 +53,7 @@ try {
     return page;
   };
   const page = watch(await browser.newPage({ viewport: { width: 1440, height: 900 } }));
-  // These checks are about the graph: open traces on it, as a returning user who chose it would (ADR-0037).
+  // These checks are about the graph: open traces on it, as a returning user who chose it would (ADR-0041).
   await page.addInitScript(() => localStorage.setItem("chaintrail-board-view", "graph"));
   const width = async (selector) => Math.round((await page.locator(selector).boundingBox())?.width ?? -1);
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("chaintrail-layout") ?? "null"));
@@ -271,7 +271,7 @@ try {
   await page.close();
 
   const still = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })).newPage());
-  // These checks are about the graph: open traces on it, as a returning user who chose it would (ADR-0037).
+  // These checks are about the graph: open traces on it, as a returning user who chose it would (ADR-0041).
   await still.addInitScript(() => localStorage.setItem("chaintrail-board-view", "graph"));
   await still.goto(`${BASE}/?mock=1&debug=1&delay=2500${trace()}`);
   await still.waitForSelector(".progress", { timeout: 10000 });
