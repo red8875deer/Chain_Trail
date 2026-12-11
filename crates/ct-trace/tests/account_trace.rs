@@ -3050,3 +3050,51 @@ async fn backward_labelled_exchange_contract_is_not_a_swap() {
     let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
     assert_eq!(r.stats.swaps, 1, "{:#?}", r.flows);
 }
+
+/// Review D5 (reference_account DISAGREEMENTS.md): under Poison two traced holdings of a spam
+/// token add up past 2^128 − 1 at one address; the replay's sums stop there (TRACING.md §5.1)
+/// instead of overflowing.
+#[tokio::test]
+async fn poison_holdings_past_u128_max_do_not_overflow() {
+    let spam = ct_core::Asset::token(ct_core::Chain::Ethereum, eth(500), "SPAM", 18);
+    let big = u128::MAX - 100; // 2^128 − 101
+    let pays = |n: u32, block: u64, from: u16, to: u16, amount: u128| {
+        atx(
+            n,
+            block,
+            0,
+            &eth(from),
+            0,
+            &[(eth(from), eth(to), spam.clone(), amount)],
+        )
+    };
+    let p = MemoryAccount::new([
+        pays(2, 90, 11, 3, big),
+        pays(3, 91, 12, 4, big),
+        pays(1, 100, 1, 2, 20),
+        pays(4, 101, 2, 3, 10),
+        pays(5, 102, 2, 4, 10),
+        pays(6, 103, 3, 5, big + 10),
+        pays(7, 104, 4, 5, big + 10),
+        pays(8, 105, 5, 6, 1_000),
+    ]);
+    let config = AccountTraceConfig {
+        rule: AllocationRule::Poison,
+        max_hops: 5,
+        ..fwd()
+    };
+    let r = run(&p, seed_to(2, 1), config).await;
+    // Y (5) pays Z (6) 1,000, all traced under Poison: the parts are cut to the payment (it
+    // carries no seed equivalent, so it is a small branch).
+    let b = r
+        .small_branches
+        .iter()
+        .find(|b| b.to == eth(6))
+        .unwrap_or_else(|| panic!("{r:#?}"));
+    assert_eq!(b.amount, 1_000, "{b:#?}");
+    assert!(
+        r.leads.iter().any(|l| l.address == Some(eth(5))),
+        "{:#?}",
+        r.leads
+    );
+}

@@ -61,6 +61,12 @@ fn collects_deposits(c: EntityCategory) -> bool {
     )
 }
 
+/// Sum that stops at `u128::MAX` (TRACING.md §5.1): amounts of spam tokens near 2^128 never
+/// overflow a total of the trace.
+fn sat_sum(v: impl IntoIterator<Item = u128>) -> u128 {
+    v.into_iter().fold(0, u128::saturating_add)
+}
+
 fn is_mint(a: &Address) -> bool {
     a.as_str() == "0x0000000000000000000000000000000000000000"
         || a.as_str() == "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
@@ -114,9 +120,9 @@ impl Colour {
     /// up to at most the transfer, seed equivalents in full; the route with fewer hops and the
     /// first mixing point are kept.
     fn join(&mut self, c: Colour) {
-        self.amount = (self.amount + c.amount).min(self.transfer);
-        self.equiv += c.equiv;
-        self.certain = (self.certain + c.certain).min(self.amount);
+        self.amount = self.amount.saturating_add(c.amount).min(self.transfer);
+        self.equiv = self.equiv.saturating_add(c.equiv);
+        self.certain = self.certain.saturating_add(c.certain).min(self.amount);
         if c.hop < self.hop {
             self.hop = c.hop;
             self.path = c.path;
@@ -913,10 +919,9 @@ impl<'a> AccountTracer<'a> {
         let mixed_in = items.iter().find_map(|c| c.mixed_at.clone());
         // Earlier replays (or swaps traced back) may already have sent part of these funds
         // on, and part may still be held: only the rest ends here.
-        let sent: (u128, u128) = st
-            .emitted
-            .values()
-            .fold((0, 0), |acc, v| (acc.0 + v.0, acc.1 + v.1));
+        let sent: (u128, u128) = st.emitted.values().fold((0u128, 0u128), |acc, v| {
+            (acc.0.saturating_add(v.0), acc.1.saturating_add(v.1))
+        });
         let rest = st
             .rest_lead
             .map(|i| (self.leads[i].amount, self.leads[i].seed_equivalent))
@@ -924,22 +929,25 @@ impl<'a> AccountTracer<'a> {
         let amount = items
             .iter()
             .map(|c| c.amount)
-            .sum::<u128>()
-            .saturating_sub(sent.0 + rest.0);
+            .fold(0u128, u128::saturating_add)
+            .saturating_sub(sent.0.saturating_add(rest.0));
         let equiv = items
             .iter()
             .map(|c| c.equiv)
-            .sum::<u128>()
-            .saturating_sub(sent.1 + rest.1);
+            .fold(0u128, u128::saturating_add)
+            .saturating_sub(sent.1.saturating_add(rest.1));
         // Sure funds that arrived, less everything that may have left or is still held.
         let certain = items
             .iter()
             .map(|c| c.certain)
-            .sum::<u128>()
-            .saturating_sub(sent.0 + rest.0)
+            .fold(0u128, u128::saturating_add)
+            .saturating_sub(sent.0.saturating_add(rest.0))
             .min(amount);
         // Sent on or held beyond what reached it: the key's part of `over_allocated`.
-        let surplus = (sent.1 + rest.1).saturating_sub(items.iter().map(|c| c.equiv).sum());
+        let surplus = sent
+            .1
+            .saturating_add(rest.1)
+            .saturating_sub(sat_sum(items.iter().map(|c| c.equiv)));
         let terminal = st.terminal.clone();
         // The lead's time: the earliest of every traced amount that reached the key (the
         // route's own time may be later).
@@ -1230,9 +1238,9 @@ impl<'a> AccountTracer<'a> {
             .filter(|c| c.hop >= max_hops)
             .cloned()
             .collect();
-        let amount: u128 = parked.iter().map(|c| c.amount).sum();
-        let equiv: u128 = parked.iter().map(|c| c.equiv).sum();
-        let certain: u128 = parked.iter().map(|c| c.certain).sum();
+        let amount = sat_sum(parked.iter().map(|c| c.amount));
+        let equiv = sat_sum(parked.iter().map(|c| c.equiv));
+        let certain = sat_sum(parked.iter().map(|c| c.certain));
         match self.keys[key].parked_lead {
             // Always what is parked now: an inflow first reached by a long route and later
             // by a shorter one is followed, and leaves this lead. So does its route: the lead
@@ -1633,8 +1641,8 @@ impl<'a> AccountTracer<'a> {
             if alloc.parts[i].is_empty() {
                 continue;
             }
-            let amount: u128 = alloc.parts[i].iter().map(|(_, a)| a).sum();
-            let equiv: u128 = alloc.parts[i].iter().map(|(c, _)| equiv_of(*c, i)).sum();
+            let amount = sat_sum(alloc.parts[i].iter().map(|(_, a)| *a));
+            let equiv = sat_sum(alloc.parts[i].iter().map(|(c, _)| equiv_of(*c, i)));
             let side = match &history[*hi].kind {
                 HKind::Out(to) => Some(to.clone()),
                 _ => None,
@@ -1686,21 +1694,13 @@ impl<'a> AccountTracer<'a> {
             }
         }
         // Sent on beyond what the outflows now carry: a correction that cannot be taken back.
-        let over: u128 = self.keys[key]
-            .emitted
-            .iter()
-            .map(|(spot, (_, sent_e))| {
-                sent_e.saturating_sub(carried.get(spot).copied().unwrap_or(0))
-            })
-            .sum();
+        let over = sat_sum(self.keys[key].emitted.iter().map(|(spot, (_, sent_e))| {
+            sent_e.saturating_sub(carried.get(spot).copied().unwrap_or(0))
+        }));
         self.set_over(key, over);
         // What is still held.
-        let rest_amount: u128 = alloc.end.iter().map(|(_, a)| a).sum();
-        let rest_equiv: u128 = colours
-            .iter()
-            .enumerate()
-            .map(|(ci, _)| equiv_of(ci, usize::MAX))
-            .sum();
+        let rest_amount = sat_sum(alloc.end.iter().map(|(_, a)| *a));
+        let rest_equiv = sat_sum((0..colours.len()).map(|ci| equiv_of(ci, usize::MAX)));
         let rest_certain = bounds.last().copied().unwrap_or(0).min(rest_amount);
         self.set_rest(
             key,
@@ -2128,7 +2128,7 @@ impl<'a> AccountTracer<'a> {
                     .collect();
                 (a.parts[at].clone(), a.mixed[at], leasts)
             };
-            let funded: u128 = parts.iter().map(|(_, a)| a).sum();
+            let funded = sat_sum(parts.iter().map(|(_, a)| *a));
             let out_amount = history[ei].amount;
             // Part of the outflow came from credits the history does not show.
             let mut weights: Vec<u128> = parts.iter().map(|(_, a)| *a).collect();
@@ -2547,9 +2547,9 @@ impl<'a> AccountTracer<'a> {
                     continue;
                 }
                 let asset = self.key_asset(&key);
-                let amount: u128 = parked.iter().map(|c| c.amount).sum();
-                let equiv: u128 = parked.iter().map(|c| c.equiv).sum();
-                let certain: u128 = parked.iter().map(|c| c.certain).sum();
+                let amount = sat_sum(parked.iter().map(|c| c.amount));
+                let equiv = sat_sum(parked.iter().map(|c| c.equiv));
+                let certain = sat_sum(parked.iter().map(|c| c.certain));
                 let main = parked
                     .iter()
                     .min_by_key(|c| c.hop)
