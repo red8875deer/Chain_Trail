@@ -276,8 +276,10 @@ struct KeyState {
     /// the order they are traced back in, never depend on a hash map's order). One entry per
     /// transfer.
     targets: BTreeMap<Spot, Colour>,
-    /// Backward: a contract whose payments are swap outputs, traced back through what the
-    /// recipients gave for them.
+    /// Backward: a contract (not a contract wallet) that ended as an endpoint: every step
+    /// tests its traced payments not yet handled for a swap output, traced back through what
+    /// the recipients gave for them (so the result never depends on which payment reached it
+    /// first).
     swap: bool,
 }
 
@@ -1828,14 +1830,17 @@ impl<'a> AccountTracer<'a> {
             let sent: u128 = tx
                 .transfers
                 .iter()
-                .filter(|t| &t.from == address && t.asset == *asset)
-                .map(|t| t.amount.raw)
-                .sum::<u128>()
+                .filter(|t| &t.from == address && t.asset.contract == asset.contract)
+                // Saturating: spam-token amounts near 2^128 stop at u128::MAX, which only
+                // lowers the share applied to what came back (never above it).
+                .fold(0u128, |acc, t| acc.saturating_add(t.amount.raw))
                 .max(event.amount);
             let received: Vec<_> = tx
                 .transfers
                 .iter()
-                .filter(|t| &t.to == address && t.asset != *asset && t.amount.raw > 0)
+                .filter(|t| {
+                    &t.to == address && t.asset.contract != asset.contract && t.amount.raw > 0
+                })
                 .cloned()
                 .collect();
             if !received.is_empty() {
@@ -1965,11 +1970,18 @@ impl<'a> AccountTracer<'a> {
         if !self.keys[key].decided {
             self.keys.get_mut(key).expect("known").decided = true;
             if let Some(end) = self.classify(key, false).await {
-                // A contract (or service) that paid the traced funds in a swap: traced back
-                // through what the recipient gave for them in the same transaction. What it
-                // paid otherwise ends there.
-                if matches!(end, Terminate::Endpoint { .. }) && self.backward_swap(key).await {
+                // A contract that paid the traced funds in a swap: traced back through what
+                // the recipient gave for them in the same transaction. What it paid otherwise
+                // ends there. As forward, only a contract that is not a contract wallet (a busy
+                // plain wallet ends as its endpoint without the test); the test is repeated at
+                // every later step, for payments that reach it then.
+                if matches!(end, Terminate::Endpoint { .. })
+                    && let Ok(Some(s)) = self.summary(&key.0).await
+                    && s.is_contract
+                    && !contract_wallet(&s)
+                {
                     self.keys.get_mut(key).expect("known").swap = true;
+                    self.backward_swap(key).await;
                 }
                 self.terminate(key, end);
                 return;
@@ -2271,7 +2283,9 @@ impl<'a> AccountTracer<'a> {
             let gave: Vec<_> = tx
                 .transfers
                 .iter()
-                .filter(|t| t.from == recipient && t.asset != asset && t.amount.raw > 0)
+                .filter(|t| {
+                    t.from == recipient && t.asset.contract != asset.contract && t.amount.raw > 0
+                })
                 .cloned()
                 .collect();
             if gave.is_empty() {
@@ -2292,13 +2306,14 @@ impl<'a> AccountTracer<'a> {
             let received: u128 = tx
                 .transfers
                 .iter()
-                .filter(|t| t.to == recipient && t.asset == asset)
-                .map(|t| t.amount.raw)
-                .sum::<u128>()
+                .filter(|t| t.to == recipient && t.asset.contract == asset.contract)
+                // Saturating: spam-token amounts near 2^128 stop at u128::MAX, which only
+                // lowers the amount traced back through what was given (never above it).
+                .fold(0u128, |acc, t| acc.saturating_add(t.amount.raw))
                 .max(target.amount);
             let shares = apportion(target.equiv, &vec![1; gave.len()]);
             for (g, share) in gave.iter().zip(shares) {
-                let amount = mul_div(g.amount.raw, target.amount, received);
+                let amount = given_share(g.amount.raw, target.amount, received);
                 let mixed_at = target.mixed_at.clone().or_else(|| Some(tx.hash.clone()));
                 self.flows.push(AccountFlow {
                     tx_hash: tx.hash.clone(),
@@ -2663,6 +2678,19 @@ fn rest_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
     }
 }
 
+/// Backward through a swap: the part of what the recipient `given` that stands for the
+/// `traced` amount of the `received` funds. `received` is 0 only when no amount is traced
+/// (only the seed equivalent grew) and the lookup lists no transfer of the key's asset to the
+/// recipient: then no amount is traced back either (0, as 0 × given / anything), only the
+/// seed-equivalent share, instead of a division by zero.
+fn given_share(given: u128, traced: u128, received: u128) -> u128 {
+    if received == 0 {
+        0
+    } else {
+        mul_div(given, traced, received)
+    }
+}
+
 fn contract_endpoint(s: &AccountSummary) -> Terminate {
     let mut evidence = vec![
         "the address holds contract code: funds sent to it are pooled by the contract".to_string(),
@@ -2684,5 +2712,17 @@ fn contract_endpoint(s: &AccountSummary) -> Terminate {
             confidence: Confidence::High,
             evidence,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_share_of_nothing_received_is_zero() {
+        // Review item 6: mul_div would panic on the zero divisor.
+        assert_eq!(given_share(5, 0, 0), 0);
+        assert_eq!(given_share(10, 3, 6), 5);
     }
 }

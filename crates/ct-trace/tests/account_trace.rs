@@ -2822,3 +2822,173 @@ async fn backward_routes_do_not_depend_on_map_order() {
         assert_eq!(serde_json::to_string(&again).unwrap(), json);
     }
 }
+
+/// Backward, a swap contract first reached by a plain payment (the larger traced amount, so
+/// processed first) still traces back a swap that reaches it later (review item 1).
+#[tokio::test]
+async fn backward_swap_found_whichever_payment_reaches_the_contract_first() {
+    let p = MemoryAccount::new([
+        // 5 swapped 1 ETH (from 40) for 30 tokens at 7.
+        atx(14, 70, 0, &eth(40), 0, &[(eth(40), eth(5), ether(), ETH)]),
+        atx(
+            13,
+            80,
+            0,
+            &eth(5),
+            0,
+            &[
+                (eth(5), eth(7), ether(), ETH),
+                (eth(7), eth(5), tok(), 30_000_000),
+            ],
+        ),
+        atx(
+            12,
+            85,
+            0,
+            &eth(5),
+            0,
+            &[(eth(5), eth(4), tok(), 30_000_000)],
+        ),
+        // 7 paid 2 70 tokens without a swap; 4 paid 2 the 30.
+        atx(
+            10,
+            90,
+            0,
+            &eth(7),
+            0,
+            &[(eth(7), eth(2), tok(), 70_000_000)],
+        ),
+        atx(
+            11,
+            91,
+            0,
+            &eth(4),
+            0,
+            &[(eth(4), eth(2), tok(), 30_000_000)],
+        ),
+        atx(
+            1,
+            100,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(9), tok(), 100_000_000)],
+        ),
+    ])
+    .with_contract(&eth(7), Some("SwapRouter"));
+    let r = run(&p, seed_to(9, 1), back()).await;
+    assert_eq!(r.stats.swaps, 1, "{:#?}", r.leads);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(40))).unwrap();
+    assert_eq!(l.amount, ETH);
+    assert_eq!(l.seed_equivalent, 30_000_000);
+    // The plain payment still ends at the contract.
+    let c = r.leads.iter().find(|l| l.address == Some(eth(7))).unwrap();
+    assert_eq!(c.seed_equivalent, 70_000_000);
+}
+
+/// Backward, a busy plain wallet is an endpoint, never a swap, even when the recipient gave
+/// another asset in the same transaction (review item 2; forward needs a contract too).
+#[tokio::test]
+async fn backward_busy_wallet_is_not_a_swap() {
+    let p = MemoryAccount::new([atx(
+        1,
+        100,
+        0,
+        &eth(9),
+        0,
+        &[
+            (eth(9), eth(6), ether(), ETH),
+            (eth(8), eth(9), tok(), 100_000_000),
+        ],
+    )])
+    .with_activity(&eth(8), 2_000, 0);
+    let r = run(&p, seed_to(9, 1), back()).await;
+    assert_eq!(r.stats.swaps, 0, "{:#?}", r.leads);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(8))).unwrap();
+    assert_eq!(l.title, "Likely service (busy wallet)");
+    assert_eq!(l.seed_equivalent, 100_000_000);
+}
+
+/// The key's own token named differently by another transfer of the same transaction is the
+/// same asset, never "another asset" of a swap (review item 5), forward and backward.
+#[tokio::test]
+async fn swap_tests_compare_tokens_by_contract() {
+    let renamed = ct_core::Asset::token(ct_core::Chain::Ethereum, eth(500), "TOKEN", 18);
+    // Forward: 2 pays the contract 100 tokens and gets 10 back as change.
+    let p = MemoryAccount::new([
+        victim_pays(),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[
+                (eth(2), eth(7), tok(), 100_000_000),
+                (eth(7), eth(2), renamed.clone(), 10_000_000),
+            ],
+        ),
+    ])
+    .with_contract(&eth(7), Some("Vault"));
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.stats.swaps, 0, "{:#?}", r.flows);
+    let c = r.leads.iter().find(|l| l.address == Some(eth(7))).unwrap();
+    assert_eq!(c.seed_equivalent, 100_000_000);
+    // Backward: the contract paid 1 the tokens; 1 paid it a fee in the same token.
+    let p = MemoryAccount::new([
+        atx(
+            41,
+            95,
+            0,
+            &eth(1),
+            0,
+            &[
+                (eth(1), eth(7), renamed, 5_000_000),
+                (eth(7), eth(1), tok(), 100_000_000),
+            ],
+        ),
+        victim_pays(),
+    ])
+    .with_contract(&eth(7), Some("Vault"));
+    let r = run(&p, seed_to(2, 1), back()).await;
+    assert_eq!(r.stats.swaps, 0, "{:#?}", r.flows);
+    let c = r.leads.iter().find(|l| l.address == Some(eth(7))).unwrap();
+    assert_eq!(c.seed_equivalent, 100_000_000);
+}
+
+/// Swap sums of spam-token amounts near 2^128 do not overflow (review item 7).
+#[tokio::test]
+async fn swap_sums_near_u128_max_do_not_overflow() {
+    let half = 1u128 << 127;
+    let spam = ct_core::Asset::token(ct_core::Chain::Ethereum, eth(500), "TOK", 6);
+    // Forward: 2 pays the router twice `half` in one transaction (2^128 in all, more than the
+    // source lists it receiving) and gets ETH.
+    let p = MemoryAccount::new([
+        atx(
+            1,
+            100,
+            0,
+            &eth(1),
+            0,
+            &[(eth(1), eth(2), spam.clone(), half)],
+        ),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[
+                (eth(2), eth(7), spam.clone(), half),
+                (eth(2), eth(7), spam.clone(), half),
+                (eth(7), eth(2), ether(), ETH),
+            ],
+        ),
+    ])
+    .with_contract(&eth(7), Some("SwapRouter"));
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.stats.swaps, 1, "{:#?}", r.flows);
+    assert!(r.leads.iter().any(|l| l.asset == ether()));
+    // Backward the same sum (`received`) is saturating too; here the recipient's own history
+    // replay would overflow first (allocate.rs), so it is not exercised end to end.
+}
