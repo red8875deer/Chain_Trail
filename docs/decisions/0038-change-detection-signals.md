@@ -72,9 +72,9 @@ help.
    - It adds a guess in 32 transactions with none. Co-spending (point 1's ground truth, now with
      the spends read: 32 transactions) checks 4 of them: **1 right, 3 wrong**. Where the
      others also guess it is 8 right, 0 wrong, which only repeats what they say.
-   - Many transactions have two or more outputs fresh (135) or none provably so (229): modern wallets give
-     the payee a fresh address too, so the signal is silent where help is needed, and the few
-     votes it adds alone are not reliable.
+   - Many transactions have two or more outputs fresh (135) or none provably fresh (209):
+     modern wallets give the payee a fresh address too, so the signal is silent where help is
+     needed, and the few votes it adds alone are not reliable.
    So the engine, TRACING.md §3.2's rules, the short-trace set and the references stay as they
    are, and no re-recording is spent on it. It can be looked at again with independent ground
    truth for the "alone" case (labelled wallet data, ADR-0035 B.6), using the same tool.
