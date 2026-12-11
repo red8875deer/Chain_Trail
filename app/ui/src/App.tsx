@@ -168,14 +168,7 @@ export function App() {
       page = <CaseView key={route.id} id={route.id} />;
       break;
     case "ctrace":
-      page = (
-        <CaseTraceView
-          key={`${route.id}/${route.trace}/${route.lead ?? ""}`}
-          id={route.id}
-          trace={route.trace}
-          lead={route.lead}
-        />
-      );
+      page = <CaseTraceView key={`${route.id}/${route.trace}/${route.lead ?? ""}`} id={route.id} trace={route.trace} lead={route.lead} />;
       break;
   }
   const casePage = route.page === "cases" || route.page === "case" || route.page === "ctrace";
