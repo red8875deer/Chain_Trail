@@ -22,6 +22,7 @@ import { CaseTraceView } from "./views/CaseTraceView";
 import { CasesView } from "./views/CasesView";
 import { CaseView } from "./views/CaseView";
 import { GlossaryView } from "./views/GlossaryView";
+import { AccuracyView } from "./views/AccuracyView";
 import { Home } from "./views/Home";
 import { LabelsView } from "./views/LabelsView";
 import { SettingsView } from "./views/SettingsView";
@@ -155,6 +156,9 @@ export function App() {
     case "glossary":
       page = <GlossaryView key={route.term ?? ""} term={route.term} />;
       break;
+    case "accuracy":
+      page = <AccuracyView key={route.row ?? ""} row={route.row} />;
+      break;
     case "cases":
       page = <CasesView />;
       break;
@@ -205,6 +209,9 @@ export function App() {
           </a>
           <a href={href({ page: "glossary" })} aria-current={route.page === "glossary" ? "page" : undefined}>
             Glossary
+          </a>
+          <a href={href({ page: "accuracy" })} aria-current={route.page === "accuracy" ? "page" : undefined}>
+            Accuracy
           </a>
           <a href={href({ page: "settings" })} aria-current={route.page === "settings" ? "page" : undefined}>
             Settings

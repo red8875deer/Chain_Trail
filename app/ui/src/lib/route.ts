@@ -5,6 +5,7 @@
 // Case files: #/cases  #/case/<id>  #/case/<id>/trace/<trace id>
 // Settings: #/settings
 // Glossary: #/glossary  #/glossary/<term>
+// Accuracy: #/accuracy  #/accuracy/<measured row id>
 
 import { isEvm, NATIVE } from "./assets";
 import { useEffect, useState } from "react";
@@ -80,6 +81,8 @@ export type Route =
   | { page: "settings" }
   /** The glossary; `term`: the entry to show (its id). */
   | { page: "glossary"; term?: string }
+  /** How accurate the app is (ADR-0040); `row`: the measured row to show (its id). */
+  | { page: "accuracy"; row?: string }
   | { page: "cases" }
   | { page: "case"; id: string }
   /** A trace saved in a case, shown as it was saved. */
@@ -154,6 +157,8 @@ export function parseRoute(hash: string): Route {
       return { page: "settings" };
     case "glossary":
       return parts[1] ? { page: "glossary", term: parts[1] } : { page: "glossary" };
+    case "accuracy":
+      return parts[1] ? { page: "accuracy", row: parts[1] } : { page: "accuracy" };
     case "trace": {
       const txid = q.get("txid");
       if (!txid) return { page: "trace", params: null };
@@ -195,6 +200,8 @@ export function href(route: Route): string {
       return "#/settings";
     case "glossary":
       return route.term ? `#/glossary/${encodeURIComponent(route.term)}` : "#/glossary";
+    case "accuracy":
+      return route.row ? `#/accuracy/${encodeURIComponent(route.row)}` : "#/accuracy";
     case "cases":
       return "#/cases";
     case "case":

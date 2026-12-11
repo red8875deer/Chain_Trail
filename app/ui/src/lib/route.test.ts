@@ -142,3 +142,13 @@ describe("glossary links", () => {
     expect(parseRoute(href(r))).toEqual(r);
   });
 });
+
+describe("accuracy links", () => {
+  it("open the Accuracy page, or one measured row", () => {
+    expect(parseRoute("#/accuracy")).toEqual({ page: "accuracy" });
+    expect(href({ page: "accuracy" })).toBe("#/accuracy");
+    const r = { page: "accuracy" as const, row: "coinjoin-wasabi-1x" };
+    expect(href(r)).toBe("#/accuracy/coinjoin-wasabi-1x");
+    expect(parseRoute(href(r))).toEqual(r);
+  });
+});
