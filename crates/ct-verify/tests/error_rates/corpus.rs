@@ -24,8 +24,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The corpus may not grow past this (every file in `tests/error_rates/` together).
-pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// The corpus may not grow past this (every file in `tests/error_rates/` together). Raised from
+/// 8 MiB to 10 MiB for the Ethereum rows (ADR-0035 B.7): each court-account case keeps its whole
+/// trace recording (about 1.2 MB for the 20 cases).
+pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 pub const WASABI: &str = "wasabi.json.gz";
 pub const COURT: &str = "court.json.gz";

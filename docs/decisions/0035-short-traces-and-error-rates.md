@@ -328,6 +328,13 @@ under Consequences.
    1:26-cv-08010, read and not used), wrong stops at an Ethereum or Tron owner's own wallet (no
    complaint read describes one in words of ownership), Arbitrum, OP Mainnet and Base. The new
    rows enter `baseline.json` at their first counts (no release yet).
+   **First counts (2026-12-11):** Ethereum exchange accounts 3 errors of 16 decided (20 traced, 4
+   not reached by the trace), Bitfinex Ethereum/Tron hot 0 of 3, cold 0 of 3. The 3 errors are OKX
+   deposit addresses in 1:25-cv-01907 (¶178, ¶180, ¶184): each paid its USDT to several collecting
+   wallets (the same few across all three), which §4.1's rule (every payment to one wallet) does
+   not recognise. That is a known miss of the rule, not a fault of the data; a rule for deposit
+   addresses that sweep to a set of collecting wallets is a ROADMAP item, and changing it is a new
+   version of the rows.
 
 **Implementation** (2026-12-10, after an independent audit of the first measurement). The set is
 in `crates/ct-verify/tests/error_rates/` (format `corpus.rs`, sources `SOURCES.md`), built by

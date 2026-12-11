@@ -357,6 +357,7 @@ Dates are not committed; quality is.
       Bitfinex's Ethereum and Tron lines; service stops at the Ethereum exchange accounts three complaints
       name (1:20-cv-00606, 1:20-cv-02396, 1:25-cv-01907), each reached one transfer in; read through the
       app's reader, checked by "Verify facts" against Infura/publicnode (Tron: TronGrid and Tronscan)
+- [ ] Deposit addresses that sweep to several collecting wallets (OKX's, ADR-0035 B.7: the 3 errors of the Ethereum exchange-account row), with the row re-measured
 - [ ] More truth for account rows: a Tron exchange account and an owner's own Ethereum or Tron wallet
       described as such in a document (none found yet), rollups
 - [x] Rows Alchemy's Transfers API keeps from blocks the network replaced (ADR-0029, found by a live
