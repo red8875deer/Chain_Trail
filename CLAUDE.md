@@ -87,7 +87,8 @@ Rough guide (name the current models in chat; no model IDs in the repository):
   case files (ADR-0013) in `<app data>/cases`, with findings and bookmarks in `cases/memory.rs`, the
   activity log in `cases/activity.rs` and search across cases in `cases/search.rs` (ADR-0036; UI
   `components/CaseMemory.tsx`, `lib/memory.ts`, `components/Search.tsx`, `lib/search.ts`); `evidence.rs` keeps what each trace read and `verify.rs`
-  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Alchemy and Infura keys and the optional TronGrid
+  runs "Verify facts" (ADR-0016); `settings.rs` keeps the Alchemy and Infura keys (asked for in place where a page needs them, ADR-0042: UI
+  `components/KeySetup.tsx`, `lib/keys.ts`; a pasted endpoint address gives its key, `key_from_paste` in `verify.rs`) and the optional TronGrid
   and Tronscan keys (ADR-0020; sent in a header by the shared HTTP client, `ct_providers::HostKeys`)
   (`<app data>/settings.json`, never sent to the UI, logs or exports)
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { isMock } from "../api/client";
-import type { AccountTxView } from "../api/types";
+import { call, isMock } from "../api/client";
+import type { AccountTxView, SettingsView } from "../api/types";
+import { KeySetup } from "../components/KeySetup";
+import { isEvm } from "../lib/assets";
+import { onKeysChanged } from "../lib/keys";
 import { CHAIN_NAMES } from "../lib/assets";
 import { shortId } from "../lib/format";
 import { type RecentKind, clearRecent, formatAgo, useRecent } from "../lib/recent";
@@ -148,14 +151,84 @@ const ACCOUNT_EXAMPLES: { title: string; text: string; params: AccountTraceParam
   },
 ];
 
-const EXAMPLES: { title: string; text: string; route: Route }[] = [
+const EXAMPLES: { title: string; text: string; route: Route; needsKey?: boolean }[] = [
   ...BTC_EXAMPLES.map((e) => ({ title: e.title, text: e.text, route: { page: "trace", params: e.params } as Route })),
   ...ACCOUNT_EXAMPLES.map((e) => ({
     title: e.title,
     text: e.text,
     route: { page: "atrace", chain: e.params.chain, params: e.params } as Route,
+    needsKey: isEvm(e.params.chain),
   })),
 ];
+
+/** The saved keys (never the keys themselves), read again whenever one is saved. */
+function useKeys(): SettingsView | null {
+  const [s, setS] = useState<SettingsView | null>(null);
+  useEffect(() => {
+    const read = () => call("settings_get", {}).then(setS, () => setS(null));
+    void read();
+    return onKeysChanged(() => void read());
+  }, []);
+  return s;
+}
+
+/** What can be traced right now, and the one free key the rest needs, set up in place
+ * (ADR-0042): a first run should not start with a wall of settings. */
+function Readiness({ keys }: { keys: SettingsView }) {
+  const [open, setOpen] = useState(false);
+  const evmReady = keys.alchemy_key_set;
+  return (
+    <section className="readiness" aria-labelledby="ready-head">
+      <h2 id="ready-head">What you can trace now</h2>
+      <ul className="readiness-list">
+        <li className="readiness-ready">
+          <strong>Bitcoin</strong>
+          <span className="readiness-state">Ready</span>
+          <span className="muted small">No key or account needed.</span>
+        </li>
+        <li className="readiness-ready">
+          <strong>Tron</strong>
+          <span className="readiness-state">Ready</span>
+          <span className="muted small">
+            No key needed.
+            {!keys.trongrid_key_set && (
+              <>
+                {" "}
+                A free TronGrid key makes long traces faster (<a href={href({ page: "settings" })}>Settings</a>).
+              </>
+            )}
+          </span>
+        </li>
+        <li className={evmReady ? "readiness-ready" : "readiness-needs"}>
+          <strong>Ethereum, Arbitrum, OP Mainnet, Base</strong>
+          <span className="readiness-state">{evmReady ? "Ready" : "Needs one free key"}</span>
+          {evmReady ? (
+            <span className="muted small">Read with your Alchemy key.</span>
+          ) : (
+            <>
+              <span className="muted small">A free Alchemy key, about a minute to get. No card needed.</span>
+              {!open && (
+                <button type="button" className="btn" onClick={() => setOpen(true)} aria-controls="ready-setup">
+                  Set it up now
+                </button>
+              )}
+            </>
+          )}
+        </li>
+      </ul>
+      {open && !evmReady && (
+        <div id="ready-setup">
+          <KeySetup which="alchemy" />
+        </div>
+      )}
+      {evmReady && !keys.infura_key_set && (
+        <p className="muted small">
+          To check Ethereum facts against a second source, Verify facts asks for a free Infura key the first time you use it.
+        </p>
+      )}
+    </section>
+  );
+}
 
 const RECENT_KIND: Record<RecentKind, string> = {
   address: "Address",
@@ -197,6 +270,8 @@ function RecentSection() {
 
 export function Home() {
   const demos = useAccountDemos();
+  const keys = useKeys();
+  const evmLocked = keys !== null && !keys.alchemy_key_set;
   return (
     <div className="page">
       <div className="home">
@@ -238,6 +313,8 @@ export function Home() {
           </div>
         </div>
 
+        {keys && <Readiness keys={keys} />}
+
         <RecentSection />
 
         <section style={{ display: "grid", gap: 10 }}>
@@ -248,6 +325,9 @@ export function Home() {
                 <span style={{ display: "grid", gap: 2 }}>
                   <strong>{e.title}</strong>
                   <span className="muted small">{e.text}</span>
+                  {e.needsKey && evmLocked && (
+                    <span className="small example-note">Needs the free Alchemy key: the trace asks for it when it starts.</span>
+                  )}
                 </span>
                 <span className="btn">Run trace</span>
               </a>

@@ -103,6 +103,22 @@ function mockVerification(req: { evidence?: string | null; case?: string | null 
   };
 }
 
+/** As the service's `key_from_paste` (ADR-0042): a pasted endpoint address of the provider's own
+ * host gives its key. */
+function mockKeyFromPaste(pasted: string, domain: string, marker: string): string {
+  const t = String(pasted).trim();
+  try {
+    const u = new URL(t.replace(/^wss?:/i, "https:"));
+    const host = u.hostname.toLowerCase();
+    if (host !== domain && !host.endsWith(`.${domain}`)) return t;
+    const parts = u.pathname.split("/");
+    const at = parts.indexOf(marker);
+    return at >= 0 && parts[at + 1] ? parts[at + 1]! : t;
+  } catch {
+    return t;
+  }
+}
+
 export async function mockCall<K extends keyof Commands>(
   name: K,
   req: Commands[K][0],
@@ -111,6 +127,20 @@ export async function mockCall<K extends keyof Commands>(
   if (String(name).startsWith("case_")) {
     const { mockCaseCall } = await import("./mockCases");
     return mockCaseCall(name, req);
+  }
+  // `&nokey=1`: Ethereum and the rollups answer as the app does before an Alchemy key is saved,
+  // to try the key setup in place (ADR-0042).
+  if (
+    new URLSearchParams(window.location.search).has("nokey") &&
+    mockAlchemyKey === null &&
+    String(name).startsWith("account_") &&
+    (req as { chain?: string }).chain !== "tron"
+  ) {
+    throw {
+      kind: "key_required",
+      message:
+        "Ethereum, Arbitrum, OP Mainnet and Base data come from Alchemy and need your free Alchemy API key: add it in Settings.",
+    };
   }
   switch (name) {
     case "status":
@@ -188,7 +218,7 @@ export async function mockCall<K extends keyof Commands>(
     case "settings_get":
       return mockSettings();
     case "settings_set_infura_key": {
-      const key = String((req as { key: string }).key).trim();
+      const key = mockKeyFromPaste((req as { key: string }).key, "infura.io", "v3");
       if (key && !/^[0-9A-Fa-f]{32}$/.test(key))
         throw {
           kind: "invalid_input",
@@ -201,7 +231,7 @@ export async function mockCall<K extends keyof Commands>(
       };
     }
     case "settings_set_alchemy_key": {
-      const key = String((req as { key: string }).key).trim();
+      const key = mockKeyFromPaste((req as { key: string }).key, "alchemy.com", "v2");
       if (key && !/^[0-9A-Za-z_-]{20,64}$/.test(key))
         throw {
           kind: "invalid_input",
