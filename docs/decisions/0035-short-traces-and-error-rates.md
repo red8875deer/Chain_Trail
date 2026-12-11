@@ -176,6 +176,16 @@ under Consequences.
   (golden recordings and scenarios; the short traces in five parts of 30), each well inside the
   limit; parts in parallel would have been faster, but several clients at once would only get
   around the host's limit for one.
+- **Second gate run** (2026-12-11, in parts): Tron, Ethereum, Bitcoin's golden recordings and
+  scenarios passed; the first part of the short traces (30 traces, 53 minutes) failed with no
+  wrong fact, because mempool.space left six address lookups in two traces unanswered (five tries
+  each, which by the time they took ran into the 30-second timeout), on the first attempt and
+  again after the 90-second pause. One of them had
+  failed the same way the day before, from another runner. A fresh runner asking slowly got every
+  one in under a second. The Bitcoin checks now ask both hosts at half the app's pace, wait 45
+  seconds for an answer, try once more, and pause five minutes before the second attempt; a
+  failed request now says why (a timeout, a refused connection). The rule is unchanged: a fact
+  still unverified after the second attempt fails the gate.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).

@@ -333,7 +333,13 @@ mempool.space and blockstream.info:
 | Tip | `/blocks/tip/height` | The trace's tip may not be above every source's |
 
 Observed: a 27-transaction trace verifies in about 25 seconds; the five golden recordings
-(148 transactions, 254 spends) in about 8 minutes. A source that serves bytes not hashing to
+(148 transactions, 254 spends) in about 8 minutes. From GitHub's runners (the accuracy gate,
+2026-12-10 and 11) both hosts are slower under a long check: blockstream.info refused with 429
+until a trace took about 2.2 minutes, and mempool.space left some `/address/` lookups
+unanswered for minutes (no HTTP status; by the time taken, each try ran into the timeout) while
+answering everything else; asked
+slowly from a fresh runner, the same lookups took under a second. The gate asks them at half the
+app's pace and more patiently (`short_traces_live.rs`). A source that serves bytes not hashing to
 the txid is not trusted for them (the other source is used); sources naming different
 blocks, or failing, leave the fact "not verified", never "wrong".
 
