@@ -50,12 +50,13 @@ ADR-0001 rules out unless a free route exists.
    signs open-source projects for free after an application by the owner; to be decided.
 
 ## Consequences
-- A release needs the gate first (about an hour when written; about seven hours since the
+- A release needs the gate first (about an hour when written; 3 h 23 min on 2026-12-11 with the
   short-trace set, ADR-0035), and the keys as secrets once. If a provider
   refuses GitHub's runners (rate limits for cloud addresses), the gate fails visibly; the fallback
   would be a gate record made on the owner's computer, which this record does not set up.
 - A commit made after the gate (even one changing only documentation) needs the gate again.
 - The gate costs the providers' free quota each run; it is not run on every push.
-- Until the short-trace set and the error-rate measurements are built, no release can be made;
-  test builds (ADR-0015 point 5) remain the way to try the app. The pipeline after the gate
-  (builds, checksums, provenance, notes) is untried on a real release until then.
+- Until the short-trace set and the error-rate measurements were built (2026-12-10, ADR-0035), no
+  release could be made; test builds (ADR-0015 point 5) remain the way to try the app between
+  releases. The pipeline after the gate (builds, checksums, provenance, notes) is untried on a
+  real release until the first one goes through it (then this record is Accepted).
