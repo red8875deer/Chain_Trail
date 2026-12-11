@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Browser checks of the layout work (ADR-0036 stage 6) in mock mode (no network): the results
 // panel is resized by dragging its bar or from the keyboard, hidden and shown, and both are
-// remembered; a trace or a check of its facts goes on when its page is left, listed at the
+// remembered; the graph opens again where it was zoomed and moved to; a trace or a check of its facts goes on when its page is left, listed at the
 // bottom of every page with a Stop, and opened from there without running again; at most
 // three run at once; the shortcut sheet opens from the top bar and by Ctrl+/, keeps the focus
 // and gives it back; F and R act in the graph only; and with the system's "reduce motion" on
@@ -71,6 +71,32 @@ try {
   await page.goto(`${BASE}/?mock=1&debug=1${trace()}`);
   await page.waitForSelector(".summary-amount", { timeout: 15000 });
   await settled();
+
+  // ---- The graph's zoom and pan are kept with the trace (Back, Forward, the page opened again) ----
+  const opening = await graph();
+  await page.evaluate(() => {
+    const cy = window.__chaintrailCy;
+    cy.viewport({ zoom: cy.zoom() * 1.6, pan: { x: cy.pan().x - 140, y: cy.pan().y + 60 } });
+  });
+  const looked = await graph();
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.waitForSelector(".summary-amount", { timeout: 15000 });
+  await page.waitForFunction(() => window.__chaintrailCy?.nodes().length > 0);
+  await settled();
+  const back = await graph();
+  check(moved(opening, looked) && !moved(looked, back), "the graph opens again where it was zoomed and moved to, not at its opening view");
+  await page.locator(".canvas").focus();
+  await page.keyboard.press("f");
+  await settled();
+  await page.waitForTimeout(800);
+  const whole = await graph();
+  await page.reload();
+  await page.waitForSelector(".summary-amount", { timeout: 15000 });
+  await page.waitForFunction(() => window.__chaintrailCy?.nodes().length > 0);
+  await settled();
+  check(!moved(whole, await graph()), "and a view the app made (F: the whole graph) is kept too");
+
   const bar = page.getByRole("separator", { name: "Width of the results panel" });
   check((await width("aside.side")) === 400, "the results panel opens at its default width");
   check((await bar.getAttribute("aria-valuenow")) === "400" && (await bar.getAttribute("aria-controls")) === (await page.getAttribute("aside.side", "id")), "its bar says the width and what it sizes");

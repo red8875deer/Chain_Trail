@@ -7,6 +7,7 @@
 // follow what moved) instead of the picture being replaced.
 
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { CAMERA_MAX_ZOOM, CAMERA_MIN_ZOOM, type Camera, cameraOf, panFor } from "../lib/camera";
 import cytoscape, { type Core, type EdgeSingular, type Position } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import { type Display, type Palette, graphStyle, isGroupId, labelWidth } from "../lib/graph";
@@ -31,7 +32,7 @@ const MIN_READABLE_ZOOM = 0.8;
 /** Small graphs are not blown up: more context, steadier text size between traces. */
 const MAX_FIT_ZOOM = 1.15;
 /** "Fit" shows even the largest graph whole (as an overview: labels are not readable). */
-const MIN_OVERVIEW_ZOOM = 0.01;
+const MIN_OVERVIEW_ZOOM = CAMERA_MIN_ZOOM;
 /** Above this many nodes the view is not adjusted to avoid cutting nodes (cost). */
 const UNCUT_MAX_NODES = 1500;
 /** Room around the graph; more at the top (notice) and bottom (toolbar, legend). */
@@ -519,6 +520,8 @@ export function GraphCanvas({
   controls,
   busy = false,
   onOpen,
+  camera = null,
+  onCamera,
 }: {
   display: Display;
   /** Displayed ids on the selected lead's path. */
@@ -534,6 +537,10 @@ export function GraphCanvas({
   busy?: boolean;
   /** Open a group or run of addresses (Enter on it). */
   onOpen?: (id: string) => void;
+  /** Where the graph was left (zoom and pan), to open there instead of the usual opening view. Read once. */
+  camera?: Camera | null;
+  /** Told where the graph is looked at, once a move has settled (the investigator's or the app's). */
+  onCamera?: (c: Camera) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
@@ -547,6 +554,20 @@ export function GraphCanvas({
   const [arranging, setArranging] = useState(false);
   /** Positions of nodes the investigator dragged. */
   const pinned = useRef(new Map<string, Position>());
+  /** The kept camera, until the graph is first drawn and it is applied. */
+  const openCamera = useRef(camera);
+  /** The kept camera is the opening view: the views the opening would work out are skipped. */
+  const holdView = useRef(camera !== null);
+  const onCameraRef = useRef(onCamera);
+  onCameraRef.current = onCamera;
+  /** Opens the graph where it was left, if it was kept; false if there is nothing to restore. */
+  const restoreCamera = (cy: Core) => {
+    const c = openCamera.current;
+    if (!c) return false;
+    openCamera.current = null;
+    cy.viewport({ zoom: c.zoom, pan: panFor(c, cy.width(), cy.height()) });
+    return true;
+  };
 
   // Create the graph once.
   useEffect(() => {
@@ -556,7 +577,7 @@ export function GraphCanvas({
       elements: [],
       style: graphStyle(readPalette(), reducedMotion()),
       minZoom: MIN_OVERVIEW_ZOOM,
-      maxZoom: 3,
+      maxZoom: CAMERA_MAX_ZOOM,
       boxSelectionEnabled: false,
     });
     cy.on("tap", "node", (e) => onSelectRef.current({ type: "node", id: e.target.id() }));
@@ -564,6 +585,16 @@ export function GraphCanvas({
     cy.on("tap", (e) => {
       if (e.target === cy) onSelectRef.current(null);
     });
+    // Where the graph is looked at, once a move (a drag, the wheel, a fit) has settled.
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    cy.on("viewport", () => {
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        if (cyRef.current !== cy || cy.width() === 0 || cy.height() === 0 || cy.nodes().empty()) return;
+        onCameraRef.current?.(cameraOf(cy.zoom(), cy.pan(), cy.width(), cy.height()));
+      }, 250);
+    });
+    cy.on("destroy", () => clearTimeout(settle));
     cy.on("mouseover", "edge", (e) => e.target.addClass("hover"));
     cy.on("mouseout", "edge", (e) => e.target.removeClass("hover"));
     // A node the investigator moved stays where it was put (until "Reset layout").
@@ -725,7 +756,8 @@ export function GraphCanvas({
         routeAroundNodes(cy);
         const onPath = cy.elements(".path");
         const focus = focusRef.current ? cy.getElementById(focusRef.current) : cy.nodes(".seed");
-        view(cy, onPath.nonempty() ? onPath : cy.elements(), focus, !first);
+        if (first && restoreCamera(cy)) holdView.current = false;
+        else view(cy, onPath.nonempty() ? onPath : cy.elements(), focus, !first);
         if (!first) glide(cy, from);
         setArranging(false);
       });
@@ -741,7 +773,7 @@ export function GraphCanvas({
       });
       if (!first) glideFrom.current = before;
       const focus = focusRef.current ? cy.getElementById(focusRef.current) : cy.nodes(".seed");
-      view(cy, cy.elements(), focus, !first);
+      if (!(first && restoreCamera(cy))) view(cy, cy.elements(), focus, !first);
     }
     // Re-route only when lines were added or removed (labels changing alone keep their place).
     if (structure) routeAroundNodes(cy);
@@ -793,7 +825,11 @@ export function GraphCanvas({
         el.addClass(on ? "path" : "dim");
       });
     });
-    if (path) {
+    // Opening where the graph was left: the selected lead's path is not brought into view then
+    // (choosing a lead afterwards brings it into view as usual).
+    const held = holdView.current;
+    if (held && !openCamera.current) holdView.current = false;
+    if (path && !held) {
       const eles = cy.elements(".path");
       const focus = focusId ? cy.getElementById(focusId) : null;
       view(cy, eles.nonempty() ? eles : cy.elements(), focus, true);

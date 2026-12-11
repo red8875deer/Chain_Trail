@@ -366,7 +366,10 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       (`workspace.json`, never read by the engine, not exported); "Pick up where you left off" on the case page
       with incomplete traces listed; recently opened addresses, transactions and traces on the start page
       (this window only); save status in the top bar for every case write
-- [ ] Stage 1 follow-up: keep the graph's zoom and pan in the screen state (today it re-fits on opening)
+- [x] Stage 1 follow-up: the graph's zoom and pan are kept in the screen state (`lib/camera.ts`: the zoom and
+      the graph's point at the canvas's middle, so another window size shows the same place): Back, Forward,
+      reload, a saved trace reopened and "Pick up where you left off" open the graph where it was left; a link
+      to a lead opens on that lead; a damaged state opens as before
 - [x] Stage 2: findings in the case: title, observation (the investigator's summary) with the records it rests
       on (addresses, transactions, saved traces, leads), assessment labelled as the investigator's, their own
       confidence, limitations, open questions; bookmarks; an append-only activity log (`activity.jsonl`: traces,
