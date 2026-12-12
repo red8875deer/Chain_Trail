@@ -356,9 +356,9 @@ Dates are not committed; quality is.
       blind reference and checked live by the gate (`ethereum_`/`tron_` scenario tests): Ethereum 23 (swaps,
       WETH wrap, exchange label, deposit addresses, busy wallet, contract, Safe, every decoded bridge family,
       a start at a bridge), Arbitrum One, OP Mainnet and Base (unlisted ether, "Brought from Ethereum",
-      withdrawals), Tron (exchange label, busy wallet)
+      withdrawals; OP Mainnet's unlisted ether both ways), Tron (exchange label, busy wallet)
 - [ ] Scenario paths not covered yet (ADR-0035 A.14): a WETH unwrap, Arbitrum One's unlisted ether
-      (and the backward queries added for it on Arbitrum One and OP Mainnet: to record), a SunSwap swap
+      (forward and backward: every candidate stopped first), a SunSwap swap
       and a deposit address on Tron; the verifier leaves a contract's first nonce (1, EIP-161) unconfirmed
       in a native history, which kept 8 Safe candidates out
 - [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the

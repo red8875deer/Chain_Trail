@@ -311,7 +311,7 @@ under Consequences.
     channel close's witness script are compared, and what a whole-transaction start does when
     every output it could follow holds nothing (a burn). None changed a stored report.
 
-**Implementation of A.14** (2026-12-11), 31 traces, 351 candidates, no wrong fact:
+**Implementation of A.14** (2026-12-11), 32 traces, 412 candidates, no wrong fact (the last one recorded 2026-12-12):
 - **Ethereum** (23 of 156): a swap of ether through Uniswap's V2 router, of USDC into its USDC/WETH pair,
   and one traced back; a WETH wrap; Binance's labelled wallet traced back; deposit addresses of it in
   ether and in USDT (with its gas funding); a busy unlabelled wallet (Coinbase's, 0x7166…75d3)
@@ -319,18 +319,18 @@ under Consequences.
   record of every family the app decodes (OP Stack, Arbitrum, Polygon PoS, Scroll, Linea,
   StarkGate, Ronin, ZKsync, Hop, Synapse, Wormhole in ether and in USDC); a trace started at
   Arbitrum's delayed inbox. **Arbitrum One** (1 of 41): a withdrawal through ArbSys. **OP
-  Mainnet** (3 of 24): unlisted ether placed by the balance, ether brought from Ethereum traced
-  back, a withdrawal. **Base** (2 of 8): brought from Ethereum, a withdrawal. **Tron** (2 of 122,
+  Mainnet** (4 of 45): unlisted ether placed by the balance, traced forward and (recorded
+  2026-12-12) backward, ether brought from Ethereum traced back, a withdrawal. **Base** (2 of 8): brought from Ethereum, a withdrawal. **Tron** (2 of 122,
   without keys): Binance's labelled wallet and a busy unlabelled wallet (TDqSqu…hSCf), each traced
-  back. The blind reference agrees on all 31.
+  back. The blind reference agrees on all 32.
 - **Not covered**, each after its 40 candidates: a WETH unwrap (39 recipients of WETH's ether had
   more than 20 movements, mostly routers; one had no earlier WETH); Arbitrum One's unlisted ether
   forward (36 payers with more than 20 movements, 2 whose ether was all unlisted, 2 that did not
   place any); a SunSwap swap on Tron, through the labelled smart router or SunSwap V1's USDT pool
   (77 payers with more than 20 movements, 3 over the 180 s check budget without keys); a deposit
   address on Tron (30 payers with more than 20 movements; the other 10 paid Binance's wallet from
-  busy wallets, not deposit addresses). The unlisted ether traced backward (a second query, below)
-  is listed in the sampler for Arbitrum One and OP Mainnet and is still to be recorded.
+  busy wallets, not deposit addresses). Arbitrum One's unlisted ether traced backward (the second query, below; recorded
+  2026-12-12): all 40 candidates stopped at a busy wallet before any ether was placed.
 - **Changed before any trace of it was admitted, each stated in the sampler:** the first run
   counted ether contracts paid into the queried address (a router was then paid by WETH); the
   queries now take the payer's own transaction. The first deposit-address scenarios started at

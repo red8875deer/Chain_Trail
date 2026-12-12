@@ -32,6 +32,15 @@
       "as_of": 122301940,
       "sha256": "5630dccc7a55986f66705106c76677e80cc100f2890dc9f0fd85b52609d7d485",
       "check_secs": 2.3
+    },
+    {
+      "id": "004-unlisted-ether-backward",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "block": 121026359,
+      "as_of": 122322359,
+      "sha256": "97585f0437b4c80ea54a467c5ef4febecfb4cdbf1300317c32cacd603e732b00",
+      "check_secs": 13.3
     }
   ],
   "candidates": [
@@ -202,10 +211,158 @@
       "stratum": "withdrawal",
       "direction": "forward",
       "admitted": "003-withdrawal-forward"
+    },
+    {
+      "block": 121000918,
+      "tx": "0xbc99e13dc9633376bb2209a3a078eacce903a0080fdeebc33d0b040744af7dc5",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121001160,
+      "tx": "0xd0c87db0190fae204f32faee0d0ce63ab7eaa4809432ef7a9a3ee3617b045d1b",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121001481,
+      "tx": "0x1d6a549f1f40be3f44bd31898f00416e5e009ce139693c8e3110c6da4a41d7a6",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121001677,
+      "tx": "0xbbddbfda6b4dcf65b08e0e2eb078d59506882beb8a8893d76d2e9be60c603b98",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121002525,
+      "tx": "0xc9467a1cb4b7caac68cbccc8e5063d18360a80235ab5cee28cd44deab6d195d6",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121002612,
+      "tx": "0xb21243c4f0e03563e4e8c50853bf9a42c3f7816fa375264d8e1ef00808bed055",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121005579,
+      "tx": "0xf7ca3a104e9e8c352faec9203eb6bd7e371f94bb0f54bf0f833ec469e4821c56",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121006672,
+      "tx": "0x42655d8bdad9d61fa3ac6b5604ac4df3ef311caab7e3cb28042e261580c3bc67",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121007213,
+      "tx": "0x039b1d6968193a4437305fd199d5f241489c5f07d79c6c743bd9585930165701",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121007347,
+      "tx": "0xbb6765c6108449fafc7fb8e32c24832f4fcc40b8d1a3184a70a7feab28cc4391",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121007758,
+      "tx": "0xc96df27e2663b4fdfd88a8b0c4e49e24267a44d411260c36d30d23a7d907e8b5",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121008376,
+      "tx": "0xd6b35a759e2872e02c09d12dbdef654e29accc00ac51b2e41c1cedd8d2f6fbc9",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121009069,
+      "tx": "0x6cf5e4741ed3653ef009b5d0b7d5e0039e10e8dc41166b04155bb7372f058c4f",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121010392,
+      "tx": "0xc26606abd0b1b73cb6df9411504444e6f2c10cfc1d4a4ca420949102b70c89c3",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121016954,
+      "tx": "0xc24e55edf873d08ce36e7c0206515e1db5f8fcc66230eb3a2d893c82f16a3535",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121017253,
+      "tx": "0x5f0e5363bd4ac1f105c8e8a10c1dbc54ea08801648a50ae36d8095c8530b5696",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121021357,
+      "tx": "0x9a769a1eec921d4028005e8f764a2426be5de4d040f8fe86388c52314ec74b18",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121021399,
+      "tx": "0x01ffcfe6f8d12c1061634f7437a0042dcf3e28e3fbdae8b663ffd62675c547cb",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121025001,
+      "tx": "0x77de249ee14466ccd0b5f645cdd042fa754a64a79b7c065429fa6f5291f1656d",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 121025940,
+      "tx": "0x1a4dbd8ba1eb36a5012b9e7fb5fbe5ffe5ffbb1e0b9006ead812a8818b4b8ca8",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Unlisted); swaps 0, leads: Not followed: 0.014315133608833279 ETH more reached this address in block 119699536 than its listed transfers show (its balance says so); opt-mainnet.g.alchemy.com does not list ether moved by contracts, in a block where the address also moved ether or traced funds reached it: their order within the block is unknown"
+    },
+    {
+      "block": 121026359,
+      "tx": "0x07d9670fbcd1fc4696310c324c0f06a9a88e15026fd6c9602569b35ac3d4cf44",
+      "stratum": "unlisted-ether",
+      "direction": "backward",
+      "admitted": "004-unlisted-ether-backward"
     }
   ],
   "retired": [],
   "made_with": [
-    "37ea8266f55c"
+    "37ea8266f55c",
+    "45034f09b716"
   ]
 }
