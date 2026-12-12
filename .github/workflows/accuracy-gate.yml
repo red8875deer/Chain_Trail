@@ -8,7 +8,10 @@ name: Accuracy gate
 # Bitcoin set did not fit in one 200-minute job), and parts run one at a time so that we are
 # never more than one client of it at once. A run took 3 h 23 min on 2026-12-11 (Bitcoin's
 # golden recordings and scenarios 27 minutes, each of its five short-trace parts 30 to 40);
-# allow longer when the Bitcoin hosts are slow (each job may take up to 200 minutes). Start it
+# allow longer when the Bitcoin hosts are slow (each job may take up to 200 minutes; the golden
+# recordings, like the short traces, wait five minutes before a second attempt). A part that
+# fails with no wrong fact (unverified facts, the time limit) can be re-run alone once the run
+# has ended ("Re-run failed jobs"); a wrong fact is a bug to find first. Start it
 # from the Actions tab ("Run workflow") on the branch to be released. release.yml makes a release only
 # for a commit on which this workflow (every job) and CI both passed.
 #

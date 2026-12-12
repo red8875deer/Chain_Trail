@@ -123,6 +123,9 @@ under Consequences.
      agreed, wrong, unverified, and the 3/*n* bound;
    - the Ethereum job stops at the first sign of a spent daily quota (Infura's HTTP 402) and says so.
    The live tests now send the Tron keys (before, the gate set them but no test read them).
+   Bitcoin's golden recordings (`tests/golden_live.rs`) are checked the same way since the fourth
+   gate run (below): the same client (`tests/gate/mod.rs`), and one more attempt after the same
+   pause for a recording with unverified facts; a stated gap still fails a golden recording.
 10. **The scenario set** (ADR-0015 point 4; the owner's decision, 2026-12-10): real transactions
     chosen to reach named engine paths the sampled set rarely does, in
     `tests/short_traces/bitcoin-scenarios/`, listed in the sampler (`SCENARIOS`, mostly the
@@ -193,6 +196,17 @@ under Consequences.
   second), Ethereum 40 (job 51 minutes, of which the short traces 45), Tron 40 (job 47 minutes,
   of which the short traces 17), Bitcoin's golden recordings and the 11 scenarios (job 27
   minutes, the scenarios 17), and every golden recording.
+- **Fourth gate run** (2026-12-12, on main 3fd0170, the 0.4.0 commit, Actions run 48903156429):
+  Tron (job 47 minutes) and Ethereum (51) passed with no fact wrong or left unverified. Bitcoin's
+  golden recordings failed with no wrong fact: blockstream.info rate-limited the runner and left
+  19 facts unverified (14 in `bitfinex-2016-hack`, 5 in `colonial-pipeline-2021`). That check still
+  asked the hosts at the app's pace and had no second attempt; the scenarios did not run, because
+  `cargo test` stops at the first failed test binary. The first short-trace part reached its
+  200-minute limit after six traces: five confirmed, the sixth with three address lookups that
+  mempool.space did not answer in time, and then nothing more was printed for almost three hours.
+  No wrong fact was seen. Since then the golden recordings ask the hosts as the
+  short traces do and get their second attempt (point 9); a stated gap still fails them. The failed
+  parts of the run are re-run on the same commit, so that 0.4.0 is checked by the code it ships.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
