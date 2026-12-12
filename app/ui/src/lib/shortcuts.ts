@@ -49,7 +49,8 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     where: "Trace board",
     items: [
-      { keys: [["←"], ["→"]], does: "On the Graph and Route tabs: switches between the two." },
+      { keys: [["←"], ["→"]], does: "On the Story, River, Graph, Route and Timeline tabs: the tab before or after." },
+      { keys: [["Home"], ["End"]], does: "On the Story, River, Graph, Route and Timeline tabs: the first or the last tab." },
       { keys: [["↑"], ["↓"]], does: "In the list of leads: the lead above or below, and selects it." },
       { keys: [["Home"], ["End"]], does: "In the list of leads: the first or the last lead." },
       { keys: [["Esc"]], does: "In the list of leads: clears the selection." },
@@ -57,10 +58,10 @@ export const SHORTCUTS: ShortcutGroup[] = [
   },
   {
     where: "Bars between panels",
-    when: "With a bar in focus (Tab to it): the one beside the results panel, or the one under the details.",
+    when: "With a bar in focus (Tab to it): the one beside the results panel, the one under the details, or (Advanced) the one above the view under the graph.",
     items: [
       { keys: [["←"], ["→"]], does: "Beside the results panel: makes it wider or narrower." },
-      { keys: [["↑"], ["↓"]], does: "Under the details: gives them less or more of the panel." },
+      { keys: [["↑"], ["↓"]], does: "Under the details: gives them less or more of the panel. Above the view under the graph: makes that view taller or shorter." },
       { keys: [["Home"], ["End"]], does: "The smallest or the largest size." },
       { keys: [["Enter"]], does: "Back to the size it had before any change." },
     ],

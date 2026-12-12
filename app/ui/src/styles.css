@@ -781,6 +781,7 @@ table.ledger tr.clickable:hover td {
 .canvas-wrap {
   position: relative;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--paper);
@@ -2373,6 +2374,10 @@ h1.mono {
   flex: none;
   display: flex;
   gap: 2px;
+  /* Five tabs in a narrow board: they scroll sideways rather than widen the page. */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
   padding: 6px 12px 0;
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
@@ -2945,4 +2950,484 @@ kbd {
 }
 .shortcuts-open {
   white-space: nowrap;
+}
+
+/* ---- story view (ADR-0041) ------------------------------------------------------------------ */
+
+.story-layer {
+  container-type: inline-size;
+  background: var(--paper);
+}
+
+.story-layer:focus {
+  outline: none;
+}
+
+.story-view {
+  display: grid;
+  gap: 18px;
+  padding: 18px 20px 28px;
+  max-width: 1100px;
+}
+
+.story-kicker {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.story-answer {
+  display: grid;
+  gap: 10px;
+}
+
+.story-headline {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.25;
+  max-width: 40ch;
+}
+
+.story-outcomes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.story-outcome {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.story-outcome:hover {
+  border-color: var(--trail);
+}
+
+.story-outcome.on {
+  border: 2px solid var(--amber);
+  background: var(--amber-wash);
+  padding: 7px 11px;
+}
+
+li.story-outcome-rest {
+  cursor: default;
+  border-style: dashed;
+}
+
+.story-share {
+  font-weight: 700;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.story-outcome-text {
+  overflow-wrap: anywhere;
+}
+
+.story-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: 20px;
+  align-items: start;
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+}
+
+.story-route-main {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.story-steps {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+}
+
+.story-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+/* The line that joins the steps, behind their numbers. */
+.story-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 30px;
+  bottom: 0;
+  width: 2px;
+  background: var(--rule);
+}
+
+.story-num {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid var(--amber);
+  background: var(--surface);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.story-end .story-num {
+  background: var(--amber);
+  color: var(--surface);
+}
+
+.story-step-body {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.story-text {
+  overflow-wrap: anywhere;
+}
+
+.story-rest {
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.story-meta,
+.story-badges,
+.story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.story-transfers ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 2px;
+}
+
+.story-end-amount {
+  font-size: 1.1rem;
+}
+
+.story-knowledge {
+  display: grid;
+  gap: 12px;
+}
+
+.story-knowledge > div {
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.story-knowledge h3 {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+}
+
+.story-known h3 {
+  color: var(--ok);
+}
+
+.story-unknown h3::before {
+  content: "? ";
+  color: var(--amber);
+}
+
+.story-knowledge ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+
+/* A narrow board: what is known goes under the steps. */
+@container (max-width: 760px) {
+  .story-route {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The money river (ADR-0041): bands as wide as the share of the traced amount they carry. */
+.river-layer {
+  background: var(--paper);
+}
+
+.river-layer:focus {
+  outline: none;
+}
+
+.river {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 24px;
+  max-width: 1400px;
+}
+
+.river-intro {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--muted);
+}
+
+.river-box {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.river-svg {
+  display: block;
+  font-family: inherit;
+}
+
+.river-band {
+  fill: var(--trail);
+  fill-opacity: 0.28;
+  transition: fill-opacity 120ms;
+}
+
+.river-band:hover {
+  fill-opacity: 0.45;
+}
+
+.river-band.on {
+  fill: var(--amber);
+  fill-opacity: 0.6;
+}
+
+.river-node.other rect {
+  fill-opacity: 0.6;
+}
+
+.river-label {
+  font-size: 12.5px;
+  fill: var(--ink);
+  /* A halo of the page's colour, so a name stays readable over the bands it sits on. */
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.river-node.on .river-label {
+  font-weight: 700;
+}
+
+.river-share {
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.river-choose {
+  cursor: pointer;
+}
+
+.river-hit {
+  fill: transparent;
+}
+
+.river-choose:hover .river-label {
+  text-decoration: underline;
+}
+
+.river-choose:focus {
+  outline: none;
+}
+
+.river-choose:focus-visible .river-hit,
+.river-node.chosen .river-hit {
+  stroke: var(--amber);
+  stroke-width: 2;
+}
+
+.river-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.river-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.river-notes {
+  margin: 0;
+  padding-left: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .river-band {
+    transition: none;
+  }
+}
+
+/* The timeline (ADR-0041): when the money moved on the chosen lead's route. */
+.timeline-layer {
+  background: var(--paper);
+}
+
+.timeline-layer:focus {
+  outline: none;
+}
+
+.timeline {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 24px;
+  max-width: 1400px;
+}
+
+.timeline-head {
+  display: grid;
+  gap: 4px;
+  max-width: 80ch;
+}
+
+.timeline-head p {
+  margin: 0;
+}
+
+.timeline-box {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.timeline-svg {
+  display: block;
+  font-family: inherit;
+}
+
+.timeline-stripe {
+  fill: transparent;
+}
+
+.timeline-lane.odd .timeline-stripe {
+  fill: var(--surface-2);
+  fill-opacity: 0.5;
+}
+
+.timeline-name {
+  font-size: 12.5px;
+  fill: var(--ink);
+}
+
+.timeline-bar.end {
+  fill-opacity: 0.55;
+}
+
+.timeline-held {
+  font-size: 11.5px;
+  fill: var(--muted);
+}
+
+.timeline-mark {
+  cursor: pointer;
+}
+
+.timeline-mark line {
+  stroke: var(--trail);
+  stroke-width: 2;
+}
+
+.timeline-mark circle {
+  fill: var(--surface);
+  stroke: var(--trail);
+  stroke-width: 2;
+}
+
+.timeline-mark.on line,
+.timeline-mark.on circle {
+  stroke: var(--amber);
+  stroke-width: 3;
+}
+
+.timeline-hit {
+  fill: transparent;
+}
+
+.timeline-mark:focus {
+  outline: none;
+}
+
+.timeline-mark:focus-visible .timeline-hit,
+.timeline-mark:hover .timeline-hit {
+  stroke: var(--amber);
+  stroke-width: 1.5;
+}
+
+.timeline-axis line {
+  stroke: var(--muted);
+}
+
+.timeline-axis .timeline-gap {
+  stroke-dasharray: 3 4;
+  stroke-width: 2;
+  stroke: var(--paper);
+}
+
+.timeline-gap-text {
+  font-size: 11.5px;
+  fill: var(--muted);
+  font-style: italic;
+}
+
+.timeline-date {
+  font-size: 11.5px;
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The investigator board (ADR-0041 point 9, Advanced level): the route table or the timeline
+   under the graph, both at once. */
+.under-pane {
+  flex: 0 0 var(--under, 40%);
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface);
+  border-top: 1px solid var(--rule);
+}
+
+.under-pane .timeline {
+  padding-top: 10px;
+}
+
+.canvas-tools select {
+  margin-left: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--ink);
 }

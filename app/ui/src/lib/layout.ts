@@ -11,7 +11,14 @@ export interface Layout {
   sideHidden: boolean;
   /** The most of the panel's height the details of a selection take, in percent. */
   details: number;
+  /** Advanced level, investigator board (ADR-0041 point 9): a second view under the graph, so the
+   * graph and the route table or the timeline are seen at once; null: the graph alone. */
+  under: UnderView | null;
+  /** The height of the view under the graph, in percent of the board's left part. */
+  underSize: number;
 }
+
+export type UnderView = "route" | "timeline";
 
 export const SIDE_MIN = 300;
 export const SIDE_MAX = 760;
@@ -32,7 +39,12 @@ export const DETAILS_MAX = 85;
 export const DETAILS_STEP = 5;
 export const DETAILS_DEFAULT = 58;
 
-export const DEFAULT_LAYOUT: Layout = { side: null, sideHidden: false, details: DETAILS_DEFAULT };
+export const UNDER_MIN = 25;
+export const UNDER_MAX = 70;
+export const UNDER_STEP = 5;
+export const UNDER_DEFAULT = 40;
+
+export const DEFAULT_LAYOUT: Layout = { side: null, sideHidden: false, details: DETAILS_DEFAULT, under: null, underSize: UNDER_DEFAULT };
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
 
@@ -47,6 +59,10 @@ export function clampDetails(percent: number): number {
   return Math.round(clamp(percent, DETAILS_MIN, DETAILS_MAX));
 }
 
+export function clampUnder(percent: number): number {
+  return Math.round(clamp(percent, UNDER_MIN, UNDER_MAX));
+}
+
 /** A stored layout, with anything unreadable or out of range replaced by the default. */
 export function parseLayout(text: string | null): Layout {
   if (!text) return DEFAULT_LAYOUT;
@@ -58,6 +74,8 @@ export function parseLayout(text: string | null): Layout {
       side: number(v.side) ? clampSide(v.side) : null,
       sideHidden: v.sideHidden === true,
       details: number(v.details) ? clampDetails(v.details) : DETAILS_DEFAULT,
+      under: v.under === "route" || v.under === "timeline" ? v.under : null,
+      underSize: number(v.underSize) ? clampUnder(v.underSize) : UNDER_DEFAULT,
     };
   } catch {
     return DEFAULT_LAYOUT;

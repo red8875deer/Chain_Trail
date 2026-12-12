@@ -6,7 +6,7 @@ import large from "../../fixtures/btc_trace_large.json";
 import fanin from "../../fixtures/btc_trace_fanin.json";
 import chain from "../../fixtures/btc_trace_chain.json";
 import alloutputs from "../../fixtures/btc_trace_alloutputs.json";
-import { type DisplayOptions, buildDisplay, defaultMinShareBp, displayPath, findNodes, leadPath, leadSpine, nodeForLead, routeToNode } from "./graph";
+import { type DisplayOptions, arrowScale, arrowWidth, buildDisplay, defaultMinShareBp, displayPath, findNodes, leadPath, leadSpine, nodeForLead, routeToNode } from "./graph";
 import { leadsCsv } from "./export";
 
 const views: [string, TraceView][] = [
@@ -187,5 +187,17 @@ describe("find in graph", () => {
     }
     expect(d.nodeOf.get(n.id)).toBe(n.id);
     expect(ids(d, "nodes")).toContain(n.id);
+  });
+});
+
+describe("arrowheads", () => {
+  it("are slim: a little wider than the line, whatever its thickness", () => {
+    for (const w of [1.25, 2, 4, 8, 10.25]) {
+      expect(arrowWidth(w)).toBeGreaterThan(w);
+      expect(arrowWidth(w)).toBeLessThan(w * 2 + 10);
+      // The scale Cytoscape needs shrinks as lines grow, so heavy lines do not get big heads.
+      expect(arrowScale(w)).toBeGreaterThan(0);
+    }
+    expect(arrowScale(10)).toBeLessThan(arrowScale(2));
   });
 });

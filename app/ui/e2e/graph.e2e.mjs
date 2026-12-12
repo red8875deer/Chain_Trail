@@ -140,6 +140,12 @@ try {
   const browser = await chromium.launch();
   for (const [name, query, account] of CASES) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    // These checks are about the graph: open traces on it, as a returning user who chose it would (ADR-0041).
+    await page.addInitScript(() => {
+    // The graph is an Advanced view (ADR-0041 point 10).
+    localStorage.setItem("chaintrail-level", "advanced");
+    localStorage.setItem("chaintrail-board-view", "graph");
+  });
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     page.on("console", (m) => {
@@ -262,11 +268,9 @@ try {
         graph: JSON.stringify(window.__chaintrailCy.nodes().map((n) => [n.id(), n.position()])),
       }));
     const ADVANCED = ".rule-id, .technical, .data-record";
-    if (await page.$(ADVANCED)) fail("Standard view shows Advanced details");
-    const standard = await shown();
-    await page.click(".level-switch");
+    // These checks run at the Advanced level (the graph is an Advanced view, ADR-0041 point 10).
     await page.waitForSelector(".data-record", { timeout: 2000 }).catch(() => fail("Advanced view shows no data record"));
-    if (JSON.stringify(await shown()) !== JSON.stringify(standard)) fail("Advanced view changed the leads, the accounting or the graph");
+    const advancedShown = await shown();
     if (!(await page.$(".details .why .rule-id"))) fail("Advanced view does not show the rule's id");
     if (!/Traced at/.test((await page.$eval(".data-record", (e) => e.textContent).catch(() => "")) ?? ""))
       fail("the data record does not say when the trace ran");
@@ -279,9 +283,22 @@ try {
     }
     const heading = await page.$eval(".details h2", (h) => h.textContent);
     if (!rawLead || rawLead.title !== heading) fail("Advanced view does not show the selected lead's raw fields");
+    // Standard: no Advanced details, the story instead of the graph; the leads, the accounting and
+    // the graph (kept behind) stay as they were.
     await page.click(".level-switch");
-    await page.waitForTimeout(100);
-    if (await page.$(ADVANCED)) fail("back in Standard view, Advanced details are still shown");
+    await page.waitForTimeout(150);
+    if (await page.$(ADVANCED)) fail("Standard view shows Advanced details");
+    if ((await page.getByRole("tab", { name: "Graph", exact: true }).count()) !== 0) fail("the Standard level shows the Graph tab");
+    if ((await page.getByRole("tab", { name: "Story", exact: true }).getAttribute("aria-selected")) !== "true")
+      fail("the Standard level does not show the story in place of the graph");
+    const standardShown = await shown();
+    if (standardShown.leads !== advancedShown.leads || standardShown.accounting !== advancedShown.accounting || standardShown.graph !== advancedShown.graph)
+      fail("Standard view changed the leads, the accounting or the graph");
+    await page.click(".level-switch");
+    await page.waitForTimeout(150);
+    if ((await page.getByRole("tab", { name: "Graph", exact: true }).getAttribute("aria-selected")) !== "true")
+      fail("back at Advanced, the graph chosen before is not shown again");
+    if (!(await page.$(".data-record"))) fail("back at Advanced, the Advanced details are not shown");
     // The Route tab (ADR-0036 stage 4c): the selected lead's route as a table. Going there and
     // back leaves the graph exactly as it was; the graph's tools go with the graph.
     const view = () =>

@@ -464,6 +464,27 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       row of buttons, a row's two trace links start at the same edge, a selection's title and Close sit on
       one baseline; fields take the buttons' rounding, the file picker's button follows the theme, and the
       search boxes' hints fit. Browser checks (`e2e/layout.e2e.mjs`) keep landmarks, headings and the skip link
+- [x] Story view (ADR-0041): a Story tab beside Graph and Route, first at the Standard level (the graph first
+      at Advanced; the tab chosen last opens the next trace). The short answer first: where the traced funds
+      ended up by kind of end (exchanges, other services, mixer, sanctioned or crime-linked, still held, not
+      followed, created or destroyed), largest share first, a label named as a label. Then the route to the
+      chosen end, one step per transfer, transfers within the hour told as one, a rest of a day or more said
+      before its step; each step says how its amount is known (on-chain fact, share under the rule, inferred
+      change with its confidence). The end with its meaning and "trace onward", and beside it what the trace
+      establishes and what it does not. Written from the report only (`lib/story.ts`, tested on every
+      recorded trace); browser checks in `e2e/story.e2e.mjs`
+- [x] Money river (ADR-0041 point 7): a River tab after Story, the trace as bands as wide as their share of
+      the traced amount, one column per hop; flows under 1% or past 8 a column drawn together as "Smaller flows",
+      lines back to an earlier step counted, allocations said; a lead's end chooses the lead, its way in amber.
+- [x] Timeline (ADR-0041 point 8): a Timeline tab after Route, the chosen lead's route on a time axis: a lane
+      per point, how long the funds sat there, a mark per transfer (selects it); long waits shortened and written
+      on the axis, dates exact, no reading of the pace.
+- [x] Investigator board (ADR-0041 point 9, Advanced): the route table or the timeline under the graph, both at
+      once, resizable and remembered; the Standard level does not offer it.
+- [x] Views by level (ADR-0041 point 10): the Standard level shows only Story and River; Graph, Route and
+      Timeline at Advanced, a choice made there kept for when Advanced is on again.
+- [x] Graph arrows: slim open heads in ink, a little wider than the line (`arrowWidth` in `lib/graph.ts`), so
+      thick lines no longer get large heads; cross-chain links keep their filled or hollow markers.
 
 ## Later
 - Watchlists and alerts when traced funds move

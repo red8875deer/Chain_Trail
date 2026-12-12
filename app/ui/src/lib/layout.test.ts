@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CANVAS_MIN,
   DEFAULT_LAYOUT,
-  DETAILS_DEFAULT,
   DETAILS_MAX,
   DETAILS_MIN,
   DETAILS_STEP,
@@ -10,6 +9,7 @@ import {
   SIDE_DEFAULT,
   SIDE_MAX,
   SIDE_MIN,
+  UNDER_MAX,
   SIDE_STEP,
   clampDetails,
   clampSide,
@@ -36,9 +36,11 @@ describe("the board's layout (ADR-0036 stage 6)", () => {
     expect(parseLayout("not json")).toEqual(DEFAULT_LAYOUT);
     expect(parseLayout("[1]")).toEqual(DEFAULT_LAYOUT);
     expect(parseLayout('"wide"')).toEqual(DEFAULT_LAYOUT);
-    expect(parseLayout(JSON.stringify({ side: 520, sideHidden: true, details: 40 }))).toEqual({ side: 520, sideHidden: true, details: 40 });
+    expect(parseLayout(JSON.stringify({ side: 520, sideHidden: true, details: 40 }))).toEqual({ ...DEFAULT_LAYOUT, side: 520, sideHidden: true, details: 40 });
+    expect(parseLayout(JSON.stringify({ under: "timeline", underSize: 55 }))).toEqual({ ...DEFAULT_LAYOUT, under: "timeline", underSize: 55 });
+    expect(parseLayout(JSON.stringify({ under: "story", underSize: 99 }))).toEqual({ ...DEFAULT_LAYOUT, under: null, underSize: UNDER_MAX });
     // Out of range or of the wrong kind: clamped, or the default.
-    expect(parseLayout(JSON.stringify({ side: 99999, sideHidden: "yes", details: "half" }))).toEqual({ side: SIDE_MAX, sideHidden: false, details: DETAILS_DEFAULT });
+    expect(parseLayout(JSON.stringify({ side: 99999, sideHidden: "yes", details: "half" }))).toEqual({ ...DEFAULT_LAYOUT, side: SIDE_MAX });
     expect(parseLayout(JSON.stringify({ side: null }))).toEqual(DEFAULT_LAYOUT);
   });
 
