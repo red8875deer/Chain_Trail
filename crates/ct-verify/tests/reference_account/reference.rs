@@ -2578,6 +2578,11 @@ impl Trace<'_> {
                     });
                 }
             }
+            if !page.unaddressed.is_empty() {
+                return Err(Refusal::OutOfScope(
+                    "TRX moved through a Bancor exchange".into(),
+                ));
+            }
             let mut later = false;
             for x in &page.transfers {
                 if self.after_as_of(x.block_height) {

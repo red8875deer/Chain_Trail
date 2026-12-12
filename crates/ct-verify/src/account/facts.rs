@@ -55,6 +55,19 @@ pub struct TxFacts {
     pub delivered: Vec<Move>,
     /// Bridge deposits the receipt records (ADR-0025), when this source reads them.
     pub deposits: Option<Vec<DepositFact>>,
+    /// The native coin the transaction moved between its sender and something that is not
+    /// an address (a Tron Bancor exchange's pool, ADR-0039), when this source reads it.
+    pub unaddressed: Option<Vec<UnaddressedFact>>,
+}
+
+/// The native coin moved between an address and something that is not an address (a Tron
+/// Bancor exchange's pool, ADR-0039), as a source reads it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnaddressedFact {
+    pub owner: String,
+    /// `true`: it reached `owner`.
+    pub inflow: bool,
+    pub amount: u128,
 }
 
 /// A bridge deposit as a source reads it from the receipt's events (ADR-0025). Addresses are
@@ -158,6 +171,9 @@ pub struct ListedFee {
 pub struct HistoryFacts {
     /// Movements from or to the address, of the kinds in `sees`, in the span only.
     pub moves: Vec<Listed>,
+    /// Native histories: the native coin moved between the address and something that is
+    /// not an address (ADR-0039), by transaction and block, when the source lists it.
+    pub unaddressed: Vec<(String, u64, UnaddressedFact)>,
     /// Fees the address paid (native histories, when `sees_fees`).
     pub fees: Vec<ListedFee>,
     pub sees: Sees,

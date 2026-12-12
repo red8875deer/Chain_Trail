@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ct_core::{
     AccountSummary, AccountTx, Address, Asset, ChainPosition, Claim, Confidence, EntityCategory,
-    Label, UnlistedNative,
+    Label, UnaddressedNative, UnlistedNative,
 };
 use ct_heuristics::account::{Move, contract_wallet, deposit_pattern, service_from_account};
 use ct_providers::{AccountProvider, ProviderError};
@@ -245,6 +245,13 @@ fn chain_order<'k>(
     }
 }
 
+/// An address's history of one asset as the replay needs it.
+struct History {
+    events: Vec<HEvent>,
+    unlisted: Vec<UnlistedNative>,
+    unaddressed: Vec<UnaddressedNative>,
+}
+
 #[derive(Debug, Clone)]
 struct HEvent {
     pos: ChainPosition,
@@ -277,6 +284,9 @@ struct KeyState {
     /// untraced inflows; backward: sources that cannot be followed), each arrived between
     /// two of the address's listed movements.
     other_unlisted: Vec<UnlistedNative>,
+    /// Native movements whose other side is not an address (ADR-0039): the history cannot
+    /// be replayed with them.
+    unaddressed: Vec<UnaddressedNative>,
     /// The address's native balance after each block read so far.
     balances: HashMap<u64, u128>,
     balance_reads: u32,
@@ -664,13 +674,11 @@ impl<'a> AccountTracer<'a> {
 
     /// The address's full history of the asset, oldest first. `Err(None)`: longer than the
     /// limit; `Err(Some(e))`: a data error.
-    async fn history(
-        &mut self,
-        key: &Key,
-    ) -> Result<(Vec<HEvent>, Vec<UnlistedNative>), Option<String>> {
+    async fn history(&mut self, key: &Key) -> Result<History, Option<String>> {
         let (address, token) = key;
         let mut events = Vec::new();
         let mut unlisted = Vec::new();
+        let mut unaddressed = Vec::new();
         let mut cursor: Option<String> = None;
         // Cursors already used: a source that hands one out twice would page forever.
         let mut seen = std::collections::HashSet::new();
@@ -690,6 +698,11 @@ impl<'a> AccountTracer<'a> {
                 || page.fees.iter().any(|f| past(f.block_height));
             // Unlisted ether wholly after the as-of block had not moved yet.
             unlisted.extend(page.unlisted.into_iter().filter(|u| !past(u.from_block)));
+            unaddressed.extend(
+                page.unaddressed
+                    .into_iter()
+                    .filter(|u| !past(u.block_height)),
+            );
             for t in page.transfers {
                 if past(t.block_height) {
                     continue;
@@ -748,7 +761,42 @@ impl<'a> AccountTracer<'a> {
                 &b.tx_hash,
             ))
         });
-        Ok((events, unlisted))
+        Ok(History {
+            events,
+            unlisted,
+            unaddressed,
+        })
+    }
+
+    /// Why the key's history cannot be replayed, if it cannot: the native coin moved between
+    /// the address and something that is not an address (a Tron Bancor exchange's pool,
+    /// ADR-0039), which no trace can follow; what the address held after it is unknown to
+    /// the replay. Stated, never guessed: the trace stops here.
+    fn unaddressed_stop(&self, key: &Key) -> Option<String> {
+        if key.1.is_some() {
+            return None;
+        }
+        let state = &self.keys[key];
+        let first = state.unaddressed.first()?;
+        let symbol = self.key_asset(key).symbol;
+        let amount = ct_core::Amount::new(first.amount, self.key_asset(key).decimals);
+        let more = state.unaddressed.len() - 1;
+        Some(format!(
+            "{amount} {symbol} {} {} in transaction {} (block {}){}: its other side is not an address, so the trace cannot follow it or replay this address's {symbol} after it",
+            if first.inflow {
+                "reached this address from"
+            } else {
+                "left this address into"
+            },
+            first.via,
+            first.tx_hash,
+            first.block_height,
+            match more {
+                0 => String::new(),
+                1 => ", and once more by such an exchange".to_string(),
+                n => format!(", and {n} more times by such exchanges"),
+            },
+        ))
     }
 
     /// Whether the address is a contract, from its facts (`None`: unknown).
@@ -1203,10 +1251,11 @@ impl<'a> AccountTracer<'a> {
             return false;
         }
         match self.history(key).await {
-            Ok((h, unlisted)) => {
+            Ok(h) => {
                 let state = self.keys.get_mut(key).expect("known");
-                state.history = Some(h);
-                state.unlisted = unlisted;
+                state.history = Some(h.events);
+                state.unlisted = h.unlisted;
+                state.unaddressed = h.unaddressed;
                 true
             }
             Err(Some(e)) => {
@@ -1274,6 +1323,10 @@ impl<'a> AccountTracer<'a> {
         }
         if !exempt && let Some(end) = self.deposit_check(key).await {
             self.terminate(key, end);
+            return;
+        }
+        if let Some(why) = self.unaddressed_stop(key) {
+            self.terminate(key, Terminate::Unexplored(StopReason::Unlisted(why)));
             return;
         }
         if let Some(why) = self.place_unlisted(key).await {
@@ -2066,6 +2119,10 @@ impl<'a> AccountTracer<'a> {
         }
         let named = self.labelled_followed(key);
         if !self.ensure_history(key, named).await {
+            return;
+        }
+        if let Some(why) = self.unaddressed_stop(key) {
+            self.terminate(key, Terminate::Unexplored(StopReason::Unlisted(why)));
             return;
         }
         // Backward every inflow counts: unlisted ether is placed by the balance where it

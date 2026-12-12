@@ -130,6 +130,7 @@ fn transfer(n: u8, height: u64) -> Transfer {
 
 fn page(heights: &[u64], next: Option<&str>) -> HistoryPage {
     HistoryPage {
+        unaddressed: Vec::new(),
         transfers: heights
             .iter()
             .enumerate()

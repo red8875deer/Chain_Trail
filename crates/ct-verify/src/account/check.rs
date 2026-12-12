@@ -6,16 +6,21 @@
 //! it that touches an address whose history the trace read, in the asset it read and within
 //! the blocks it read, must be in that history (a history missing a transfer replays wrong).
 //! A fact is agreed when at least one second source confirms it and none contradicts it;
-//! a fact no source can see stays not verified.
+//! a fact no source can see stays not verified. The native coin a history states moved
+//! between its address and something that is not an address (a Tron Bancor exchange,
+//! ADR-0039) is checked the same way: each such movement must be what a source reads in its
+//! transaction, and each one a source reads must be in the history.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ct_core::{AccountTx, FeePayment, Transfer, TransferKind};
+use ct_core::{AccountTx, FeePayment, Transfer, TransferKind, UnaddressedNative};
 use ct_heuristics::account::{ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM, contract_wallet};
 use ct_trace::account::testing::AccountRecording;
 
-use super::facts::{Activity, DepositFact, FactSource, HistoryFacts, Move, Span, TxFacts};
+use super::facts::{
+    Activity, DepositFact, FactSource, HistoryFacts, Move, Span, TxFacts, UnaddressedFact,
+};
 use crate::report::{Finding, Progress, Severity, Tally, Verification};
 
 /// What the trace's data says about one transaction.
@@ -24,6 +29,26 @@ struct Claim<'a> {
     tx: Option<&'a AccountTx>,
     transfers: Vec<&'a Transfer>,
     fees: Vec<&'a FeePayment>,
+    /// Native movements without an address on the other side (ADR-0039), with the address
+    /// whose history states them.
+    unaddressed: Vec<(&'a str, &'a UnaddressedNative)>,
+}
+
+fn unaddressed_fact(address: &str, u: &UnaddressedNative) -> UnaddressedFact {
+    UnaddressedFact {
+        owner: address.to_string(),
+        inflow: u.inflow,
+        amount: u.amount,
+    }
+}
+
+fn describe_unaddressed(u: &UnaddressedFact) -> String {
+    format!(
+        "{} of the native coin {} {} through something that is not an address",
+        u.amount,
+        if u.inflow { "to" } else { "from" },
+        u.owner
+    )
 }
 
 /// A transfer as content: transaction, kind, sender, receiver, token, amount.
@@ -52,6 +77,9 @@ fn transfer_key(t: &Transfer) -> MoveKey {
 /// it holds: each history is replayed on its own, so each must be complete.
 /// Ether found by the balance between two blocks (both included), net: in, less out.
 type Unlisted = (u64, u64, i128);
+/// A native movement without an address on the other side (ADR-0039): transaction, into the
+/// address, amount.
+type Stated = (String, bool, u128);
 
 struct History {
     address: String,
@@ -69,6 +97,8 @@ struct History {
     unlisted: Vec<Unlisted>,
     /// The block of each transaction it holds a movement or fee of.
     blocks: HashMap<String, u64>,
+    /// Native movements without an address on the other side it states (ADR-0039).
+    unaddressed: HashSet<Stated>,
 }
 
 impl History {
@@ -95,6 +125,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
     let mut fee_amounts: HashMap<(String, String), HashMap<String, u128>> = HashMap::new();
     let mut unlisted: HashMap<(String, String), Vec<Unlisted>> = HashMap::new();
     let mut blocks: HashMap<(String, String), HashMap<String, u64>> = HashMap::new();
+    let mut unaddressed: HashMap<(String, String), HashSet<Stated>> = HashMap::new();
     for (key, page) in &rec.history {
         let mut parts = key.splitn(3, '|');
         let (Some(a), Some(t), Some(cursor)) = (parts.next(), parts.next(), parts.next()) else {
@@ -120,6 +151,11 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
                 if u.inflow { x } else { -x },
             ));
         }
+        unaddressed.entry(id.clone()).or_default().extend(
+            page.unaddressed
+                .iter()
+                .map(|u| (u.tx_hash.clone(), u.inflow, u.amount)),
+        );
         blocks.entry(id.clone()).or_default().extend(
             page.transfers
                 .iter()
@@ -143,7 +179,8 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
                 page.unlisted
                     .iter()
                     .flat_map(|u| [u.from_block, u.to_block]),
-            );
+            )
+            .chain(page.unaddressed.iter().map(|u| u.block_height));
         for h in heights {
             e.0 = Some(e.0.map_or(h, |x: u64| x.min(h)));
             e.1 = Some(e.1.map_or(h, |x: u64| x.max(h)));
@@ -161,6 +198,7 @@ fn histories(rec: &AccountRecording) -> Vec<History> {
                 fee_amounts: fee_amounts.remove(&id).unwrap_or_default(),
                 unlisted: unlisted.remove(&id).unwrap_or_default(),
                 blocks: blocks.remove(&id).unwrap_or_default(),
+                unaddressed: unaddressed.remove(&id).unwrap_or_default(),
                 address: a,
                 token: (!t.is_empty()).then_some(t),
                 // Read from the address's first movement: it covers everything before.
@@ -330,6 +368,7 @@ fn compare(
         .iter()
         .map(|t| t.block_height)
         .chain(claim.fees.iter().map(|x| x.block_height))
+        .chain(claim.unaddressed.iter().map(|(_, u)| u.block_height))
         .chain(claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)));
     for h in heights.collect::<BTreeSet<_>>() {
         if h != f.block_height {
@@ -342,6 +381,7 @@ fn compare(
             .iter()
             .map(|t| t.time)
             .chain(claim.fees.iter().map(|x| x.time))
+            .chain(claim.unaddressed.iter().map(|(_, u)| u.time))
             .chain(claim.tx.and_then(|t| t.block.as_ref().map(|b| b.time)));
         for t in times.collect::<BTreeSet<_>>() {
             if t != time {
@@ -424,6 +464,41 @@ fn compare(
             }
         }
     }
+    // Native movements without an address on the other side (ADR-0039): each stated one is
+    // one the source reads, and each one the source reads touching a native history the trace
+    // read, within its blocks, is stated there.
+    if let Some(source) = &f.unaddressed {
+        let mut left: Vec<&UnaddressedFact> = source.iter().collect();
+        for (a, u) in &claim.unaddressed {
+            let ours = unaddressed_fact(a, u);
+            match left.iter().position(|x| **x == ours) {
+                Some(i) => {
+                    left.remove(i);
+                }
+                None => wrong.push(format!(
+                    "states {} (source: no such movement)",
+                    describe_unaddressed(&ours)
+                )),
+            }
+        }
+        for u in source {
+            for h in histories {
+                if h.address == u.owner
+                    && h.token.is_none()
+                    && h.covers(f.block_height)
+                    && !h
+                        .unaddressed
+                        .contains(&(hash.to_string(), u.inflow, u.amount))
+                {
+                    wrong.push(format!(
+                        "the native history of {} read by the trace lacks {}",
+                        h.address,
+                        describe_unaddressed(u)
+                    ));
+                }
+            }
+        }
+    }
     // A failed transaction moves nothing, but an OP Stack deposit's mint (which the source
     // lists as a move of the transaction).
     let minted = |t: &Transfer| {
@@ -435,7 +510,7 @@ fn compare(
                     && m.amount == t.amount.raw
             })
     };
-    if !f.success && claim.transfers.iter().any(|t| !minted(t)) {
+    if !f.success && (claim.transfers.iter().any(|t| !minted(t)) || !claim.unaddressed.is_empty()) {
         wrong.push("moved value, but the transaction failed".into());
     }
     for x in &claim.fees {
@@ -633,6 +708,14 @@ pub async fn verify_account_recording_stoppable(
                 c.fees.push(f);
             }
         }
+        // Native histories only: the address is the key's first part.
+        let address = history.split('|').next().unwrap_or_default();
+        for u in &page.unaddressed {
+            let c = claims.entry(u.tx_hash.clone()).or_default();
+            if !c.unaddressed.iter().any(|(a, x)| *a == address && *x == u) {
+                c.unaddressed.push((address, u));
+            }
+        }
     }
     // Per transaction and transfer, the sighting that shows it most (the transaction read
     // whole first: it carries the source's own positions).
@@ -711,6 +794,7 @@ pub async fn verify_account_recording_stoppable(
             .first()
             .map(|t| t.block_height)
             .or_else(|| claim.fees.first().map(|f| f.block_height))
+            .or_else(|| claim.unaddressed.first().map(|(_, u)| u.block_height))
             .or_else(|| claim.tx.and_then(|t| t.block.as_ref().map(|b| b.height)))
     };
     // Each source's answer for a few transactions at once: an index can take most of a minute
@@ -746,11 +830,15 @@ pub async fn verify_account_recording_stoppable(
         let mut contra: Vec<(String, Vec<String>)> = Vec::new();
         let mut unavailable: Vec<String> = Vec::new();
         let mut confirmed = vec![false; claim.transfers.len()];
+        // Whether an agreeing source read its native movements without an address on the
+        // other side (ADR-0039).
+        let mut unaddressed_read = claim.unaddressed.is_empty();
         for (s, a) in sources.iter().zip(answer) {
             match a {
                 Ok(Some(f)) => {
                     let (wrong, ok) = compare(hash, claim, &f, &histories);
                     if wrong.is_empty() {
+                        unaddressed_read |= f.unaddressed.is_some();
                         agree.push(s.name().to_string());
                         for (c, o) in confirmed.iter_mut().zip(ok) {
                             *c |= o;
@@ -800,6 +888,22 @@ pub async fn verify_account_recording_stoppable(
                 Severity::Unverified,
                 hash,
                 format!("no source could check it: {}", unavailable.join("; ")),
+            );
+        } else if !unaddressed_read {
+            out.transactions.unverified += 1;
+            note(
+                &mut out,
+                Severity::Unverified,
+                hash,
+                format!(
+                    "no source reads what it moved through something that is not an address ({})",
+                    claim
+                        .unaddressed
+                        .iter()
+                        .map(|(a, u)| describe_unaddressed(&unaddressed_fact(a, u)))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
             );
         } else if let Some(k) = confirmed
             .iter()
@@ -1548,7 +1652,16 @@ async fn check_history(
         } else {
             Vec::new()
         };
-        if missing.is_empty() && missing_fees.is_empty() {
+        let missing_unaddressed: Vec<_> = facts
+            .unaddressed
+            .iter()
+            .filter(|(tx, _, u)| {
+                h.token.is_none()
+                    && u.owner == h.address
+                    && !h.unaddressed.contains(&(tx.clone(), u.inflow, u.amount))
+            })
+            .collect();
+        if missing.is_empty() && missing_fees.is_empty() && missing_unaddressed.is_empty() {
             continue;
         }
         // Confirm each in its transaction, with every source.
@@ -1601,7 +1714,23 @@ async fn check_history(
                 None => unconfirmed.push(text),
             }
         }
-        let more = (missing.len() + missing_fees.len())
+        for (tx, block, u) in missing_unaddressed.iter().take(CONFIRM_AT_MOST) {
+            let text = format!("{} in {tx} (block {block})", describe_unaddressed(u));
+            let mut seen_by = None;
+            for t in sources {
+                if let Ok(Some(x)) = t.tx(tx, Some(*block)).await
+                    && x.unaddressed.as_ref().is_some_and(|l| l.contains(u))
+                {
+                    seen_by = Some(t.name().to_string());
+                    break;
+                }
+            }
+            match seen_by {
+                Some(by) => confirmed.push(format!("{text}, confirmed in the transaction by {by}")),
+                None => unconfirmed.push(text),
+            }
+        }
+        let more = (missing.len() + missing_fees.len() + missing_unaddressed.len())
             .saturating_sub(confirmed.len() + unconfirmed.len());
         let tail = if more > 0 {
             format!("; and {more} more listed by {}", s.name())

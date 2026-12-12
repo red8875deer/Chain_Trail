@@ -66,6 +66,7 @@ fn recording(tip: Option<u64>, tx_count: u64) -> AccountRecording {
     rec.history.insert(
         format!("{A}|{TOKEN}|"),
         HistoryPage {
+            unaddressed: Vec::new(),
             transfers: vec![transfer(1, B, A, 500, 100), transfer(2, A, C, 300, 110)],
             fees: Vec::new(),
             next: None,
@@ -119,6 +120,7 @@ impl FactSource for Scripted {
             return Ok(None);
         };
         Ok(Some(TxFacts {
+            unaddressed: None,
             block_height: t.block_height,
             time: Some(t.time),
             tx_index: Some(1),
@@ -153,6 +155,7 @@ impl FactSource for Scripted {
             ));
         }
         Ok(HistoryFacts {
+            unaddressed: Vec::new(),
             moves: list
                 .iter()
                 .filter(|t| (span.from_block..=span.to_block).contains(&t.block_height))
@@ -349,6 +352,7 @@ async fn a_history_no_source_lists_is_a_gap_even_when_others_are_checked() {
     rec.history.insert(
         format!("{C}|{TOKEN}|"),
         HistoryPage {
+            unaddressed: Vec::new(),
             transfers: vec![transfer(2, A, C, 300, 110)],
             fees: Vec::new(),
             next: None,
@@ -381,6 +385,7 @@ async fn a_transfer_numbered_differently_by_two_sources_is_one_transfer() {
     rec.history.insert(
         format!("{B}|{TOKEN}|"),
         HistoryPage {
+            unaddressed: Vec::new(),
             transfers: vec![renumbered],
             fees: Vec::new(),
             next: None,

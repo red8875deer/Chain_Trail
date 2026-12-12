@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Claim, Confidence, EntityCategory, LabelView } from "../api/types";
 import { ApiError } from "../api/client";
 import { btcParts, shortId, unitsParts } from "../lib/format";
-import { href } from "../lib/route";
+import { href, safeHref } from "../lib/route";
 import {
   CONFIDENCE_MEANING,
   CONFIDENCE_NAMES,
@@ -148,10 +148,11 @@ export function Id({
   copy?: boolean;
 }) {
   const text = short ? shortId(value) : value;
+  const link = safeHref(href);
   return (
     <span>
-      {href ? (
-        <a className="mono" href={href} title={value}>
+      {link ? (
+        <a className="mono" href={link} title={value}>
           {text}
         </a>
       ) : (

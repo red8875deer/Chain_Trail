@@ -77,7 +77,9 @@ pub enum StopReason {
     /// The user stopped the trace before this branch was followed.
     Stopped,
     /// Ether moved at the address that the data source does not list (an account chain
-    /// without internal transfers, ADR-0026): its history cannot be replayed.
+    /// without internal transfers, ADR-0026), or the native coin moved between it and
+    /// something that is not an address (a Tron Bancor exchange, ADR-0039): its history
+    /// cannot be replayed.
     Unlisted(String),
 }
 

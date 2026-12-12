@@ -1097,7 +1097,7 @@ user; a trace with labels on whose recording was made before labels were kept (i
 `labels`, rule 19); and a trace whose recording lacks a read these rules make (a history page, a
 transaction lookup, a bridge exit's transaction, an address's facts, the first page of a native
 history for gas funding, a balance at a block, a label lookup): failed reads are not recorded,
-so with every read present the reference may take it that no read failed. The allocation rules'
+so with every read present the reference may take it that no read failed; and a trace whose native history states TRX moved through a Tron Bancor exchange (ADR-0039, §8). The allocation rules'
 arithmetic is §5.1; which amounts are facts is §6.
 
 **Terms.**
@@ -2448,6 +2448,14 @@ Each case file quotes the document and states exactly what is and is not verifie
   what a traced payment took from it is "Not followed" at the wallet, since who paid it is not
   listed; the listed sources are followed as usual. Tokens and Base are unaffected. Exact
   rules: §4.5 rules 27 to 29.
+- **TRX through Tron's Bancor exchanges** (ADR-0039; 2018 to about 2020): TRX paid into or
+  taken out of an exchange's pool (a creation, an injection, a withdrawal, or a sale of TRX or
+  for TRX) has no address on its other side. The history states each one (amount, direction,
+  exchange, transaction), read from the node; the branch stops at the address ("Not followed",
+  with all of that said), forward and backward, whenever its native history up to the as-of
+  block holds one, since what it held afterwards cannot be replayed from transfers. TRX paid for
+  a TRC-10 token at its sale (`ParticipateAssetIssueContract`) is an ordinary transfer to the
+  token's issuer, which the chain requires it to be. The TRC-10 tokens themselves are not traced.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

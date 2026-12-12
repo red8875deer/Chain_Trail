@@ -364,9 +364,11 @@ Dates are not committed; quality is.
       (and the backward queries added for it on Arbitrum One and OP Mainnet: to record), a SunSwap swap
       and a deposit address on Tron; the verifier leaves a contract's first nonce (1, EIP-161) unconfirmed
       in a native history, which kept 8 Safe candidates out
-- [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
-      issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
-      the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)
+- [x] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
+      issuer, and state the Bancor exchanges' TRX legs (all four exchange contracts) as a gap, in
+      the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10; ADR-0039): the
+      trace stops at an address that used an exchange, saying so; real fixtures (a SEED sale,
+      Bancor exchange 1); cache migration 17
 - [ ] More golden cases from court documents (about 30, all chains)
 - [ ] Exchange wallet lists refreshed from proof-of-reserves
 - [x] Heuristic error rates measured and published for Ethereum and Tron (ADR-0035 B.7): busy wallets from

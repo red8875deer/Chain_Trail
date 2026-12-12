@@ -669,6 +669,7 @@ impl Alchemy {
         transfers.reverse();
         let blocks: Vec<u64> = rows.iter().map(|r| r.block).collect();
         Ok(HistoryPage {
+            unaddressed: Vec::new(),
             transfers,
             fees: Vec::new(),
             next: super::next_of_blocks(dir, from, &blocks, h),

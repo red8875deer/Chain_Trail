@@ -115,6 +115,9 @@ pub struct MemoryAccount {
     /// Transfers an address's history leaves out (address, transaction hash): a source that
     /// misses one; transaction lookups still show them.
     pub missing: HashSet<(Address, String)>,
+    /// Native movements whose other side is not an address (ADR-0039), by address: on the
+    /// first page of its native history.
+    pub unaddressed: HashMap<Address, Vec<ct_core::UnaddressedNative>>,
     pub calls: Mutex<HashMap<&'static str, u32>>,
 }
 
@@ -178,6 +181,16 @@ impl MemoryAccount {
     /// Native histories leave out internal transfers, reporting them as unlisted ether.
     pub fn without_internal(mut self) -> Self {
         self.unlisted_internal = true;
+        self
+    }
+
+    /// The native history of `address` states a movement whose other side is not an address
+    /// (TRX into or out of a Tron Bancor exchange, ADR-0039).
+    pub fn with_unaddressed(mut self, address: &Address, leg: ct_core::UnaddressedNative) -> Self {
+        self.unaddressed
+            .entry(address.clone())
+            .or_default()
+            .push(leg);
         self
     }
 
@@ -331,6 +344,9 @@ impl AccountProvider for MemoryAccount {
             next: (end < items.len()).then(|| end.to_string()),
             ..Default::default()
         };
+        if start == 0 && token.is_none() {
+            page.unaddressed = self.unaddressed.get(address).cloned().unwrap_or_default();
+        }
         if page.next.is_none() && hidden != 0 {
             page.unlisted.push(ct_core::UnlistedNative {
                 from_block: 0,
@@ -423,6 +439,7 @@ impl AccountProvider for MemoryAccount {
         let start: usize = cursor.map(|c| c.parse().expect("cursor")).unwrap_or(0);
         let end = (start + self.page).min(items.len());
         Ok(HistoryPage {
+            unaddressed: Vec::new(),
             next: (end < items.len()).then(|| end.to_string()),
             transfers: items.drain(start.min(end)..end).collect(),
             fees: Vec::new(),
@@ -820,6 +837,7 @@ impl AccountProvider for UpTo<'_> {
         page.transfers.retain(|t| t.block_height <= block);
         page.fees.retain(|f| f.block_height <= block);
         page.unlisted.retain(|u| u.from_block <= block);
+        page.unaddressed.retain(|u| u.block_height <= block);
         // Pages run oldest first and end on whole blocks: once one reaches past the block,
         // the history up to it is complete.
         if page.transfers.len() + page.fees.len() < rows {

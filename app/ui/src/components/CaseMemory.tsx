@@ -32,7 +32,7 @@ import {
   sameRecord,
   subjectRoute,
 } from "../lib/memory";
-import { href } from "../lib/route";
+import { href, safeHref } from "../lib/route";
 import { ErrorBox } from "./bits";
 import { CaseContext, caseChanged } from "./CaseNotes";
 import { Term } from "./Term";
@@ -927,7 +927,7 @@ export function ActivitySection({ file }: { file: CaseFile }) {
                 <time className="muted small" dateTime={new Date(e.at * 1000).toISOString()}>
                   {formatUtc(e.at)}
                 </time>{" "}
-                {route ? <a href={href(route)}>{e.text}</a> : <span>{e.text}</span>}
+                {route ? <a href={safeHref(href(route))}>{e.text}</a> : <span>{e.text}</span>}
               </li>
             );
           })}

@@ -276,10 +276,22 @@ Observed:
 - **Counts:** TronGrid has no counters (its account summary counts one page of 200: a lower
   bound); Tronscan counts transactions and TRC-20 transfers.
 - **Not in the history:** TRC-10 assets (ignored), staking (freeze/unfreeze), voting
-  rewards and other balance changes that are not transfers between addresses; also TRX paid
-  to buy TRC-10 tokens (`ParticipateAssetIssueContract`, common in 2018) and TRX legs of the
-  Bancor exchanges (`ExchangeTransactionContract`), which neither the reader nor the verifier
-  reads yet (ROADMAP).
+  rewards and other balance changes that are not transfers between addresses.
+- **TRC-10 sales and Bancor exchanges (ADR-0039, checked 2026-12-11 against java-tron's
+  actuators and real transactions):** TRX paid for a TRC-10 token at its sale
+  (`ParticipateAssetIssueContract`, common in 2018) is a TRX transfer from the buyer to
+  `to_address`, which the chain requires to be the token's issuer (Tronscan's row `amount` is
+  the tokens bought; the TRX is `contractData.amount`). TRX moved through a Bancor exchange
+  (`Exchange{Create,Inject,Withdraw,Transaction}Contract`) goes to or from the exchange's pool,
+  not an account: the history states it (`unaddressed`), read from the node's
+  `/wallet/gettransactionbyid` (token ids in hex, TRX `5f`), `/wallet/gettransactioninfobyid`
+  (`exchange_received_amount`, `exchange_inject_another_amount`,
+  `exchange_withdraw_another_amount`) and `/wallet/getexchangebyid` (the pair). TronGrid's
+  `/v1` account list is not used for these: it writes their token ids as the hex of their hex
+  (`"3566"` for `"_"`) and rebuilds `raw_data_hex` from that. Tronscan's lists give a creation's
+  token ids in hex and a sale's as text; its transaction view gives text ids, a sale's
+  `exchange_received_amount` and the pair (`exchange_info`), but not an injection's or a
+  withdrawal's other amount.
 
 **TronGrid's terms** (supplied by the owner, 2026-12-07):
 
