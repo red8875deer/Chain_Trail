@@ -1199,7 +1199,6 @@ fn open_cache(path: &std::path::Path, warnings: &mut Vec<String>) -> Option<ct_s
     None
 }
 
-/// The time now, in Unix seconds.
 /// This build's version, as traces record it and the app shows it: the package version, and
 /// for a build that is not a release `+<build id>` (`CT_BUILD_ID` when it was compiled, set by
 /// the test-build workflow to `test.<commit>`), so a report never names a release it was not
@@ -1211,6 +1210,7 @@ pub fn app_version() -> String {
     }
 }
 
+/// The time now, in Unix seconds.
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

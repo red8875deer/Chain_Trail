@@ -12,9 +12,10 @@ next session can continue without re-deriving context.
 - `docs/decisions/` – ADRs; add a new one for any significant decision
 - `docs/decisions/0015-accuracy-standard.md` – facts verified independently, release gate; no
   release without it (test builds come from `.github/workflows/test-build.yml` on every push to main)
-- `docs/decisions/0034-release-pipeline.md` – how to release: run `accuracy-gate.yml` (Actions tab, keys as
-  repository secrets; Ethereum and Tron in parallel jobs, Bitcoin in parts one after another, ~7 h) on the
-  commit, then `release.yml`, which refuses a commit without CI and the gate
+- `docs/decisions/0034-release-pipeline.md` – how to release: bump the version in every manifest (a release is a
+  new commit; the 0.4.0 bump lists the files), merge, run `accuracy-gate.yml` on the commit to be released (Actions
+  tab, keys as repository secrets; Ethereum and Tron in parallel jobs, Bitcoin in parts one after another, ~6 h),
+  then `release.yml` on that same commit, which refuses a commit without CI and the gate
 - `docs/decisions/0035-short-traces-and-error-rates.md` – the short-trace set (sampled seeds, admission, the
   reference implementation) and the measured error rates; their rules are fixed: change them only with a new
   version of the set

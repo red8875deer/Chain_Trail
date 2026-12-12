@@ -7,7 +7,12 @@ name: Release installers
 # The release gate (ADR-0015, ADR-0034) comes first: nothing is built unless, on this very
 # commit, CI passed (tests on Windows, macOS and Linux, offline golden cases, licences, UI)
 # and the Accuracy gate workflow passed (every golden recording and short trace checked live). Run the
-# Accuracy gate from the Actions tab on the commit first; it takes about seven hours.
+# Accuracy gate from the Actions tab on the commit first; it took 3 h 23 min on 2026-12-11, and
+# about six hours are expected since mempool.space is asked half as often (ADR-0035 A.9).
+# A release is a new version, so it is a new commit: bump the version everywhere it is written
+# (Cargo.toml's [workspace.package] and every path dependency's version, app/src-tauri/Cargo.toml
+# and tauri.conf.json, which names the tag, app/ui/package.json, and the lockfiles), merge, run
+# the gate on the commit to be released (main after the merge), then run this on it.
 #
 # The draft is made once, before the builds, and every build uploads to it: when each build
 # made its own, builds finishing in the same second each made one (0.3.0 got two drafts,
@@ -38,17 +43,19 @@ jobs:
       - uses: actions/checkout@v4
       # ADR-0015 point 4 asks for more than the golden cases: zero wrong facts over a large set
       # of short real traces, and current error rates. The owner decided (ADR-0034 point 3) that
-      # nothing is released until both exist. Each is looked for where ADR-0034 says it will be;
-      # whoever builds one moves it into the accuracy gate and keeps this check true.
+      # nothing is released without both. Both exist since 2026-12-10 (ADR-0035): the short-trace
+      # set runs in the accuracy gate, and the error rates are recomputed by CI. This step refuses
+      # a release if the live short-trace test or the TRACING.md section is removed or moved
+      # without changing the check.
       - name: Every part of the ADR-0015 gate exists
         run: |
           missing=0
           if [ ! -f crates/ct-verify/tests/short_traces_live.rs ]; then
-            echo "::error::The large set of short real traces checked against a reference implementation is not built yet (ADR-0015 point 4; ROADMAP, Accuracy control): no release until it is."
+            echo "::error::The live check of the short-trace set is missing (crates/ct-verify/tests/short_traces_live.rs; ADR-0015 point 4, ADR-0035): no release without it."
             missing=1
           fi
           if ! grep -q '^## Measured error rates' docs/TRACING.md; then
-            echo "::error::The heuristics' and label data's error rates are not measured yet (ADR-0015 points 2 and 4; no '## Measured error rates' in docs/TRACING.md): no release until they are."
+            echo "::error::The heuristics' and label data's error rates are missing (ADR-0015 points 2 and 4, ADR-0035; no '## Measured error rates' in docs/TRACING.md): no release without them."
             missing=1
           fi
           exit "$missing"
@@ -66,7 +73,7 @@ jobs:
           ci=$(passed ci.yml)
           accuracy=$(passed accuracy-gate.yml)
           [ -n "$ci" ] || echo "::error::CI has not passed on $GITHUB_SHA: wait for it (or re-run it) before releasing."
-          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (about seven hours), then run this workflow again."
+          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (about six hours), then run this workflow again."
           [ -n "$ci" ] && [ -n "$accuracy" ] || exit 1
           echo "CI: $ci"
           echo "Accuracy gate: $accuracy"
@@ -79,6 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.draft.outputs.tag }}
       skip: ${{ steps.draft.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
@@ -102,8 +110,10 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # This version's draft: the one with its tag, or one this workflow named for it whose
+          # tag GitHub renamed to "untagged-…" (an update that left the tag out, below).
           ids=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq "[.[] | select(.draft and .tag_name == \"$tag\") | .id] | sort | map(tostring) | join(\" \")")
+            --jq "[.[] | select(.draft and (.tag_name == \"$tag\" or (.name == \"ChainTrail $tag\" and (.tag_name | startswith(\"untagged-\"))))) | .id] | sort | map(tostring) | join(\" \")")
           if [ -n "$ids" ]; then
             id=${ids%% *}
             if [ "$id" != "$ids" ]; then
@@ -129,6 +139,7 @@ jobs:
             exit 1
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
     name: installers (${{ matrix.name }})
@@ -206,6 +217,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ID: ${{ needs.draft.outputs.id }}
+          TAG: ${{ needs.draft.outputs.tag }}
           CI_RUN: ${{ needs.gate.outputs.ci }}
           GATE_RUN: ${{ needs.gate.outputs.accuracy }}
         run: |
@@ -246,7 +258,11 @@ jobs:
             offline and compared with an independent reference implementation in CI, and every
             fact checked live in the same run as above, with no fact wrong or left unverified.
             Not covered by it: label rules (labels off), the Ethereum and Tron address checks
-            (off), bridges, swaps and the rollups; the golden cases cover some of these.
+            (off), bridge deposits and arrivals, swaps, the rollups, Ethereum transactions before
+            Byzantium, Tron transfers recorded without a result as starting points (they are
+            still read and checked inside traces), and Bitcoin address counts below what the
+            verifier can bound (it checks only that a recorded count is not above both hosts');
+            the golden cases cover some of these.
           - The error rates in TRACING.md ("Measured error rates") computed from their committed
             cases with the heuristics shipped; decisions without independent ground truth say
             "not measured".
@@ -256,4 +272,14 @@ jobs:
           - \`gh attestation verify <installer> --repo $GITHUB_REPOSITORY\` proves it was built
             by this repository's release workflow from commit $short.
           NOTES
-          gh api -X PATCH "$api/$ID" -F body=@body.md --jq .html_url
+          # The tag and the commit go with the notes, and what GitHub kept is checked as when
+          # the draft was made: an update without the tag renames it to "untagged-…" (0.4.0's
+          # draft lost its tag here), and publishing would make that the tag.
+          got=$(gh api -X PATCH "$api/$ID" -F body=@body.md \
+            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+            --jq '"\(.draft) \(.tag_name) \(.target_commitish)"')
+          if [ "$got" != "true $TAG $GITHUB_SHA" ]; then
+            echo "::error::Draft release $ID is not as expected after the notes: got \"$got\", wanted \"true $TAG $GITHUB_SHA\"."
+            exit 1
+          fi
+          echo "Draft release $ID: $TAG at $GITHUB_SHA, ready for the owner to publish."

@@ -1,6 +1,8 @@
 # 0015: Accuracy standard: facts verified independently, inferences measured, releases gated
 
-**Status:** Accepted (2026-11-30)
+**Status:** Accepted (2026-11-30). Decision 1's Ethereum sources changed by ADR-0023 (Infura with the
+user's free key, else a public node for recent facts; Etherscan removed) and ADR-0026 (Arbitrum One, OP
+Mainnet and Base against Infura's node for each, no fallback)
 
 ## Context
 ChainTrail's output goes into records requests, case files and court filings. The owner's
