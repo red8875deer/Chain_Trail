@@ -7,13 +7,22 @@ name: Accuracy gate
 # answers GitHub's runners about three times slower than other hosts (on 2026-12-10 the whole
 # Bitcoin set did not fit in one 200-minute job), and parts run one at a time so that we are
 # never more than one client of it at once. A run took 3 h 23 min on 2026-12-11 (Bitcoin's
-# golden recordings and scenarios 27 minutes, each of its five short-trace parts 30 to 40);
-# allow longer when the Bitcoin hosts are slow (each job may take up to 200 minutes; the golden
-# recordings, like the short traces, wait five minutes before a second attempt). A part that
-# fails with no wrong fact (unverified facts, the time limit) can be re-run alone once the run
-# has ended ("Re-run failed jobs"); a wrong fact is a bug to find first. Start it
-# from the Actions tab ("Run workflow") on the branch to be released. release.yml makes a release only
-# for a commit on which this workflow (every job) and CI both passed.
+# golden recordings and scenarios 27 minutes, each of its five short-trace parts 30 to 40).
+# Since 2026-12-12 mempool.space is asked once a second, half as often, and the checks go at
+# its pace: about six hours are expected (golden recordings and scenarios about 70 minutes, the
+# parts 45 to 65 each, from the requests each makes). Allow longer when the Bitcoin hosts are
+# slow: each job may take up to 200 minutes; the golden recordings, like the short traces, wait
+# five minutes before a second attempt, longer while a host that stopped answering rests (ten
+# minutes, ADR-0035 A.9).
+#
+# A part that failed with no wrong fact (facts left unverified, or the time limit) can be re-run
+# alone once the run has ended ("Re-run failed jobs"). A part that printed a wrong fact in any
+# attempt, even one that then ran into the time limit, is never re-run: that commit has failed
+# the gate, and only a new commit, with the bug found and a full run, can pass. Only this rule
+# keeps it so: release.yml cannot tell a re-run from a first attempt.
+#
+# Start it from the Actions tab ("Run workflow") on the branch to be released. release.yml makes
+# a release only for a commit on which this workflow (every job) and CI both passed.
 #
 # Ethereum needs the owner's free keys, kept as repository secrets CT_ALCHEMY_KEY and
 # CT_INFURA_KEY (Settings → Secrets and variables → Actions). GitHub hides them in the log;
@@ -135,7 +144,8 @@ jobs:
         # Every bitcoin_ live check runs in the first part, except the short traces, which
         # are split by position (CT_SHORT_PART, short_traces_live.rs). Five parts of 30 took
         # 30 to 40 minutes each on 2026-12-11, asking at half the app's pace (about 75 minutes
-        # each were expected from the 2.2 minutes a trace seen on 2026-12-10).
+        # each were expected from the 2.2 minutes a trace seen on 2026-12-10); 45 to 65 are
+        # expected since mempool.space is asked once a second (ADR-0035 A.9).
         include:
           - { part: "golden recordings and scenarios", id: main, tests: "bitcoin_ --skip bitcoin_short_traces", short: "" }
           - { part: "short traces 1 of 5", id: short-1, tests: bitcoin_short_traces, short: 1/5 }

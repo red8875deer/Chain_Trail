@@ -21,7 +21,7 @@ async fn bitcoin_golden_recordings_match_the_chain() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ct-trace/tests/golden");
     let http = gate::bitcoin_http();
     let a = EsploraProofs::mempool_space(http.clone());
-    let b = EsploraProofs::blockstream(http);
+    let b = EsploraProofs::blockstream(http.clone());
     let sources: [&dyn ProofSource; 2] = [&a, &b];
     let mut failures = Vec::new();
     let mut again = Vec::new();
@@ -49,12 +49,13 @@ async fn bitcoin_golden_recordings_match_the_chain() {
         }
     }
     if !again.is_empty() && failures.is_empty() {
+        let pause = gate::pause(&http).await;
         println!(
             "== bitcoin golden recordings: {} with unverified facts, checked again after {} s",
             again.len(),
-            gate::PAUSE.as_secs()
+            pause.as_secs()
         );
-        tokio::time::sleep(gate::PAUSE).await;
+        tokio::time::sleep(pause).await;
         for (path, rec, first) in again {
             let v = verify_recording(&rec, rec.tip_height, &sources, 0, &mut |_| {}).await;
             print_recording(&format!("{} (second attempt)", name(&path)), &v);

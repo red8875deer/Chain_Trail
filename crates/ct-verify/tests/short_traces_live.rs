@@ -41,9 +41,9 @@ async fn bitcoin_scenarios_have_no_wrong_facts() {
 async fn check_bitcoin(set: &str) {
     let http = gate::bitcoin_http();
     let a = EsploraProofs::mempool_space(http.clone());
-    let b = EsploraProofs::blockstream(http);
+    let b = EsploraProofs::blockstream(http.clone());
     let sources: [&dyn ProofSource; 2] = [&a, &b];
-    check_set(set, async |t: &Trace| match t {
+    check_set(set, &http, async |t: &Trace| match t {
         Trace::Bitcoin { recording, .. } => {
             ct_verify::btc::verify_recording(
                 recording,
@@ -72,9 +72,12 @@ async fn ethereum_short_traces_have_no_wrong_facts() {
     let infura = EthRpc::infura(key("CT_INFURA_KEY"), http.clone())
         .with_names(std::sync::Arc::new(http.clone()));
     let alchemy = EthRpc::alchemy(key("CT_ALCHEMY_KEY"), http.clone());
-    let node = EthRpc::publicnode(http);
+    let node = EthRpc::publicnode(http.clone());
     let sources: [&dyn FactSource; 3] = [&infura, &alchemy, &node];
-    check_set("ethereum", async |t: &Trace| account(t, &sources).await).await;
+    check_set("ethereum", &http, async |t: &Trace| {
+        account(t, &sources).await
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -90,9 +93,9 @@ async fn tron_short_traces_have_no_wrong_facts() {
     ct_providers::set_tron_keys(&keys, env("CT_TRONGRID_KEY"), env("CT_TRONSCAN_KEY"));
     let http = ct_providers::http_client_with_keys(keys).unwrap();
     let node = TronNode::trongrid(http.clone());
-    let scan = Tronscan::mainnet(http);
+    let scan = Tronscan::mainnet(http.clone());
     let sources: [&dyn FactSource; 2] = [&node, &scan];
-    check_set("tron", async |t: &Trace| account(t, &sources).await).await;
+    check_set("tron", &http, async |t: &Trace| account(t, &sources).await).await;
 }
 
 async fn account(t: &Trace, sources: &[&dyn FactSource]) -> Verification {
@@ -128,7 +131,11 @@ fn part() -> Option<(usize, usize)> {
     }
 }
 
-async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
+async fn check_set(
+    chain: &str,
+    http: &ct_providers::HttpClient,
+    check: impl AsyncFn(&Trace) -> Verification,
+) {
     let m = short::load_manifest(chain).unwrap_or_else(|| panic!("no {chain} short-trace set"));
     assert!(!m.traces.is_empty(), "the {chain} set is empty");
     let part = part();
@@ -180,12 +187,13 @@ async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
         total.add(&v);
     }
     if !again.is_empty() && failures.is_empty() {
+        let pause = gate::pause(http).await;
         println!(
             "== {chain}: {} trace(s) with unverified facts, checked again after {} s",
             again.len(),
-            gate::PAUSE.as_secs()
+            pause.as_secs()
         );
-        tokio::time::sleep(gate::PAUSE).await;
+        tokio::time::sleep(pause).await;
         for (e, t, first) in again {
             let v = check(&t).await;
             print_trace(&format!("{} (second attempt)", e.id), &v);

@@ -7,7 +7,8 @@ name: Release installers
 # The release gate (ADR-0015, ADR-0034) comes first: nothing is built unless, on this very
 # commit, CI passed (tests on Windows, macOS and Linux, offline golden cases, licences, UI)
 # and the Accuracy gate workflow passed (every golden recording and short trace checked live). Run the
-# Accuracy gate from the Actions tab on the commit first; it took 3 h 23 min on 2026-12-11.
+# Accuracy gate from the Actions tab on the commit first; it took 3 h 23 min on 2026-12-11, and
+# about six hours are expected since mempool.space is asked half as often (ADR-0035 A.9).
 # A release is a new version, so it is a new commit: bump the version everywhere it is written
 # (Cargo.toml's [workspace.package] and every path dependency's version, app/src-tauri/Cargo.toml
 # and tauri.conf.json, which names the tag, app/ui/package.json, and the lockfiles), merge, run
@@ -72,7 +73,7 @@ jobs:
           ci=$(passed ci.yml)
           accuracy=$(passed accuracy-gate.yml)
           [ -n "$ci" ] || echo "::error::CI has not passed on $GITHUB_SHA: wait for it (or re-run it) before releasing."
-          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (about three and a half hours), then run this workflow again."
+          [ -n "$accuracy" ] || echo "::error::The Accuracy gate has not passed on $GITHUB_SHA: run it from the Actions tab on this commit (about six hours), then run this workflow again."
           [ -n "$ci" ] && [ -n "$accuracy" ] || exit 1
           echo "CI: $ci"
           echo "Accuracy gate: $accuracy"

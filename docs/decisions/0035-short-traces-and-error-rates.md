@@ -126,6 +126,15 @@ under Consequences.
    Bitcoin's golden recordings (`tests/golden_live.rs`) are checked the same way since the fourth
    gate run (below): the same client (`tests/gate/mod.rs`), and one more attempt after the same
    pause for a recording with unverified facts; a stated gap still fails a golden recording.
+   Since that run too, a Bitcoin host that gives no answer to a request on any of its tries rests
+   ten minutes: it is not asked while it rests, so the facts it would have checked stay
+   unverified, and the second attempt waits until no host rests. The rule is unchanged (a fact
+   still unverified after the second attempt fails the gate); what changes is that a host that
+   has stopped answering is not sent every remaining lookup's tries, and that a part fails in
+   its time limit, saying which facts went unchecked, instead of running into it. A part that
+   failed with no wrong fact may be re-run alone on the same commit; a part that printed a wrong
+   fact in any attempt never is (`accuracy-gate.yml` says so: release.yml cannot tell a re-run
+   from a first attempt).
 10. **The scenario set** (ADR-0015 point 4; the owner's decision, 2026-12-10): real transactions
     chosen to reach named engine paths the sampled set rarely does, in
     `tests/short_traces/bitcoin-scenarios/`, listed in the sampler (`SCENARIOS`, mostly the
@@ -204,9 +213,14 @@ under Consequences.
   `cargo test` stops at the first failed test binary. The first short-trace part reached its
   200-minute limit after six traces: five confirmed, the sixth with three address lookups that
   mempool.space did not answer in time, and then nothing more was printed for almost three hours.
-  No wrong fact was seen. Since then the golden recordings ask the hosts as the
-  short traces do and get their second attempt (point 9); a stated gap still fails them. The failed
-  parts of the run are re-run on the same commit, so that 0.4.0 is checked by the code it ships.
+  The second part passed in 26 minutes. The third reached the limit too: 16 traces confirmed in
+  13 minutes, then mempool.space left 24 of the next trace's 50 address lookups unanswered. Each
+  was sent six times, about five minutes a lookup, so that trace took almost two hours, and the
+  one after it printed nothing before the limit. No wrong fact was seen in any part. Since then
+  the golden recordings ask the hosts as the short traces do and get their second attempt; a
+  stated gap still fails them. A host that stops answering rests (point 9), and mempool.space is
+  asked once a second, half as often as before. The failed parts of the run are re-run on the
+  same commit, so that 0.4.0 is checked by the code it ships.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
@@ -367,8 +381,9 @@ again, on a new date.
   the virtual machine, which carry no contract result, read as failed, so a 2018 address's
   history held its fees but not its TRX transfers; caught by the verifier against Tronscan), and
   four verifier gaps that only left traces unverified (above, and reading the set's own files).
-- A release needs a larger gate: about three and a half hours (3 h 23 min on 2026-12-11;
-  Bitcoin's parts, one after another; Ethereum and Tron in about an hour each, alongside), and
+- A release needs a larger gate: about six hours (3 h 23 min on 2026-12-11, when mempool.space
+  was asked twice as often as since the fourth gate run, point 9; Bitcoin's parts, one after
+  another; Ethereum and Tron in about an hour each, alongside), and
   per run about 40% of Infura's free daily credits (3M; an estimate from the per-trace budget,
   A.5, the golden recordings not counted). The Ethereum job passed twice in the UTC day of
   2026-12-11, so about two runs a day fit when the key is used for nothing else; a

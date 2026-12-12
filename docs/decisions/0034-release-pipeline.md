@@ -51,7 +51,8 @@ ADR-0001 rules out unless a free route exists.
 
 ## Consequences
 - A release needs the gate first (about an hour when written; 3 h 23 min on 2026-12-11 with the
-  short-trace set, ADR-0035), and the keys as secrets once. If a provider
+  short-trace set, ADR-0035; about six hours expected since mempool.space is asked half as often,
+  ADR-0035 A.9), and the keys as secrets once. If a provider
   refuses GitHub's runners (rate limits for cloud addresses), the gate fails visibly; the fallback
   would be a gate record made on the owner's computer, which this record does not set up.
 - A commit made after the gate (even one changing only documentation) needs the gate again.
