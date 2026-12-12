@@ -351,6 +351,16 @@ Dates are not committed; quality is.
       40 Ethereum, 40 Tron sampled traces and 11 Bitcoin scenarios, checked live by the gate (no wrong fact) and
       replayed in CI against blind reference implementations written from TRACING.md (`tests/reference_btc*`,
       `tests/reference_account*`); they found 11 engine bugs, all fixed with tests
+- [x] Account scenario sets (ADR-0035 A.14): real transactions per account path of TRACING.md §4.5, found
+      by fixed queries, traced with labels and address checks on, admitted by A.5, replayed in CI against the
+      blind reference and checked live by the gate (`ethereum_`/`tron_` scenario tests): Ethereum 23 (swaps,
+      WETH wrap, exchange label, deposit addresses, busy wallet, contract, Safe, every decoded bridge family,
+      a start at a bridge), Arbitrum One, OP Mainnet and Base (unlisted ether, "Brought from Ethereum",
+      withdrawals), Tron (exchange label, busy wallet)
+- [ ] Scenario paths not covered yet (ADR-0035 A.14): a WETH unwrap, Arbitrum One's unlisted ether
+      (and the backward queries added for it on Arbitrum One and OP Mainnet: to record), a SunSwap swap
+      and a deposit address on Tron; the verifier leaves a contract's first nonce (1, EIP-161) unconfirmed
+      in a native history, which kept 8 Safe candidates out
 - [ ] Tron: read TRX paid for TRC-10 tokens (`ParticipateAssetIssueContract`) as a transfer to the
       issuer, and state the Bancor exchanges' TRX legs (`ExchangeTransactionContract`) as a gap, in
       the reader and the verifier (found reviewing the pre-VM result fix, 2026-12-10)

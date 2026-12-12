@@ -750,7 +750,9 @@ impl AppService {
         // against other sources only.
         let history_source = provider.history_source();
         let recorder = ct_trace::account::testing::AccountRecorder::new(provider);
-        let mut report = trace_account(&recorder, labels.as_ref(), seed, config, progress).await?;
+        // Every label looked up is kept with the recording: a replay reads them from it.
+        let recorded_labels = recorder.labels(labels.as_ref());
+        let mut report = trace_account(&recorder, &recorded_labels, seed, config, progress).await?;
         // Each deposit a bridge recorded, looked up on the chain it went to (ADR-0026), and each
         // withdrawal from a rollup on Ethereum (ADR-0027).
         let arrivals = match &self.arrivals {

@@ -616,19 +616,24 @@ pub(crate) fn label_title(label: &Label) -> String {
 }
 
 pub(crate) fn label_evidence(label: &Label) -> String {
+    // "labelled X by …", or "labelled by …" when the label names no entity.
+    let who = if label.entity.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", label.entity)
+    };
     match &label.claim {
         Claim::Attribution {
             source, url, as_of, ..
         } => format!(
-            "labelled {} by {source}{}{}",
-            label.entity,
+            "labelled{who} by {source}{}{}",
             as_of
                 .as_deref()
                 .map(|d| format!(" (as of {d})"))
                 .unwrap_or_default(),
             url.as_deref().map(|u| format!(": {u}")).unwrap_or_default()
         ),
-        _ => format!("labelled {}", label.entity),
+        _ => format!("labelled{who}"),
     }
 }
 
@@ -2896,6 +2901,31 @@ pub fn parse_btc_address(s: &str) -> Result<Address, ct_core::AddressError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_evidence_without_an_entity_has_no_double_space() {
+        let mut l = Label {
+            address: Address::parse(ct_core::Chain::Ethereum, &format!("0x{:040x}", 1)).unwrap(),
+            entity: String::new(),
+            category: EntityCategory::Exchange,
+            claim: Claim::Attribution {
+                source: "pack".into(),
+                confidence: Confidence::High,
+                as_of: Some("2026-01-01".into()),
+                url: Some("https://example.org".into()),
+            },
+            note: None,
+        };
+        assert_eq!(
+            label_evidence(&l),
+            "labelled by pack (as of 2026-01-01): https://example.org"
+        );
+        l.entity = "X".into();
+        assert_eq!(
+            label_evidence(&l),
+            "labelled X by pack (as of 2026-01-01): https://example.org"
+        );
+    }
 
     #[test]
     fn stop_reasons() {
