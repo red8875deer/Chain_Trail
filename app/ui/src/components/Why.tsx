@@ -76,7 +76,7 @@ export function Why({
       <summary>Why am I seeing this?</summary>
       {reasons.map(({ rule, signals, note, heuristic }) => (
         <section key={rule.id} className="why-rule" aria-label={rule.name}>
-          <RuleHeading rule={rule} heuristic={heuristic} />
+          <RuleHeading rule={rule} heuristic={heuristic} as="h3" />
           <p>{rule.detects}</p>
           {signals && signals.length > 0 && (
             <>

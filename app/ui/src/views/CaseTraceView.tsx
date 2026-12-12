@@ -157,7 +157,7 @@ function SavedTrace({ saved, workspace, lead }: { saved: Saved; workspace: CaseW
                 { label: `Saved trace ${entry.id}` },
               ]}
             />
-            <strong>{entry.title}</strong>
+            <h1 className="saved-trace-title">{entry.title}</h1>
           </div>
           {rerun && (
             <a className="btn primary" href={href(rerun)} title="A new trace with today's data and the same settings">

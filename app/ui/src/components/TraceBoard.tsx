@@ -647,6 +647,7 @@ function Board({
           <form
             className="find"
             role="search"
+            aria-label="This graph"
             onSubmit={(e) => {
               e.preventDefault();
               find();
@@ -654,7 +655,7 @@ function Board({
           >
             <input
               aria-label="Find an address or transaction in this graph"
-              placeholder="Find address or tx"
+              placeholder="Find in graph"
               value={findText}
               onChange={(e) => {
                 setFindText(e.target.value);

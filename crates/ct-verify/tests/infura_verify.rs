@@ -944,7 +944,13 @@ fn assert_paired(rec: &AccountRecording, packs: &[&str], hashes: &[&str]) {
             assert!(!paying.is_empty(), "{h}: no transfer paid {d:?}");
             for t in paying {
                 let o = ct_trace::account::bridge::match_deposit(
-                    tx, &t.from, &t.to, &t.asset, k, &labels,
+                    tx,
+                    &t.from,
+                    &t.to,
+                    &t.asset,
+                    k,
+                    &labels,
+                    ct_core::Confidence::Medium,
                 );
                 let BridgeOutcome::Recorded { deposit, wrap, .. } = &o else {
                     panic!("{h}: {t:?}: {o:?}")
@@ -1099,6 +1105,7 @@ async fn real_synapse_deposits_are_paired_with_the_transfers_that_paid_them() {
             &t.asset,
             t.amount.raw,
             &labels,
+            ct_core::Confidence::Medium,
         );
         let BridgeOutcome::NotRecorded { reason } = &o else {
             panic!("{h}: {o:?}")
@@ -1115,6 +1122,7 @@ async fn real_synapse_deposits_are_paired_with_the_transfers_that_paid_them() {
         &t.asset,
         t.amount.raw,
         &labels,
+        ct_core::Confidence::Medium,
     );
     let BridgeOutcome::NotRecorded { reason } = &o else {
         panic!("{o:?}")
@@ -1275,6 +1283,7 @@ async fn real_wormhole_deposits_are_paired_with_the_transfers_that_paid_them() {
                 &t.asset,
                 t.amount.raw,
                 &labels,
+                ct_core::Confidence::Medium,
             );
             let BridgeOutcome::Recorded { deposit, wrap, .. } = &o else {
                 panic!("{h}: {t:?}: {o:?}")

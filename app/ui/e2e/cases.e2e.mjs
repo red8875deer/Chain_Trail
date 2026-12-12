@@ -56,7 +56,7 @@ try {
   await page.waitForTimeout(600);
   await (await page.$$(".lead"))[1].click();
   await page.waitForTimeout(600);
-  const selected = await page.$eval(".details h3", (h) => h.textContent);
+  const selected = await page.$eval(".details h2", (h) => h.textContent);
 
   // Save it into a new case with a note.
   await page.getByRole("button", { name: "Save to case…" }).click();
@@ -79,7 +79,7 @@ try {
   await page.waitForSelector(".summary-amount", { timeout: 10000 });
   await page.waitForTimeout(600);
   check((await page.textContent(".saved-record"))?.includes("Saved trace, not updated"), "a saved trace says it is not updated");
-  check((await page.$eval(".details h3", (h) => h.textContent)) === selected, "the saved trace opens with the lead that was selected");
+  check((await page.$eval(".details h2", (h) => h.textContent)) === selected, "the saved trace opens with the lead that was selected");
   check((await page.$$("text=Save to case…")).length === 0, "a saved trace is not offered for saving again");
   check((await page.inputValue(".side-scroll .note-editor textarea")) === "Affidavit trail", "the trace note is kept");
   check((await page.textContent(".own-note-text")) === "FBI Subject Address", "the address note shows on the saved trace");

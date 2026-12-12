@@ -81,7 +81,7 @@ export function FreezeBlock({ view, node, leads }: { view: TraceView; node: Grap
 
   return (
     <section className="request" aria-label="For a freeze request">
-      <h4>For a freeze request</h4>
+      <h3>For a freeze request</h3>
       <div className="request-actions">
         <button
           type="button"

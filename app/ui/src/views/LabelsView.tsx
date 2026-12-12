@@ -103,7 +103,7 @@ export function LabelsView({ address: initial }: { address?: string }) {
               if (query.trim()) void lookup(query.trim());
             }}
           >
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Bitcoin, Ethereum or Tron address" spellCheck={false} />
+            <input aria-label="Address to look up" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Bitcoin, Ethereum or Tron address" spellCheck={false} />
             <button className="btn primary" type="submit">
               Look up
             </button>
