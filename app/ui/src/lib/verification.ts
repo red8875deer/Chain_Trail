@@ -2,6 +2,7 @@
 // the PDF report both use: never a pass while anything is wrong, unverified or not checked.
 
 import type { Severity, Tally, Verification } from "../api/types";
+import { isEvm } from "./assets";
 import { formatInt, formatUtc } from "./format";
 
 export type VerdictKind = "passed" | "wrong" | "unverified" | "incomplete";
@@ -71,6 +72,14 @@ export function tallies(v: Verification): { label: string; text: string }[] {
   ]
     .filter((x) => x.t.checked > 0)
     .map((x) => ({ label: x.label, text: tallyText(x.t) }));
+}
+
+/** The keys Settings takes that a verification's gaps say would check more, in the order the screen offers
+ * them: Infura, Ethereum's and the rollups' second source (ADR-0023, ADR-0026), then Alchemy, which checks
+ * traces read before ADR-0023. Only the gaps' own words count: nothing is offered that no gap asks for. */
+export function keysAskedFor(v: Verification): ("Infura" | "Alchemy")[] {
+  if (!isEvm(v.chain)) return [];
+  return (["Infura", "Alchemy"] as const).filter((k) => v.gaps.some((g) => g.includes(`${k} key`)));
 }
 
 export function whenAndWhere(v: Verification): string {

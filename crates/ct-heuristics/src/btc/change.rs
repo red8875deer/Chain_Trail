@@ -39,7 +39,51 @@ pub struct ChangeGuess {
     pub evidence: Vec<String>,
 }
 
+/// The signals of `docs/TRACING.md` §3.2, in the order their evidence is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeSignal {
+    AddressReuse,
+    ScriptType,
+    RoundPayment,
+    OptimalChange,
+}
+
+impl ChangeSignal {
+    pub const ALL: [ChangeSignal; 4] = [
+        ChangeSignal::AddressReuse,
+        ChangeSignal::ScriptType,
+        ChangeSignal::RoundPayment,
+        ChangeSignal::OptimalChange,
+    ];
+
+    pub fn weight(self) -> f64 {
+        match self {
+            ChangeSignal::AddressReuse => W_ADDRESS_REUSE,
+            ChangeSignal::ScriptType => W_SCRIPT_TYPE,
+            ChangeSignal::RoundPayment => W_ROUND_PAYMENT,
+            ChangeSignal::OptimalChange => W_OPTIMAL_CHANGE,
+        }
+    }
+}
+
+/// One signal's vote: the output it names and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeVote {
+    pub signal: ChangeSignal,
+    pub output: u32,
+    pub why: String,
+}
+
 pub fn detect_change(tx: &UtxoTx) -> Option<ChangeGuess> {
+    combine_votes(&change_votes(tx)?)
+}
+
+/// Every signal's vote on `tx`, in signal order; `None` when the transaction gets no change
+/// guess at all (a coinbase, a CoinJoin kind's rule met, fewer than two spendable outputs).
+/// `detect_change` is `combine_votes` of these; measuring tools drop a signal to see how
+/// the others do without it (`crates/ct-verify/examples/change_eval.rs`).
+pub fn change_votes(tx: &UtxoTx) -> Option<Vec<ChangeVote>> {
     if tx.is_coinbase() || detect_coinjoin(tx).is_some() {
         return None;
     }
@@ -48,9 +92,13 @@ pub fn detect_change(tx: &UtxoTx) -> Option<ChangeGuess> {
         return None;
     }
 
-    let mut votes: HashMap<u32, Vec<(f64, String)>> = HashMap::new();
-    let mut vote = |index: u32, weight: f64, why: String| {
-        votes.entry(index).or_default().push((weight, why));
+    let mut votes = Vec::new();
+    let mut vote = |signal: ChangeSignal, output: u32, why: String| {
+        votes.push(ChangeVote {
+            signal,
+            output,
+            why,
+        });
     };
 
     // 1. Address reuse.
@@ -65,8 +113,8 @@ pub fn detect_change(tx: &UtxoTx) -> Option<ChangeGuess> {
         .collect();
     if reused.len() == 1 {
         vote(
+            ChangeSignal::AddressReuse,
             reused[0].index,
-            W_ADDRESS_REUSE,
             "sends back to an input address (address reuse)".into(),
         );
     }
@@ -87,8 +135,8 @@ pub fn detect_change(tx: &UtxoTx) -> Option<ChangeGuess> {
             .collect();
         if matching.len() == 1 {
             vote(
+                ChangeSignal::ScriptType,
                 matching[0].index,
-                W_SCRIPT_TYPE,
                 format!("only output with the inputs' script type ({first:?})"),
             );
         }
@@ -105,8 +153,8 @@ pub fn detect_change(tx: &UtxoTx) -> Option<ChangeGuess> {
         .count();
     if not_round.len() == 1 && round_count == outputs.len() - 1 {
         vote(
+            ChangeSignal::RoundPayment,
             not_round[0].index,
-            W_ROUND_PAYMENT,
             "other output(s) are round amounts, this one is not".into(),
         );
     }
@@ -117,21 +165,30 @@ pub fn detect_change(tx: &UtxoTx) -> Option<ChangeGuess> {
         let smaller: Vec<_> = outputs.iter().filter(|o| o.value < min_in).collect();
         if smaller.len() == 1 {
             vote(
+                ChangeSignal::OptimalChange,
                 smaller[0].index,
-                W_OPTIMAL_CHANGE,
                 "only output smaller than every input".into(),
             );
         }
     }
+    Some(votes)
+}
 
-    let mut scored: Vec<(u32, f64, Vec<String>)> = votes
+/// Combine votes (`docs/TRACING.md` §3.2): noisy-OR per output, then the best output's score
+/// times one minus the runner-up's. `None` when nothing voted.
+pub fn combine_votes(votes: &[ChangeVote]) -> Option<ChangeGuess> {
+    let mut per_output: HashMap<u32, Vec<&ChangeVote>> = HashMap::new();
+    for v in votes {
+        per_output.entry(v.output).or_default().push(v);
+    }
+    let mut scored: Vec<(u32, f64, Vec<String>)> = per_output
         .into_iter()
         .map(|(index, vs)| {
-            let miss: f64 = vs.iter().map(|(w, _)| 1.0 - w).product();
+            let miss: f64 = vs.iter().map(|v| 1.0 - v.signal.weight()).product();
             (
                 index,
                 1.0 - miss,
-                vs.into_iter().map(|(_, why)| why).collect(),
+                vs.iter().map(|v| v.why.clone()).collect(),
             )
         })
         .collect();
@@ -225,6 +282,23 @@ mod tests {
         let g = detect_change(&tx).unwrap();
         assert_eq!(g.confidence, Confidence::Low);
         assert!(g.evidence.iter().any(|e| e.contains("conflicting")));
+    }
+
+    #[test]
+    fn votes_combine_to_the_guess() {
+        let tx = fixtures::tx("change_type_and_round");
+        let votes = change_votes(&tx).unwrap();
+        let signals: Vec<_> = votes.iter().map(|v| v.signal).collect();
+        assert_eq!(
+            signals,
+            [ChangeSignal::ScriptType, ChangeSignal::RoundPayment]
+        );
+        assert_eq!(combine_votes(&votes), detect_change(&tx));
+        // Without script type, round payment alone is Medium.
+        let g = combine_votes(&votes[1..]).unwrap();
+        assert_eq!((g.output, g.confidence), (1, Confidence::Medium));
+        assert!(combine_votes(&[]).is_none());
+        assert!(change_votes(&fixtures::tx("coinjoin_wabisabi")).is_none());
     }
 
     #[test]

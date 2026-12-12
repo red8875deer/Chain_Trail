@@ -14,9 +14,10 @@
 //! another, each within a job's time limit: blockstream.info answers GitHub's runners slowly.
 //! A part's pass says nothing about the whole set; the gate's statement needs every part.
 
+mod gate;
 mod short;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ct_verify::account::FactSource;
 use ct_verify::account::eth::EthRpc;
@@ -24,30 +25,6 @@ use ct_verify::account::tron::{TronNode, Tronscan};
 use ct_verify::btc::{EsploraProofs, ProofSource};
 use ct_verify::{Severity, Tally, Verification};
 use short::Trace;
-
-/// Pause before the second attempt, so a host's passing trouble can pass. 90 s was too short
-/// on GitHub's runners (2026-12-11): mempool.space left the same address lookups unanswered
-/// before and after it.
-const PAUSE: Duration = Duration::from_secs(300);
-
-/// The Bitcoin hosts, asked more gently and more patiently than the app asks them: on GitHub's
-/// runners, under the gate's load, mempool.space left some address lookups unanswered (five
-/// tries each, by the time taken each running into the 30 s timeout), while a fresh runner asking
-/// slowly got every one of them in under a second (2026-12-11). Half the app's pace, longer to answer and one more try; the facts and
-/// the rule that checks them are the same.
-fn bitcoin_http() -> ct_providers::HttpClient {
-    let mut config = ct_providers::public_http_config();
-    for host in ["mempool.space", "blockstream.info"] {
-        config
-            .host_intervals
-            .insert(host.to_string(), Duration::from_millis(500));
-        config
-            .host_timeouts
-            .insert(host.to_string(), Duration::from_secs(45));
-    }
-    config.max_retries = 5;
-    ct_providers::HttpClient::new(config).unwrap()
-}
 
 #[tokio::test]
 #[ignore = "live: checks the Bitcoin short traces against mempool.space and blockstream.info"]
@@ -62,11 +39,11 @@ async fn bitcoin_scenarios_have_no_wrong_facts() {
 }
 
 async fn check_bitcoin(set: &str) {
-    let http = bitcoin_http();
+    let http = gate::bitcoin_http();
     let a = EsploraProofs::mempool_space(http.clone());
-    let b = EsploraProofs::blockstream(http);
+    let b = EsploraProofs::blockstream(http.clone());
     let sources: [&dyn ProofSource; 2] = [&a, &b];
-    check_set(set, async |t: &Trace| match t {
+    check_set(set, &http, async |t: &Trace| match t {
         Trace::Bitcoin { recording, .. } => {
             ct_verify::btc::verify_recording(
                 recording,
@@ -95,14 +72,62 @@ async fn ethereum_short_traces_have_no_wrong_facts() {
     let infura = EthRpc::infura(key("CT_INFURA_KEY"), http.clone())
         .with_names(std::sync::Arc::new(http.clone()));
     let alchemy = EthRpc::alchemy(key("CT_ALCHEMY_KEY"), http.clone());
-    let node = EthRpc::publicnode(http);
+    let node = EthRpc::publicnode(http.clone());
     let sources: [&dyn FactSource; 3] = [&infura, &alchemy, &node];
-    check_set("ethereum", async |t: &Trace| account(t, &sources).await).await;
+    check_set("ethereum", &http, async |t: &Trace| {
+        account(t, &sources).await
+    })
+    .await;
 }
 
 #[tokio::test]
-#[ignore = "live: checks the Tron short traces against the TronGrid node API and Tronscan"]
-async fn tron_short_traces_have_no_wrong_facts() {
+#[ignore = "live: checks the Ethereum scenario set (ADR-0035 A.14) against Infura, Alchemy and a public node"]
+async fn ethereum_scenarios_have_no_wrong_facts() {
+    let http = ct_providers::default_http_client().unwrap();
+    let infura = EthRpc::infura(eth_key("CT_INFURA_KEY"), http.clone())
+        .with_names(std::sync::Arc::new(http.clone()));
+    let alchemy = EthRpc::alchemy(eth_key("CT_ALCHEMY_KEY"), http.clone());
+    let node = EthRpc::publicnode(http.clone());
+    let sources: [&dyn FactSource; 3] = [&infura, &alchemy, &node];
+    check_set("ethereum-scenarios", &http, async |t: &Trace| {
+        account(t, &sources).await
+    })
+    .await;
+}
+
+/// The rollups' scenario sets, each against Infura's node for its chain (the only second
+/// source there, ADR-0026); in the Ethereum job, which has the keys.
+#[tokio::test]
+#[ignore = "live: checks the Arbitrum One, OP Mainnet and Base scenario sets (ADR-0035 A.14) against Infura's nodes"]
+async fn ethereum_rollup_scenarios_have_no_wrong_facts() {
+    let http = ct_providers::default_http_client().unwrap();
+    for (set, chain) in ROLLUP_SCENARIO_SETS {
+        if short::load_manifest(set).is_none() {
+            panic!("no {set} set");
+        }
+        let node = EthRpc::infura_on(chain, eth_key("CT_INFURA_KEY"), http.clone())
+            .expect("an Infura node for the rollup")
+            .with_names(std::sync::Arc::new(http.clone()));
+        let sources: [&dyn FactSource; 1] = [&node];
+        check_set(set, &http, async |t: &Trace| account(t, &sources).await).await;
+    }
+}
+
+/// The rollups' scenario sets and their chains.
+const ROLLUP_SCENARIO_SETS: [(&str, ct_core::Chain); 3] = [
+    ("arbitrum-scenarios", ct_core::Chain::Arbitrum),
+    ("optimism-scenarios", ct_core::Chain::Optimism),
+    ("base-scenarios", ct_core::Chain::Base),
+];
+
+fn eth_key(var: &str) -> String {
+    std::env::var(var)
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| panic!("set {var}: nothing else checks these Ethereum facts"))
+}
+
+fn tron_sources() -> (TronNode, Tronscan, ct_providers::HttpClient) {
     let env = |name: &str| {
         std::env::var(name)
             .ok()
@@ -112,10 +137,30 @@ async fn tron_short_traces_have_no_wrong_facts() {
     let keys = ct_providers::HostKeys::default();
     ct_providers::set_tron_keys(&keys, env("CT_TRONGRID_KEY"), env("CT_TRONSCAN_KEY"));
     let http = ct_providers::http_client_with_keys(keys).unwrap();
-    let node = TronNode::trongrid(http.clone());
-    let scan = Tronscan::mainnet(http);
+    (
+        TronNode::trongrid(http.clone()),
+        Tronscan::mainnet(http.clone()),
+        http,
+    )
+}
+
+#[tokio::test]
+#[ignore = "live: checks the Tron short traces against the TronGrid node API and Tronscan"]
+async fn tron_short_traces_have_no_wrong_facts() {
+    let (node, scan, http) = tron_sources();
     let sources: [&dyn FactSource; 2] = [&node, &scan];
-    check_set("tron", async |t: &Trace| account(t, &sources).await).await;
+    check_set("tron", &http, async |t: &Trace| account(t, &sources).await).await;
+}
+
+#[tokio::test]
+#[ignore = "live: checks the Tron scenario set (ADR-0035 A.14) against the TronGrid node API and Tronscan"]
+async fn tron_scenarios_have_no_wrong_facts() {
+    let (node, scan, http) = tron_sources();
+    let sources: [&dyn FactSource; 2] = [&node, &scan];
+    check_set("tron-scenarios", &http, async |t: &Trace| {
+        account(t, &sources).await
+    })
+    .await;
 }
 
 async fn account(t: &Trace, sources: &[&dyn FactSource]) -> Verification {
@@ -151,7 +196,11 @@ fn part() -> Option<(usize, usize)> {
     }
 }
 
-async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
+async fn check_set(
+    chain: &str,
+    http: &ct_providers::HttpClient,
+    check: impl AsyncFn(&Trace) -> Verification,
+) {
     let m = short::load_manifest(chain).unwrap_or_else(|| panic!("no {chain} short-trace set"));
     assert!(!m.traces.is_empty(), "the {chain} set is empty");
     let part = part();
@@ -203,12 +252,13 @@ async fn check_set(chain: &str, check: impl AsyncFn(&Trace) -> Verification) {
         total.add(&v);
     }
     if !again.is_empty() && failures.is_empty() {
+        let pause = gate::pause(http).await;
         println!(
             "== {chain}: {} trace(s) with unverified facts, checked again after {} s",
             again.len(),
-            PAUSE.as_secs()
+            pause.as_secs()
         );
-        tokio::time::sleep(PAUSE).await;
+        tokio::time::sleep(pause).await;
         for (e, t, first) in again {
             let v = check(&t).await;
             print_trace(&format!("{} (second attempt)", e.id), &v);
