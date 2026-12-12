@@ -15,6 +15,15 @@ it("opens a saved trace from Back first, then where it was left, then its kept v
   expect(openingView(null, null, "t2", null)).toBeNull();
 });
 
+it("opens a saved trace's graph where it was left, and ignores a damaged zoom and pan", () => {
+  const camera = { zoom: 1.25, x: 410, y: -32.5 };
+  expect(openingView(null, { last_trace: "t2", view_state: { ...view(2), camera } }, "t2", null)).toEqual({ ...view(2), camera });
+  // A state kept before the graph's place was: the usual opening view.
+  expect(openingView(null, { last_trace: "t2", view_state: view(2) }, "t2", null)).not.toHaveProperty("camera");
+  // The rest of a state with a damaged camera is kept.
+  expect(openingView(null, { last_trace: "t2", view_state: { ...view(2), camera: { zoom: "big", x: 0, y: 0 } } }, "t2", null)).toEqual(view(2));
+});
+
 it("resumes the trace left open if the case still has it, and lists incomplete traces", () => {
   const t = (id: string, partial: boolean) => ({ id, partial, title: id }) as CaseTraceEntry;
   const file = { traces: [t("t1", false), t("t2", true), t("t3", true)] };

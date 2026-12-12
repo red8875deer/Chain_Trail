@@ -10,6 +10,7 @@ import type { TraceProgress, Verification, VerifyRequest } from "../api/types";
 import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
 import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, leadPath, leadSpine, nodeForLead, routeToNode } from "../lib/graph";
 import { CHAIN_NAMES } from "../lib/assets";
+import { type Camera, parseCamera, sameCamera } from "../lib/camera";
 import { formatInt, shortId } from "../lib/format";
 import {
   DETAILS_DEFAULT,
@@ -51,6 +52,8 @@ export interface ViewState {
   expanded: string[];
   /** The graph, or the selected lead's route as a table (absent in states kept before it existed: the graph). */
   view?: BoardView;
+  /** Where the graph was looked at: zoom and pan (absent before it was kept, or not yet drawn: the opening view). */
+  camera?: Camera;
 }
 
 /** What the board's main area shows. */
@@ -180,7 +183,11 @@ function Board({
   const caseCtx = useContext(CaseContext);
   const initial = useMemo(() => {
     const opened = openingState();
-    if (focusLead !== null && focusLead !== undefined && focusLead < trace.leads.length) opened.lead = focusLead;
+    if (focusLead !== null && focusLead !== undefined && focusLead < trace.leads.length) {
+      // A link to a lead opens on that lead, not where the graph was left.
+      opened.lead = focusLead;
+      opened.camera = null;
+    }
     return opened;
     // Once per trace (the board is keyed by it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,6 +200,8 @@ function Board({
         expanded: new Set(restore.expanded),
         lead: restore.lead !== null && restore.lead < trace.leads.length ? restore.lead : null,
         view: restore.view === "route" ? ("route" as const) : ("graph" as const),
+        // Checked: a history entry is whatever the page left in it.
+        camera: parseCamera(restore.camera),
       };
     // Show the strongest result at once: the largest endpoint, else the largest branch.
     const first = trace.leads.findIndex((l) => l.kind.kind !== "unexplored");
@@ -202,6 +211,7 @@ function Board({
       expanded: new Set<string>(),
       lead: first >= 0 ? first : trace.leads.length > 0 ? 0 : null,
       view: "graph" as const,
+      camera: null as Camera | null,
     };
   }
   /** Where the last export went ("Saved to …"). */
@@ -321,6 +331,9 @@ function Board({
   const [simplifyBox, setSimplifyBox] = useState(initial.simplify);
   useEffect(() => setSimplifyBox(simplify), [simplify]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(initial.expanded);
+  /** Where the graph is looked at (zoom and pan), kept with the rest of what is on screen. */
+  const [camera, setCamera] = useState<Camera | null>(initial.camera);
+  const onCamera = useCallback((c: Camera) => setCamera((cur) => (sameCamera(cur, c) ? cur : c)), []);
   const [noteClosed, setNoteClosed] = useState(false);
   /** Nodes to bring into view after the graph changes (e.g. an opened group). */
   const [viewTarget, setViewTarget] = useState<{ ids: string[] } | null>(null);
@@ -339,12 +352,12 @@ function Board({
   // Keep what is on screen in this trace's history entry, for Back and Forward.
   useEffect(() => {
     const t = setTimeout(() => {
-      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded], view };
+      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded], view, ...(camera ? { camera } : {}) };
       history.replaceState({ ...((history.state as object | null) ?? {}), ui }, "", window.location.href);
       onViewStateRef.current?.(ui);
     }, 300);
     return () => clearTimeout(t);
-  }, [selectedLead, hideBp, simplify, expanded, view]);
+  }, [selectedLead, hideBp, simplify, expanded, view, camera]);
 
   const partial = partialNotes(trace);
   const exporting = (p: Promise<string> | null) => {
@@ -585,6 +598,8 @@ function Board({
               controls={controls}
               busy={busy}
               onOpen={expand}
+              camera={initial.camera}
+              onCamera={onCamera}
             />
             <Legend trace={trace} />
           </div>

@@ -50,8 +50,8 @@ try {
     if (m.type() === "error") errors.push(m.text());
   });
 
-  // A live trace, with the second lead selected.
-  await page.goto(`${BASE}/?mock=1#/trace?${TRACE}&run=1`);
+  // A live trace, with the second lead selected (`debug`: the graph's zoom and pan are read below).
+  await page.goto(`${BASE}/?mock=1&debug=1#/trace?${TRACE}&run=1`);
   await page.waitForSelector(".summary-amount", { timeout: 30000 });
   await page.waitForTimeout(600);
   await (await page.$$(".lead"))[1].click();
@@ -91,7 +91,23 @@ try {
   const selectedLead = () => page.$eval('.lead[aria-selected="true"]', (l) => l.textContent);
   const moved = await selectedLead();
   check(moved !== null && moved !== (await page.$$eval(".lead", (ls) => ls[1].textContent)), "another lead is selected in the saved trace");
+  // The graph glides to the new lead, and where it settles is saved too: wait for that write.
+  await page.waitForFunction(() => /^Saved \d/.test(document.querySelector(".save-status")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
   check(/^Saved \d/.test((await page.textContent(".save-status")) ?? ""), "the top bar says the work is saved");
+  // The graph zoomed and moved: the case keeps that too, as the graph's middle point and zoom.
+  const camera = () =>
+    page.evaluate(() => {
+      const cy = window.__chaintrailCy;
+      const z = cy.zoom();
+      return { zoom: z, x: (cy.width() / 2 - cy.pan().x) / z, y: (cy.height() / 2 - cy.pan().y) / z };
+    });
+  await page.evaluate(() => {
+    const cy = window.__chaintrailCy;
+    cy.stop();
+    cy.viewport({ zoom: 1.7, pan: { x: cy.pan().x - 150, y: cy.pan().y + 80 } });
+  });
+  const leftAt = await camera();
+  await page.waitForTimeout(900);
 
   // The report of the saved trace: a PDF that loads, with its pages numbered.
   const saved = async (button) => {
@@ -149,6 +165,11 @@ try {
   await page.waitForSelector(".saved-record", { timeout: 10000 });
   await page.waitForTimeout(600);
   check((await selectedLead()) === moved, "resuming opens the lead that was last selected");
+  const resumedAt = await camera();
+  check(
+    Math.abs(resumedAt.zoom - leftAt.zoom) < 0.001 && Math.abs(resumedAt.x - leftAt.x) < 1 && Math.abs(resumedAt.y - leftAt.y) < 1,
+    "and the graph where it was zoomed and moved to",
+  );
 
   // Findings and bookmarks (ADR-0036 stage 2), from the details of the saved trace: the
   // selected address or transaction is bookmarked, then added to a new finding with its lead.
