@@ -140,6 +140,8 @@ try {
   const browser = await chromium.launch();
   for (const [name, query, account] of CASES) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    // These checks are about the graph: open traces on it, as a returning user who chose it would (ADR-0041).
+    await page.addInitScript(() => localStorage.setItem("chaintrail-board-view", "graph"));
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     page.on("console", (m) => {
