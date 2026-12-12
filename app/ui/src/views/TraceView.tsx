@@ -344,6 +344,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       >
         Skip to results
       </button>
+      <h1 className="sr-only">Trace</h1>
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
       </p>

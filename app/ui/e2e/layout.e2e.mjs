@@ -299,6 +299,34 @@ try {
   );
   check(/reduce motion/.test(await still.getByRole("dialog", { name: "Keyboard shortcuts" }).textContent()), "the sheet says the app follows the system's setting");
 
+  // ---- Landmarks and headings (the design pass) ------------------------------------------------
+  // Every page has one banner, one main region and one first-level heading, headings go down one
+  // level at a time, and the first Tab stop skips to the page without changing the address.
+  const a11y = watch(await browser.newPage({ viewport: { width: 1440, height: 900 } }));
+  for (const to of ["#/", "#/cases", "#/labels", "#/glossary", "#/settings", trace()]) {
+    await a11y.goto(`${BASE}/?mock=1${to}`);
+    await a11y.locator("h1").first().waitFor({ state: "attached" });
+    if (to === trace()) await a11y.locator(".details h2").first().waitFor();
+    const shape = await a11y.evaluate(() => ({
+      banners: document.querySelectorAll("body > #root header.app-header").length,
+      mains: document.querySelectorAll("main").length,
+      h1: document.querySelectorAll("h1").length,
+      skips: [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")]
+        .map((h) => Number(h.tagName[1]))
+        .filter((n, i, all) => i > 0 && n > all[i - 1] + 1).length,
+    }));
+    check(shape.banners === 1 && shape.mains === 1 && shape.h1 === 1 && shape.skips === 0, `${to}: one banner, one main, one h1, no skipped heading level`);
+  }
+  await a11y.goto(`${BASE}/?mock=1#/labels`);
+  await a11y.keyboard.press("Tab");
+  const skip = a11y.getByRole("link", { name: "Skip to content" });
+  check(await skip.evaluate((el) => el === document.activeElement), "the first Tab stop is the skip link");
+  await a11y.keyboard.press("Enter");
+  check(
+    (await a11y.evaluate(() => document.activeElement?.id)) === "main" && (await a11y.evaluate(() => location.hash)) === "#/labels",
+    "the skip link moves the focus to the page and keeps the address",
+  );
+
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.slice(0, 2).join(" | ")}` : ""}`);
   await browser.close();
 } finally {
