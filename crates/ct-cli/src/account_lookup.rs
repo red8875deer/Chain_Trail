@@ -106,8 +106,25 @@ pub async fn account_address(
             "", "", "", "", t.tx_hash
         )?;
     }
-    if page.transfers.is_empty() {
+    if page.transfers.is_empty() && page.unaddressed.is_empty() {
         writeln!(out, "(no movements)")?;
+    }
+    // TRX through a Bancor exchange (ADR-0039): no address on the other side, never followed.
+    for u in &page.unaddressed {
+        writeln!(
+            out,
+            "{:<24} {:>3} {:>32}  {:<8} {} (not an address; a trace stops here)",
+            format_utc(u.time),
+            if u.inflow { "in" } else { "out" },
+            units(&native, u.amount),
+            "pool",
+            u.via
+        )?;
+        writeln!(
+            out,
+            "{:<24} {:>3} {:>32}  {:<8} {}",
+            "", "", "", "", u.tx_hash
+        )?;
     }
     if let Some(next) = &page.next {
         writeln!(out, "… older movements: --cursor {next}")?;

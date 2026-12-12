@@ -761,6 +761,7 @@ impl Alchemy {
         sort(&mut transfers);
         let blocks: Vec<u64> = rows.iter().map(|r| r.block).collect();
         Ok(HistoryPage {
+            unaddressed: Vec::new(),
             transfers,
             fees: Vec::new(),
             next: next_of_blocks(Dir::Asc, from, &blocks, h),
@@ -945,6 +946,7 @@ impl Alchemy {
             Vec::new()
         };
         Ok(HistoryPage {
+            unaddressed: Vec::new(),
             transfers,
             fees,
             next: next_of_blocks(Dir::Asc, from, &blocks, h),

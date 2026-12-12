@@ -19,8 +19,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::facts::{
-    Activity, FactSource, HistoryFacts, Listed, ListedFee, Move, Sees, Span, TxFacts, hex_u128,
-    word_address,
+    Activity, FactSource, HistoryFacts, Listed, ListedFee, Move, Sees, Span, TxFacts,
+    UnaddressedFact, hex_u128, word_address,
 };
 
 const TRANSFER_TOPIC: &str = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -74,6 +74,151 @@ async fn node_fee(transport: &dyn Transport, source: &str, node: &str, hash: &st
         Value::Null => Ok(0),
         f => u128_of(f).ok_or_else(|| bad(source, format!("{hash}: no fee"))),
     }
+}
+
+/// Contract types of the Bancor exchanges (TRX and TRC-10 tokens in a pool, ADR-0039), by
+/// name and by Tronscan's number.
+const EXCHANGE_TYPES: [(&str, u64); 4] = [
+    ("ExchangeCreateContract", 41),
+    ("ExchangeInjectContract", 42),
+    ("ExchangeWithdrawContract", 43),
+    ("ExchangeTransactionContract", 44),
+];
+
+/// The TRX a Bancor exchange transaction moved, from Tronscan's transaction view alone
+/// (ADR-0039): TRX the contract names (`"_"`), or a sale's `exchange_received_amount` when
+/// its `exchange_info` pairs TRX. `None`: the view does not say (the other side of an
+/// injection or a withdrawal); `Some(empty)`: no TRX moved, or not an exchange transaction.
+fn scan_exchange_leg(t: &Value) -> Option<Vec<UnaddressedFact>> {
+    let Some(kind) = t["contractType"].as_u64() else {
+        return Some(Vec::new());
+    };
+    if !EXCHANGE_TYPES.iter().any(|(_, k)| *k == kind) {
+        return Some(Vec::new());
+    }
+    let owner = t["ownerAddress"].as_str()?.to_string();
+    let d = &t["contractData"];
+    let trx = |x: &Value| x.as_str() == Some("_");
+    let leg = |inflow: bool, amount: Option<u128>| {
+        let amount = amount?;
+        Some(
+            (amount > 0)
+                .then(|| UnaddressedFact {
+                    owner: owner.clone(),
+                    inflow,
+                    amount,
+                })
+                .into_iter()
+                .collect(),
+        )
+    };
+    if kind == 41 {
+        return if trx(&d["first_token_id"]) {
+            leg(false, u128_of(&d["first_token_balance"]))
+        } else if trx(&d["second_token_id"]) {
+            leg(false, u128_of(&d["second_token_balance"]))
+        } else {
+            None
+        };
+    }
+    if trx(&d["token_id"]) {
+        return leg(kind == 43, u128_of(&d["quant"]));
+    }
+    if kind != 44 {
+        return None;
+    }
+    let e = &t["exchange_info"];
+    let pairs_trx = [&e["first_token_name"], &e["second_token_name"]]
+        .iter()
+        .any(|n| trx(n));
+    if !pairs_trx {
+        // Said only where the view names the pair.
+        return (e["first_token_name"].is_string() && e["second_token_name"].is_string())
+            .then(Vec::new);
+    }
+    leg(true, u128_of(&t["exchange_received_amount"]))
+}
+
+/// The TRX a Bancor exchange transaction moved between its sender and the exchange's pool,
+/// from a node's own answers (token ids in hex: TRX is `5f`, the bytes of `"_"`), as
+/// java-tron's actuators move it: a creation pays both of its balances; an injection pays
+/// `quant` of the token it names and `exchange_inject_another_amount` of the pair's other
+/// one; a withdrawal receives `quant` and `exchange_withdraw_another_amount`; a sale pays
+/// `quant` and receives `exchange_received_amount`. `None`: no TRX moved (a pair of two
+/// TRC-10 tokens) or not an exchange transaction.
+async fn node_exchange_leg(
+    transport: &dyn Transport,
+    source: &str,
+    node: &str,
+    hash: &str,
+) -> Result<Option<UnaddressedFact>> {
+    let get = |path: String| async move {
+        let body = transport.get_text(source, &format!("{node}{path}")).await?;
+        serde_json::from_str::<Value>(&body).map_err(|e| bad(source, format!("{hash}: {e}")))
+    };
+    let t = get(format!("/wallet/gettransactionbyid?value={hash}")).await?;
+    if t["txID"].as_str() != Some(hash) {
+        return Err(bad(source, format!("{hash}: not in the node's answer")));
+    }
+    let c = &t["raw_data"]["contract"][0];
+    let Some(kind) = c["type"].as_str() else {
+        return Err(bad(source, format!("{hash}: no contract")));
+    };
+    if !EXCHANGE_TYPES.iter().any(|(k, _)| *k == kind) {
+        return Ok(None);
+    }
+    let v = &c["parameter"]["value"];
+    let owner = v["owner_address"]
+        .as_str()
+        .and_then(tron_from_hex41)
+        .ok_or_else(|| bad(source, format!("{hash}: no sender")))?;
+    let trx = |x: &Value| x.as_str() == Some("5f");
+    let num =
+        |x: &Value, what: &str| u128_of(x).ok_or_else(|| bad(source, format!("{hash}: no {what}")));
+    let leg = |inflow: bool, amount: u128| {
+        Ok((amount > 0).then(|| UnaddressedFact {
+            owner: owner.clone(),
+            inflow,
+            amount,
+        }))
+    };
+    if kind == "ExchangeCreateContract" {
+        return if trx(&v["first_token_id"]) {
+            leg(false, num(&v["first_token_balance"], "first balance")?)
+        } else if trx(&v["second_token_id"]) {
+            leg(false, num(&v["second_token_balance"], "second balance")?)
+        } else {
+            Ok(None)
+        };
+    }
+    let into = match kind {
+        "ExchangeInjectContract" => Some(false),
+        "ExchangeWithdrawContract" => Some(true),
+        _ => None,
+    };
+    if trx(&v["token_id"]) {
+        return leg(into.unwrap_or(false), num(&v["quant"], "amount")?);
+    }
+    let id = v["exchange_id"]
+        .as_u64()
+        .ok_or_else(|| bad(source, format!("{hash}: no exchange id")))?;
+    let e = get(format!("/wallet/getexchangebyid?id={id}")).await?;
+    if e["exchange_id"].as_u64() != Some(id) {
+        return Err(bad(
+            source,
+            format!("exchange {id}: not in the node's answer"),
+        ));
+    }
+    if !trx(&e["first_token_id"]) && !trx(&e["second_token_id"]) {
+        return Ok(None);
+    }
+    let info = get(format!("/wallet/gettransactioninfobyid?value={hash}")).await?;
+    let key = match into {
+        None => "exchange_received_amount",
+        Some(false) => "exchange_inject_another_amount",
+        Some(true) => "exchange_withdraw_another_amount",
+    };
+    leg(into.unwrap_or(true), num(&info[key], key)?)
 }
 
 /// A block's timestamp (Unix ms) from a node's header-only block view.
@@ -450,6 +595,22 @@ impl FactSource for TronNode {
                         });
                     }
                 }
+                // TRX paid for a TRC-10 token at its sale, to its issuer (ADR-0039).
+                Some("ParticipateAssetIssueContract") => {
+                    if let (Some(f), Some(to), Some(a)) = (
+                        from.clone(),
+                        value["to_address"].as_str().and_then(tron_from_hex41),
+                        value["amount"].as_u64().filter(|a| *a > 0),
+                    ) {
+                        moves.push(Move {
+                            kind: TransferKind::Native,
+                            from: f,
+                            to,
+                            token: None,
+                            amount: a as u128,
+                        });
+                    }
+                }
                 Some("TriggerSmartContract") => {
                     if let (Some(f), Some(to), Some(a)) = (
                         from.clone(),
@@ -522,7 +683,18 @@ impl FactSource for TronNode {
                 }
             }
         }
+        // TRX through a Bancor exchange (ADR-0039), read by its own requests to the node.
+        let unaddressed = match contract["type"].as_str() {
+            Some(k) if success && EXCHANGE_TYPES.iter().any(|(x, _)| *x == k) => {
+                node_exchange_leg(self.transport.as_ref(), &self.name, &self.base, hash)
+                    .await?
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         Ok(Some(TxFacts {
+            unaddressed: Some(unaddressed),
             block_height,
             time: info.block_time_ms.map(|ms| ms / 1000),
             tx_index: None,
@@ -795,6 +967,7 @@ impl Tronscan {
             .await?;
         let mut moves = Vec::new();
         let mut fees = Vec::new();
+        let mut unaddressed = Vec::new();
         let mut seen = HashSet::new();
         for r in &txs {
             let hash = r["hash"]
@@ -868,6 +1041,29 @@ impl Tronscan {
                         .or_else(|| u128_of(&data["call_value"]))
                         .unwrap_or(0),
                 )),
+                // ParticipateAssetIssueContract: TRX paid for a TRC-10 token at its sale, to
+                // its issuer (ADR-0039); the row's own `amount` is the tokens bought.
+                Some(9) => Some((
+                    data["to_address"].as_str().or(r["toAddress"].as_str()),
+                    u128_of(&data["amount"])
+                        .ok_or_else(|| bad(name, format!("{hash}: no amount")))?,
+                )),
+                // TRX through a Bancor exchange (ADR-0039): no address on the other side.
+                Some(k) if owner == address && EXCHANGE_TYPES.iter().any(|(_, x)| *x == k) => {
+                    let leg = match scan_exchange_leg(r) {
+                        // TRX named in the row itself (`"_"`); otherwise the node says.
+                        Some(legs)
+                            if legs.iter().all(|l| l.owner == address) && !legs.is_empty() =>
+                        {
+                            legs.into_iter().next()
+                        }
+                        _ => node_exchange_leg(self.transport.as_ref(), name, node, hash).await?,
+                    };
+                    if let Some(l) = leg {
+                        unaddressed.push((hash.to_string(), block, l));
+                    }
+                    None
+                }
                 // TRC-10, staking, votes, account changes: no TRX transfer.
                 _ => None,
             };
@@ -960,6 +1156,7 @@ impl Tronscan {
             }
         }
         Ok(HistoryFacts {
+            unaddressed,
             moves,
             fees,
             sees: Sees {
@@ -1048,6 +1245,7 @@ impl Tronscan {
             }
         }
         Ok(HistoryFacts {
+            unaddressed: Vec::new(),
             moves,
             fees: Vec::new(),
             sees: Sees {
@@ -1102,6 +1300,12 @@ impl FactSource for Tronscan {
             let data = &t["contractData"];
             let native = match t["contractType"].as_u64() {
                 Some(1) => t["toAddress"].as_str().zip(u128_of(&data["amount"])),
+                // TRX paid for a TRC-10 token at its sale, to its issuer (ADR-0039); the row's
+                // own `amount` is the tokens bought.
+                Some(9) => data["to_address"]
+                    .as_str()
+                    .or(t["toAddress"].as_str())
+                    .zip(u128_of(&data["amount"])),
                 Some(31) => data["contract_address"]
                     .as_str()
                     .zip(u128_of(&data["call_value"])),
@@ -1134,12 +1338,18 @@ impl FactSource for Tronscan {
                 });
             }
         }
+        let unaddressed = if success {
+            scan_exchange_leg(&t)
+        } else {
+            Some(Vec::new())
+        };
         let c = &t["cost"];
         let fee = ["fee", "net_fee", "energy_fee", "multi_sign_fee", "memoFee"]
             .iter()
             .map(|k| u128_of(&c[k]).unwrap_or(0))
             .sum();
         Ok(Some(TxFacts {
+            unaddressed,
             block_height,
             time: t["timestamp"].as_u64().map(|ms| ms / 1000),
             tx_index: None,
@@ -1180,6 +1390,7 @@ impl FactSource for Tronscan {
         check_address(address)?;
         if span.to_block < span.from_block {
             return Ok(HistoryFacts {
+                unaddressed: Vec::new(),
                 moves: Vec::new(),
                 fees: Vec::new(),
                 sees: Sees {

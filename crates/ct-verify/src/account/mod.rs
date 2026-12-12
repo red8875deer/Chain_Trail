@@ -12,5 +12,5 @@ pub use arrivals::verify_arrivals;
 pub use check::{verify_account_recording, verify_account_recording_stoppable};
 pub use facts::{
     Activity, Delivery, DepositFact, FactSource, HistoryFacts, Listed, ListedFee, Move, Sees, Span,
-    TxFacts,
+    TxFacts, UnaddressedFact,
 };

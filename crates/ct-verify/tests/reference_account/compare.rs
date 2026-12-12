@@ -1,14 +1,43 @@
 //! The engine's report reduced to the fields TRACING.md makes rules, and the exact comparison
 //! with the reference's (no tolerance). Evidence is compared where TRACING.md gives its text
-//! exactly (§6 allocations, §4.5 rule 10 credits); other evidence and edge notes are
-//! explanations, not rules, and are not compared.
+//! exactly (§6 allocations, §4.5 rule 10 credits, rule 9 busy histories, rules 14 and 15
+//! endpoints), flow notes where it gives them (rule 7: none on a plain payment; rules 16 and
+//! 17: the swap notes) and the swap marker (contract and name) on every flow; other evidence
+//! and notes (rule 10's source flows) are explanations, not rules, and are not compared.
 
 #![allow(dead_code)]
 
 use ct_core::Claim;
-use ct_trace::account::{AccountFlowRole, AccountTraceReport};
+use ct_trace::account::{AccountFlowRole, AccountTraceReport, BridgeOutcome};
 
-use super::reference::{RClaim, RFlow, RLead, RReport, RSmall, RStats};
+use super::reference::{
+    Note, RClaim, RExit, RFlow, RLead, ROutcome, RReport, RSeen, RSmall, RStats,
+};
+
+fn claim(c: &Claim) -> RClaim {
+    match c {
+        Claim::Fact => RClaim::Fact,
+        Claim::Inference {
+            heuristic,
+            confidence,
+            ..
+        } => RClaim::Inference {
+            heuristic: heuristic.clone(),
+            confidence: *confidence,
+        },
+        Claim::Attribution {
+            source,
+            confidence,
+            as_of,
+            url,
+        } => RClaim::Attribution {
+            source: source.clone(),
+            confidence: *confidence,
+            as_of: as_of.clone(),
+            url: url.clone(),
+        },
+    }
+}
 
 pub fn normalize(r: &AccountTraceReport) -> RReport {
     RReport {
@@ -43,12 +72,7 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
                         heuristic: heuristic.clone(),
                         confidence: *confidence,
                     },
-                    Claim::Attribution {
-                        source, confidence, ..
-                    } => RClaim::Inference {
-                        heuristic: format!("attribution:{source}"),
-                        confidence: *confidence,
-                    },
+                    c @ Claim::Attribution { .. } => claim(c),
                 },
                 path: l.path.clone(),
                 mixed_in: l.mixed_in.clone(),
@@ -56,6 +80,40 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
                     Claim::Inference { evidence, .. } => Some(evidence.clone()),
                     _ => None,
                 },
+                exits: l
+                    .bridge_exits
+                    .iter()
+                    .map(|e| RExit {
+                        tx_hash: e.tx_hash.clone(),
+                        from: e.from.clone(),
+                        bridge: e.bridge.clone(),
+                        asset: e.asset.clone(),
+                        amount: e.amount,
+                        transfer_amount: e.transfer_amount,
+                        outcome: match &e.outcome {
+                            BridgeOutcome::Recorded {
+                                destination,
+                                destination_claim,
+                                deposit,
+                                identical,
+                                wrap,
+                            } => ROutcome::Recorded {
+                                destination: destination.clone(),
+                                destination_claim: claim(destination_claim),
+                                deposit: (**deposit).clone(),
+                                identical: *identical,
+                                wrap: wrap.as_deref().cloned(),
+                            },
+                            BridgeOutcome::Ambiguous { recipients } => ROutcome::Ambiguous {
+                                recipients: recipients.clone(),
+                            },
+                            BridgeOutcome::NotRecorded { reason } => ROutcome::NotRecorded {
+                                reason: reason.clone(),
+                            },
+                        },
+                        arrival: e.arrival.clone(),
+                    })
+                    .collect(),
             })
             .collect(),
         flows: r
@@ -79,7 +137,11 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
                 }
                 .into(),
                 mixed_in: f.mixed_in.clone(),
-                swap: f.swap.is_some(),
+                swap: f
+                    .swap
+                    .as_ref()
+                    .map(|s| (s.contract.clone(), s.name.clone())),
+                note: Note::Is(f.note.clone()),
             })
             .collect(),
         small_branches: r
@@ -107,6 +169,16 @@ pub fn normalize(r: &AccountTraceReport) -> RReport {
             unlisted_placed: r.stats.unlisted_placed,
             addresses_checked: r.stats.addresses_checked,
         },
+        labels_seen: r
+            .labels_seen
+            .iter()
+            .map(|l| RSeen {
+                address: l.address.clone(),
+                entity: l.entity.clone(),
+                category: l.category,
+                claim: claim(&l.claim),
+            })
+            .collect(),
         conserves: r.config.rule != ct_trace::account::AllocationRule::Poison,
     }
 }
@@ -158,6 +230,16 @@ fn lead_diff(out: &mut Vec<String>, at: &str, a: &RLead, b: &RLead) {
     if a.evidence.is_some() {
         field(out, &format!("{at}.evidence"), &a.evidence, &b.evidence);
     }
+    if a.exits.len() != b.exits.len() {
+        out.push(format!(
+            "{at}.exits: reference {} exits, engine {}",
+            a.exits.len(),
+            b.exits.len()
+        ));
+    }
+    for (i, (x, y)) in a.exits.iter().zip(&b.exits).enumerate() {
+        field(out, &format!("{at}.exits[{i}]"), x, y);
+    }
 }
 
 /// Every difference between the reference's report and the engine's, field by field. Leads,
@@ -193,7 +275,12 @@ pub fn diff(reference: &RReport, engine: &RReport) -> Vec<String> {
         ));
     }
     for (i, (x, y)) in a.flows.iter().zip(&b.flows).enumerate() {
-        field(&mut out, &format!("flows[{i}]"), x, y);
+        // A note TRACING.md does not give is not compared.
+        let mut y = y.clone();
+        if x.note == Note::Unfixed {
+            y.note = Note::Unfixed;
+        }
+        field(&mut out, &format!("flows[{i}]"), x, &y);
     }
     if a.small_branches.len() != b.small_branches.len() {
         out.push(format!(
@@ -205,6 +292,7 @@ pub fn diff(reference: &RReport, engine: &RReport) -> Vec<String> {
     for (i, (x, y)) in a.small_branches.iter().zip(&b.small_branches).enumerate() {
         field(&mut out, &format!("small_branches[{i}]"), x, y);
     }
+    field(&mut out, "labels_seen", &a.labels_seen, &b.labels_seen);
     if !a.balances() {
         out.push("the reference's accounting does not balance".into());
     }

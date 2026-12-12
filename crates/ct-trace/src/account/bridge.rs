@@ -17,18 +17,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ct_core::{
-    AccountTx, Address, Asset, BridgeDeposit, BridgeProtocol, Chain, EntityCategory, Label,
-    Transfer,
+    AccountTx, Address, Asset, BridgeDeposit, BridgeProtocol, Chain, Confidence, EntityCategory,
+    Label, Transfer,
 };
 
 use super::report::{BridgeOutcome, Wrap};
 use crate::labels::LabelLookup;
 
-/// The bridge label of `a`, if it has one.
-fn bridge_label(labels: &dyn LabelLookup, a: &Address) -> Option<Label> {
-    labels
-        .lookup(a)
-        .filter(|l| l.category == EntityCategory::Bridge && !l.entity.is_empty())
+/// The bridge label of `a`, if it has one: a label of category bridge that names its bridge
+/// (an entity) and is as strong as the trace's stop confidence, as the lead's label must be
+/// (TRACING.md §4.5 rule 24). A weaker one does not make a contract part of the bridge.
+fn bridge_label(labels: &dyn LabelLookup, a: &Address, stop: Confidence) -> Option<Label> {
+    labels.lookup(a).filter(|l| {
+        l.category == EntityCategory::Bridge && !l.entity.is_empty() && l.claim.confidence() >= stop
+    })
 }
 
 /// Whether the record names `from` as its depositor: as it is, or (a deposit from Ethereum
@@ -708,7 +710,8 @@ fn weth9(chain: Chain) -> Option<Address> {
 }
 
 /// The deposit the bridge recorded for `transfer_amount` of `asset` sent by `from` to
-/// `bridge` in `tx`.
+/// `bridge` in `tx`. Bridge labels count only at `stop` confidence or above (the trace's stop
+/// confidence).
 pub fn match_deposit(
     tx: &AccountTx,
     from: &Address,
@@ -716,6 +719,7 @@ pub fn match_deposit(
     asset: &Asset,
     transfer_amount: u128,
     labels: &dyn LabelLookup,
+    stop: Confidence,
 ) -> BridgeOutcome {
     let not = |reason: String| BridgeOutcome::NotRecorded { reason };
     if tx.chain != Chain::Ethereum && !Chain::ROLLUPS.contains(&tx.chain) {
@@ -724,15 +728,26 @@ pub fn match_deposit(
             tx.chain.display_name()
         ));
     }
-    let Some(target) = bridge_label(labels, bridge) else {
-        return not(format!("{bridge} is not a labelled bridge"));
+    let Some(target) = bridge_label(labels, bridge, stop) else {
+        let unnamed = labels
+            .lookup(bridge)
+            .is_some_and(|l| l.category == EntityCategory::Bridge && l.entity.is_empty());
+        return not(if unnamed {
+            format!(
+                "{bridge}'s bridge label names no bridge (its entity is empty): which contracts \
+                 are the same bridge, and so which records are its, is not known"
+            )
+        } else {
+            format!("{bridge} is not a labelled bridge")
+        });
     };
     let Some(deposits) = &tx.bridge_deposits else {
         return not(
             "the transaction was read without its deposit records (read again to see them)".into(),
         );
     };
-    let same = |a: &Address| bridge_label(labels, a).is_some_and(|l| l.entity == target.entity);
+    let same =
+        |a: &Address| bridge_label(labels, a, stop).is_some_and(|l| l.entity == target.entity);
     let of_bridge: Vec<&BridgeDeposit> = deposits
         .iter()
         .filter(|d| same(&d.contract) && d.relay.as_ref().is_none_or(same))
@@ -861,7 +876,7 @@ pub fn match_deposit(
         return BridgeOutcome::Ambiguous { recipients };
     }
     // The label of the contract that recorded it says where the bridge leads.
-    let recorder = bridge_label(labels, &first.contract).expect("checked above");
+    let recorder = bridge_label(labels, &first.contract, stop).expect("checked above");
     BridgeOutcome::Recorded {
         destination: recorder.entity,
         destination_claim: recorder.claim,
@@ -876,6 +891,26 @@ mod tests {
     use super::*;
     use crate::labels::MemoryLabels;
     use ct_core::{BridgeProtocol, Claim, Confidence};
+
+    /// At the default stop confidence (Medium).
+    fn match_deposit(
+        tx: &AccountTx,
+        from: &Address,
+        bridge: &Address,
+        asset: &Asset,
+        transfer_amount: u128,
+        labels: &dyn LabelLookup,
+    ) -> BridgeOutcome {
+        super::match_deposit(
+            tx,
+            from,
+            bridge,
+            asset,
+            transfer_amount,
+            labels,
+            Confidence::Medium,
+        )
+    }
 
     fn eth(a: &str) -> Address {
         Address::parse(Chain::Ethereum, a).unwrap()
@@ -1021,6 +1056,53 @@ mod tests {
             &labels(),
         );
         assert!(matches!(o, BridgeOutcome::Recorded { .. }), "{o:?}");
+    }
+
+    /// A contract whose bridge label is weaker than the trace's stop confidence is not part of
+    /// the bridge: its records are not the bridge's, as its label would not end a trace there.
+    #[test]
+    fn a_contract_labelled_below_the_stop_confidence_is_not_the_bridge() {
+        let mut weak = label(INBOX, "Arbitrum One (canonical bridge)");
+        weak.claim = Claim::Attribution {
+            source: "official".into(),
+            confidence: Confidence::Low,
+            as_of: None,
+            url: None,
+        };
+        let labels = MemoryLabels::new([label(GATEWAY, "Arbitrum One (canonical bridge)"), weak]);
+        let o = match_deposit(
+            &tx(vec![deposit(INBOX, USER, USER, 100)]),
+            &eth(USER),
+            &eth(GATEWAY),
+            &pendle(),
+            100,
+            &labels,
+        );
+        let BridgeOutcome::NotRecorded { reason } = o else {
+            panic!("{o:?}");
+        };
+        assert!(reason.contains("are not by contracts of"), "{reason}");
+    }
+
+    /// A bridge label that names no bridge cannot say which contracts are the same bridge.
+    #[test]
+    fn a_bridge_label_without_an_entity_says_why_nothing_is_read() {
+        let labels = MemoryLabels::new([label(GATEWAY, "")]);
+        let o = match_deposit(
+            &tx(vec![deposit(GATEWAY, USER, USER, 100)]),
+            &eth(USER),
+            &eth(GATEWAY),
+            &pendle(),
+            100,
+            &labels,
+        );
+        let BridgeOutcome::NotRecorded { reason } = o else {
+            panic!("{o:?}");
+        };
+        assert!(
+            reason.contains("names no bridge (its entity is empty)"),
+            "{reason}"
+        );
     }
 
     #[test]

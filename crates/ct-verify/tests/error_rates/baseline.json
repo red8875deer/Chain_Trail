@@ -1,11 +1,14 @@
 {
   "note": "Each row's errors and decided cases (n) as of the last release (ADR-0035 B.5). The test fails when a row's errors rise above these or its n falls below, unless accepted_adr is an ADR directly under docs/decisions/ (path from the repository root) whose status is Accepted and which states \"`<id>`: k of n\" exactly once; the row then passes with at most k errors and at least n decided cases. Update at a release, in its commit; TRACING.md's section prints what it was compared against.",
-  "as_of": "release 0.4.0, the first release since the rates were measured: the counts measured after the audits of 2026-12-10, unchanged; the court rows were redefined then (ADR-0035 B.2), so the first measurement's counts do not apply to them",
+  "as_of": "release 0.4.0, the first release since the rates were measured: the counts measured after the audits of 2026-12-10, unchanged; the court rows were redefined then (ADR-0035 B.2), so the first measurement's counts do not apply to them; the Ethereum and Tron rows as first measured, 2026-12-11 (B.7), after release 0.4.0",
   "rows": [
     { "id": "coinjoin-wasabi-1x", "errors": 0, "n": 400, "accepted_adr": null },
     { "id": "service-stop-court-accounts", "errors": 27, "n": 37, "accepted_adr": null },
     { "id": "service-stop-court-own", "errors": 0, "n": 44, "accepted_adr": null },
     { "id": "busy-bitfinex-hot", "errors": 0, "n": 3, "accepted_adr": null },
-    { "id": "busy-bitfinex-cold", "errors": 2, "n": 3, "accepted_adr": null }
+    { "id": "busy-bitfinex-cold", "errors": 2, "n": 3, "accepted_adr": null },
+    { "id": "deposit-court-accounts-eth", "errors": 3, "n": 16, "accepted_adr": null },
+    { "id": "busy-bitfinex-accounts-hot", "errors": 0, "n": 3, "accepted_adr": null },
+    { "id": "busy-bitfinex-accounts-cold", "errors": 0, "n": 3, "accepted_adr": null }
   ]
 }

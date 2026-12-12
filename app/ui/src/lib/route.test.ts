@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { continuationTrail, href, paramsForAccountSeed, paramsForSeed, parseRoute, sameAccountTrace, sameTrace } from "./route";
+import { continuationTrail, externalHref, href, paramsForAccountSeed, paramsForSeed, parseRoute, safeHref, sameAccountTrace, sameTrace } from "./route";
 
 const T = "fc78327d4e46dac01dc313067b1ac7f274cdb3a07ea9f28f6f71473145f1b264";
 
@@ -140,5 +140,19 @@ describe("glossary links", () => {
     const r = { page: "glossary" as const, term: "peel-chain" };
     expect(href(r)).toBe("#/glossary/peel-chain");
     expect(parseRoute(href(r))).toEqual(r);
+  });
+});
+
+describe("safe link targets", () => {
+  it("keeps the app's own pages and web pages, refuses other schemes", () => {
+    expect(safeHref("#/tx/abc")).toBe("#/tx/abc");
+    expect(safeHref("https://example.org/a")).toBe("https://example.org/a");
+    expect(safeHref("javascript:alert(1)")).toBeUndefined();
+    expect(safeHref("JavaScript:alert(1)")).toBeUndefined();
+    expect(safeHref("data:text/html,x")).toBeUndefined();
+    expect(safeHref(undefined)).toBeUndefined();
+    expect(externalHref("#/tx/abc")).toBeUndefined();
+    expect(externalHref("http://example.org")).toBe("http://example.org/");
+    expect(externalHref("not a url")).toBeUndefined();
   });
 });

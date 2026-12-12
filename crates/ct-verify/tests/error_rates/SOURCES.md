@@ -13,13 +13,20 @@ document stops the run until it has been read again.
 | `wasabi.json.gz` | CoinJoin detection | Wasabi 1.x source code (the coordinator's fee address) |
 | `court.json.gz` | Service stop at exchange accounts; no stop at the defendants' own addresses | Two US forfeiture complaints |
 | `bitfinex.json.gz` | Busy-wallet detection, hot and cold | Bitfinex's own wallet list |
+| `bitfinex-accounts.json.gz` | Busy-wallet detection on Ethereum and Tron, hot and cold | The same list, its Ethereum and Tron lines |
+| `court-accounts.json.gz` | Service stop at Ethereum exchange accounts | The two complaints above and a 2025 complaint |
 | `baseline.json` | All | Each row's errors and decided cases (k of n) as of the last release (ADR-0035 B.5) |
 
-Chain data for every row was read from two independent operators of the Esplora API,
+Bitcoin chain data was read from two independent operators of the Esplora API,
 mempool.space and blockstream.info (free, no key; `docs/DATA_SOURCES.md`). A transaction, a
 transaction's spends or an address's confirmed counts were used only where both gave the same;
-a case where they differed is left out with the reason. Labels are off: no label pack is
-read when the rows are measured or recomputed.
+a case where they differed is left out with the reason. Ethereum and Tron data (ADR-0035 B.7)
+was read through the app's own reader, as a trace reads it (Ethereum: Alchemy, the user's free
+key; Tron: Tronscan and TronGrid, no key), and checked by "Verify facts" against another
+operator (Ethereum: Infura, the user's free key, and publicnode; Tron: TronGrid's own lists and
+Tronscan); a case with any fact found wrong is left out with the finding, and what could not be
+confirmed is kept with the case. Keys are read from `CT_ALCHEMY_KEY` and `CT_INFURA_KEY` and are
+in no file here. Labels are off: no label pack is read when the rows are measured or recomputed.
 
 ## 1. Wasabi 1.x coordinator (`wasabi.json.gz`)
 
@@ -267,7 +274,82 @@ the list is Bitfinex's statement of which wallets are its own.
 retired since, and the counts run to the date read. One exchange; its practice (few, very busy
 hot wallets; cold wallets that move rarely) need not be another's.
 
-## 4. Baseline (`baseline.json`)
+## 4. Bitfinex's Ethereum and Tron wallets (`bitfinex-accounts.json.gz`)
+
+**Document.** The same pinned `wallets.txt` as §3.
+
+**Population and cases.** Every line of the list. A line is a case when its label names
+Ethereum ("ETH/ERC20 …": ether and its tokens) or Tron ("Tron TRX/TRC10/TRC20 …") and says
+hot or cold, and its address is one on that chain. Lines on the Bitcoin chain are left out
+here (they are §3's cases); other chains (Ethereum Classic and Polygon among them, with
+addresses that look like Ethereum's) with their label. For each case the chain tip is read,
+then the address's summary through the app's reader (`AccountProvider::account`: its counts of
+transactions and token transfers, in the bands the busy rule uses: "at least 10,000" is all
+the reader counts), and "Verify facts" checks it: whether the address is a contract, and its
+busy-wallet band (Tron: TronGrid's own lists count it again; Ethereum: no second source counts
+what an address received, so Infura's and publicnode's nonce, what it sent, is a lower bound
+that can confirm a band but not that it stayed below the next one).
+
+**Why it is independent of the heuristic.** As §3: the rule reads only counts.
+
+**Limits.** As §3; and on Ethereum a "not busy" count is confirmed only from below.
+
+## 5. Ethereum exchange accounts in complaints (`court-accounts.json.gz`)
+
+**Documents.** The two complaints of §2 (their properties as `court.json.gz` holds them,
+with their class, exchange and words), and:
+
+| Id | Document | Dated | URL | SHA-256 |
+|---|---|---|---|---|
+| `1:25-cv-01907` | Verified complaint for forfeiture in rem, *United States v. Approximately 225,364,961 USDT*, D.D.C. (75 pages) | 2025-06-18 | <https://www.justice.gov/usao-dc/media/1403996/dl> | `2134aba63aa003b2574401bb7ba94c10fa54970e82131baa747cdba0ebc8ae0b` |
+
+**Licence class (ADR-0008).** As §2: works of the US government; only addresses and what the
+complaints say of them.
+
+**What they say.** 1:20-cv-00606 ¶89: "Some of the accounts that received the stolen ETH …
+are held at various virtual currency exchanges, including VCE 4 (Defendant Properties 92-97),
+VCE10 (Defendant Properties 44-49), VCE11 (Defendant Properties 85-90)"; ¶39 (DP63, an account
+at VCE1 that "received approximately 112.047 ETH"), ¶83 (DP82, "an account at another
+exchange"), ¶85 (DP113, "approximately 5 ETH was deposited into an account at … VCE9 … on
+December 4, 2019") and ¶40 (DP51, part of the account at VCE3). 1:20-cv-02396 ¶¶28–31 (DP2
+and DP3, the account at Exchange 4 that received the PXG and IHT deposits the ¶31 table
+times), ¶35 (DP6, an account at Exchange 6 that received YEE and three other tokens on July 2,
+2019) and ¶58 (DP169, "another account … at Exchange 11" that received 144,363.89 USDT).
+1:25-cv-01907 ¶¶178–186: five OKX accounts, each "received deposits totaling …
+USDT into deposit address 0x…" in a period it gives; the other seven Ethereum addresses it
+prints in full are withdrawal destinations, consolidation addresses and a scam's initial
+deposit address, which it does not say are anyone's account (connected only). The builder
+checks that the complaint prints exactly the twelve addresses its table lists, and the words
+of each account's paragraph.
+
+**Population and cases.** Every Ethereum address the three complaints print in full. An
+account address D is a case when a trace reaches it as below and every fact the trace read
+passes "Verify facts"; otherwise it is left out with the reason. The asset is the one the
+complaint names (ether, or the token whose symbol it names, the only contract of that symbol
+D received); DP51's paragraph names none, so the asset of D's oldest receipt. R, a receipt of
+D: the transfer the complaint documents, where it gives the amount and date and exactly one
+receipt of that amount (at the complaint's precision) falls on that date or the next (UTC: the
+complaints do not give a time zone); else the oldest receipt in the period the complaint gives;
+else the oldest. R's sender X is where the trace starts, from the last transfer of the asset into
+X in a block before R's: R is the trace's first hop, so D is reached one transfer in and is never
+the trace's start (which is followed whatever it is). Settings: the app's defaults
+(`AccountTraceConfig::default()`: pro-rata, the address checks on) except at most 2 hops
+(`corpus::COURT_ACCOUNT_MAX_HOPS`) and as of the tip read when the corpus was built, less 64
+blocks; labels off. Each trace is recorded and must replay from its recording to the same
+report.
+
+**Why it is independent of the heuristic.** The complaints rest on the exchanges' records;
+the deposit-address rule reads only the address's payments and its destination's counts.
+
+**Not held out.** No engine rule was made from these Ethereum addresses; the deposit-address
+rule (§4.1) follows Victor (FC 2020). The golden cases of 1:20-cv-00606 are Bitcoin.
+
+**Limits.** Allegations, not findings; laundering accounts of 2018–2019 and 2022–2023, not
+typical deposits. Pseudonyms in the 2020 complaints (VCE1–12, Exchange 1–13) may name the same
+exchange as each other or as OKX. The documented transfer is found on its date or the next,
+not by its time.
+
+## 6. Baseline (`baseline.json`)
 
 The errors (k) and the decided cases (n) of every row as of the last release (ADR-0035 B.5).
 The test fails when a row's errors rise above the baseline's or its decided cases fall below

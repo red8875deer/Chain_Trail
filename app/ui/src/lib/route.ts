@@ -181,6 +181,25 @@ export function parseRoute(hash: string): Route {
   }
 }
 
+/** A link target the app made itself: one of its own pages (`#/…`) or a web page (`http:`,
+ * `https:`). Anything else, such as a `javascript:` or `data:` URL from data, is refused
+ * (`undefined`): the text shows without a link. */
+export function safeHref(target: string | null | undefined): string | undefined {
+  if (!target) return undefined;
+  return target.startsWith("#/") ? target : externalHref(target);
+}
+
+/** A web page's address (`http:` or `https:` only), or `undefined`. */
+export function externalHref(target: string | null | undefined): string | undefined {
+  if (!target) return undefined;
+  try {
+    const u = new URL(target);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function href(route: Route): string {
   switch (route.page) {
     case "home":

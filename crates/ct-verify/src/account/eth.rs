@@ -613,6 +613,7 @@ impl FactSource for EthRpc {
         };
         moves.extend(internal.into_iter().flatten());
         Ok(Some(TxFacts {
+            unaddressed: None,
             block_height: height,
             time: Some(time),
             tx_index: Some(self.num(&r["transactionIndex"], "transactionIndex")? as u32),

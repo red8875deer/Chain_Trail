@@ -120,7 +120,9 @@ pub fn deposit_pattern(
     for m in history {
         match m {
             Move::In { from, amount } => {
-                balance += amount;
+                // Checked: a history whose amounts add up past u128::MAX (spam tokens near
+                // 2^128) cannot be judged, so it shows no pattern.
+                balance = balance.checked_add(*amount)?;
                 if !senders.contains(from) {
                     senders.push(from);
                 }
@@ -380,5 +382,27 @@ mod tests {
             },
         ];
         assert!(deposit_pattern(&h, busy).is_some());
+    }
+
+    #[test]
+    fn deposit_amounts_past_u128_show_no_pattern() {
+        // Spam-token amounts that add up past u128::MAX: no panic, no pattern.
+        let (user, hot) = (a(1), a(3));
+        let busy = |d: &Address| *d == hot;
+        let h = [
+            Move::In {
+                from: &user,
+                amount: u128::MAX - 1,
+            },
+            Move::In {
+                from: &user,
+                amount: 2,
+            },
+            Move::Out {
+                to: &hot,
+                amount: u128::MAX,
+            },
+        ];
+        assert!(deposit_pattern(&h, busy).is_none());
     }
 }

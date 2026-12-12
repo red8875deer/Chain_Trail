@@ -9,8 +9,8 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use ct_core::{
-    AccountSummary, AccountTx, Address, Asset, BlockRef, Chain, FeePayment, HistoryPage, Transfer,
-    TransferKind,
+    AccountSummary, AccountTx, Address, Asset, BlockRef, Chain, FeePayment, HistoryPage, Label,
+    LabelLookup, Transfer, TransferKind,
 };
 use ct_providers::{AccountProvider, ProviderError};
 
@@ -98,6 +98,8 @@ pub struct MemoryAccount {
     /// Extra activity counts for addresses (busy wallets).
     activity: HashMap<Address, (u64, u64)>,
     failing: HashSet<Address>,
+    /// Balances that cannot be read: (address, block).
+    failing_balances: HashSet<(Address, u64)>,
     /// Histories report `tx_index` 0, as token transfer lists do (transaction lookups keep it).
     pub histories_without_tx_index: bool,
     /// Histories number token transfers by their place among the address's own transfers in
@@ -113,6 +115,9 @@ pub struct MemoryAccount {
     /// Transfers an address's history leaves out (address, transaction hash): a source that
     /// misses one; transaction lookups still show them.
     pub missing: HashSet<(Address, String)>,
+    /// Native movements whose other side is not an address (ADR-0039), by address: on the
+    /// first page of its native history.
+    pub unaddressed: HashMap<Address, Vec<ct_core::UnaddressedNative>>,
     pub calls: Mutex<HashMap<&'static str, u32>>,
 }
 
@@ -148,6 +153,12 @@ impl MemoryAccount {
         self
     }
 
+    /// The balance of `address` after `block` cannot be read (data source error).
+    pub fn with_failing_balance(mut self, address: &Address, block: u64) -> Self {
+        self.failing_balances.insert((address.clone(), block));
+        self
+    }
+
     /// Claims to serve `chain` (to test chain-specific engine rules on the same data).
     pub fn with_chain(mut self, chain: Chain) -> Self {
         self.chain = Some(chain);
@@ -170,6 +181,16 @@ impl MemoryAccount {
     /// Native histories leave out internal transfers, reporting them as unlisted ether.
     pub fn without_internal(mut self) -> Self {
         self.unlisted_internal = true;
+        self
+    }
+
+    /// The native history of `address` states a movement whose other side is not an address
+    /// (TRX into or out of a Tron Bancor exchange, ADR-0039).
+    pub fn with_unaddressed(mut self, address: &Address, leg: ct_core::UnaddressedNative) -> Self {
+        self.unaddressed
+            .entry(address.clone())
+            .or_default()
+            .push(leg);
         self
     }
 
@@ -323,6 +344,9 @@ impl AccountProvider for MemoryAccount {
             next: (end < items.len()).then(|| end.to_string()),
             ..Default::default()
         };
+        if start == 0 && token.is_none() {
+            page.unaddressed = self.unaddressed.get(address).cloned().unwrap_or_default();
+        }
         if page.next.is_none() && hidden != 0 {
             page.unlisted.push(ct_core::UnlistedNative {
                 from_block: 0,
@@ -353,6 +377,12 @@ impl AccountProvider for MemoryAccount {
     async fn balance_at(&self, address: &Address, block: u64) -> Result<u128, ProviderError> {
         self.count("balance_at");
         self.fail(address)?;
+        if self.failing_balances.contains(&(address.clone(), block)) {
+            return Err(ProviderError::BadResponse {
+                source_name: "memory".into(),
+                detail: format!("balance of {address} at {block} failed"),
+            });
+        }
         // Every ether movement up to the block, internal ones included, less the fees paid.
         let mut balance: i128 = 0;
         for t in &self.txs {
@@ -409,6 +439,7 @@ impl AccountProvider for MemoryAccount {
         let start: usize = cursor.map(|c| c.parse().expect("cursor")).unwrap_or(0);
         let end = (start + self.page).min(items.len());
         Ok(HistoryPage {
+            unaddressed: Vec::new(),
             next: (end < items.len()).then(|| end.to_string()),
             transfers: items.drain(start.min(end)..end).collect(),
             fees: Vec::new(),
@@ -452,6 +483,12 @@ pub struct AccountRecording {
     /// again from a second source.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub balances: std::collections::BTreeMap<String, String>,
+    /// Every address the trace looked up in its label index, keyed by address string, and the
+    /// answer (the label, or none), so a replay never consults the live packs (TRACING.md §4.5
+    /// rule 19). `None` in recordings made before it was kept: those replay with the labels
+    /// the caller gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<std::collections::BTreeMap<String, Option<Label>>>,
 }
 
 /// The key of a balance in [`AccountRecording::balances`].
@@ -485,8 +522,76 @@ impl<'a> AccountRecorder<'a> {
         }
     }
 
+    /// What was recorded. The sources' names are set from the wrapped source unless the
+    /// caller set them.
     pub fn into_recording(self) -> AccountRecording {
-        self.recording.into_inner().unwrap()
+        let mut r = self.recording.into_inner().unwrap();
+        if r.tx_source.is_none() {
+            r.tx_source = Some(self.inner.name().to_string());
+        }
+        if r.history_source.is_none() {
+            r.history_source = Some(self.inner.history_source());
+        }
+        r
+    }
+
+    /// `labels` as the trace sees them, every lookup and its answer recorded (with no lookup
+    /// at all, the recording still says labels were recorded: none were asked for).
+    pub fn labels<'b>(&'b self, labels: &'b dyn LabelLookup) -> RecordedLabels<'b> {
+        self.recording
+            .lock()
+            .unwrap()
+            .labels
+            .get_or_insert_with(Default::default);
+        RecordedLabels {
+            inner: labels,
+            recording: &self.recording,
+        }
+    }
+}
+
+/// A label index whose every answer is recorded ([`AccountRecorder::labels`]).
+pub struct RecordedLabels<'b> {
+    inner: &'b dyn LabelLookup,
+    recording: &'b Mutex<AccountRecording>,
+}
+
+impl LabelLookup for RecordedLabels<'_> {
+    fn lookup(&self, address: &Address) -> Option<Label> {
+        let l = self.inner.lookup(address);
+        self.recording
+            .lock()
+            .unwrap()
+            .labels
+            .get_or_insert_with(Default::default)
+            .insert(address.to_string(), l.clone());
+        l
+    }
+}
+
+/// The labels a recording holds ([`AccountReplay::labels`]): recorded answers only, or, for a
+/// recording made before labels were kept, the given index.
+pub struct ReplayLabels<'b> {
+    replay: &'b AccountReplay,
+    fallback: &'b dyn LabelLookup,
+}
+
+impl LabelLookup for ReplayLabels<'_> {
+    fn lookup(&self, address: &Address) -> Option<Label> {
+        match &self.replay.recording.labels {
+            Some(map) => match map.get(address.as_str()) {
+                Some(l) => l.clone(),
+                None => {
+                    self.replay
+                        .misses
+                        .lock()
+                        .unwrap()
+                        .push(format!("label of {address}"));
+                    None
+                }
+            },
+            None => self.fallback.lookup(address),
+        }
     }
 }
 
@@ -498,6 +603,10 @@ impl AccountProvider for AccountRecorder<'_> {
 
     fn chain(&self) -> Chain {
         self.inner.chain()
+    }
+
+    fn history_source(&self) -> String {
+        self.inner.history_source()
     }
 
     async fn tip_height(&self) -> Result<u64, ProviderError> {
@@ -585,12 +694,31 @@ impl AccountReplay {
         self.misses.lock().unwrap().push(what.clone());
         ProviderError::NotFound(what)
     }
+
+    /// The labels the recorded trace looked up, as it saw them; `fallback` only for a
+    /// recording made before labels were kept. An address the recording has no answer for is
+    /// a miss ([`Self::misses`]) and unlabelled.
+    pub fn labels<'b>(&'b self, fallback: &'b dyn LabelLookup) -> ReplayLabels<'b> {
+        ReplayLabels {
+            replay: self,
+            fallback,
+        }
+    }
 }
 
 #[async_trait]
 impl AccountProvider for AccountReplay {
+    /// The recorded source's name, so texts that name it read as in the live trace; "replay"
+    /// for a recording made before it was kept.
     fn name(&self) -> &str {
-        "replay"
+        self.recording.tx_source.as_deref().unwrap_or("replay")
+    }
+
+    fn history_source(&self) -> String {
+        self.recording
+            .history_source
+            .clone()
+            .unwrap_or_else(|| self.name().to_string())
     }
 
     fn chain(&self) -> Chain {
@@ -709,6 +837,7 @@ impl AccountProvider for UpTo<'_> {
         page.transfers.retain(|t| t.block_height <= block);
         page.fees.retain(|f| f.block_height <= block);
         page.unlisted.retain(|u| u.from_block <= block);
+        page.unaddressed.retain(|u| u.block_height <= block);
         // Pages run oldest first and end on whole blocks: once one reaches past the block,
         // the history up to it is complete.
         if page.transfers.len() + page.fees.len() < rows {

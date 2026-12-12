@@ -277,7 +277,7 @@ try {
     } catch {
       // reported below
     }
-    const heading = await page.$eval(".details h3", (h) => h.textContent);
+    const heading = await page.$eval(".details h2", (h) => h.textContent);
     if (!rawLead || rawLead.title !== heading) fail("Advanced view does not show the selected lead's raw fields");
     await page.click(".level-switch");
     await page.waitForTimeout(100);
@@ -330,7 +330,7 @@ try {
         const state = await page.evaluate(() => ({
           lines: window.__chaintrailCy.edges(":selected").length,
           marked: [...document.querySelectorAll(".route-table tr[aria-current='true']")].map((r) => r.getAttribute("data-edge")),
-          details: document.querySelector(".details h3")?.textContent ?? "",
+          details: document.querySelector(".details h2")?.textContent ?? "",
         }));
         if (state.lines !== 1) fail(`route row ${i + 1} of ${rows.length}: ${state.lines} lines selected on the graph`);
         if (!state.marked.includes(rows[i])) fail(`route row ${i + 1}: the chosen row is not marked`);

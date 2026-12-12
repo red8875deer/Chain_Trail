@@ -185,7 +185,8 @@ pub async fn account_trace(
     let tx_source = p.name().to_string();
     let (mut report, recording) = if args.record.is_some() || args.verify {
         let recorder = AccountRecorder::new(p);
-        let r = trace_account(&recorder, labels, seed, config, &mut progress).await?;
+        let recorded_labels = recorder.labels(labels);
+        let r = trace_account(&recorder, &recorded_labels, seed, config, &mut progress).await?;
         (r, Some(recorder.into_recording()))
     } else {
         (

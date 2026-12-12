@@ -50,10 +50,10 @@ pub(super) enum Why {
     SameBlock,
     /// Ether left the address unlisted (a contract).
     Left,
-    /// A balance could not be read.
-    Unread(String),
-    /// Placing it would take more than [`MAX_BALANCE_READS`] reads.
-    TooMany,
+    /// A balance could not be read, while placing the piece in blocks `.1` to `.2`.
+    Unread(String, u64, u64),
+    /// Placing it in blocks `.0` to `.1` would take more than [`MAX_BALANCE_READS`] reads.
+    TooMany(u64, u64),
 }
 
 /// The outcome of placing: the pieces that are none of the traced inflows (each arrived
@@ -80,14 +80,14 @@ impl Placer<'_> {
             return Ok(*v);
         }
         if *self.reads >= MAX_BALANCE_READS {
-            return Err(Why::TooMany);
+            return Err(Why::TooMany(0, 0));
         }
         *self.reads += 1;
         let v = self
             .provider
             .balance_at(self.address, b)
             .await
-            .map_err(|e| Why::Unread(e.to_string()))?;
+            .map_err(|e| Why::Unread(e.to_string(), 0, 0))?;
         self.balances.insert(b, v);
         Ok(v)
     }
@@ -95,14 +95,23 @@ impl Placer<'_> {
     /// Unlisted ether in blocks `from..=to`: what the balance gained there beyond the listed
     /// movements (negative: it lost more).
     async fn unlisted(&mut self, from: u64, to: u64, listed: &[Listed]) -> Result<i128, Why> {
-        let before = self.balance(from.checked_sub(1)).await?;
-        let after = self.balance(Some(to)).await?;
+        // Which run the reads were for, if one fails.
+        let run = |w: Why| match w {
+            Why::Unread(e, _, _) => Why::Unread(e, from, to),
+            Why::TooMany(_, _) => Why::TooMany(from, to),
+            w => w,
+        };
+        let before = self.balance(from.checked_sub(1)).await.map_err(run)?;
+        let after = self.balance(Some(to)).await.map_err(run)?;
+        // Saturating (TRACING.md §5.1): balances past 2^127 − 1 stop there.
         let net: i128 = listed
             .iter()
             .filter(|l| (from..=to).contains(&l.block))
-            .map(|l| l.net)
-            .sum();
-        Ok(after as i128 - before as i128 - net)
+            .fold(0i128, |acc, l| acc.saturating_add(l.net));
+        let signed = |v: u128| i128::try_from(v).unwrap_or(i128::MAX);
+        Ok(signed(after)
+            .saturating_sub(signed(before))
+            .saturating_sub(net))
     }
 
     /// Place `pieces` (as of block `as_of`, if set). `Err`: the piece that cannot be placed
@@ -130,6 +139,8 @@ impl Placer<'_> {
             .rev()
             .map(|p| (p.from_block, p.to_block, p.clone()))
             .collect();
+        // Each run carries the piece it is part of (the piece being placed): a read that fails
+        // names it, with the run (`Why`), since the run's own amount is then not known.
         while let Some((from, to, whole)) = todo.pop() {
             // Blocks after the as-of block had not happened: only the part up to it counts.
             let to = as_of.map_or(to, |a| to.min(a));
@@ -148,11 +159,10 @@ impl Placer<'_> {
                 return Err(stop(Why::Left));
             }
             let range = p.from_block..=p.to_block;
-            let traced: u128 = arrivals
+            let traced = arrivals
                 .iter()
                 .filter(|a| range.contains(&a.block))
-                .map(|a| a.unlisted)
-                .sum();
+                .fold(0u128, |acc, a| acc.saturating_add(a.unlisted));
             if traced == p.amount {
                 out.pieces.push(p);
                 continue;

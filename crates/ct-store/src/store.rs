@@ -150,6 +150,13 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM acct_tx WHERE chain LIKE 'tron%' AND json LIKE '%\"success\":false%';
     DELETE FROM acct_history WHERE chain LIKE 'tron%' AND asset = '';
     DELETE FROM acct_recent WHERE chain LIKE 'tron%';",
+    // 17: TRX paid for TRC-10 tokens at their sale (`ParticipateAssetIssueContract`) is a TRX
+    // transfer to the issuer, and TRX moved through Bancor exchanges is stated (ADR-0039):
+    // cached TRX histories and recent pages lack both, and cached Tron transactions lack
+    // the transfer.
+    "DELETE FROM acct_tx WHERE chain LIKE 'tron%' AND json LIKE '%\"transfers\":[]%';
+    DELETE FROM acct_history WHERE chain LIKE 'tron%' AND asset = '';
+    DELETE FROM acct_recent WHERE chain LIKE 'tron%';",
 ];
 
 /// Whether a Bitcoin cache row is final (the `finality` column, migration 3).

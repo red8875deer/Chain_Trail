@@ -8,6 +8,10 @@
 //! cargo run -p ct-verify --example error_rates -- wasabi-sources   # the pinned source files only
 //! cargo run -p ct-verify --example error_rates -- court      # service stops (an hour or more; needs pdftotext)
 //! cargo run -p ct-verify --example error_rates -- bitfinex   # busy wallets (1 min)
+//! CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo run -p ct-verify --example error_rates -- bitfinex-accounts
+//!                                                   # busy wallets on Ethereum and Tron (keys: Ethereum)
+//! CT_ALCHEMY_KEY=… CT_INFURA_KEY=… cargo run -p ct-verify --example error_rates -- court-accounts
+//!                                                   # deposit addresses on Ethereum (needs pdftotext)
 //! cargo test -p ct-verify --test error_rates                 # then: the rows, the section, the baseline
 //! ```
 //!
@@ -23,6 +27,8 @@
 
 #[path = "../tests/error_rates/corpus.rs"]
 mod corpus;
+#[path = "error_rates/court_accounts.rs"]
+mod court_accounts;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -698,7 +704,9 @@ const BITFINEX: Pin = Pin {
 async fn main() {
     let what: Vec<String> = std::env::args().skip(1).collect();
     if what.is_empty() {
-        eprintln!("usage: error_rates <wasabi|wasabi-sources|court|bitfinex|all>...");
+        eprintln!(
+            "usage: error_rates <wasabi|wasabi-sources|court|bitfinex|bitfinex-accounts|court-accounts|all>..."
+        );
         std::process::exit(2);
     }
     let b = Builder::new();
@@ -708,6 +716,8 @@ async fn main() {
             "wasabi-sources" => b.wasabi_sources_only().await,
             "court" => b.court().await,
             "bitfinex" => b.bitfinex().await,
+            "bitfinex-accounts" => b.bitfinex_accounts().await,
+            "court-accounts" => b.court_accounts().await,
             "all" => {
                 let r = b.bitfinex().await;
                 let r = match r {
@@ -2141,6 +2151,213 @@ impl Builder {
             corpus.population.len(),
             corpus.cases.len(),
             corpus::BITFINEX
+        );
+        Ok(())
+    }
+}
+
+impl Builder {
+    // ---- Busy-wallet detection on Ethereum and Tron: Bitfinex's list (ADR-0035 B.7) ----
+
+    async fn bitfinex_accounts(&self) -> Result<(), String> {
+        use ct_providers::AccountProvider;
+        use ct_verify::account::FactSource;
+        let bytes = self.pinned(BITFINEX.url, BITFINEX.sha256).await?;
+        let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+        let alchemy_key = std::env::var("CT_ALCHEMY_KEY")
+            .ok()
+            .filter(|k| k.trim().len() >= 8);
+        let infura_key = std::env::var("CT_INFURA_KEY")
+            .ok()
+            .filter(|k| k.trim().len() >= 8);
+        let (Some(alchemy_key), Some(infura_key)) = (alchemy_key, infura_key) else {
+            return Err(
+                "set CT_ALCHEMY_KEY and CT_INFURA_KEY (Ethereum is read with the \
+                        app's reader and checked on Infura)"
+                    .into(),
+            );
+        };
+        let http = ct_providers::default_http_client().map_err(|e| e.to_string())?;
+        let k = alchemy_key.trim().to_string();
+        let eth = ct_providers::evm_provider(
+            Chain::Ethereum,
+            http.clone(),
+            std::sync::Arc::new(move || Some(k.clone())),
+        )
+        .expect("Ethereum");
+        let eth_sources: Vec<Box<dyn FactSource>> = vec![
+            Box::new(ct_verify::account::eth::EthRpc::infura(
+                infura_key.trim().to_string(),
+                http.clone(),
+            )),
+            Box::new(ct_verify::account::eth::EthRpc::publicnode(http.clone())),
+        ];
+        // Keyless on Tron (the app's reader without the optional keys).
+        let tron = ct_providers::tron_provider(http.clone());
+        let tron_sources: Vec<Box<dyn FactSource>> = vec![
+            Box::new(ct_verify::account::tron::TronNode::trongrid(http.clone())),
+            Box::new(ct_verify::account::tron::Tronscan::mainnet(http)),
+        ];
+        let mut population = Vec::new();
+        let mut cases = Vec::new();
+        let mut excluded = Vec::new();
+        for (k, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let n = k + 1;
+            population.push(WalletLine {
+                line: n,
+                text: line.to_string(),
+            });
+            let key = format!("line {n}");
+            let Some((addr, label)) = line.split_once(" - ") else {
+                excluded.push(Exclusion {
+                    key,
+                    reason: "no address and label".into(),
+                });
+                continue;
+            };
+            let label = label.trim();
+            let lower = label.to_lowercase();
+            // Ethereum: "ETH/ERC20 … wallet" (ether and its tokens). Tron: "Tron TRX/TRC10/TRC20
+            // … wallet". Ethereum Classic, Polygon and the rest share address formats with
+            // these but are other chains.
+            let chain = if lower.starts_with("eth/erc20 ") {
+                Chain::Ethereum
+            } else if lower.starts_with("tron trx") {
+                Chain::Tron
+            } else if lower.starts_with("btc ") || lower.contains("omni") {
+                excluded.push(Exclusion {
+                    key,
+                    reason: format!("the Bitcoin chain, measured from bitfinex.json.gz ({label})"),
+                });
+                continue;
+            } else {
+                excluded.push(Exclusion {
+                    key,
+                    reason: format!("another chain ({label})"),
+                });
+                continue;
+            };
+            let role = if lower.contains(" hot ") {
+                "hot"
+            } else if lower.contains(" cold ") {
+                "cold"
+            } else {
+                excluded.push(Exclusion {
+                    key,
+                    reason: format!("no hot or cold mark ({label})"),
+                });
+                continue;
+            };
+            let a = match Address::parse(chain, addr.trim()) {
+                Ok(a) => a,
+                Err(e) => {
+                    excluded.push(Exclusion {
+                        key,
+                        reason: format!("not an address on that chain: {e}"),
+                    });
+                    continue;
+                }
+            };
+            let (reader, sources): (&dyn AccountProvider, &[Box<dyn FactSource>]) =
+                if chain == Chain::Ethereum {
+                    (&eth, &eth_sources)
+                } else {
+                    (&tron, &tron_sources)
+                };
+            let tip = retry(|| reader.tip_height()).await?;
+            let summary = match retry(|| reader.account(&a)).await {
+                Ok(s) => s,
+                Err(e) => {
+                    excluded.push(Exclusion {
+                        key,
+                        reason: format!("the reader could not read it: {e}"),
+                    });
+                    continue;
+                }
+            };
+            let recording = ct_trace::account::testing::AccountRecording {
+                chain: Some(chain),
+                accounts: BTreeMap::from([(a.as_str().to_string(), summary.clone())]),
+                tip_height: Some(tip),
+                history_source: Some(reader.history_source()),
+                tx_source: Some(reader.name().to_string()),
+                ..Default::default()
+            };
+            let refs: Vec<&dyn FactSource> = sources.iter().map(|s| s.as_ref()).collect();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let v =
+                ct_verify::account::verify_account_recording(&recording, &refs, now, &mut |_| {})
+                    .await;
+            let wrong: Vec<String> = v
+                .findings
+                .iter()
+                .filter(|f| f.severity == ct_verify::Severity::Mismatch)
+                .map(|f| f.detail.clone())
+                .collect();
+            eprintln!(
+                "{a} ({chain:?}, {role}): {} transactions{}, {} token transfers{}; {} finding(s)",
+                summary.tx_count,
+                if summary.tx_count_at_least { "+" } else { "" },
+                summary.token_transfer_count,
+                if summary.token_transfer_count_at_least {
+                    "+"
+                } else {
+                    ""
+                },
+                v.findings.len()
+            );
+            if !wrong.is_empty() {
+                excluded.push(Exclusion {
+                    key,
+                    reason: format!(
+                        "a second source contradicts the reader: {}",
+                        wrong.join("; ")
+                    ),
+                });
+                continue;
+            }
+            cases.push(AccountBusyCase {
+                line: n,
+                chain,
+                address: a.as_str().to_string(),
+                role: role.into(),
+                label: label.to_string(),
+                summary,
+                read_from: reader.name().to_string(),
+                tip,
+                checked_by: v.sources.clone(),
+                notes: v
+                    .findings
+                    .iter()
+                    .map(|f| format!("{:?}: {}", f.severity, f.detail))
+                    .chain(v.gaps.iter().map(|g| format!("gap: {g}")))
+                    .collect(),
+            });
+        }
+        let corpus = AccountBusyCorpus {
+            read: today(),
+            source: SourceFile {
+                id: BITFINEX.id.into(),
+                url: BITFINEX.url.into(),
+                sha256: BITFINEX.sha256.into(),
+                dated: BITFINEX.dated.into(),
+            },
+            population,
+            cases,
+            excluded,
+        };
+        let sha = write_gz(corpus::BITFINEX_ACCOUNTS, &corpus);
+        eprintln!(
+            "bitfinex-accounts: {} lines, {} cases; {} {sha}",
+            corpus.population.len(),
+            corpus.cases.len(),
+            corpus::BITFINEX_ACCOUNTS
         );
         Ok(())
     }

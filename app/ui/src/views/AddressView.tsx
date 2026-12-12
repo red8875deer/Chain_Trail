@@ -4,7 +4,7 @@ import { SourceLine } from "../components/Advanced";
 import { Btc, CategoryTag, ErrorBox, Id, Loading, Meter, useLoad } from "../components/bits";
 import { Why } from "../components/Why";
 import { formatInt, formatUtc, shortId } from "../lib/format";
-import { href } from "../lib/route";
+import { externalHref, href } from "../lib/route";
 import { reasons, ruleById } from "../lib/rules";
 
 export function LabelList({ labels }: { labels: LabelView[] }) {
@@ -23,8 +23,8 @@ export function LabelList({ labels }: { labels: LabelView[] }) {
           </div>
           <p className="small muted">
             From the “{l.pack}” pack{l.as_of ? `, as of ${l.as_of}` : ""}.{" "}
-            {/^https?:\/\//.test(l.source) ? (
-              <a href={l.source} target="_blank" rel="noreferrer noopener">
+            {externalHref(l.source) ? (
+              <a href={externalHref(l.source)} target="_blank" rel="noreferrer noopener">
                 Check the source
               </a>
             ) : (
@@ -100,7 +100,9 @@ export function AddressView({ address }: { address: string }) {
                     <th>Date</th>
                     <th>Transaction</th>
                     <th className="num">Change for this address</th>
-                    <th />
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

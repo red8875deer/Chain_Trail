@@ -177,6 +177,7 @@ impl EthRpc {
             });
         }
         Ok(HistoryFacts {
+            unaddressed: Vec::new(),
             moves,
             fees: Vec::new(),
             sees,

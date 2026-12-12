@@ -109,7 +109,7 @@ export function Search({ onLookup }: { onLookup: (query: string) => void }) {
 
   return (
     <div className="search-box">
-      <form className="search" onSubmit={submit} role="search">
+      <form className="search" onSubmit={submit} role="search" aria-label="Addresses, transactions and cases">
         <input
           ref={input}
           aria-label="Search"
@@ -127,7 +127,7 @@ export function Search({ onLookup }: { onLookup: (query: string) => void }) {
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           onKeyDown={onKeyDown}
-          placeholder={`Paste an address or transaction id, or search your cases (${isMac ? "⌘K" : "Ctrl+K"})`}
+          placeholder={`Address, transaction id or case search (${isMac ? "⌘K" : "Ctrl+K"})`}
           spellCheck={false}
           autoComplete="off"
         />
