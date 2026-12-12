@@ -81,7 +81,7 @@ export function CaseReportPanel({ file, onClose }: { file: CaseFile; onClose: ()
     setPicked(next);
     rememberSections(next);
   };
-  const save = async (format: "pdf" | "html") => {
+  const save = async (format: "pdf" | "html" | "xlsx") => {
     if (!data.data) return;
     setError(null);
     setBusy(true);
@@ -92,9 +92,12 @@ export function CaseReportPanel({ file, onClose }: { file: CaseFile; onClose: ()
       if (format === "pdf") {
         const { exportCasePdf } = await import("../lib/pdfExport");
         setNote(await exportCasePdf(file, data.data, sections));
-      } else {
+      } else if (format === "html") {
         const { exportCaseHtml } = await import("../lib/htmlExport");
         setNote(await exportCaseHtml(file, data.data, sections));
+      } else {
+        const { exportCaseXlsx } = await import("../lib/xlsxExport");
+        setNote(await exportCaseXlsx(file, data.data, sections));
       }
     } catch (e) {
       setNote("");
@@ -210,6 +213,15 @@ export function CaseReportPanel({ file, onClose }: { file: CaseFile; onClose: ()
           >
             Save as HTML
           </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !data.data}
+            title="An Excel workbook: the same report on its first sheet, then the leads, transfers, small branches and labels of every saved trace as tables (amounts as exact text)"
+            onClick={() => void save("xlsx")}
+          >
+            Save as Excel
+          </button>
           {note && (
             <span className="small" role="status">
               {note}
@@ -217,8 +229,9 @@ export function CaseReportPanel({ file, onClose }: { file: CaseFile; onClose: ()
           )}
         </div>
         <p className="muted small" style={{ margin: 0 }}>
-          Both say the same. The PDF has its page numbers and the "leads are not proof" line on every page; the HTML file is one
-          page that can be searched, and prints with page breaks between traces.
+          All three say the same. The PDF has its page numbers and the "leads are not proof" line on every page; the HTML file is
+          one page that can be searched, and prints with page breaks between traces; the Excel workbook has the report on its first
+          sheet and the traces' leads, transfers and labels as tables to sort and filter.
         </p>
         <ErrorBox error={error} />
       </div>

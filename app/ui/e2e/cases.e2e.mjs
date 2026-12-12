@@ -2,8 +2,8 @@
 // Browser checks of case files in mock mode (no network): a trace is saved into a new case
 // with a note, a note is written on an address, the saved trace reopens as saved (with what
 // was on screen and its record), the case page lists it all, PDF reports of the saved trace
-// and of the whole case are made (the case's after its check, with the parts picked, as PDF
-// and as HTML), and a saved trace runs again from its own settings. Run after `npm run build`:  npm run e2e
+// and of the whole case are made (the case's after its check, with the parts picked, as PDF,
+// HTML and Excel), and a saved trace runs again from its own settings. Run after `npm run build`:  npm run e2e
 
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -131,6 +131,17 @@ try {
   const tracePdf = await pdfOf("Save report (PDF)");
   check(tracePdf.name.endsWith(".pdf") && tracePdf.bytes.subarray(0, 5).toString() === "%PDF-", "a saved trace saves a PDF report");
   check(tracePdf.doc.getPageCount() >= 2 && tracePdf.doc.getTitle() === "Trace report", "the trace report has its pages and title");
+  // The same report as an Excel workbook (ADR-0037): stored, so its XML reads in the bytes.
+  const traceXlsx = await saved("Save report (Excel)");
+  const traceXml = traceXlsx.bytes.toString("utf8");
+  check(
+    traceXlsx.name.endsWith(".xlsx") && traceXlsx.bytes.subarray(0, 2).toString() === "PK" && traceXml.includes("<dc:title>Trace report</dc:title>"),
+    "a saved trace saves an Excel workbook",
+  );
+  check(
+    ["Report", "Leads", "Small branches", "Transfers", "Labels"].every((n) => traceXml.includes(`<sheet name="${n}"`)) && traceXml.includes("Leads are leads, not proof"),
+    "the workbook has the report and the trace's tables",
+  );
 
   // The case page lists the trace and the note; case notes save.
   await page.getByRole("link", { name: /^Case: Colonial/ }).first().click();
@@ -303,6 +314,28 @@ try {
         () => false,
       ),
     "the case's activity notes the HTML report and the part left out",
+  );
+  // The same report as Excel: the report sheet says which part was left out.
+  const caseXlsx = await saved("Save as Excel");
+  const caseXml = caseXlsx.bytes.toString("utf8");
+  check(
+    caseXlsx.name.startsWith("chaintrail-case-") &&
+      caseXlsx.name.endsWith(".xlsx") &&
+      caseXml.includes("<dc:title>Case report: Colonial Pipeline ransom</dc:title>") &&
+      caseXml.includes("Left out of this report by the investigator's choice: Method.") &&
+      !caseXml.includes("the rules behind this report's verdicts"),
+    "the case saves an Excel workbook that says which part was left out, and leaves only that out",
+  );
+  check(
+    await page
+      .locator(".activity-list")
+      .getByText("Case report saved (Excel; left out: Method)")
+      .waitFor({ timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      ),
+    "the case's activity notes the Excel report",
   );
   // The choice of parts is remembered for the next report in this window; put Method back.
   await page.reload();

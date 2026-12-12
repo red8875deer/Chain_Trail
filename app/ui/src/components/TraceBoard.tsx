@@ -848,6 +848,30 @@ function Board({
             <button
               type="button"
               className="btn"
+              title="An Excel workbook: the same report as the PDF on its first sheet, then every lead, transfer, small branch and label as tables to sort and filter (amounts as exact text)"
+              onClick={() =>
+                exporting(
+                  (async () => {
+                    const { exportTraceXlsx } = await import("../lib/xlsxExport");
+                    return exportTraceXlsx(
+                      trace,
+                      {
+                        ...report,
+                        caseNotes: report?.caseTitle ? caseCtx?.file.notes : undefined,
+                        annotations: caseCtx?.file.annotations ?? [],
+                        verification: verification ?? undefined,
+                      },
+                      verifyTarget?.case && verifyTarget.trace ? { case: verifyTarget.case, trace: verifyTarget.trace } : undefined,
+                    );
+                  })(),
+                )
+              }
+            >
+              Save report (Excel)
+            </button>
+            <button
+              type="button"
+              className="btn"
               onClick={() => {
                 const png = controls.current?.png() ?? "";
                 const note = `Drawn: ${display.shown} of ${display.total} ${account ? "points (addresses, one per asset, and swaps)" : "addresses"}${display.hidden > 0 ? `; ${display.hidden} with flows under ${(hideBp / 100).toFixed(hideBp % 100 ? 1 : 0)}% of the traced amount hidden` : ""}${display.groups.size > 0 ? "; smaller branches grouped and runs of addresses collapsed" : ""}. ${linesNote} Every lead is in the CSV and JSON exports.`;
