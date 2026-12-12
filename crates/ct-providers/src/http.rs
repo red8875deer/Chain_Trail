@@ -36,6 +36,12 @@ pub struct HttpConfig {
     pub keys: HostKeys,
     /// Per-host `min_interval` while a key is set for the host (a key raises its limits).
     pub keyed_intervals: HashMap<String, Duration>,
+    /// How long a host rests after a request to it got no answer on any try (timed out, or
+    /// the connection refused or dropped): while it rests, a request to it fails at once
+    /// without being sent, and one still trying it stops. `None`: hosts never rest (the app).
+    /// The accuracy gate sets it, so that a host that has stopped answering is asked again
+    /// after a rest, not with every remaining lookup's tries (ADR-0035 A.9).
+    pub unreachable_rest: Option<Duration>,
 }
 
 /// API keys sent to some hosts in a request header, changeable while the app runs (a key
@@ -92,6 +98,7 @@ impl Default for HttpConfig {
             user_agent: format!("chaintrail/{}", env!("CARGO_PKG_VERSION")),
             keys: HostKeys::default(),
             keyed_intervals: HashMap::new(),
+            unreachable_rest: None,
         }
     }
 }
@@ -176,16 +183,26 @@ const MAX_EXTRA_GAP: Duration = Duration::from_secs(5);
 /// Longest wait before a retry after "too many requests".
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-/// Request pacing for one host: when the next request may start, and the extra gap added
-/// after the host said "too many requests" (doubled on each refusal, shrunk by a quarter on
-/// each success), so a long trace slows down instead of being refused again and again.
+/// Request pacing for one host: when the next request may start, the extra gap added after
+/// the host said "too many requests" (doubled on each refusal, shrunk by a quarter on each
+/// success), so a long trace slows down instead of being refused again and again, and until
+/// when the host rests after it stopped answering (`HttpConfig::unreachable_rest`).
 #[derive(Debug, Clone, Copy)]
 struct HostPace {
     next: Instant,
     extra: Duration,
+    resting_until: Option<Instant>,
 }
 
 impl HostPace {
+    fn new(now: Instant) -> Self {
+        HostPace {
+            next: now,
+            extra: Duration::ZERO,
+            resting_until: None,
+        }
+    }
+
     fn refused(&mut self, interval: Duration) {
         let step = interval.max(Duration::from_millis(100));
         self.extra = (self.extra * 2).max(step).min(MAX_EXTRA_GAP);
@@ -196,6 +213,20 @@ impl HostPace {
         if self.extra < Duration::from_millis(10) {
             self.extra = Duration::ZERO;
         }
+        self.resting_until = None;
+    }
+
+    /// No answer on any try: rest `rest` from `now` (a later end kept).
+    fn unanswered(&mut self, now: Instant, rest: Duration) {
+        let until = now + rest;
+        self.resting_until = Some(self.resting_until.map_or(until, |u| u.max(until)));
+    }
+
+    /// The rest left at `now`, if the host still rests.
+    fn rest_left(&self, now: Instant) -> Option<Duration> {
+        self.resting_until
+            .filter(|u| *u > now)
+            .map(|u| u.duration_since(now))
     }
 }
 
@@ -243,9 +274,19 @@ impl HttpClient {
 
         let mut backoff = self.config.initial_backoff;
         let mut attempt = 0;
+        // Whether any try got an answer (any status): a host that answered is not resting.
+        let mut answered = false;
         loop {
             let key = self.config.keys.get(&host);
+            // A resting host is not asked, and takes no slot (checked again after the wait,
+            // in case another request put it to rest meanwhile).
+            if let Some(left) = self.rest_left(&host).await {
+                return Err(resting(source_name, &host, left));
+            }
             self.wait_for_slot(&host).await;
+            if let Some(left) = self.rest_left(&host).await {
+                return Err(resting(source_name, &host, left));
+            }
             let mut request = match body {
                 Some(b) => self
                     .inner
@@ -266,6 +307,7 @@ impl HttpClient {
             let outcome = request.send().await;
             let retry_after = match outcome {
                 Ok(resp) => {
+                    answered = true;
                     let status = resp.status();
                     if status.is_success() {
                         self.pace(&host, |p, _| p.succeeded()).await;
@@ -300,6 +342,10 @@ impl HttpClient {
                 }
                 Err(e) => {
                     if attempt >= self.config.max_retries {
+                        if let Some(rest) = self.config.unreachable_rest.filter(|_| !answered) {
+                            self.pace(&host, |p, _| p.unanswered(Instant::now(), rest))
+                                .await;
+                        }
                         return Err(ProviderError::Unavailable {
                             source_name: source_name.to_string(),
                             detail: with_causes(&e),
@@ -336,11 +382,26 @@ impl HttpClient {
     async fn pace(&self, host: &str, f: impl FnOnce(&mut HostPace, Duration)) {
         let interval = self.interval(host);
         let mut map = self.hosts.lock().await;
-        let p = map.entry(host.to_string()).or_insert(HostPace {
-            next: Instant::now(),
-            extra: Duration::ZERO,
-        });
+        let p = map
+            .entry(host.to_string())
+            .or_insert_with(|| HostPace::new(Instant::now()));
         f(p, interval);
+    }
+
+    async fn rest_left(&self, host: &str) -> Option<Duration> {
+        let map = self.hosts.lock().await;
+        map.get(host)?.rest_left(Instant::now())
+    }
+
+    /// The longest rest any host of this client (and its clones) still has, zero when none
+    /// rests: wait at least this long before asking again what a resting host left unanswered.
+    pub async fn longest_rest(&self) -> Duration {
+        let now = Instant::now();
+        let map = self.hosts.lock().await;
+        map.values()
+            .filter_map(|p| p.rest_left(now))
+            .max()
+            .unwrap_or(Duration::ZERO)
     }
 
     async fn wait_for_slot(&self, host: &str) {
@@ -348,15 +409,26 @@ impl HttpClient {
         let slot = {
             let mut map = self.hosts.lock().await;
             let now = Instant::now();
-            let p = map.entry(host.to_string()).or_insert(HostPace {
-                next: now,
-                extra: Duration::ZERO,
-            });
+            let p = map
+                .entry(host.to_string())
+                .or_insert_with(|| HostPace::new(now));
             let slot = p.next.max(now);
             p.next = slot + interval + p.extra;
             slot
         };
         sleep_until(slot).await;
+    }
+}
+
+/// Why a request to a resting host was not sent (`HttpConfig::unreachable_rest`).
+fn resting(source_name: &str, host: &str, left: Duration) -> ProviderError {
+    ProviderError::Unavailable {
+        source_name: source_name.to_string(),
+        detail: format!(
+            "not asked: {host} gave no answer to an earlier request on any try, so it rests \
+             {} s more before it is asked again",
+            left.as_secs().max(1)
+        ),
     }
 }
 
@@ -457,6 +529,132 @@ mod tests {
         assert!(err.to_ascii_lowercase().contains("timed out"), "{err}");
     }
 
+    /// A host that accepts every connection and never answers; counts the connections.
+    async fn silent_host() -> (
+        String,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
+        let h = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = l.accept().await {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                held.push(s);
+            }
+        });
+        (format!("http://{addr}/x"), seen, h)
+    }
+
+    fn silent_host_client(rest: Option<Duration>) -> HttpClient {
+        HttpClient::new(HttpConfig {
+            max_retries: 1,
+            initial_backoff: Duration::from_millis(10),
+            min_interval: Duration::from_millis(1),
+            timeout: Duration::from_millis(200),
+            unreachable_rest: rest,
+            ..HttpConfig::default()
+        })
+        .unwrap()
+    }
+
+    /// The gate's client (ADR-0035 A.9): after a request got no answer on any try, the host
+    /// is not asked again until its rest is over, and the error says why nothing was asked.
+    #[tokio::test]
+    async fn a_host_that_stops_answering_rests() {
+        let (url, seen, h) = silent_host().await;
+        let http = silent_host_client(Some(Duration::from_millis(700)));
+        let first = http.get_text("t", &url).await.unwrap_err().to_string();
+        assert!(first.to_ascii_lowercase().contains("timed out"), "{first}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(http.longest_rest().await > Duration::ZERO);
+
+        let started = Instant::now();
+        let second = http.get_text("t", &url).await.unwrap_err().to_string();
+        assert!(
+            started.elapsed() < Duration::from_millis(150),
+            "not at once"
+        );
+        assert!(second.contains("not asked"), "{second}");
+        assert!(second.contains("127.0.0.1"), "{second}");
+        // A clone shares the rest.
+        let third = http.clone().get_text("t", &url).await.unwrap_err();
+        assert!(third.to_string().contains("not asked"), "{third}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // Once the rest is over, the host is asked again.
+        tokio::time::sleep(http.longest_rest().await + Duration::from_millis(50)).await;
+        assert_eq!(http.longest_rest().await, Duration::ZERO);
+        let again = http.get_text("t", &url).await.unwrap_err().to_string();
+        assert!(again.to_ascii_lowercase().contains("timed out"), "{again}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+        h.abort();
+    }
+
+    /// A host that answered one try (here 503, then silence) has not stopped answering: it
+    /// does not rest.
+    #[tokio::test]
+    async fn a_host_that_answered_a_try_does_not_rest() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
+        let h = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut s, _)) = l.accept().await {
+                if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                        .await;
+                } else {
+                    held.push(s);
+                }
+            }
+        });
+        let url = format!("http://{addr}/x");
+        let http = silent_host_client(Some(Duration::from_secs(60)));
+        let err = http.get_text("t", &url).await.unwrap_err().to_string();
+        assert!(err.to_ascii_lowercase().contains("timed out"), "{err}");
+        assert_eq!(http.longest_rest().await, Duration::ZERO);
+        let again = http.get_text("t", &url).await.unwrap_err().to_string();
+        assert!(!again.contains("not asked"), "{again}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+        h.abort();
+    }
+
+    /// The app's client: hosts never rest, every request is sent with all its tries.
+    #[tokio::test]
+    async fn without_a_rest_every_request_is_sent() {
+        let (url, seen, h) = silent_host().await;
+        let http = silent_host_client(None);
+        for _ in 0..2 {
+            let err = http.get_text("t", &url).await.unwrap_err().to_string();
+            assert!(err.to_ascii_lowercase().contains("timed out"), "{err}");
+        }
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+        assert_eq!(http.longest_rest().await, Duration::ZERO);
+        h.abort();
+    }
+
+    #[test]
+    fn a_rest_ends_keeps_the_later_end_and_an_answer_ends_it() {
+        let now = Instant::now();
+        let mut p = HostPace::new(now);
+        assert_eq!(p.rest_left(now), None);
+        p.unanswered(now, Duration::from_secs(600));
+        p.unanswered(now, Duration::from_secs(60));
+        assert_eq!(p.rest_left(now), Some(Duration::from_secs(600)));
+        assert_eq!(p.rest_left(now + Duration::from_secs(600)), None);
+        p.succeeded();
+        assert_eq!(p.rest_left(now), None);
+    }
+
     #[tokio::test]
     async fn a_key_goes_only_to_its_host_in_its_header() {
         let config = HttpConfig {
@@ -519,10 +717,7 @@ mod tests {
 
     #[test]
     fn a_refusing_host_is_slowed_down_then_recovers() {
-        let mut p = HostPace {
-            next: Instant::now(),
-            extra: Duration::ZERO,
-        };
+        let mut p = HostPace::new(Instant::now());
         let interval = Duration::from_millis(200);
         p.refused(interval);
         assert_eq!(p.extra, interval);

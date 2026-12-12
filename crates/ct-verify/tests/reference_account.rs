@@ -8,7 +8,13 @@
 //!   one);
 //! - deterministic synthetic graphs (`reference_account/generator.rs`), run through the engine
 //!   by the testing provider and through the reference as plain data, with a tally of the
-//!   documented rules they reach (fixed cases make the rarest choices decisive).
+//!   documented rules they reach (fixed cases make the rarest choices decisive); among them
+//!   checked graphs (`generate_checked`: several assets, address checks on, contracts, busy
+//!   wallets, deposit addresses, swaps and WETH; §4.5 rules 13 to 18; labels on in about half,
+//!   rules 19 to 22), one per [`CHECKED_PER`] generated graphs; and bridge graphs
+//!   (`generate_bridge`: labels on, forward, transfers into a labelled bridge with its records;
+//!   rules 23 to 25), one per [`BRIDGE_PER`]. The engine runs in a task of its own: a panic is a
+//!   difference, not a crash.
 //!
 //! Where both refuse a seed, the refusal must be of the same kind: the reference's is one of
 //! rule 1's conditions, and the engine must refuse the caller's input
@@ -26,7 +32,7 @@
 //!
 //! `CT_REF_CASES=<n>` sets the number of synthetic graphs (default [`DEFAULT_CASES`]; a tenth
 //! as many graphs of 18-decimal tokens with amounts past 2^64 are added);
-//! `CT_REF_SHOW=<n>` (`w<n>` a wide graph, `f<n>` a fixed case) with
+//! `CT_REF_SHOW=<n>` (`w<n>` a wide graph, `c<n>` a checked graph, `f<n>` a fixed case) with
 //! `show_synthetic_case -- --nocapture` prints one case in full (`CT_REF_MUTATION=<part of a
 //! mutation's name>`: against the mutated reference). That tool and `search_rare_rules` do
 //! nothing unless their variable is set; they are not `#[ignore]`d, because an ignored test
@@ -42,13 +48,21 @@ mod generator;
 mod reference;
 
 use ct_providers::ProviderError;
-use ct_trace::NoLabels;
 use ct_trace::account::{AccountSeed, AccountTraceConfig, trace_account};
 
 use reference::{Coverage, Data, Mutations, RReport, Refusal, SeedRefusal};
 
-/// The account sets of the short-trace set.
-const ACCOUNT_SETS: [&str; 2] = ["ethereum", "tron"];
+/// The account sets of the short-trace set: the sampled sets and the scenario sets (ADR-0035
+/// A.14).
+const ACCOUNT_SETS: [&str; 7] = [
+    "ethereum",
+    "tron",
+    "ethereum-scenarios",
+    "arbitrum-scenarios",
+    "optimism-scenarios",
+    "base-scenarios",
+    "tron-scenarios",
+];
 
 /// Synthetic graphs in a default run (keeps a debug run well under a minute).
 const DEFAULT_CASES: u64 = 5_000;
@@ -136,6 +150,161 @@ const RULES: &[&str] = &[
     // Evidence TRACING.md gives exactly.
     "evidence.at_rest",
     "evidence.not_followed",
+    "evidence.busy_history",
+    // Address checks (rules 13 to 15).
+    "checks.on",
+    "checks.read_before",
+    "checks.budget_spent",
+    "checks.failed",
+    "contract.named",
+    "contract.named_source",
+    "contract.unnamed",
+    "contract.wallet",
+    "contract.wallet_source_not_enough",
+    "contract.wallet_code_hash",
+    // Labels and bridges (rules 19 to 25).
+    "label.found",
+    "label.no_entity",
+    "label.below_stop",
+    "label.sanctioned_person",
+    "label.stop",
+    "label.backward_dex",
+    "label.backward_swap_key",
+    "label.start",
+    "label.start_contract",
+    "label.start_bridge",
+    "label.followed_through",
+    "label.followed_busy",
+    "label.followed_counts_skipped",
+    "label.seen_again",
+    "label.swap_not_tested",
+    "swap.label_named",
+    "deposit.label_not_collecting",
+    "deposit.label_service",
+    "deposit.labelled",
+    "deposit.label_lower",
+    "bridge.lead",
+    "bridge.seed_entries",
+    "bridge.entry_joined",
+    "bridge.several_exits",
+    "bridge.tron",
+    "bridge.no_entity",
+    "bridge.no_records_read",
+    "bridge.no_records",
+    "bridge.other_bridge",
+    "bridge.other_asset",
+    "bridge.none_for_transfer",
+    "bridge.alias",
+    "bridge.pairing",
+    "bridge.wormhole_named",
+    "bridge.unstated_fee",
+    "bridge.unstated_fee_one",
+    "bridge.ambiguous",
+    "bridge.identical",
+    "bridge.identical_arrival",
+    "bridge.recorded",
+    "bridge.recorded_paired",
+    "pair.no_fee",
+    "pair.mixed",
+    "pair.not_among",
+    "pair.count",
+    "pair.paired",
+    "wormhole.not_among",
+    "wormhole.own_count",
+    "wormhole.count",
+    "wormhole.paired",
+    "passes.recording_to_bridge",
+    "passes.unstated",
+    "passes.received_differs",
+    "passes.from_balance",
+    "passes.kept",
+    "passes.ok",
+    "bridge.weth_paid",
+    "bridge.wormhole_ether",
+    "weth.also_ether",
+    "weth.count",
+    "weth.mixed",
+    "weth.no_fee",
+    "weth.paired",
+    "weth.unpaid",
+    "weth.weth_of_bridge",
+    "weth.wrap_count",
+    "wh.count",
+    "wh.credits",
+    "wh.fee_unknown",
+    "wh.from_bridge",
+    "wh.moves",
+    "wh.other_contract",
+    "wh.paired",
+    "wh.two_contracts",
+    "wh.weth_of_bridge",
+    "rollup.brought_from_ethereum",
+    "unlisted.backward_other",
+    "unlisted.backward_small",
+    "unlisted.contract",
+    "unlisted.contract_explained",
+    "unlisted.contract_unexplained",
+    "unlisted.cut_as_of",
+    "unlisted.facts_from_check",
+    "unlisted.forward_other",
+    "unlisted.history",
+    "unlisted.hop_limit_inflow",
+    "unlisted.kept_missing",
+    "unlisted.lead",
+    "unlisted.lead_fewer_hops",
+    "unlisted.lead_merged",
+    "unlisted.left",
+    "unlisted.missing_inflow",
+    "unlisted.missing_rest",
+    "unlisted.other",
+    "unlisted.placed",
+    "unlisted.placing",
+    "unlisted.reads_at_max",
+    "unlisted.run_zero",
+    "unlisted.same_block",
+    "unlisted.split",
+    "unlisted.too_many",
+    "contract.other_code_hash",
+    "contract.seed_forward",
+    "contract.backward_swap_key",
+    "busy.counts_medium",
+    "busy.counts_high",
+    "busy.counts_below_stop",
+    "busy.counts_seed_exempt",
+    "busy.counts_at_least",
+    "deposit.medium",
+    "deposit.high",
+    "deposit.two_recipients",
+    "deposit.not_service",
+    "deposit.leftover_boundary",
+    "deposit.leftover_over",
+    "deposit.gas_from_collector",
+    "deposit.gas_other",
+    "deposit.gas_none",
+    "deposit.balance_past_max",
+    "sum.stopped",
+    // Swaps (rules 16 to 18) and keys in several assets.
+    "key.second_asset",
+    "swap.forward",
+    "swap.two_outputs",
+    "swap.other_sender",
+    "swap.raised",
+    "swap.seed_address",
+    "swap.sent_lookup",
+    "swap.counted_once",
+    "swap.no_return",
+    "swap.small_not_tested",
+    "swap.key_reached_again",
+    "asset.renamed",
+    "swap.wrap",
+    "swap.unwrap",
+    "swap.backward",
+    "swap.backward_not_swap",
+    "swap.backward_two_given",
+    "swap.backward_raised",
+    "swap.backward_again",
+    "swap.backward_at_hop_limit",
+    "swap.backward_no_tests",
 ];
 
 /// Rules a generated graph (not only a fixed case) must reach.
@@ -227,8 +396,9 @@ async fn recorded() -> (Vec<Item>, Vec<(&'static str, usize)>, Vec<String>) {
     (items, listed, problems)
 }
 
-/// The fixed cases, then synthetic graphs 0..n, wide graphs 0..n/10 and the extra graphs, as
-/// cases (made one at a time: a large run never holds them all).
+/// The fixed cases, then synthetic graphs 0..n, wide graphs 0..n/10, checked graphs
+/// 0..n/CHECKED_PER and the extra graphs, as cases (made one at a time: a large run never holds
+/// them all).
 fn synthetic_cases(n: u64) -> impl Iterator<Item = (generator::Case, bool)> {
     let extra = generator::EXTRA_CASES
         .iter()
@@ -248,17 +418,46 @@ fn synthetic_cases(n: u64) -> impl Iterator<Item = (generator::Case, bool)> {
                 .chain(extra_wide)
                 .map(|i| (generator::generate_wide(i), true)),
         )
+        .chain((0..checked_count(n)).map(|i| (generator::generate_checked(i), true)))
+        .chain((0..n / BRIDGE_PER).map(|i| (generator::generate_bridge(i), true)))
+        .chain((0..n / ROLLUP_PER).map(|i| (generator::generate_rollup(i), true)))
+}
+
+/// Checked graphs (address checks on, several assets) per generated graph: one in
+/// `CHECKED_PER`.
+const CHECKED_PER: u64 = 3;
+
+/// Bridge graphs (labels on, transfers into a labelled bridge) per generated graph.
+const BRIDGE_PER: u64 = 5;
+
+/// Rollup graphs (rules 26 to 29: unlisted ether placed by balance) per generated graph.
+const ROLLUP_PER: u64 = 4;
+
+fn checked_count(n: u64) -> u64 {
+    n / CHECKED_PER
 }
 
 async fn item(c: generator::Case, generated: bool) -> Item {
     let p = c.provider();
-    let engine = trace_account(&p, &NoLabels, c.seed.clone(), c.config.clone(), &mut |_| {})
-        .await
-        .map(|r| compare::normalize(&r))
-        .map_err(|e| EngineRefusal {
-            invalid_input: matches!(e, ProviderError::InvalidInput(_)),
-            text: e.to_string(),
-        });
+    let labels = c.label_lookup();
+    let (seed, config) = (c.seed.clone(), c.config.clone());
+    // In a task of its own, so that an engine that panics is a difference, not a crash.
+    let run = tokio::spawn(async move {
+        trace_account(&p, &labels, seed, config, &mut |_| {})
+            .await
+            .map(|r| compare::normalize(&r))
+            .map_err(|e| EngineRefusal {
+                invalid_input: matches!(e, ProviderError::InvalidInput(_)),
+                text: e.to_string(),
+            })
+    })
+    .await;
+    let engine = run.unwrap_or_else(|e| {
+        Err(EngineRefusal {
+            invalid_input: false,
+            text: format!("the engine panicked: {e}"),
+        })
+    });
     Item {
         name: c.name.clone(),
         generated,
@@ -526,10 +725,45 @@ async fn every_mutation_is_caught_by_a_difference() {
     );
 }
 
-/// The synthetic case `CT_REF_SHOW` names: `<n>` a generated graph, `w<n>` a wide one, `f<n>`
-/// fixed case n (counted from 0 in `generator::fixed_cases`).
+/// The synthetic case `CT_REF_SHOW` names: `<n>` a generated graph, `w<n>` a wide one, `c<n>`
+/// a checked one, `b<n>` a bridge graph, `r<n>` a rollup graph, `f<n>` fixed case n (counted
+/// from 0 in `generator::fixed_cases`); rule 28's budget case with `u<pairs>`, rule 27's hop-limit
+/// case with `h<hops>`, and `k0`..`k4` the other unlisted-ether fixed cases.
 fn named_case() -> Option<generator::Case> {
     let v = std::env::var("CT_REF_SHOW").ok()?;
+    if let Some(c) = v.strip_prefix('h') {
+        return c.parse().ok().map(generator::unlisted_hop_limit_case);
+    }
+    if let Some(c) = v.strip_prefix('k') {
+        return match c {
+            "0" => Some(generator::unlisted_backward_case(
+                ct_trace::account::AllocationRule::ProRata,
+                Some(1),
+            )),
+            "1" => Some(generator::unlisted_backward_case(
+                ct_trace::account::AllocationRule::Fifo,
+                Some(1),
+            )),
+            "2" => Some(generator::unlisted_backward_case(
+                ct_trace::account::AllocationRule::ProRata,
+                Some(3_000_000_000_000_000_000),
+            )),
+            "3" => Some(generator::unlisted_hop_limit_contract_case()),
+            _ => Some(generator::unlisted_merge_case()),
+        };
+    }
+    if let Some(c) = v.strip_prefix('u') {
+        return c.parse().ok().map(generator::unlisted_budget_case);
+    }
+    if let Some(c) = v.strip_prefix('r') {
+        return c.parse().ok().map(generator::generate_rollup);
+    }
+    if let Some(c) = v.strip_prefix('b') {
+        return c.parse().ok().map(generator::generate_bridge);
+    }
+    if let Some(c) = v.strip_prefix('c') {
+        return c.parse().ok().map(generator::generate_checked);
+    }
     if let Some(w) = v.strip_prefix('w') {
         return w.parse().ok().map(generator::generate_wide);
     }
@@ -553,6 +787,8 @@ async fn show_synthetic_case() {
     println!("seed {:?}", c.seed);
     println!("config {:?}", c.config);
     println!("failing {:?} page {}", c.failing, c.page);
+    println!("facts {:?}", c.facts);
+    println!("rename {:?}", c.rename);
     for t in &c.txs {
         println!(
             "tx {} block {} pos {} from {} fee {} ok {}",
@@ -567,7 +803,10 @@ async fn show_synthetic_case() {
             t.success
         );
         for x in &t.transfers {
-            println!("    [{}] {} -> {} {}", x.index, x.from, x.to, x.amount.raw);
+            println!(
+                "    [{}] {} -> {} {} {}",
+                x.index, x.from, x.to, x.amount.raw, x.asset.symbol
+            );
         }
     }
     let it = &item(c.clone(), false).await;
@@ -610,6 +849,7 @@ async fn search_rare_rules() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let wide = std::env::var("CT_REF_SEARCH_WIDE").is_ok();
+    let checked = std::env::var("CT_REF_SEARCH_CHECKED").is_ok();
     let rare = [
         "over_allocated",
         "hop.lead_dropped",
@@ -635,7 +875,9 @@ async fn search_rare_rules() {
     ];
     let mut found: std::collections::BTreeMap<&str, Vec<(usize, u64)>> = Default::default();
     for i in from..from + n {
-        let c = if wide {
+        let c = if checked {
+            generator::generate_checked(i)
+        } else if wide {
             generator::generate_wide(i)
         } else {
             generator::generate(i)
@@ -669,5 +911,52 @@ async fn search_rare_rules() {
             v.len(),
             &v[..v.len().min(5)]
         );
+    }
+}
+
+/// Lists the rollup graphs (`generator::generate_rollup`) on which a mutation shows
+/// (`CT_REF_SEARCH_MUTATION=<part of its name>`) or that reach a rule (`CT_REF_SEARCH_RULE=<name>`):
+/// `CT_REF_SEARCH=<n> … search_mutation -- --nocapture`; nothing without them.
+#[tokio::test]
+async fn search_mutation() {
+    let Some(n) = std::env::var("CT_REF_SEARCH")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let rule = std::env::var("CT_REF_SEARCH_RULE").ok();
+    let mutation = std::env::var("CT_REF_SEARCH_MUTATION")
+        .ok()
+        .and_then(|part| {
+            Mutations::all()
+                .into_iter()
+                .find(|(name, _)| name.contains(part.as_str()))
+        });
+    if rule.is_none() && mutation.is_none() {
+        return;
+    }
+    let mut found = 0;
+    for i in 0..n {
+        let it = item(generator::generate_rollup(i), true).await;
+        let mut cov = Coverage::new();
+        if !matches!(
+            judge(&it, Mutations::default(), &mut cov),
+            Verdict::Same | Verdict::BothRefused
+        ) {
+            continue;
+        }
+        let hit = match (&rule, &mutation) {
+            (Some(r), _) => cov.get(r.as_str()).copied().unwrap_or(0) > 0,
+            (None, Some((_, m))) => matches!(judge(&it, *m, &mut cov), Verdict::Differ(_)),
+            (None, None) => false,
+        };
+        if hit {
+            println!("shows on r{i}");
+            found += 1;
+            if found == 5 {
+                break;
+            }
+        }
     }
 }

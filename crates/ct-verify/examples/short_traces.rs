@@ -15,6 +15,8 @@
 //! to pick another seed. Keys are read from the environment only and removed from anything
 //! written or printed.
 
+#[path = "short_traces/scenarios.rs"]
+mod scenarios;
 #[path = "../tests/short/mod.rs"]
 mod short;
 
@@ -213,7 +215,7 @@ async fn main() {
     let (Some(chain), Some(count)) = (args.first(), args.get(1).and_then(|c| c.parse().ok()))
     else {
         eprintln!(
-            "usage: short_traces <bitcoin|ethereum|tron> <count> [max candidates] | short_traces bitcoin-scenarios 0 | short_traces refresh <set> <why>"
+            "usage: short_traces <bitcoin|ethereum|tron> <count> [max candidates] | short_traces <bitcoin|ethereum|arbitrum|optimism|base|tron>-scenarios 0 | short_traces refresh <set> <why>"
         );
         std::process::exit(2);
     };
@@ -238,7 +240,10 @@ async fn main() {
                 .scenarios()
                 .await
         }
-        _ => Err("the set is bitcoin, ethereum, tron or bitcoin-scenarios".into()),
+        set => match scenarios::Net::from_set(set) {
+            Some(net) => Sampler::new(set, 0, 0).account_scenarios(net).await,
+            None => Err("the set is bitcoin, ethereum, tron or <chain>-scenarios".into()),
+        },
     };
     if let Err(e) = result {
         eprintln!("stopped: {}", redact(&e));
@@ -1095,11 +1100,12 @@ async fn account_candidate(
     // The recording holds nothing later than the trace's block (A.4).
     let up_to = UpTo::new(live, as_of);
     let rec = AccountRecorder::new(&up_to);
-    let report =
-        match trace_account(&rec, &NoLabels, seed.clone(), config.clone(), &mut |_| {}).await {
-            Ok(r) => r,
-            Err(e) => return Ok(Outcome::Excluded(format!("the trace failed: {e}"))),
-        };
+    let labels = rec.labels(&NoLabels);
+    let report = match trace_account(&rec, &labels, seed.clone(), config.clone(), &mut |_| {}).await
+    {
+        Ok(r) => r,
+        Err(e) => return Ok(Outcome::Excluded(format!("the trace failed: {e}"))),
+    };
     let mut recording = rec.into_recording();
     recording.tip_height = Some(as_of);
     recording.history_source = Some(up_to.history_source());

@@ -1,0 +1,90 @@
+{
+  "chain": "base-scenarios",
+  "heights": [
+    15500583,
+    31155900
+  ],
+  "window": 1296000,
+  "traces": [
+    {
+      "id": "001-brought-from-ethereum-backward",
+      "stratum": "brought-from-ethereum",
+      "direction": "backward",
+      "block": 30116770,
+      "as_of": 31412770,
+      "sha256": "59518bb2bd5778d62e5e3cf57e50f27e670ea164eb7f297947e55cb4d4a09486",
+      "check_secs": 35.6
+    },
+    {
+      "id": "002-withdrawal-forward",
+      "stratum": "withdrawal",
+      "direction": "forward",
+      "block": 15501125,
+      "as_of": 16797125,
+      "sha256": "7cae9bfebc8175ef6123a835e28c386b4ccd87e3fbb889ab1458de245b0f8253",
+      "check_secs": 3.3
+    }
+  ],
+  "candidates": [
+    {
+      "block": 31155900,
+      "tx": "0x6ed458c31f2c13dd94340e5e65f2899d43e159b8f353575c35c3d55001fb4d56",
+      "stratum": "brought-from-ethereum",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Brought); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 31130795,
+      "tx": "0x6e3f718f0765b9e9c52f1edaeacb8adf1871556764e3ce5745c061530b9424ca",
+      "stratum": "brought-from-ethereum",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Brought); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 29067308,
+      "tx": "0xc6937235099284faf8b0ee17fd5175305cffdd46ff5d587ba7398b6251e7536f",
+      "stratum": "brought-from-ethereum",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Brought); swaps 4, leads: Likely service (busy wallet); Sent to a contract: WETH9 (not identified)"
+    },
+    {
+      "block": 30185542,
+      "tx": "0x3783c38d431a408a03d6ff82000ef45f9d9626f8adfe9681f0862a8a8fc4fd82",
+      "stratum": "brought-from-ethereum",
+      "direction": "backward",
+      "reason": "did not reach the scenario's path (Brought); swaps 0, leads: Likely service (busy wallet)"
+    },
+    {
+      "block": 30116770,
+      "tx": "0xe9391996f62d3cdf9f3ef745b5cd387d767c6b60ceeca6762343301dc228b942",
+      "stratum": "brought-from-ethereum",
+      "direction": "backward",
+      "admitted": "001-brought-from-ethereum-backward"
+    },
+    {
+      "block": 15500583,
+      "tx": "0x6e1583efda8af5f35401f4bd949d90be0d075f3cbb348bb8b3d1df7d2153a53b",
+      "stratum": "withdrawal",
+      "direction": "forward",
+      "reason": "no earlier transfer of the asset into the sender to start from"
+    },
+    {
+      "block": 15500876,
+      "tx": "0xd9993c1a6ae3749f2e63d5e8049f9649a6be98e377e6d8a7299b1a72eaad351e",
+      "stratum": "withdrawal",
+      "direction": "forward",
+      "reason": "no earlier transfer of the asset into the sender to start from"
+    },
+    {
+      "block": 15501125,
+      "tx": "0x2af8a4c66bf2843f84b04ca7eacbdf4f00769efdce481cdc18ebca5383fd232e",
+      "stratum": "withdrawal",
+      "direction": "forward",
+      "admitted": "002-withdrawal-forward"
+    }
+  ],
+  "retired": [],
+  "made_with": [
+    "37ea8266f55c"
+  ]
+}

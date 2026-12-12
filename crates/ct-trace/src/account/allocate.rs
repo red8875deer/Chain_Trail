@@ -78,7 +78,9 @@ pub struct Allocation {
 impl Allocation {
     /// Traced total of event `i`.
     pub fn traced(&self, i: usize) -> u128 {
-        self.parts[i].iter().map(|(_, a)| a).sum()
+        self.parts[i]
+            .iter()
+            .fold(0u128, |acc, (_, a)| acc.saturating_add(*a))
     }
 }
 
@@ -105,12 +107,12 @@ fn nonzero(v: &[u128]) -> Vec<(usize, u128)> {
 /// remainder goes to the largest part, then to the next while a part would exceed its
 /// weight). `amount` must not exceed the total weight.
 pub fn split(amount: u128, weights: &[u128]) -> Vec<u128> {
-    let total: u128 = weights.iter().sum();
+    let total = sat_sum(weights.iter().copied());
     if total == 0 {
         return vec![0; weights.len()];
     }
     let mut out: Vec<u128> = weights.iter().map(|w| mul_div(amount, *w, total)).collect();
-    let mut rest = amount - out.iter().sum::<u128>();
+    let mut rest = cap_parts(amount, &mut out);
     let mut order: Vec<usize> = (0..weights.len()).collect();
     order.sort_by(|a, b| weights[*b].cmp(&weights[*a]).then(a.cmp(b)));
     for i in order {
@@ -129,7 +131,7 @@ pub fn split(amount: u128, weights: &[u128]) -> Vec<u128> {
 /// asset): exact, rounding down, the remainder to the largest weight. Weights of zero get
 /// nothing; all-zero weights give everything to the first part.
 pub fn apportion(amount: u128, weights: &[u128]) -> Vec<u128> {
-    let total: u128 = weights.iter().sum();
+    let total = sat_sum(weights.iter().copied());
     let mut out = vec![0u128; weights.len()];
     if weights.is_empty() {
         return out;
@@ -141,12 +143,32 @@ pub fn apportion(amount: u128, weights: &[u128]) -> Vec<u128> {
     for (o, w) in out.iter_mut().zip(weights) {
         *o = mul_div(amount, *w, total);
     }
-    let rest = amount - out.iter().sum::<u128>();
+    let rest = cap_parts(amount, &mut out);
     let largest = (0..weights.len())
         .max_by(|a, b| weights[*a].cmp(&weights[*b]).then(b.cmp(a)))
         .unwrap_or(0);
     out[largest] += rest;
     out
+}
+
+/// Sum that stops at `u128::MAX`. Balances and sums of the replay saturate so that spam-token
+/// amounts near 2^128 never overflow: past `u128::MAX` the replay is no longer exact (a
+/// saturated total makes shares round high; `cap_parts` keeps them within the amount split),
+/// but it never panics or wraps.
+fn sat_sum(v: impl Iterator<Item = u128>) -> u128 {
+    v.fold(0, u128::saturating_add)
+}
+
+/// Caps the rounded parts so they never add up to more than `amount` (only possible when
+/// the weights' total saturated, shares then rounding high), and returns what is left of
+/// `amount` to hand out. With an exact total the parts are never changed.
+fn cap_parts(amount: u128, out: &mut [u128]) -> u128 {
+    let mut left = amount;
+    for o in out.iter_mut() {
+        *o = (*o).min(left);
+        left -= *o;
+    }
+    left
 }
 
 fn pro_rata(events: &[Event], colours: usize, poison: bool) -> Allocation {
@@ -164,25 +186,25 @@ fn pro_rata(events: &[Event], colours: usize, poison: bool) -> Allocation {
         match *e {
             Event::In { amount, colour } => match colour {
                 Some(c) => {
-                    bal[c] += amount;
+                    bal[c] = bal[c].saturating_add(amount);
                     if poison {
                         // Everything the wallet holds counts as traced from now on.
                         absorbed |= untraced > 0;
-                        bal[c] += std::mem::take(&mut untraced);
+                        bal[c] = bal[c].saturating_add(std::mem::take(&mut untraced));
                     }
                 }
                 None if poison && bal.iter().any(|b| *b > 0) => {
                     let c = (0..colours).max_by_key(|c| bal[*c]).unwrap_or(0);
-                    bal[c] += amount;
+                    bal[c] = bal[c].saturating_add(amount);
                     absorbed |= amount > 0;
                 }
-                None => untraced += amount,
+                None => untraced = untraced.saturating_add(amount),
             },
             Event::Out { amount } => {
-                let held: u128 = bal.iter().sum::<u128>() + untraced;
+                let held = sat_sum(bal.iter().copied()).saturating_add(untraced);
                 if amount > held {
-                    a.shortfall += amount - held;
-                    untraced += amount - held;
+                    a.shortfall = a.shortfall.saturating_add(amount - held);
+                    untraced = untraced.saturating_add(amount - held);
                 }
                 let traced = bal.iter().any(|b| *b > 0);
                 a.mixed[i] = traced && (untraced > 0 || absorbed);
@@ -218,10 +240,10 @@ fn lots(events: &[Event], colours: usize, last_first: bool) -> Allocation {
                 }
             }
             Event::Out { amount } => {
-                let held: u128 = q.iter().map(|(_, v)| v).sum();
+                let held = sat_sum(q.iter().map(|(_, v)| *v));
                 if amount > held {
                     // Missing credits are the oldest funds (they came before what is known).
-                    a.shortfall += amount - held;
+                    a.shortfall = a.shortfall.saturating_add(amount - held);
                     q.push_front((None, amount - held));
                 }
                 a.mixed[i] = q.iter().any(|(c, v)| c.is_none() && *v > 0)
@@ -239,7 +261,7 @@ fn lots(events: &[Event], colours: usize, last_first: bool) -> Allocation {
                     *value -= t;
                     left -= t;
                     if let Some(c) = *colour {
-                        take[c] += t;
+                        take[c] = take[c].saturating_add(t);
                     }
                     if *value == 0 {
                         if last_first {
@@ -257,7 +279,7 @@ fn lots(events: &[Event], colours: usize, last_first: bool) -> Allocation {
     let mut other = false;
     for (c, v) in q {
         match c {
-            Some(c) => end[c] += v,
+            Some(c) => end[c] = end[c].saturating_add(v),
             None => other |= v > 0,
         }
     }
@@ -277,17 +299,17 @@ fn libr(events: &[Event], colours: usize) -> Allocation {
     for (i, e) in events.iter().enumerate() {
         match *e {
             Event::In { amount, colour } => {
-                balance += amount;
+                balance = balance.saturating_add(amount);
                 if let Some(c) = colour {
-                    taint[c] += amount;
+                    taint[c] = taint[c].saturating_add(amount);
                 }
             }
             Event::Out { amount } => {
                 if amount > balance {
-                    a.shortfall += amount - balance;
+                    a.shortfall = a.shortfall.saturating_add(amount - balance);
                     balance = amount;
                 }
-                let held: u128 = taint.iter().sum();
+                let held = sat_sum(taint.iter().copied());
                 a.mixed[i] = balance > held && held > 0;
                 balance -= amount;
                 if held > balance {
@@ -301,7 +323,7 @@ fn libr(events: &[Event], colours: usize) -> Allocation {
         }
     }
     a.end = nonzero(&taint);
-    a.end_mixed = !a.end.is_empty() && balance > taint.iter().sum::<u128>();
+    a.end_mixed = !a.end.is_empty() && balance > sat_sum(taint.iter().copied());
     a
 }
 
@@ -327,12 +349,12 @@ pub fn lower_bounds(events: &[Bound]) -> Vec<u128> {
     for e in events {
         match *e {
             Bound::In { sure: s, other: o } => {
-                sure += s;
-                other += o;
+                sure = sure.saturating_add(s);
+                other = other.saturating_add(o);
                 out.push(0);
             }
             Bound::Out { amount } => {
-                if amount > sure + other {
+                if amount > sure.saturating_add(other) {
                     other += amount - sure - other;
                 }
                 out.push(amount.saturating_sub(other));
@@ -644,5 +666,37 @@ mod tests {
         let s = split(999, &[1_000, 1, 1]);
         assert_eq!(s.iter().sum::<u128>(), 999);
         assert!(s[0] <= 1_000 && s[1] <= 1 && s[2] <= 1);
+    }
+
+    /// Balances past u128::MAX (spam-token amounts near 2^128) saturate: no panic, and no
+    /// outflow carries more traced funds than it moved.
+    #[test]
+    fn balances_past_u128_max_saturate() {
+        let half = 1u128 << 127;
+        let events = [
+            tin(half, 0),
+            uin(half),
+            out(half),
+            tin(half, 1),
+            out(u128::MAX),
+        ];
+        for rule in [ProRata, Fifo, Lifo, Libr, Poison] {
+            let a = allocate(&events, 2, rule);
+            for (i, e) in events.iter().enumerate() {
+                if let Out { amount } = e {
+                    assert!(a.traced(i) <= *amount, "{rule:?}: {a:?}");
+                }
+            }
+        }
+        let b = lower_bounds(&[
+            Bound::In {
+                sure: half,
+                other: half,
+            },
+            Bound::Out { amount: u128::MAX },
+        ]);
+        assert_eq!(b.len(), 3);
+        assert_eq!(split(10, &[u128::MAX, u128::MAX]).iter().sum::<u128>(), 10);
+        assert_eq!(apportion(10, &[u128::MAX, 1]).iter().sum::<u128>(), 10);
     }
 }
