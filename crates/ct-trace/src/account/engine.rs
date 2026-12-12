@@ -61,6 +61,21 @@ fn collects_deposits(c: EntityCategory) -> bool {
     )
 }
 
+/// Sum that stops at `u128::MAX` (TRACING.md §5.1): amounts of spam tokens near 2^128 never
+/// overflow a total of the trace.
+fn sat_sum(v: impl IntoIterator<Item = u128>) -> u128 {
+    v.into_iter().fold(0, u128::saturating_add)
+}
+
+/// "block a" or "blocks a to b".
+fn blocks_text(from: u64, to: u64) -> String {
+    if from == to {
+        format!("block {from}")
+    } else {
+        format!("blocks {from} to {to}")
+    }
+}
+
 fn is_mint(a: &Address) -> bool {
     a.as_str() == "0x0000000000000000000000000000000000000000"
         || a.as_str() == "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
@@ -114,9 +129,9 @@ impl Colour {
     /// up to at most the transfer, seed equivalents in full; the route with fewer hops and the
     /// first mixing point are kept.
     fn join(&mut self, c: Colour) {
-        self.amount = (self.amount + c.amount).min(self.transfer);
-        self.equiv += c.equiv;
-        self.certain = (self.certain + c.certain).min(self.amount);
+        self.amount = self.amount.saturating_add(c.amount).min(self.transfer);
+        self.equiv = self.equiv.saturating_add(c.equiv);
+        self.certain = self.certain.saturating_add(c.certain).min(self.amount);
         if c.hop < self.hop {
             self.hop = c.hop;
             self.path = c.path;
@@ -181,12 +196,19 @@ fn find_event(
         })
 }
 
-/// Whether the traced inflow `c` is in the history (an incoming transfer of its
-/// transaction).
+/// Whether the traced inflow `c`'s transfer is in the history: an incoming transfer of its
+/// transaction from its sender, of the transfer's amount (TRACING.md §4.5 rule 27, "missing").
 fn in_history(history: &[HEvent], c: &Colour) -> bool {
-    history
-        .iter()
-        .any(|e| matches!(e.kind, HKind::In(_)) && e.tx_hash == c.tx_hash)
+    history.iter().any(|e| {
+        matches!(&e.kind, HKind::In(from) if Some(from) == c.from.as_ref())
+            && e.tx_hash == c.tx_hash
+            && e.amount == c.transfer
+    })
+}
+
+/// A movement's effect on a balance, as `i128` (amounts past 2^127 − 1 stop there: §5.1).
+fn signed(amount: u128) -> i128 {
+    i128::try_from(amount).unwrap_or(i128::MAX)
 }
 
 #[derive(Debug, Clone)]
@@ -286,14 +308,17 @@ struct KeyState {
     /// the order they are traced back in, never depend on a hash map's order). One entry per
     /// transfer.
     targets: BTreeMap<Spot, Colour>,
-    /// Backward: a contract whose payments are swap outputs, traced back through what the
-    /// recipients gave for them.
+    /// Backward: a contract (not a contract wallet) that ended as an endpoint: every step
+    /// tests its traced payments not yet handled for a swap output, traced back through what
+    /// the recipients gave for them (so the result never depends on which payment reached it
+    /// first).
     swap: bool,
 }
 
 /// A transfer into a bridge that carried traced funds: transaction, sender, the transfer's
+/// index and whether the transaction lookup numbered it (else a history did), the transfer's
 /// amount and its traced share.
-type IntoBridge = (String, Address, u128, u128);
+type IntoBridge = (String, Address, u32, bool, u128, u128);
 
 pub struct AccountTracer<'a> {
     provider: &'a dyn AccountProvider,
@@ -308,9 +333,16 @@ pub struct AccountTracer<'a> {
     keys: HashMap<Key, KeyState>,
     order: Vec<Key>,
     summaries: HashMap<Address, Result<AccountSummary, String>>,
+    /// Facts read only to place unlisted ether (TRACING.md §4.5 rule 13 e): kept apart from
+    /// `summaries`, so they never decide an address check (with checks off, or past the
+    /// check budget, an address has no facts for the checks whatever placing read).
+    placement_facts: HashMap<Address, Result<AccountSummary, String>>,
     txs: HashMap<String, AccountTx>,
     leads: Vec<AccountLead>,
     flows: Vec<AccountFlow>,
+    /// For each flow (same order): the index of its transfer and whether the transaction
+    /// lookup numbered it (else a history did), so bridge exits know each transfer.
+    flow_spots: Vec<(u32, bool)>,
     labels_seen: Vec<LabelSeen>,
     small: Vec<AccountSmallBranch>,
     stats: AccountTraceStats,
@@ -422,9 +454,11 @@ pub async fn trace_account(
         keys: HashMap::new(),
         order: Vec::new(),
         summaries: HashMap::new(),
+        placement_facts: HashMap::new(),
         txs: HashMap::new(),
         leads: Vec::new(),
         flows: Vec::new(),
+        flow_spots: Vec::new(),
         labels_seen: Vec::new(),
         small: Vec::new(),
         swapped: HashSet::new(),
@@ -442,9 +476,14 @@ pub async fn trace_account(
             continue;
         }
         if t.config.direction == Direction::Forward {
-            t.seed_into
-                .1
-                .push((tr.tx_hash.clone(), tr.from.clone(), tr.amount.raw, share));
+            t.seed_into.1.push((
+                tr.tx_hash.clone(),
+                tr.from.clone(),
+                tr.position().index,
+                true,
+                tr.amount.raw,
+                share,
+            ));
         }
         let colour = Colour {
             pos: tr.position(),
@@ -761,13 +800,19 @@ impl<'a> AccountTracer<'a> {
     }
 
     /// Whether the address is a contract, from its facts (`None`: unknown).
+    /// Uses the checks' facts when they were read; else reads its own, kept apart
+    /// (`placement_facts`), never used by an address check.
     async fn is_contract(&mut self, a: &Address) -> Option<bool> {
-        if let Some(r) = self.summaries.get(a) {
+        if let Some(r) = self
+            .summaries
+            .get(a)
+            .or_else(|| self.placement_facts.get(a))
+        {
             return r.as_ref().ok().map(|s| s.is_contract);
         }
         self.stats.requests += 1;
         let r = self.provider.account(a).await.map_err(|e| e.to_string());
-        self.summaries.insert(a.clone(), r.clone());
+        self.placement_facts.insert(a.clone(), r.clone());
         r.ok().map(|s| s.is_contract)
     }
 
@@ -785,11 +830,20 @@ impl<'a> AccountTracer<'a> {
         // Backward there are no traced inflows; each inflow is a source of its own, so where
         // unlisted ether arrived among them matters too unless the rule only looks at what
         // the address held at each payment (pro rata, poison).
+        // Forward, the traced inflows the replay counts: those below the hop limit. A traced
+        // inflow at the limit counts as other funds in the replay (rule 5), so its ether is
+        // placed like any other untraced inflow.
         let backward = self.config.direction == Direction::Backward;
-        let colours = if backward {
+        let max_hops = self.config.max_hops;
+        let colours: Vec<Colour> = if backward {
             Vec::new()
         } else {
-            self.keys[key].colours.clone()
+            self.keys[key]
+                .colours
+                .iter()
+                .filter(|c| c.hop < max_hops)
+                .cloned()
+                .collect()
         };
         let inflows_order = backward
             && !matches!(
@@ -805,12 +859,12 @@ impl<'a> AccountTracer<'a> {
             .map(|e| match e.kind {
                 HKind::In(_) => unlisted::Listed {
                     block: e.pos.block_height,
-                    net: e.amount as i128,
+                    net: signed(e.amount),
                     marker: inflows_order,
                 },
                 HKind::Out(_) | HKind::Fee => unlisted::Listed {
                     block: e.pos.block_height,
-                    net: -(e.amount as i128),
+                    net: -signed(e.amount),
                     marker: true,
                 },
             })
@@ -819,7 +873,12 @@ impl<'a> AccountTracer<'a> {
             .iter()
             .map(|c| unlisted::Arrival {
                 block: c.pos.block_height,
-                unlisted: if in_history(&history, c) { 0 } else { c.amount },
+                // The transfer itself arrived unlisted, whatever share of it is traced.
+                unlisted: if in_history(&history, c) {
+                    0
+                } else {
+                    c.transfer
+                },
             })
             .collect();
         let state = self.keys.get_mut(key).expect("known");
@@ -855,11 +914,13 @@ impl<'a> AccountTracer<'a> {
                         ", in a block where the address also moved ether or traced funds reached it: their order within the block is unknown".to_string()
                     }
                     unlisted::Why::Left => ", so when it moved is unknown".to_string(),
-                    unlisted::Why::Unread(e) => {
-                        format!(", and its balance could not be read to place it ({e})")
-                    }
-                    unlisted::Why::TooMany => format!(
-                        ", and placing it would take more than {} balance reads",
+                    unlisted::Why::Unread(e, a, b) => format!(
+                        ", and its balance could not be read to place it in {} ({e})",
+                        blocks_text(a, b)
+                    ),
+                    unlisted::Why::TooMany(a, b) => format!(
+                        ", and placing it in {} would take more than {} balance reads",
+                        blocks_text(a, b),
                         unlisted::MAX_BALANCE_READS
                     ),
                 };
@@ -871,11 +932,7 @@ impl<'a> AccountTracer<'a> {
     /// "x ETH more reached this address in blocks a to b than …" for unlisted ether `u`.
     fn unlisted_text(&self, key: &Key, u: &UnlistedNative) -> String {
         let asset = self.key_asset(key);
-        let blocks = if u.from_block == u.to_block {
-            format!("block {}", u.from_block)
-        } else {
-            format!("blocks {} to {}", u.from_block, u.to_block)
-        };
+        let blocks = blocks_text(u.from_block, u.to_block);
         format!(
             "{} {} {} this address in {blocks} than its listed transfers show (its balance says so); {} does not list ether moved by contracts",
             ct_core::Amount::new(u.amount, asset.decimals),
@@ -898,12 +955,13 @@ impl<'a> AccountTracer<'a> {
         let state = &self.keys[key];
         let history = state.history.as_deref().unwrap_or_default();
         for u in &state.unlisted {
-            let added: u128 = colours
-                .iter()
-                .filter(|c| (u.from_block..=u.to_block).contains(&c.pos.block_height))
-                .filter(|c| !in_history(history, c))
-                .map(|c| c.amount)
-                .sum();
+            let added = sat_sum(
+                colours
+                    .iter()
+                    .filter(|c| (u.from_block..=u.to_block).contains(&c.pos.block_height))
+                    .filter(|c| !in_history(history, c))
+                    .map(|c| c.transfer),
+            );
             if u.inflow && added == u.amount {
                 continue;
             }
@@ -944,6 +1002,11 @@ impl<'a> AccountTracer<'a> {
 
     // ---- leads ----------------------------------------------------------------------------
 
+    fn push_flow(&mut self, flow: AccountFlow, index: u32, lookup: bool) {
+        self.flows.push(flow);
+        self.flow_spots.push((index, lookup));
+    }
+
     fn key_asset(&self, key: &Key) -> Asset {
         self.keys[key].asset.clone().expect("asset known")
     }
@@ -959,10 +1022,9 @@ impl<'a> AccountTracer<'a> {
         let mixed_in = items.iter().find_map(|c| c.mixed_at.clone());
         // Earlier replays (or swaps traced back) may already have sent part of these funds
         // on, and part may still be held: only the rest ends here.
-        let sent: (u128, u128) = st
-            .emitted
-            .values()
-            .fold((0, 0), |acc, v| (acc.0 + v.0, acc.1 + v.1));
+        let sent: (u128, u128) = st.emitted.values().fold((0u128, 0u128), |acc, v| {
+            (acc.0.saturating_add(v.0), acc.1.saturating_add(v.1))
+        });
         let rest = st
             .rest_lead
             .map(|i| (self.leads[i].amount, self.leads[i].seed_equivalent))
@@ -970,22 +1032,25 @@ impl<'a> AccountTracer<'a> {
         let amount = items
             .iter()
             .map(|c| c.amount)
-            .sum::<u128>()
-            .saturating_sub(sent.0 + rest.0);
+            .fold(0u128, u128::saturating_add)
+            .saturating_sub(sent.0.saturating_add(rest.0));
         let equiv = items
             .iter()
             .map(|c| c.equiv)
-            .sum::<u128>()
-            .saturating_sub(sent.1 + rest.1);
+            .fold(0u128, u128::saturating_add)
+            .saturating_sub(sent.1.saturating_add(rest.1));
         // Sure funds that arrived, less everything that may have left or is still held.
         let certain = items
             .iter()
             .map(|c| c.certain)
-            .sum::<u128>()
-            .saturating_sub(sent.0 + rest.0)
+            .fold(0u128, u128::saturating_add)
+            .saturating_sub(sent.0.saturating_add(rest.0))
             .min(amount);
         // Sent on or held beyond what reached it: the key's part of `over_allocated`.
-        let surplus = (sent.1 + rest.1).saturating_sub(items.iter().map(|c| c.equiv).sum());
+        let surplus = sent
+            .1
+            .saturating_add(rest.1)
+            .saturating_sub(sat_sum(items.iter().map(|c| c.equiv)));
         let terminal = st.terminal.clone();
         // The lead's time: the earliest of every traced amount that reached the key (the
         // route's own time may be later).
@@ -1281,9 +1346,9 @@ impl<'a> AccountTracer<'a> {
             .filter(|c| c.hop >= max_hops)
             .cloned()
             .collect();
-        let amount: u128 = parked.iter().map(|c| c.amount).sum();
-        let equiv: u128 = parked.iter().map(|c| c.equiv).sum();
-        let certain: u128 = parked.iter().map(|c| c.certain).sum();
+        let amount = sat_sum(parked.iter().map(|c| c.amount));
+        let equiv = sat_sum(parked.iter().map(|c| c.equiv));
+        let certain = sat_sum(parked.iter().map(|c| c.certain));
         match self.keys[key].parked_lead {
             // Always what is parked now: an inflow first reached by a long route and later
             // by a shorter one is followed, and leaves this lead. So does its route: the lead
@@ -1560,6 +1625,10 @@ impl<'a> AccountTracer<'a> {
             ));
             inflow_tx.push(String::new());
         }
+        // A key whose source lists unlisted ether: a traced inflow missing from the history
+        // is a whole transfer that arrived unlisted (placing counted all of it, rule 27), so
+        // the rest of it, beyond the traced part, is other funds where it arrived.
+        let unlisted_key = !self.keys[key].unlisted.is_empty();
         for (ci, c) in colours.iter().enumerate() {
             if !placed[ci] {
                 timeline.push((
@@ -1571,6 +1640,18 @@ impl<'a> AccountTracer<'a> {
                     None,
                 ));
                 inflow_tx.push(c.tx_hash.clone());
+                let rest = c.transfer.saturating_sub(c.amount);
+                if unlisted_key && rest > 0 && !in_history(&history, c) {
+                    timeline.push((
+                        c.pos,
+                        Event::In {
+                            amount: rest,
+                            colour: None,
+                        },
+                        None,
+                    ));
+                    inflow_tx.push(c.tx_hash.clone());
+                }
             }
         }
         // Route order: a traced inflow reached this address after every transaction its route
@@ -1684,8 +1765,8 @@ impl<'a> AccountTracer<'a> {
             if alloc.parts[i].is_empty() {
                 continue;
             }
-            let amount: u128 = alloc.parts[i].iter().map(|(_, a)| a).sum();
-            let equiv: u128 = alloc.parts[i].iter().map(|(c, _)| equiv_of(*c, i)).sum();
+            let amount = sat_sum(alloc.parts[i].iter().map(|(_, a)| *a));
+            let equiv = sat_sum(alloc.parts[i].iter().map(|(c, _)| equiv_of(*c, i)));
             let side = match &history[*hi].kind {
                 HKind::Out(to) => Some(to.clone()),
                 _ => None,
@@ -1737,21 +1818,13 @@ impl<'a> AccountTracer<'a> {
             }
         }
         // Sent on beyond what the outflows now carry: a correction that cannot be taken back.
-        let over: u128 = self.keys[key]
-            .emitted
-            .iter()
-            .map(|(spot, (_, sent_e))| {
-                sent_e.saturating_sub(carried.get(spot).copied().unwrap_or(0))
-            })
-            .sum();
+        let over = sat_sum(self.keys[key].emitted.iter().map(|(spot, (_, sent_e))| {
+            sent_e.saturating_sub(carried.get(spot).copied().unwrap_or(0))
+        }));
         self.set_over(key, over);
         // What is still held.
-        let rest_amount: u128 = alloc.end.iter().map(|(_, a)| a).sum();
-        let rest_equiv: u128 = colours
-            .iter()
-            .enumerate()
-            .map(|(ci, _)| equiv_of(ci, usize::MAX))
-            .sum();
+        let rest_amount = sat_sum(alloc.end.iter().map(|(_, a)| *a));
+        let rest_equiv = sat_sum((0..colours.len()).map(|ci| equiv_of(ci, usize::MAX)));
         let rest_certain = bounds.last().copied().unwrap_or(0).min(rest_amount);
         self.set_rest(
             key,
@@ -1866,29 +1939,24 @@ impl<'a> AccountTracer<'a> {
             return;
         }
         // A swap: sent to a contract that paid this address another asset in the same tx.
-        // Not at a labelled endpoint other than a DEX or DeFi protocol (a bridge, mixer or
-        // exchange contract ends the trace even if something came back).
-        let ends_here = self.labels.lookup(to).is_some_and(|l| {
-            self.stops_at(&l) && !matches!(l.category, EntityCategory::Dex | EntityCategory::Defi)
-        });
-        if !ends_here
-            && let Ok(Some(s)) = self.summary(to).await
-            && s.is_contract
-            && !contract_wallet(&s)
+        if let Some(s) = self.swap_contract(to).await
             && let Ok(tx) = self.tx(&event.tx_hash).await
         {
             let address = &key.0;
             let sent: u128 = tx
                 .transfers
                 .iter()
-                .filter(|t| &t.from == address && t.asset == *asset)
-                .map(|t| t.amount.raw)
-                .sum::<u128>()
+                .filter(|t| &t.from == address && t.asset.contract == asset.contract)
+                // Saturating: spam-token amounts near 2^128 stop at u128::MAX, which only
+                // lowers the share applied to what came back (never above it).
+                .fold(0u128, |acc, t| acc.saturating_add(t.amount.raw))
                 .max(event.amount);
             let received: Vec<_> = tx
                 .transfers
                 .iter()
-                .filter(|t| &t.to == address && t.asset != *asset && t.amount.raw > 0)
+                .filter(|t| {
+                    &t.to == address && t.asset.contract != asset.contract && t.amount.raw > 0
+                })
                 .cloned()
                 .collect();
             if !received.is_empty() {
@@ -1908,26 +1976,31 @@ impl<'a> AccountTracer<'a> {
                         .map(|l| label_title(&l))
                         .or_else(|| s.contract_name.clone()),
                 };
-                self.flows.push(AccountFlow {
-                    tx_hash: event.tx_hash.clone(),
-                    hop,
-                    time: Some(event.time),
-                    from: address.clone(),
-                    to: to.clone(),
-                    asset: asset.clone(),
-                    amount,
-                    transfer_amount: event.amount,
-                    seed_equivalent: equiv,
-                    certain,
-                    role: AccountFlowRole::Payment,
-                    note: Some(format!("swapped via {via}")),
-                    mixed_in: mixed.clone(),
-                    swap: Some(swap_via.clone()),
-                });
+                self.push_flow(
+                    AccountFlow {
+                        tx_hash: event.tx_hash.clone(),
+                        hop,
+                        time: Some(event.time),
+                        from: address.clone(),
+                        to: to.clone(),
+                        asset: asset.clone(),
+                        amount,
+                        transfer_amount: event.amount,
+                        seed_equivalent: equiv,
+                        certain,
+                        role: AccountFlowRole::Payment,
+                        note: Some(format!("swapped via {via}")),
+                        mixed_in: mixed.clone(),
+                        swap: Some(swap_via.clone()),
+                    },
+                    event.pos.index,
+                    false,
+                );
                 let shares = apportion(equiv, &vec![1; received.len()]);
                 for (r, share) in received.iter().zip(shares) {
                     let got = mul_div(r.amount.raw, amount, sent);
-                    self.flows.push(AccountFlow {
+                    self.push_flow(
+                        AccountFlow {
                         tx_hash: event.tx_hash.clone(),
                         hop,
                         time: Some(event.time),
@@ -1946,7 +2019,9 @@ impl<'a> AccountTracer<'a> {
                         )),
                         mixed_in: mixed.clone(),
                         swap: Some(swap_via.clone()),
-                    });
+                    },
+                        r.position().index, true,
+                    );
                     self.add_colour(
                         (address.clone(), r.asset.contract.clone()),
                         &r.asset,
@@ -1969,22 +2044,26 @@ impl<'a> AccountTracer<'a> {
                 return;
             }
         }
-        self.flows.push(AccountFlow {
-            tx_hash: event.tx_hash.clone(),
-            hop,
-            time: Some(event.time),
-            from: key.0.clone(),
-            to: to.clone(),
-            asset: asset.clone(),
-            amount,
-            transfer_amount: event.amount,
-            seed_equivalent: equiv,
-            certain,
-            role: AccountFlowRole::Payment,
-            note: None,
-            mixed_in: mixed_at.clone(),
-            swap: None,
-        });
+        self.push_flow(
+            AccountFlow {
+                tx_hash: event.tx_hash.clone(),
+                hop,
+                time: Some(event.time),
+                from: key.0.clone(),
+                to: to.clone(),
+                asset: asset.clone(),
+                amount,
+                transfer_amount: event.amount,
+                seed_equivalent: equiv,
+                certain,
+                role: AccountFlowRole::Payment,
+                note: None,
+                mixed_in: mixed_at.clone(),
+                swap: None,
+            },
+            event.pos.index,
+            false,
+        );
         self.add_colour(
             (to.clone(), key.1.clone()),
             asset,
@@ -2018,11 +2097,16 @@ impl<'a> AccountTracer<'a> {
         if !self.keys[key].decided {
             self.keys.get_mut(key).expect("known").decided = true;
             if let Some(end) = self.classify(key, false).await {
-                // A contract (or service) that paid the traced funds in a swap: traced back
-                // through what the recipient gave for them in the same transaction. What it
-                // paid otherwise ends there.
-                if matches!(end, Terminate::Endpoint { .. }) && self.backward_swap(key).await {
+                // A contract that paid the traced funds in a swap: traced back through what
+                // the recipient gave for them in the same transaction. What it paid otherwise
+                // ends there. The same contracts as forward (a busy plain wallet ends as its
+                // endpoint without the test); the test is repeated at every later step, for
+                // payments that reach it then.
+                if matches!(end, Terminate::Endpoint { .. })
+                    && self.swap_contract(&key.0).await.is_some()
+                {
                     self.keys.get_mut(key).expect("known").swap = true;
+                    self.backward_swap(key).await;
                 }
                 self.terminate(key, end);
                 return;
@@ -2183,7 +2267,7 @@ impl<'a> AccountTracer<'a> {
                     .collect();
                 (a.parts[at].clone(), a.mixed[at], leasts)
             };
-            let funded: u128 = parts.iter().map(|(_, a)| a).sum();
+            let funded = sat_sum(parts.iter().map(|(_, a)| *a));
             let out_amount = history[ei].amount;
             // Part of the outflow came from credits the history does not show.
             let mut weights: Vec<u128> = parts.iter().map(|(_, a)| *a).collect();
@@ -2242,22 +2326,26 @@ impl<'a> AccountTracer<'a> {
                     });
                     continue;
                 }
-                self.flows.push(AccountFlow {
-                    tx_hash: e.tx_hash.clone(),
-                    hop,
-                    time: Some(e.time),
-                    from: from.clone(),
-                    to: key.0.clone(),
-                    asset: asset.clone(),
-                    amount: amounts[j],
-                    transfer_amount: e.amount,
-                    seed_equivalent: equivs[j],
-                    certain,
-                    role: AccountFlowRole::Source,
-                    note: None,
-                    mixed_in: mixed_at.clone(),
-                    swap: None,
-                });
+                self.push_flow(
+                    AccountFlow {
+                        tx_hash: e.tx_hash.clone(),
+                        hop,
+                        time: Some(e.time),
+                        from: from.clone(),
+                        to: key.0.clone(),
+                        asset: asset.clone(),
+                        amount: amounts[j],
+                        transfer_amount: e.amount,
+                        seed_equivalent: equivs[j],
+                        certain,
+                        role: AccountFlowRole::Source,
+                        note: None,
+                        mixed_in: mixed_at.clone(),
+                        swap: None,
+                    },
+                    e.pos.index,
+                    false,
+                );
                 self.add_target(
                     (from.clone(), key.1.clone()),
                     &asset,
@@ -2289,6 +2377,23 @@ impl<'a> AccountTracer<'a> {
                     "credited without a transfer the history shows (rewards, withdrawals or other credits)",
                 );
             }
+        }
+    }
+
+    /// The address's facts if it is a contract that may swap, in both directions: a contract
+    /// that is not a contract wallet, and not at a labelled endpoint other than a DEX or DeFi
+    /// protocol (a bridge, mixer or exchange contract ends the trace even if something came
+    /// back). Both directions need the address's facts (none with address checks off).
+    async fn swap_contract(&mut self, a: &Address) -> Option<AccountSummary> {
+        let ends_here = self.labels.lookup(a).is_some_and(|l| {
+            self.stops_at(&l) && !matches!(l.category, EntityCategory::Dex | EntityCategory::Defi)
+        });
+        if ends_here {
+            return None;
+        }
+        match self.summary(a).await {
+            Ok(Some(s)) if s.is_contract && !contract_wallet(&s) => Some(s),
+            _ => None,
         }
     }
 
@@ -2328,7 +2433,9 @@ impl<'a> AccountTracer<'a> {
             let gave: Vec<_> = tx
                 .transfers
                 .iter()
-                .filter(|t| t.from == recipient && t.asset != asset && t.amount.raw > 0)
+                .filter(|t| {
+                    t.from == recipient && t.asset.contract != asset.contract && t.amount.raw > 0
+                })
                 .cloned()
                 .collect();
             if gave.is_empty() {
@@ -2349,45 +2456,48 @@ impl<'a> AccountTracer<'a> {
             let received: u128 = tx
                 .transfers
                 .iter()
-                .filter(|t| t.to == recipient && t.asset == asset)
-                .map(|t| t.amount.raw)
-                .sum::<u128>()
+                .filter(|t| t.to == recipient && t.asset.contract == asset.contract)
+                // Saturating: spam-token amounts near 2^128 stop at u128::MAX, which only
+                // lowers the amount traced back through what was given (never above it).
+                .fold(0u128, |acc, t| acc.saturating_add(t.amount.raw))
                 .max(target.amount);
             let shares = apportion(target.equiv, &vec![1; gave.len()]);
             for (g, share) in gave.iter().zip(shares) {
-                let amount = mul_div(g.amount.raw, target.amount, received);
+                let amount = given_share(g.amount.raw, target.amount, received);
                 let mixed_at = target.mixed_at.clone().or_else(|| Some(tx.hash.clone()));
-                self.flows.push(AccountFlow {
-                    tx_hash: tx.hash.clone(),
-                    hop: target.hop,
-                    time: Some(g.time),
-                    from: g.from.clone(),
-                    to: g.to.clone(),
-                    asset: g.asset.clone(),
-                    amount,
-                    transfer_amount: g.amount.raw,
-                    seed_equivalent: share,
-                    certain: 0,
-                    role: AccountFlowRole::Swap,
-                    note: Some(format!(
-                        "{} came out of a swap: traced back through the {} given for it",
-                        asset.symbol, g.asset.symbol
-                    )),
-                    mixed_in: mixed_at.clone(),
-                    swap: Some(SwapVia {
-                        contract: g.to.clone(),
-                        name: self
-                            .labels
-                            .lookup(&g.to)
-                            .map(|l| label_title(&l))
-                            .or_else(|| {
-                                self.summaries
-                                    .get(&g.to)
-                                    .and_then(|s| s.as_ref().ok())
-                                    .and_then(|s| s.contract_name.clone())
-                            }),
-                    }),
-                });
+                self.push_flow(
+                    AccountFlow {
+                        tx_hash: tx.hash.clone(),
+                        hop: target.hop,
+                        time: Some(g.time),
+                        from: g.from.clone(),
+                        to: g.to.clone(),
+                        asset: g.asset.clone(),
+                        amount,
+                        transfer_amount: g.amount.raw,
+                        seed_equivalent: share,
+                        certain: 0,
+                        role: AccountFlowRole::Swap,
+                        note: Some(format!(
+                            "{} came out of a swap: traced back through the {} given for it",
+                            asset.symbol, g.asset.symbol
+                        )),
+                        mixed_in: mixed_at.clone(),
+                        swap: Some(SwapVia {
+                            contract: g.to.clone(),
+                            name: self.labels.lookup(&g.to).map(|l| label_title(&l)).or_else(
+                                || {
+                                    self.summaries
+                                        .get(&g.to)
+                                        .and_then(|s| s.as_ref().ok())
+                                        .and_then(|s| s.contract_name.clone())
+                                },
+                            ),
+                        }),
+                    },
+                    g.position().index,
+                    true,
+                );
                 self.add_target(
                     (recipient.clone(), g.asset.contract.clone()),
                     &g.asset,
@@ -2452,15 +2562,24 @@ impl<'a> AccountTracer<'a> {
     fn unlisted_source(&mut self, key: &Key, asset: &Asset, target: &Colour, l: UnlistedLead) {
         let why = self.unlisted_text(key, l.piece) + ", so who paid it is unknown";
         let title = format!("Not followed: {why}");
+        // A source one hop back, as a source flow's (rule 29): the traced outflow's hop + 1,
+        // its path (no transaction to add: who paid it is not listed).
+        let hops = target.hop.saturating_add(1);
         if let Some(prev) = self.leads.iter_mut().find(|p| {
             p.address.as_ref() == Some(&key.0)
                 && p.asset.contract == asset.contract
                 && p.title == title
         }) {
-            prev.amount += l.amount;
-            prev.seed_equivalent += l.equiv;
-            prev.certain += l.certain;
-            prev.hops = prev.hops.min(target.hop);
+            prev.amount = prev.amount.saturating_add(l.amount);
+            prev.seed_equivalent = prev.seed_equivalent.saturating_add(l.equiv);
+            prev.certain = prev.certain.saturating_add(l.certain);
+            // The route of the part with the fewest hops (of equal ones the first).
+            if hops < prev.hops {
+                prev.hops = hops;
+                prev.via = target.from.clone();
+                prev.tx_hash = Some(target.tx_hash.clone());
+                prev.path = target.path.clone();
+            }
             prev.first_time = match (prev.first_time, target.time) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -2487,7 +2606,7 @@ impl<'a> AccountTracer<'a> {
             seed_equivalent: l.equiv,
             certain: l.certain,
             first_time: target.time,
-            hops: target.hop,
+            hops,
             confidence: claim.confidence(),
             claim,
             path: target.path.clone(),
@@ -2516,24 +2635,35 @@ impl<'a> AccountTracer<'a> {
                 } else {
                     Vec::new()
                 };
-            for f in &self.flows {
+            for (f, &(index, lookup)) in self.flows.iter().zip(&self.flow_spots) {
                 if f.to != bridge || f.asset.contract != asset.contract || f.amount == 0 {
                     continue;
                 }
-                match into.iter_mut().find(|(h, from, total, _)| {
-                    *h == f.tx_hash && *from == f.from && *total == f.transfer_amount
+                // The same transfer (TRACING.md §4.5, "same transfer"): its transaction, sender
+                // and index, or, numbered by another source, its transfer amount. Two
+                // transfers are never one exit.
+                match into.iter_mut().find(|(h, from, i, l, total, _)| {
+                    *h == f.tx_hash
+                        && *from == f.from
+                        && if *l == lookup {
+                            *i == index
+                        } else {
+                            *total == f.transfer_amount
+                        }
                 }) {
-                    Some(e) => e.3 += f.amount,
+                    Some(e) => e.5 = e.5.saturating_add(f.amount),
                     None => into.push((
                         f.tx_hash.clone(),
                         f.from.clone(),
+                        index,
+                        lookup,
                         f.transfer_amount,
                         f.amount,
                     )),
                 }
             }
             let mut exits = Vec::new();
-            for (tx_hash, from, transfer_amount, amount) in into {
+            for (tx_hash, from, _, _, transfer_amount, amount) in into {
                 let outcome = match self.tx(&tx_hash).await {
                     Ok(tx) => bridge::match_deposit(
                         &tx,
@@ -2542,6 +2672,7 @@ impl<'a> AccountTracer<'a> {
                         &asset,
                         transfer_amount,
                         self.labels,
+                        self.config.stop_confidence,
                     ),
                     Err(e) => BridgeOutcome::NotRecorded {
                         reason: format!("could not read the transaction: {e}"),
@@ -2582,9 +2713,9 @@ impl<'a> AccountTracer<'a> {
                     continue;
                 }
                 let asset = self.key_asset(&key);
-                let amount: u128 = parked.iter().map(|c| c.amount).sum();
-                let equiv: u128 = parked.iter().map(|c| c.equiv).sum();
-                let certain: u128 = parked.iter().map(|c| c.certain).sum();
+                let amount = sat_sum(parked.iter().map(|c| c.amount));
+                let equiv = sat_sum(parked.iter().map(|c| c.equiv));
+                let certain = sat_sum(parked.iter().map(|c| c.certain));
                 let main = parked
                     .iter()
                     .min_by_key(|c| c.hop)
@@ -2720,6 +2851,19 @@ fn rest_claim(mixed_in: &Option<String>, rule: AllocationRule) -> Claim {
     }
 }
 
+/// Backward through a swap: the part of what the recipient `given` that stands for the
+/// `traced` amount of the `received` funds. `received` is 0 only when no amount is traced
+/// (only the seed equivalent grew) and the lookup lists no transfer of the key's asset to the
+/// recipient: then no amount is traced back either (0, as 0 × given / anything), only the
+/// seed-equivalent share, instead of a division by zero.
+fn given_share(given: u128, traced: u128, received: u128) -> u128 {
+    if received == 0 {
+        0
+    } else {
+        mul_div(given, traced, received)
+    }
+}
+
 fn contract_endpoint(s: &AccountSummary) -> Terminate {
     let mut evidence = vec![
         "the address holds contract code: funds sent to it are pooled by the contract".to_string(),
@@ -2741,5 +2885,17 @@ fn contract_endpoint(s: &AccountSummary) -> Terminate {
             confidence: Confidence::High,
             evidence,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_share_of_nothing_received_is_zero() {
+        // Review item 6: mul_div would panic on the zero divisor.
+        assert_eq!(given_share(5, 0, 0), 0);
+        assert_eq!(given_share(10, 3, 6), 5);
     }
 }

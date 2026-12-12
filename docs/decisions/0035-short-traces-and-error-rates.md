@@ -1,7 +1,8 @@
 # 0035: The short-trace set and the measured error rates (the rest of the ADR-0015 gate)
 
-**Status:** Proposed (2026-12-10). Accepted once the accuracy gate has passed with both on a release
-commit. Point A.10 (what the "scenario set" is) is the owner's decision (2026-12-10: real
+**Status:** Accepted (2026-12-12). Proposed 2026-12-10, to be accepted once the accuracy gate had passed
+with both on a release commit: it passed on 0.4.0's commit 3fd0170 (Actions run 48903156429, the fourth
+gate run below). Point A.10 (what the "scenario set" is) is the owner's decision (2026-12-10: real
 transactions per engine path).
 
 ## Context
@@ -123,6 +124,18 @@ under Consequences.
      agreed, wrong, unverified, and the 3/*n* bound;
    - the Ethereum job stops at the first sign of a spent daily quota (Infura's HTTP 402) and says so.
    The live tests now send the Tron keys (before, the gate set them but no test read them).
+   Bitcoin's golden recordings (`tests/golden_live.rs`) are checked the same way since the fourth
+   gate run (below): the same client (`tests/gate/mod.rs`), and one more attempt after the same
+   pause for a recording with unverified facts; a stated gap still fails a golden recording.
+   Since that run too, a Bitcoin host that gives no answer to a request on any of its tries rests
+   ten minutes: it is not asked while it rests, so the facts it would have checked stay
+   unverified, and the second attempt waits until no host rests. The rule is unchanged (a fact
+   still unverified after the second attempt fails the gate); what changes is that a host that
+   has stopped answering is not sent every remaining lookup's tries, and that a part fails in
+   its time limit, saying which facts went unchecked, instead of running into it. A part that
+   failed with no wrong fact may be re-run alone on the same commit; a part that printed a wrong
+   fact in any attempt never is (`accuracy-gate.yml` says so: release.yml cannot tell a re-run
+   from a first attempt).
 10. **The scenario set** (ADR-0015 point 4; the owner's decision, 2026-12-10): real transactions
     chosen to reach named engine paths the sampled set rarely does, in
     `tests/short_traces/bitcoin-scenarios/`, listed in the sampler (`SCENARIOS`, mostly the
@@ -150,6 +163,52 @@ under Consequences.
     and its SHA-256, and lists the trace in the manifest's `refreshed` (commit, date, why); CI
     checks each entry names a trace of the set. The trace stays in the set: a refresh is not a
     swap.
+
+14. **The account scenario sets** (second version of the set, 2026-12-11; the owner's decision of
+    A.10 applied to Ethereum, the rollups and Tron): real transactions reaching the account paths
+    TRACING.md §4.5 rules 13 to 29 now cover, in `tests/short_traces/<ethereum|arbitrum|optimism|base|tron>-scenarios/`,
+    listed in the sampler (`examples/short_traces/scenarios.rs`, `SCENARIOS`), made by
+    `examples/short_traces.rs <set> 0`. Fixed before any was run:
+    - **Settings:** the app's defaults for what the sampled set turns off: **labels on** (the built-in
+      packs; every lookup and its answer kept in the recording's `labels`, so the replay and the
+      reference never read the packs) and **address checks on**; otherwise the short settings of A.3
+      (2 hops, 8 addresses, 20 movements a history, pages of 21 rows), allocation pro rata (the
+      app's default). Each runs as the chain stood a fixed window after the scenario's transaction:
+      Ethereum 216,000 blocks, Arbitrum One 10,368,000, OP Mainnet and Base 1,296,000, Tron 864,000
+      (about 30 days each; one set per chain, since a manifest has one window).
+    - **Candidates by a stated query, never by hand:** each scenario names an address and an asset
+      and takes the transfers into it (or out of it) from a fixed block (Ethereum 20,000,000,
+      Arbitrum One 220,000,000, OP Mainnet 121,000,000, Base 15,500,000; Tron from 2024-06-01 00:00
+      UTC), oldest first, as `alchemy_getAssetTransfers` (ether: the transactions' own value) or
+      TronGrid's TRC-20 list gives them, at most 40 candidates. Two queries have two steps: OP
+      Stack deposits traced back take the ether paid into the chain's portal on Ethereum and then
+      the payer's first ether transfer on the rollup from the rollup block of the payment's time;
+      the Safe scenario takes the proxies Safe's v1.3.0 factory made in 2,000 blocks from block
+      20,000,000 (its `ProxyCreation` logs) and the first transfer into each.
+    - **Seed rule per scenario:** the transfer found itself (backward scenarios, the trace started
+      at a labelled bridge, the Safe, deposits traced back); or one transfer earlier (the latest
+      transfer of the asset into the found transfer's sender before its block, so the path is
+      reached one hop in, as a trace would reach it); or two transfers earlier for deposit
+      addresses (rule 15 never checks the seed address's keys); for the unwrap, the latest WETH
+      received by the recipient of WETH's ether.
+    - **Admission:** the first candidate in the query's order whose trace reaches the scenario's
+      path (a check on the report written per scenario: a swap, a swap through WETH, an exchange
+      label, a deposit address, with gas funding for the token one, a busy wallet, a contract
+      endpoint, the Safe followed as a wallet, a bridge record of the family, a withdrawal record,
+      unlisted ether placed, "Brought from Ethereum") and passes A.5 (replay, balance, no data
+      error, the live check finds nothing wrong or unverified within 180 s). A forward start
+      address with more than 20 movements up to the as-of block, counted from the transfer lists
+      before tracing (a lower bound of its history), is left out with that reason without
+      tracing it, as the trace itself would leave it out. Every candidate is listed with its
+      outcome; a wrong fact stops the sampler. One trace per scenario; chosen, so no rate
+      follows from them.
+    - **Live and offline** as the other sets: CI replays them (`tests/short_traces.rs`) and compares
+      them with the blind reference (`tests/reference_account.rs`, `ACCOUNT_SETS`); the gate checks
+      them live in `ethereum_scenarios_have_no_wrong_facts`, `ethereum_rollup_scenarios_have_no_wrong_facts`
+      (Infura's node for each rollup, in the Ethereum job, which has the keys) and
+      `tron_scenarios_have_no_wrong_facts`.
+    - **Out of scope:** arrivals (rule 25, read after the trace and checked on the other chain), as
+      §4.5 says.
 
 **Implementation** (2026-12-10). The first set, in `crates/ct-verify/tests/short_traces/` (3.75 MB):
 - **Bitcoin:** 150 admitted of 159 considered: 8 over the per-trace budget (3 took more than
@@ -193,6 +252,25 @@ under Consequences.
   second), Ethereum 40 (job 51 minutes, of which the short traces 45), Tron 40 (job 47 minutes,
   of which the short traces 17), Bitcoin's golden recordings and the 11 scenarios (job 27
   minutes, the scenarios 17), and every golden recording.
+- **Fourth gate run** (2026-12-12, on main 3fd0170, the 0.4.0 commit, Actions run 48903156429):
+  Tron (job 47 minutes) and Ethereum (51) passed with no fact wrong or left unverified. Bitcoin's
+  golden recordings failed with no wrong fact: blockstream.info rate-limited the runner and left
+  19 facts unverified (14 in `bitfinex-2016-hack`, 5 in `colonial-pipeline-2021`). That check still
+  asked the hosts at the app's pace and had no second attempt; the scenarios did not run, because
+  `cargo test` stops at the first failed test binary. The first short-trace part reached its
+  200-minute limit after six traces: five confirmed, the sixth with three address lookups that
+  mempool.space did not answer in time, and then nothing more was printed for almost three hours.
+  The second part passed in 26 minutes. The third reached the limit too: 16 traces confirmed in
+  13 minutes, then mempool.space left 24 of the next trace's 50 address lookups unanswered. Each
+  was sent six times, about five minutes a lookup, so that trace took almost two hours, and the
+  one after it printed nothing before the limit. No wrong fact was seen in any part. Since then
+  the golden recordings ask the hosts as the short traces do and get their second attempt; a
+  stated gap still fails them. A host that stops answering rests (point 9), and mempool.space is
+  asked once a second, half as often as before. The failed parts of the run were re-run on the
+  same commit, so that 0.4.0 is checked by the code it ships, and all passed with no fact wrong
+  or left unverified: the golden recordings and the scenarios in 26 minutes, the first part in
+  52 and the third in 45. In each of those two parts mempool.space did not answer one address
+  lookup in time, and that trace's facts cleared when it was checked again five minutes later.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
@@ -232,6 +310,40 @@ under Consequences.
     earlier unconfirmed transaction on its route. Gaps closed in TRACING.md: which items of a
     channel close's witness script are compared, and what a whole-transaction start does when
     every output it could follow holds nothing (a burn). None changed a stored report.
+
+**Implementation of A.14** (2026-12-11), 31 traces, 351 candidates, no wrong fact:
+- **Ethereum** (23 of 156): a swap of ether through Uniswap's V2 router, of USDC into its USDC/WETH pair,
+  and one traced back; a WETH wrap; Binance's labelled wallet traced back; deposit addresses of it in
+  ether and in USDT (with its gas funding); a busy unlabelled wallet (Coinbase's, 0x7166…75d3)
+  traced back; ENS's controller as a contract endpoint; a Safe followed as a wallet; a deposit
+  record of every family the app decodes (OP Stack, Arbitrum, Polygon PoS, Scroll, Linea,
+  StarkGate, Ronin, ZKsync, Hop, Synapse, Wormhole in ether and in USDC); a trace started at
+  Arbitrum's delayed inbox. **Arbitrum One** (1 of 41): a withdrawal through ArbSys. **OP
+  Mainnet** (3 of 24): unlisted ether placed by the balance, ether brought from Ethereum traced
+  back, a withdrawal. **Base** (2 of 8): brought from Ethereum, a withdrawal. **Tron** (2 of 122,
+  without keys): Binance's labelled wallet and a busy unlabelled wallet (TDqSqu…hSCf), each traced
+  back. The blind reference agrees on all 31.
+- **Not covered**, each after its 40 candidates: a WETH unwrap (39 recipients of WETH's ether had
+  more than 20 movements, mostly routers; one had no earlier WETH); Arbitrum One's unlisted ether
+  forward (36 payers with more than 20 movements, 2 whose ether was all unlisted, 2 that did not
+  place any); a SunSwap swap on Tron, through the labelled smart router or SunSwap V1's USDT pool
+  (77 payers with more than 20 movements, 3 over the 180 s check budget without keys); a deposit
+  address on Tron (30 payers with more than 20 movements; the other 10 paid Binance's wallet from
+  busy wallets, not deposit addresses). The unlisted ether traced backward (a second query, below)
+  is listed in the sampler for Arbitrum One and OP Mainnet and is still to be recorded.
+- **Changed before any trace of it was admitted, each stated in the sampler:** the first run
+  counted ether contracts paid into the queried address (a router was then paid by WETH); the
+  queries now take the payer's own transaction. The first deposit-address scenarios started at
+  the deposit address, which rule 15 never checks; they start one transfer earlier and their
+  first 80 candidates were dropped. Busy start addresses are counted before tracing and the
+  candidates raised from 8 to 40 after the first swap scenario's 8 were all busy. The first
+  busy wallet named (0xa9d1…3e43) paid nothing from the fixed block. Added after a query's 40
+  found nothing, as A.10 added a second Lightning close: Scroll's L1 ETH gateway (the router's ether
+  was the fee of token deposits) and the backward unlisted-ether queries.
+- **Verifier gap found:** a contract's nonce starts at 1 (EIP-161), so the native-history check
+  of a Safe that sent nothing reads "the nonce rose by 1 in 0 sent transactions" and leaves the
+  history unverified (a stated gap, never "wrong"); 8 Safe candidates were left out by it (A.5:
+  decided again once the verifier accounts for it).
 
 ### Part B: measured error rates
 1. **Only independent ground truth, named per row.** A rate is measured only against data the
@@ -304,6 +416,55 @@ under Consequences.
    weight is a separate decision with its own measurement on cases held out from the ones it is
    judged on.
 
+7. **Ethereum and Tron (second version of the set, 2026-12-11).** Rows added, each asked as the
+   engine decides it, labels off:
+   - **Busy-wallet detection on Ethereum and Tron**, per role: the lines of Bitfinex's pinned
+     `wallets.txt` labelled "ETH/ERC20" or "Tron TRX/TRC10/TRC20" with hot or cold (3 hot and 2
+     cold on Ethereum, one of each on Tron; Ethereum Classic, Polygon and the rest left out with
+     their label). A case is decided as at an address a trace reaches: a contract that is not a
+     contract wallet ends the trace as a contract; otherwise `service_from_account` at the stop
+     level, not busy being the error.
+   - **Service stop at Ethereum exchange accounts named in complaints**: every Ethereum address
+     the two 2020 complaints and *United States v. Approximately 225,364,961 USDT*
+     (1:25-cv-01907, D.D.C., 2025) print in full, classed as in point 2 (accounts; connected
+     only, left out; no Ethereum address in them is described in words of ownership). Each
+     account address D is reached one transfer in, never as the trace's start (which is
+     followed whatever it is, and is exempt from the deposit-address check): a receipt R of D
+     is chosen (the transfer the complaint gives the amount and date of, where exactly one
+     receipt of that amount falls on that date or the next; else the oldest receipt of the
+     asset the complaint names in the period it gives; else the oldest), and the trace starts at
+     R's sender X from the last transfer of that asset into X in a block before R's. Settings:
+     `AccountTraceConfig::default()` except at most 2 hops, as of the tip read when built less
+     64 blocks. A stop is the deposit-address rule (§4.1), a busy wallet, or a contract (an
+     exchange's forwarding contract; listed apart); followed on through D is the error; a trace
+     that ends before deciding at D is listed, not counted.
+   **Sources and checks.** The Bitcoin rows' rule, two keyless operators that must agree, cannot
+   be met on Ethereum: no keyless source serves Ethereum histories reliably (Blockscout's were
+   found wrong and its counts unreliable, `docs/DATA_SOURCES.md`), and no second source counts
+   what an address received. So an account case is read through the app's own reader, as a trace
+   reads it (Alchemy with the user's free key; on Tron Tronscan and TronGrid, no key), and checked
+   by "Verify facts" against another operator (Infura with the user's free key, and publicnode;
+   on Tron TronGrid's own lists and Tronscan); a case with a fact found wrong is left out with
+   the finding, and what could not be confirmed (an Ethereum band above what the nonce, the
+   transactions sent, can confirm) is printed with the case. A court case's check covers every
+   fact the decision at D rests on (the seed and R, D's histories, every address's facts, D's
+   destination's counts among them); the rest of what its trace read (the start's history, which
+   decides only how much reaches D) is checked too when the whole recording holds at most 400
+   transactions, else the case says it was not (the check costs Infura credits the accuracy gate
+   shares). Keys are read from the environment only and are in no file.
+   **Not measured, with the reason in TRACING.md:** Tron deposit addresses (the complaints read
+   print Tron addresses only as wallets whose USDT the issuer froze: 1:25-cv-02967 and
+   1:26-cv-08010, read and not used), wrong stops at an Ethereum or Tron owner's own wallet (no
+   complaint read describes one in words of ownership), Arbitrum, OP Mainnet and Base. The new
+   rows enter `baseline.json` at their first counts (no release yet).
+   **First counts (2026-12-11):** Ethereum exchange accounts 3 errors of 16 decided (20 traced, 4
+   not reached by the trace), Bitfinex Ethereum/Tron hot 0 of 3, cold 0 of 3. The 3 errors are OKX
+   deposit addresses in 1:25-cv-01907 (¶178, ¶180, ¶184): each paid its USDT to several collecting
+   wallets (the same few across all three), which §4.1's rule (every payment to one wallet) does
+   not recognise. That is a known miss of the rule, not a fault of the data; a rule for deposit
+   addresses that sweep to a set of collecting wallets is a ROADMAP item, and changing it is a new
+   version of the rows.
+
 **Implementation** (2026-12-10, after an independent audit of the first measurement). The set is
 in `crates/ct-verify/tests/error_rates/` (format `corpus.rs`, sources `SOURCES.md`), built by
 `examples/error_rates.rs` and recomputed by `tests/error_rates.rs`, which checks TRACING.md's
@@ -353,8 +514,9 @@ again, on a new date.
   the virtual machine, which carry no contract result, read as failed, so a 2018 address's
   history held its fees but not its TRX transfers; caught by the verifier against Tronscan), and
   four verifier gaps that only left traces unverified (above, and reading the set's own files).
-- A release needs a larger gate: about three and a half hours (3 h 23 min on 2026-12-11;
-  Bitcoin's parts, one after another; Ethereum and Tron in about an hour each, alongside), and
+- A release needs a larger gate: about six hours (3 h 23 min on 2026-12-11, when mempool.space
+  was asked twice as often as since the fourth gate run, point 9; Bitcoin's parts, one after
+  another; Ethereum and Tron in about an hour each, alongside), and
   per run about 40% of Infura's free daily credits (3M; an estimate from the per-trace budget,
   A.5, the golden recordings not counted). The Ethereum job passed twice in the UTC day of
   2026-12-11, so about two runs a day fit when the key is used for nothing else; a
@@ -363,8 +525,9 @@ again, on a new date.
   offline test fails until the reference or TRACING.md says why.
 - A change to a heuristic updates the published rates in the same commit, and cannot raise an
   error count without an ADR.
-- Not covered, stated in TRACING.md and the release notes: label rules (labels off), the account
-  address checks (off), bridge deposits and arrivals, swaps, the rollups, Ethereum transactions
+- Not covered by the sampled sets, stated in TRACING.md and the release notes: label rules (labels
+  off), the account address checks (off), bridge deposits and arrivals, swaps, the rollups (the
+  account scenario sets, A.14, reach these by chosen transactions, arrivals excepted), Ethereum transactions
   before Byzantium, Tron transfers recorded without a result as seeds (the sampler takes only
   `SUCCESS`; they are still read and checked inside traces), and Bitcoin address counts
   below what the verifier can bound (the verifier checks only that a recorded count is not above
