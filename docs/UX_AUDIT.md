@@ -46,7 +46,7 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 |---|---|---|
 | Five-region layout (top, left, canvas, right context, bottom activity) | Done (stage 6), without the left region | Trace board: form, graph, leads, details panel (`TraceBoard.tsx`, `DetailsPanel.tsx`); the results panel is resized and hidden from the bar beside it, the details from the bar under them (`Splitter.tsx`); running work is a strip at the bottom of every page (`TaskStrip.tsx`). |
 | Right panel by selected object | Done | Details panel for addresses, transactions, leads, groups, with claims and evidence (`DetailsPanel.tsx`). |
-| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded, view (graph or route)} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: zoom/pan, dragged positions, scroll. The last trace opened in a case is kept (stage 1, `workspace.json`). |
+| Persist selection, filters, expansion | Partial | `ViewState` {lead, hideBp, simplify, expanded, view (graph or route), camera (zoom and pan, `lib/camera.ts`)} kept in history and in saved traces (`view_state`, `SaveToCase.tsx`, `CaseTraceView.tsx`). Not kept: dragged positions, scroll. The last trace opened in a case is kept (stage 1, `workspace.json`). |
 | Restore last workspace on reopen | Partial (stage 1) | Offered, not done by itself: the start page lists what was recently opened and names the current case, and the case page's "Pick up where you left off" opens the last trace as it was left (`workspace.json`). The board's layout is remembered (stage 6). A trace that was running does not survive the window (ADR-0036 point 4). |
 | Reset view without deleting data | Done | "Lay out again" button (`TraceBoard.tsx`). |
 | Layout preferences remembered | Done (stage 6) | The results panel's width, hidden or shown, and the details' share (`lib/layout.ts`); the legend open or closed (`Legend.tsx`); Standard or Advanced; the report's parts. All in local storage, per window. |
@@ -131,11 +131,11 @@ stage of ROADMAP Phase 6 has since changed say so ("stage N"); the rest describe
 
 | Requirement | Status | Evidence / note |
 |---|---|---|
-| Keyboard, focus, contrast | Done | Third/fifth UI audits (ROADMAP Phase 3); e2e checks. |
+| Keyboard, focus, contrast | Done | Third/fifth UI audits (ROADMAP Phase 3); e2e checks. Design pass after stage 6: an automated WCAG 2.1 AA audit of every page in light and dark finds nothing; one main region, one banner, a skip link, one h1 and no skipped heading level, kept by `e2e/layout.e2e.mjs`. |
 | Reduced motion | Done (stage 6) | With the system setting on nothing glides, fades or sweeps: the styles' rule reaches `::before` and `::after` too, the running trace's bar is left out, the graph's highlights do not fade (`GraphCanvas.tsx`, `lib/graph.ts`). A browser check finds no animation or transition left. |
 | Standard / advanced mode | Done (stage 4b) | A switch (`role="switch"`) in the top bar, remembered per window; changes only what is shown (browser check: leads, accounting and graph identical in both). |
 | Shortcut help | Done (stage 6) | "Shortcuts" in the top bar and Ctrl+/ (`Shortcuts.tsx`, the list in `lib/shortcuts.ts`): every key the app handles, by where it acts. |
-| Dark navy forensic theme | Not adopted for now | Current light theme is contrast-audited; a dark theme is a later option, not a redesign. |
+| Dark navy forensic theme | Partly, by the system setting | The app follows the system's light or dark setting with a navy dark palette (`styles.css`); both pass the contrast audit. No separate switch in the app. |
 
 ## Summary
 

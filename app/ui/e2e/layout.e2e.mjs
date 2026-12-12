@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Browser checks of the layout work (ADR-0036 stage 6) in mock mode (no network): the results
 // panel is resized by dragging its bar or from the keyboard, hidden and shown, and both are
-// remembered; a trace or a check of its facts goes on when its page is left, listed at the
+// remembered; the graph opens again where it was zoomed and moved to; a trace or a check of its facts goes on when its page is left, listed at the
 // bottom of every page with a Stop, and opened from there without running again; at most
 // three run at once; the shortcut sheet opens from the top bar and by Ctrl+/, keeps the focus
 // and gives it back; F and R act in the graph only; and with the system's "reduce motion" on
@@ -71,6 +71,32 @@ try {
   await page.goto(`${BASE}/?mock=1&debug=1${trace()}`);
   await page.waitForSelector(".summary-amount", { timeout: 15000 });
   await settled();
+
+  // ---- The graph's zoom and pan are kept with the trace (Back, Forward, the page opened again) ----
+  const opening = await graph();
+  await page.evaluate(() => {
+    const cy = window.__chaintrailCy;
+    cy.viewport({ zoom: cy.zoom() * 1.6, pan: { x: cy.pan().x - 140, y: cy.pan().y + 60 } });
+  });
+  const looked = await graph();
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.waitForSelector(".summary-amount", { timeout: 15000 });
+  await page.waitForFunction(() => window.__chaintrailCy?.nodes().length > 0);
+  await settled();
+  const back = await graph();
+  check(moved(opening, looked) && !moved(looked, back), "the graph opens again where it was zoomed and moved to, not at its opening view");
+  await page.locator(".canvas").focus();
+  await page.keyboard.press("f");
+  await settled();
+  await page.waitForTimeout(800);
+  const whole = await graph();
+  await page.reload();
+  await page.waitForSelector(".summary-amount", { timeout: 15000 });
+  await page.waitForFunction(() => window.__chaintrailCy?.nodes().length > 0);
+  await settled();
+  check(!moved(whole, await graph()), "and a view the app made (F: the whole graph) is kept too");
+
   const bar = page.getByRole("separator", { name: "Width of the results panel" });
   check((await width("aside.side")) === 400, "the results panel opens at its default width");
   check((await bar.getAttribute("aria-valuenow")) === "400" && (await bar.getAttribute("aria-controls")) === (await page.getAttribute("aside.side", "id")), "its bar says the width and what it sizes");
@@ -298,6 +324,34 @@ try {
     "no control on the page has a transition left (the switch, the panels, the sheet)",
   );
   check(/reduce motion/.test(await still.getByRole("dialog", { name: "Keyboard shortcuts" }).textContent()), "the sheet says the app follows the system's setting");
+
+  // ---- Landmarks and headings (the design pass) ------------------------------------------------
+  // Every page has one banner, one main region and one first-level heading, headings go down one
+  // level at a time, and the first Tab stop skips to the page without changing the address.
+  const a11y = watch(await browser.newPage({ viewport: { width: 1440, height: 900 } }));
+  for (const to of ["#/", "#/cases", "#/labels", "#/glossary", "#/settings", trace()]) {
+    await a11y.goto(`${BASE}/?mock=1${to}`);
+    await a11y.locator("h1").first().waitFor({ state: "attached" });
+    if (to === trace()) await a11y.locator(".details h2").first().waitFor();
+    const shape = await a11y.evaluate(() => ({
+      banners: document.querySelectorAll("body > #root header.app-header").length,
+      mains: document.querySelectorAll("main").length,
+      h1: document.querySelectorAll("h1").length,
+      skips: [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")]
+        .map((h) => Number(h.tagName[1]))
+        .filter((n, i, all) => i > 0 && n > all[i - 1] + 1).length,
+    }));
+    check(shape.banners === 1 && shape.mains === 1 && shape.h1 === 1 && shape.skips === 0, `${to}: one banner, one main, one h1, no skipped heading level`);
+  }
+  await a11y.goto(`${BASE}/?mock=1#/labels`);
+  await a11y.keyboard.press("Tab");
+  const skip = a11y.getByRole("link", { name: "Skip to content" });
+  check(await skip.evaluate((el) => el === document.activeElement), "the first Tab stop is the skip link");
+  await a11y.keyboard.press("Enter");
+  check(
+    (await a11y.evaluate(() => document.activeElement?.id)) === "main" && (await a11y.evaluate(() => location.hash)) === "#/labels",
+    "the skip link moves the focus to the page and keeps the address",
+  );
 
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.slice(0, 2).join(" | ")}` : ""}`);
   await browser.close();

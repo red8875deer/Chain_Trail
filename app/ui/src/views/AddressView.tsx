@@ -100,7 +100,9 @@ export function AddressView({ address }: { address: string }) {
                     <th>Date</th>
                     <th>Transaction</th>
                     <th className="num">Change for this address</th>
-                    <th />
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

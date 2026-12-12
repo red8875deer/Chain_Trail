@@ -57,7 +57,7 @@ export function CrossDetails({
   return (
     <section className="details" aria-label="Selected cross-chain link">
       <div className="details-head">
-        <h3>{CROSS_NAMES[c.status]}</h3>
+        <h2>{CROSS_NAMES[c.status]}</h2>
         <button type="button" className="btn subtle" onClick={onClose}>
           Close
         </button>

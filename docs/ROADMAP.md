@@ -390,7 +390,10 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       (`workspace.json`, never read by the engine, not exported); "Pick up where you left off" on the case page
       with incomplete traces listed; recently opened addresses, transactions and traces on the start page
       (this window only); save status in the top bar for every case write
-- [ ] Stage 1 follow-up: keep the graph's zoom and pan in the screen state (today it re-fits on opening)
+- [x] Stage 1 follow-up: the graph's zoom and pan are kept in the screen state (`lib/camera.ts`: the zoom and
+      the graph's point at the canvas's middle, so another window size shows the same place): Back, Forward,
+      reload, a saved trace reopened and "Pick up where you left off" open the graph where it was left; a link
+      to a lead opens on that lead; a damaged state opens as before
 - [x] Stage 2: findings in the case: title, observation (the investigator's summary) with the records it rests
       on (addresses, transactions, saved traces, leads), assessment labelled as the investigator's, their own
       confidence, limitations, open questions; bookmarks; an append-only activity log (`activity.jsonl`: traces,
@@ -456,6 +459,16 @@ Gap audit of the owner's UX specification: `docs/UX_AUDIT.md`.
       fading highlights followed the setting nowhere, and now do. The top bar takes a second line instead
       of making the page wider than a narrow window. Demo mode takes `&delay=<ms>` to make the recorded
       answers slow enough to try this; browser checks (`e2e/layout.e2e.mjs`) run all of it
+- [x] Design pass after stage 6: every page in light and dark checked with an automated WCAG 2.1 AA audit
+      (no contrast failures; landmarks and headings fixed): the page is the one main region under one banner,
+      a "Skip to content" link is the first Tab stop (it moves the focus and leaves the address alone),
+      every page has one first-level heading and no skipped heading level (the trace board, the selection's
+      details and the request and rule blocks moved up a level, at the same size), both search forms are
+      named, the table of an address's moves names its actions column. Alignment: summary cards lose the
+      list's stray margin, buttons and the copy chip share a line, the start page's three cards end on one
+      row of buttons, a row's two trace links start at the same edge, a selection's title and Close sit on
+      one baseline; fields take the buttons' rounding, the file picker's button follows the theme, and the
+      search boxes' hints fit. Browser checks (`e2e/layout.e2e.mjs`) keep landmarks, headings and the skip link
 
 ## Later
 - Watchlists and alerts when traced funds move
