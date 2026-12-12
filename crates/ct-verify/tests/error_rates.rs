@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use corpus::*;
+use ct_heuristics::account::{
+    ACCOUNT_SERVICE_HIGH, ACCOUNT_SERVICE_MEDIUM, contract_wallet, service_from_account,
+};
 use ct_heuristics::btc::service::{
     SERVICE_HIGH_SPENDS, SERVICE_HIGH_TXS, SERVICE_MEDIUM_SPENDS, SERVICE_MEDIUM_TXS,
 };
@@ -2123,6 +2126,468 @@ fn bitfinex_rows(c: &BitfinexCorpus, failures: &mut Vec<String>) -> Vec<Row> {
     rows
 }
 
+// ---- Busy-wallet detection on Ethereum and Tron: Bitfinex's list (ADR-0035 B.7) ----
+
+fn chain_name(c: ct_core::Chain) -> &'static str {
+    match c {
+        ct_core::Chain::Ethereum => "Ethereum",
+        ct_core::Chain::Tron => "Tron",
+        _ => "another chain",
+    }
+}
+
+fn account_counts(s: &ct_core::AccountSummary) -> String {
+    let n = |v: u64, at_least: bool| {
+        format!(
+            "{}{}",
+            if at_least { "at least " } else { "" },
+            thousands(v)
+        )
+    };
+    format!(
+        "{} transactions, {} token transfers",
+        n(s.tx_count, s.tx_count_at_least),
+        n(s.token_transfer_count, s.token_transfer_count_at_least)
+    )
+}
+
+fn bitfinex_account_rows(c: &AccountBusyCorpus, failures: &mut Vec<String>) -> Vec<Row> {
+    let mut keys: BTreeMap<String, usize> = BTreeMap::new();
+    for k in c
+        .cases
+        .iter()
+        .map(|b| format!("line {}", b.line))
+        .chain(c.excluded.iter().map(|e| e.key.clone()))
+    {
+        *keys.entry(k).or_default() += 1;
+    }
+    let lines: BTreeSet<String> = c
+        .population
+        .iter()
+        .map(|l| format!("line {}", l.line))
+        .collect();
+    if keys.values().any(|&v| v != 1) || keys.keys().cloned().collect::<BTreeSet<_>>() != lines {
+        failures.push("bitfinex-accounts: a line is not exactly one of case or left out".into());
+    }
+    let stop = TraceConfig::default().stop_confidence;
+    let bitcoin = c
+        .excluded
+        .iter()
+        .filter(|e| e.reason.starts_with("the Bitcoin chain"))
+        .count();
+    let other_chains = c
+        .excluded
+        .iter()
+        .filter(|e| e.reason.starts_with("another chain"))
+        .count();
+    let rest: Vec<&Exclusion> = c
+        .excluded
+        .iter()
+        .filter(|e| {
+            !e.reason.starts_with("another chain") && !e.reason.starts_with("the Bitcoin chain")
+        })
+        .collect();
+    let mut rows = Vec::new();
+    for role in ["hot", "cold"] {
+        let mine: Vec<&AccountBusyCase> = c.cases.iter().filter(|b| b.role == role).collect();
+        let mut errors = 0;
+        let mut each = Vec::new();
+        let mut per_level: BTreeMap<String, usize> = BTreeMap::new();
+        for b in &mine {
+            let s = &b.summary;
+            // As the engine decides at an address it reaches (TRACING.md §4, "Endpoints"): a
+            // contract that is not a contract wallet ends the trace as a contract; otherwise
+            // the busy rule at the stop level.
+            let verdict = if s.is_contract && !contract_wallet(s) {
+                *per_level.entry("contract".into()).or_default() += 1;
+                "a contract: the trace ends there as \"sent to a contract\", not at a service"
+                    .to_string()
+            } else {
+                match service_from_account(s).filter(|h| h.confidence >= stop) {
+                    Some(h) => {
+                        *per_level.entry(h.confidence.to_string()).or_default() += 1;
+                        format!("busy, {}", h.confidence)
+                    }
+                    None => {
+                        errors += 1;
+                        *per_level.entry("not busy".into()).or_default() += 1;
+                        if service_from_account(s).is_some() {
+                            "below the stop level".to_string()
+                        } else {
+                            "not busy".to_string()
+                        }
+                    }
+                }
+            };
+            let checked = if b.notes.is_empty() {
+                format!("confirmed by {}", b.checked_by.join(" and "))
+            } else {
+                format!(
+                    "checked against {}, which noted: {}",
+                    b.checked_by.join(" and "),
+                    b.notes.join("; ")
+                )
+            };
+            // The reader's name is its first source; on Tron the counts come from Tronscan
+            // first (`ct_providers::tron_provider`).
+            let reader = match b.chain {
+                ct_core::Chain::Tron => "Tronscan, or TronGrid where it fails",
+                _ => b.read_from.as_str(),
+            };
+            each.push(format!(
+                "`{}` ({}, \"{}\"): {} (read from {reader} at block {}; {checked}): {verdict}",
+                b.address,
+                chain_name(b.chain),
+                b.label,
+                account_counts(s),
+                thousands(b.tip),
+            ));
+        }
+        let n = mine.len();
+        let levels = per_level
+            .iter()
+            .map(|(k, v)| format!("{k} {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push(Row {
+            id: if role == "hot" {
+                "busy-bitfinex-accounts-hot"
+            } else {
+                "busy-bitfinex-accounts-cold"
+            },
+            title: format!("Busy-wallet detection on Ethereum and Tron: Bitfinex's {role} wallets"),
+            decision: format!(
+                "whether an address's activity marks it as a service (§4, busy address: {} \
+                 transactions or token transfers, whichever is larger, for Medium, {} for \
+                 High). A trace that reaches a busy address ends there at an \"unknown \
+                 service\" lead; an error lets it go on through the exchange's wallet as if it \
+                 were the sender's. The same counts decide whether a wallet that always pays one \
+                 address is a deposit address (§4.1: the destination busy and not a contract), \
+                 which this row does not measure.",
+                thousands(ACCOUNT_SERVICE_MEDIUM),
+                thousands(ACCOUNT_SERVICE_HIGH)
+            ),
+            level: format!(
+                "{} or above (the engine's stop level); each case's level is under Result.",
+                capitalise(&stop.to_string())
+            ),
+            question: "do the address's counts over its whole history, as the app's reader \
+                       gave them, make it busy at the stop level (`service_from_account`, as \
+                       the engine calls it, after its contract check)? Not busy is an error."
+                .into(),
+            cases: format!(
+                "one case is one address that Bitfinex's list marks as a {role} wallet on \
+                 Ethereum (\"ETH/ERC20\": ether and its tokens) or Tron (\"Tron \
+                 TRX/TRC10/TRC20\"). The list has {} lines: {} are on the Bitcoin chain \
+                 (measured in the Bitcoin rows above), {} are other chains (Ethereum Classic, \
+                 Polygon and others, some with addresses that look like Ethereum's){}; the rest \
+                 are the {} hot and {} cold cases. Counts read {} through the app's own reader \
+                 (Alchemy on Ethereum, Tronscan and TronGrid on Tron) and checked by \"Verify \
+                 facts\" against another operator (Ethereum: Infura's and publicnode's nodes, \
+                 whose nonce counts only the transactions an address sent; Tron: TronGrid's \
+                 lists, and Tronscan's): a case is admitted only when nothing contradicts \
+                 the reader, and what could not be confirmed is listed with it.",
+                c.population.len(),
+                bitcoin,
+                other_chains,
+                if rest.is_empty() {
+                    String::new()
+                } else {
+                    format!("; {} left out ({})", rest.len(), reasons(&rest))
+                },
+                c.cases.iter().filter(|b| b.role == "hot").count(),
+                c.cases.iter().filter(|b| b.role == "cold").count(),
+                c.read
+            ),
+            truth: "Bitfinex's own list of its wallets (`wallets.txt` in its public `pub` \
+                    repository, commit of 12 December 2022), each line an address and a label \
+                    with \"hot\" or \"cold\". Limits: the exchange's own statement, not \
+                    audited; as of its date (an address can have been retired since, and the \
+                    counts run to the date read); one exchange's practice. Independent of the \
+                    rule: the rule reads only the address's counts."
+                .into(),
+            result: format!(
+                "{} of {n} ({}). {}.",
+                plural(errors, "error", "errors"),
+                if levels.is_empty() {
+                    "none".to_string()
+                } else {
+                    levels
+                },
+                each.join("; ")
+            ),
+            errors,
+            n,
+            entities: BTreeMap::from([("Bitfinex".to_string(), n)]),
+            independent: BTreeMap::from([("Bitfinex".to_string(), n)]),
+            entity_note: "one exchange.".into(),
+            not_covered: if role == "hot" {
+                "other exchanges' wallets; Arbitrum, OP Mainnet and Base (the list names none); \
+                 deposit addresses (the list names none); a wallet's counts at the time of a \
+                 traced transfer (the rule uses the whole history to date, §4)."
+                    .into()
+            } else {
+                "other exchanges' wallets; Arbitrum, OP Mainnet and Base. A cold wallet moves \
+                 rarely by design, so the rule is not expected to catch a little-used one: the \
+                 row shows how often it does."
+                    .into()
+            },
+        });
+    }
+    rows
+}
+
+// ---- Deposit-address detection on Ethereum: exchange accounts in court documents (B.7) ----
+
+/// Every case of the account corpus replayed with the engine being shipped: what it decided
+/// at the account's address.
+async fn court_account_outcomes(
+    c: &CourtAccountCorpus,
+    failures: &mut Vec<String>,
+) -> Vec<(usize, AtAccount)> {
+    let mut keys: BTreeMap<String, usize> = BTreeMap::new();
+    for k in c
+        .cases
+        .iter()
+        .map(|x| x.key.clone())
+        .chain(c.excluded.iter().map(|e| e.key.clone()))
+    {
+        *keys.entry(k).or_default() += 1;
+    }
+    let all: BTreeSet<String> = c.population.iter().map(|p| p.key()).collect();
+    if keys.values().any(|&v| v != 1) || keys.keys().cloned().collect::<BTreeSet<_>>() != all {
+        failures.push("court-accounts: an address is not exactly one of case or left out".into());
+    }
+    let mut out = Vec::new();
+    for (i, case) in c.cases.iter().enumerate() {
+        let replay = ct_trace::account::testing::AccountReplay::new(case.recording.clone());
+        match ct_trace::account::trace_account(
+            &replay,
+            &NoLabels,
+            case.seed.clone(),
+            case.config.clone(),
+            &mut |_| {},
+        )
+        .await
+        {
+            Ok(r) => {
+                let misses = replay.misses();
+                if !misses.is_empty() {
+                    failures.push(format!(
+                        "court-accounts {}: the engine read past the recording ({}): rebuild",
+                        case.key,
+                        misses.join("; ")
+                    ));
+                }
+                out.push((i, at_account(&r, &case.address)));
+            }
+            Err(e) => failures.push(format!("court-accounts {}: {e}", case.key)),
+        }
+    }
+    out
+}
+
+fn court_account_row(
+    c: &CourtAccountCorpus,
+    outcomes: &[(usize, AtAccount)],
+    failures: &mut Vec<String>,
+) -> Row {
+    let _ = failures;
+    let stop = TraceConfig::default().stop_confidence;
+    let property = |key: &str| c.population.iter().find(|p| p.key() == key);
+    let mut errors = 0;
+    let mut n = 0;
+    let mut per_level: BTreeMap<String, usize> = BTreeMap::new();
+    let mut each = Vec::new();
+    let mut undecided = Vec::new();
+    let mut entities: BTreeMap<String, usize> = BTreeMap::new();
+    let mut documented = 0;
+    let mut documented_errors = 0;
+    for (i, at) in outcomes {
+        let case = &c.cases[*i];
+        let p = property(&case.key);
+        let name = format!(
+            "{} {} (`{}`)",
+            p.map(|p| p.doc.as_str()).unwrap_or("?"),
+            p.map(|p| p.id.as_str()).unwrap_or("?"),
+            case.address
+        );
+        let verdict = match at {
+            AtAccount::Service { by, confidence } if *confidence >= stop => {
+                *per_level.entry(format!("{by}, {confidence}")).or_default() += 1;
+                format!("stopped: {by}, {confidence}")
+            }
+            AtAccount::Service { by, confidence } => {
+                errors += 1;
+                *per_level.entry("followed".into()).or_default() += 1;
+                format!("{by} below the stop level ({confidence})")
+            }
+            AtAccount::Contract => {
+                *per_level.entry("contract".into()).or_default() += 1;
+                "stopped: a contract (\"sent to a contract\", not a service)".into()
+            }
+            AtAccount::Followed => {
+                errors += 1;
+                *per_level.entry("followed".into()).or_default() += 1;
+                "followed on: an error".into()
+            }
+            AtAccount::AtRest | AtAccount::NotDecided(_) => {
+                undecided.push(format!("{name}: {}", at.describe()));
+                continue;
+            }
+        };
+        n += 1;
+        if case.chosen_by.starts_with("the documented transfer") {
+            documented += 1;
+            if matches!(at, AtAccount::Followed) {
+                documented_errors += 1;
+            }
+        }
+        let who = format!(
+            "{} in {}",
+            p.and_then(|p| p.entity.as_deref()).unwrap_or("an exchange"),
+            p.map(|p| p.doc.as_str()).unwrap_or("?")
+        );
+        *entities.entry(who).or_default() += 1;
+        each.push(format!(
+            "{name}, from R {} ({}): {verdict}",
+            short(&case.receipt),
+            case.chosen_by
+        ));
+    }
+    // A pseudonym in another document may be any exchange of the first: its cases count with
+    // the largest group (the lower bound).
+    let docs: BTreeSet<String> = entities
+        .keys()
+        .filter_map(|k| k.rsplit_once(" in ").map(|(_, d)| d.to_string()))
+        .collect();
+    let mut independent = entities.clone();
+    if docs.len() > 1 {
+        let main = docs.iter().next().cloned().unwrap_or_default();
+        let mut merged: BTreeMap<String, usize> = BTreeMap::new();
+        let mut rest = 0;
+        for (k, v) in independent {
+            if k.ends_with(&format!(" in {main}")) {
+                merged.insert(k, v);
+            } else {
+                rest += v;
+            }
+        }
+        if let Some((_, v)) = merged.iter_mut().max_by_key(|(k, v)| (**v, (*k).clone())) {
+            *v += rest;
+        }
+        independent = merged;
+    }
+    let by_class = |class: &str| c.population.iter().filter(|p| p.class == class).count();
+    let left: Vec<&Exclusion> = c
+        .excluded
+        .iter()
+        .filter(|e| property(&e.key).is_some_and(|p| p.class == "account"))
+        .collect();
+    let levels = per_level
+        .iter()
+        .map(|(k, v)| format!("{k} {v}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Row {
+        id: "deposit-court-accounts-eth",
+        title: "Service stop at Ethereum exchange accounts named in forfeiture complaints".into(),
+        decision: format!(
+            "whether a trace that reaches an address stops there as a service: by the \
+             deposit-address rule (§4.1: every payment of the asset to one busy or custodial \
+             wallet, at most {}% left behind, received from another address; Medium, High with \
+             {} sweeps from {} senders or gas funded by the collecting wallet) or by the \
+             address's own activity (§4, busy). An error lets the trace go on through the \
+             exchange's wallets as if the account holder still held the funds.",
+            ct_heuristics::account::SWEEP_LEFTOVER_PER_MILLE as f64 / 10.0,
+            ct_heuristics::account::DEPOSIT_HIGH_SWEEPS,
+            ct_heuristics::account::DEPOSIT_HIGH_SENDERS,
+        ),
+        level: format!(
+            "{} or above (the engine's stop level); each case's level is under Result.",
+            capitalise(&stop.to_string())
+        ),
+        question: "does a forward trace with the app's defaults (hop limit 2, labels off), \
+                   started at the sender of a receipt R of the address from the last transfer \
+                   of the asset it received before R, stop at the address? Followed on is an \
+                   error; a trace that ends before deciding there (the start not followed, the \
+                   funds still held, too small) is listed and not counted."
+            .into(),
+        cases: format!(
+            "one case is one Ethereum address a complaint describes as an account (or a deposit \
+             address) at an exchange. The documents print {} Ethereum addresses in full: {} \
+             accounts, {} connected only (left out: no truth either way){}. Of the accounts, {} \
+             were traced; {}. R is the transfer the complaint documents where it gives the \
+             amount and date and exactly one receipt matches ({documented} cases, \
+             {documented_errors} of them errors), else the oldest receipt of the asset the \
+             complaint names, in the period it gives. Read {} through the app's own reader \
+             (Alchemy) and checked by \"Verify facts\" against Infura's and publicnode's nodes; \
+             every trace replays from its recording to the same report.",
+            c.population.len(),
+            by_class("account"),
+            by_class("connected"),
+            {
+                let other = c.population.len() - by_class("account") - by_class("connected");
+                if other == 0 {
+                    String::new()
+                } else {
+                    format!(", {other} not classified")
+                }
+            },
+            c.cases.len(),
+            if left.is_empty() {
+                "none left out".to_string()
+            } else {
+                format!("{} left out ({})", left.len(), reasons(&left))
+            },
+            c.read
+        ),
+        truth: "three US forfeiture complaints: 1:20-cv-00606 and 1:20-cv-02396 (D.D.C., 2020, \
+                the 2018–2019 exchange hacks) and 1:25-cv-01907 (D.D.C., 2025, confidence scams, \
+                deposit addresses of OKX accounts). Limits: allegations, not findings; the \
+                exchanges are pseudonyms in the 2020 complaints (VCE1–12, Exchange 1–13), so one \
+                exchange can count twice; the addresses are those of laundering accounts, not \
+                typical deposits. Independent of the rule: the complaints rest on the exchanges' \
+                records; the rule reads only the address's payments and its destination's \
+                counts."
+            .into(),
+        result: format!(
+            "{} of {n} ({}). {}.{}",
+            plural(errors, "error", "errors"),
+            if levels.is_empty() {
+                "none".to_string()
+            } else {
+                levels
+            },
+            each.join("; "),
+            if undecided.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Not decided, not counted ({}): {}.",
+                    undecided.len(),
+                    undecided.join("; ")
+                )
+            }
+        ),
+        errors,
+        n,
+        entities,
+        independent,
+        entity_note: "the exchange whose wallets collect the account's deposits; pseudonyms in \
+                      the 2020 complaints (VCE in one, Exchange in the other) and OKX in the \
+                      2025 one may name the same exchange, so the lower bound counts another \
+                      document's with the largest group."
+            .into(),
+        not_covered: "Tron (no complaint read prints a Tron exchange account in full); \
+                      Arbitrum, OP Mainnet and Base; exchanges that credit deposits to a shared \
+                      address with a memo; whether the rule wrongly stops at a wallet that is \
+                      its owner's own (no complaint read describes an Ethereum address in words \
+                      of ownership)."
+            .into(),
+    }
+}
+
 // ---- Not measured ----
 
 const NOT_MEASURED: &[(&str, &str)] = &[
@@ -2169,15 +2634,20 @@ const NOT_MEASURED: &[(&str, &str)] = &[
          payout is a pool's is the question.",
     ),
     (
-        "Busy wallets on Ethereum and Tron (§4)",
-        "the first set is Bitcoin only (ADR-0035 B.2): account counts come from keyed sources, in \
-         bands, and the corpus is read without keys from two operators that must agree.",
+        "Deposit addresses on Tron (§4.1)",
+        "no complaint read prints a Tron address in full as an account at an exchange: the \
+         recent ones print Tron addresses as wallets whose USDT the issuer froze, which they do \
+         not describe as anyone's account (ADR-0035 B.7).",
     ),
     (
-        "Deposit addresses on Ethereum and Tron (§4.1)",
-        "the complaints above name Ethereum accounts at exchanges, but recording account traces \
-         needs keyed sources the corpus builder does not read; a later version of the set can \
-         add them.",
+        "Wrong service stops on Ethereum and Tron (§4, §4.1)",
+        "it needs addresses a document describes in words of their owner's own control (as the \
+         Bitcoin own-address row has); no complaint read describes an Ethereum or Tron address \
+         so, and an issuer's freeze list says nothing of who holds a wallet.",
+    ),
+    (
+        "Arbitrum, OP Mainnet and Base (§4)",
+        "no truth source read names exchange wallets or deposit addresses on them.",
     ),
     (
         "Label accuracy (§2)",
@@ -2212,8 +2682,10 @@ fn render(rows: &[Row], baseline: &str) -> String {
          measurement: the engine decides with its heuristics alone.\n\n",
     );
     s.push_str(
-        "How the rows are made (ADR-0035 Part B): every chain fact a case uses was read from \
-         mempool.space and blockstream.info, which had to agree, and is committed in \
+        "How the rows are made (ADR-0035 Part B): every chain fact a Bitcoin case uses was read \
+         from mempool.space and blockstream.info, which had to agree; an Ethereum or Tron case's \
+         facts were read through the app's own reader and checked by \"Verify facts\" against \
+         another operator (B.7). All of it is committed in \
          `crates/ct-verify/tests/error_rates/` with each truth source's whole population, the \
          cases drawn from it and the reason for each member left out (sources in its \
          `SOURCES.md`; rebuilt with `cargo run -p ct-verify --example error_rates`). An offline \
@@ -2529,6 +3001,16 @@ async fn measured_error_rates_are_current() {
         ));
     }
     rows.extend(bitfinex_rows(&bitfinex, &mut failures));
+    let bitfinex_accounts: AccountBusyCorpus =
+        read_gz(BITFINEX_ACCOUNTS).expect("the Bitfinex Ethereum and Tron corpus");
+    rows.extend(bitfinex_account_rows(&bitfinex_accounts, &mut failures));
+    let court_accounts: CourtAccountCorpus =
+        read_gz(COURT_ACCOUNTS).expect("the court account corpus");
+    let account_outcomes = court_account_outcomes(&court_accounts, &mut failures).await;
+    rows.insert(
+        3,
+        court_account_row(&court_accounts, &account_outcomes, &mut failures),
+    );
     let compared = check_baseline(&rows, &mut failures);
 
     let expected = render(&rows, &compared);
