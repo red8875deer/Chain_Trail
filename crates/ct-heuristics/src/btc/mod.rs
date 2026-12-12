@@ -8,7 +8,9 @@ pub mod lightning;
 pub mod service;
 pub mod shape;
 
-pub use change::{ChangeGuess, detect_change};
+pub use change::{
+    ChangeGuess, ChangeSignal, ChangeVote, change_votes, combine_votes, detect_change,
+};
 pub use cluster::{Clusters, MergeEvidence};
 pub use coinjoin::{CoinJoinInfo, CoinJoinKind, detect_coinjoin};
 pub use dormancy::{Dormancy, dormancy};
