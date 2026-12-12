@@ -91,9 +91,28 @@ try {
   const selectedLead = () => page.$eval('.lead[aria-selected="true"]', (l) => l.textContent);
   const moved = await selectedLead();
   check(moved !== null && moved !== (await page.$$eval(".lead", (ls) => ls[1].textContent)), "another lead is selected in the saved trace");
-  // The graph glides to the new lead, and where it settles is saved too: wait for that write.
-  await page.waitForFunction(() => /^Saved \d/.test(document.querySelector(".save-status")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
-  check(/^Saved \d/.test((await page.textContent(".save-status")) ?? ""), "the top bar says the work is saved");
+  // The graph glides to the new lead, and where it settles is saved too: a second write, which
+  // starts once the glide has settled (about half a second). So the status is read once it has
+  // said "Saved" for a whole second with nothing written after, never between the two writes.
+  const savedText = await page
+    .waitForFunction(
+      () => {
+        const t = document.querySelector(".save-status")?.textContent ?? "";
+        const w = window;
+        if (t !== w.__lastStatus) {
+          w.__lastStatus = t;
+          w.__statusSince = performance.now();
+        }
+        return /^Saved \d/.test(t) && performance.now() - w.__statusSince >= 1000 ? t : false;
+      },
+      null,
+      { timeout: 15000, polling: 50 },
+    )
+    .then(
+      (h) => h.jsonValue(),
+      async () => (await page.textContent(".save-status")) ?? "",
+    );
+  check(/^Saved \d/.test(savedText), `the top bar says the work is saved${/^Saved \d/.test(savedText) ? "" : ` (it says "${savedText}")`}`);
   // The graph zoomed and moved: the case keeps that too, as the graph's middle point and zoom.
   const camera = () =>
     page.evaluate(() => {
