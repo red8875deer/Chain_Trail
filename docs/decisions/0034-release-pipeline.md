@@ -1,6 +1,9 @@
 # 0034: Release pipeline: the gate enforced by the workflow, Intel Macs, checksums and provenance
 
-**Status:** Proposed (2026-12-10). Accepted once a release has gone through it end to end.
+**Status:** Accepted (2026-12-12). Proposed 2026-12-10, to be accepted once a release had gone through it
+end to end: 0.4.0 did (the gate on commit 3fd0170, Actions run 48903156429; then `release.yml`, run
+48965821456, built the draft with every installer, `SHA256SUMS` and provenance). One defect was found on
+the way and fixed (Consequences, last point).
 
 ## Context
 ADR-0015 point 4 says a release is made only when, on the commit to be released, the tests
@@ -59,5 +62,12 @@ ADR-0001 rules out unless a free route exists.
 - The gate costs the providers' free quota each run; it is not run on every push.
 - Until the short-trace set and the error-rate measurements were built (2026-12-10, ADR-0035), no
   release could be made; test builds (ADR-0015 point 5) remain the way to try the app between
-  releases. The pipeline after the gate (builds, checksums, provenance, notes) is untried on a
-  real release until the first one goes through it (then this record is Accepted).
+  releases. The pipeline after the gate (builds, checksums, provenance, notes) was first tried on
+  a real release with 0.4.0 (2026-12-12). It built and checked everything, but its last update,
+  which writes the notes, did not send the draft's tag again, and GitHub renamed the tag
+  "untagged-…", as it had for an earlier update (commit 3b2b402): publishing would have made that
+  the tag. The update now sends the tag and the commit and checks what GitHub kept, as the draft
+  job does, and the draft job also finds a draft of its version that lost its tag. The 0.4.0
+  draft was built before that fix, so the owner sets its tag (`v0.4.0`, at commit 3fd0170) when
+  publishing it. The macOS app archives (`.app.tar.gz`) are in `SHA256SUMS` but have no
+  provenance: it is made for the installers only.

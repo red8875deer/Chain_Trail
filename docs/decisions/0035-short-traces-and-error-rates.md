@@ -1,7 +1,8 @@
 # 0035: The short-trace set and the measured error rates (the rest of the ADR-0015 gate)
 
-**Status:** Proposed (2026-12-10). Accepted once the accuracy gate has passed with both on a release
-commit. Point A.10 (what the "scenario set" is) is the owner's decision (2026-12-10: real
+**Status:** Accepted (2026-12-12). Proposed 2026-12-10, to be accepted once the accuracy gate had passed
+with both on a release commit: it passed on 0.4.0's commit 3fd0170 (Actions run 48903156429, the fourth
+gate run below). Point A.10 (what the "scenario set" is) is the owner's decision (2026-12-10: real
 transactions per engine path).
 
 ## Context
@@ -219,8 +220,11 @@ under Consequences.
   one after it printed nothing before the limit. No wrong fact was seen in any part. Since then
   the golden recordings ask the hosts as the short traces do and get their second attempt; a
   stated gap still fails them. A host that stops answering rests (point 9), and mempool.space is
-  asked once a second, half as often as before. The failed parts of the run are re-run on the
-  same commit, so that 0.4.0 is checked by the code it ships.
+  asked once a second, half as often as before. The failed parts of the run were re-run on the
+  same commit, so that 0.4.0 is checked by the code it ships, and all passed with no fact wrong
+  or left unverified: the golden recordings and the scenarios in 26 minutes, the first part in
+  52 and the third in 45. In each of those two parts mempool.space did not answer one address
+  lookup in time, and that trace's facts cleared when it was checked again five minutes later.
 - **Refreshed:** Bitcoin 3 (the backward split keyed per transaction, below), Ethereum 8 and
   Tron 5 (one amount allocated under FIFO was shown as a fact, found while TRACING.md was made
   exact; the others changed only the evidence wording of a mixing point).
